@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
   new URL("../workflows/ci-web.yml", import.meta.url),
@@ -21,19 +23,18 @@ const config = readFileSync(
 );
 const invocation =
   "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts";
+const axeCheck = "gateway-axe.check.ts";
 
-function verify(job, suite) {
+function verify(workflow, suite) {
+  const job = jobRunning(workflow, "Local channel setup validation");
   const step = job
     .split('name: "Local channel setup validation"')[1]
     ?.split("\n      -")[0];
   assert.ok(
-    step?.includes(invocation),
+    step?.split("\n").includes(`        run: "${invocation}"`),
     "Web must execute the channel setup browser contracts",
   );
-  assert.doesNotMatch(
-    step,
-    /--grep|--project|--shard|--retries|--list|--pass-with-no-tests|continue-on-error|\bif:|CMA_E2E_BROWSER_PATH|\|\|/,
-  );
+  assert.doesNotMatch(step, /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/);
   assert.match(step, /timeout-minutes: 5/);
   for (const prerequisite of [
     "Install pinned local browser",
@@ -47,7 +48,7 @@ function verify(job, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \['channel-setup\.check\.ts', 'channel-setup-validation\.check\.ts'\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',\s*'gateway-axe\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -58,10 +59,28 @@ function verify(job, suite) {
     /screenshot: 'only-on-failure'/,
   ])
     assert.match(suite, contract);
+  assert.doesNotMatch(suite, /\b(?:grep|grepInvert|testIgnore):/);
 }
 
 test("CI runs the complete channel setup suite with owned preview and failure evidence", () =>
   verify(workflow, config));
+test("the Event Gateway axe regression is present and selected", () => {
+  assert.ok(existsSync(new URL(`../../web/e2e/${axeCheck}`, import.meta.url)));
+  for (const replacement of ["", "'unrelated.check.ts',"]) {
+    assert.throws(() =>
+      verify(workflow, config.replace(`'${axeCheck}',`, replacement)),
+    );
+  }
+  for (const filter of [
+    "grep: /setup/",
+    "grepInvert: /axe/",
+    "testIgnore: /axe/",
+  ]) {
+    assert.throws(() =>
+      verify(workflow, config.replace("testDir:", `${filter}, testDir:`)),
+    );
+  }
+});
 test("omitted execution, filtered tests, retries and reused previews fail the contract", () => {
   assert.throws(() => verify(workflow.replace(invocation, ""), config));
   assert.throws(() =>
@@ -69,12 +88,31 @@ test("omitted execution, filtered tests, retries and reused previews fail the co
   );
   for (const [from, to] of [
     ["retries: 0", "retries: 1"],
+    ["'channel-profile-revision.check.ts'", "'unrelated.check.ts'"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
     assert.throws(() => verify(workflow, config.replace(from, to)));
 });
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const validation = read("../../web/e2e/channel-setup-validation.check.ts");
+
+function verifyPartitionRecovery(source) {
+  assert.match(
+    source,
+    /^import \{ registerChannelPartitionRecoveryCases \} from '\.\/channel-partition-recovery\.cases';$/m,
+  );
+  assert.match(source, /^registerChannelPartitionRecoveryCases\(\);$/m);
+}
+
+test("Channel setup validation registers the partition recovery cases", () => {
+  verify(workflow, config);
+  verifyPartitionRecovery(validation);
+  assert.throws(() =>
+    verifyPartitionRecovery(validation.replace("registerChannelPartitionRecoveryCases();", "")),
+  );
+});
+
 const hmac = read("../../web/e2e/hmac-channel.config.ts");
 const authoring = read("../../web/e2e/wh-eg-authoring.config.ts");
 const guard = "../.github/scripts/channel-setup-ci.test.mjs";
@@ -97,8 +135,9 @@ function authoringRun(job) {
     .map((line) => line.trim())
     .join("\n");
 }
-function verifyAuthoring(job, shared, hmacSuite, authoringSuite) {
-  verify(job, shared);
+function verifyAuthoring(workflow, shared, hmacSuite, authoringSuite) {
+  verify(workflow, shared);
+  const job = jobRunning(workflow, "Local channel authoring contracts");
   const execution = step(job, "Local channel authoring contracts");
   assert.match(execution, /id: channel_authoring\n/);
   assert.match(execution, /shell: bash\n/);

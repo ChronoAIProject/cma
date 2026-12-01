@@ -1,115 +1,59 @@
 import { test, expect } from '@playwright/test';
-import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
-for (const outcome of ['delivered', 'cancelled'] as const) {
-  test(`LOCAL: server resolves a queued ${outcome} message after switching input mode`, async ({
-    page,
-    baseURL,
-  }) => {
-    const fixture = new LocalAgentV2();
-    fixture.queued.enabled = true;
-    fixture.queued.conflict = true;
-    let confirmed = false;
-    const input = 'Check whether the build is still running';
-    fixture.append(
-      { type: 'turn_started', turn_sequence: 1 },
-      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
-    );
-    try {
-      await fixture.route(page, baseURL!);
-      await page.route('**/api/v2/agents/agt_contract/queued-inputs*', (route) => {
-        if (!confirmed) return route.fallback();
-        if (outcome === 'cancelled')
-          return route.fulfill({
-            status: 503,
-            json: {
-              error: {
-                type: 'server_error',
-                code: 'unavailable',
-                message: 'Queue unavailable',
-                param: null,
-              },
-            },
-          });
-        return route.fulfill({
-          json: {
-            object: 'cma.agent.queued_inputs',
-            agent_id: 'agt_contract',
-            data: [],
-            next_after: null,
-          },
-        });
+import './agent-v2-queued-ack.cases';
+import './agent-v2-command-review.cases';
+
+test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const commandReads: string[] = [];
+  const responseReads: string[] = [];
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v2/commands/cmd_1', (route) => {
+      commandReads.push(route.request().method());
+      return route.fulfill({
+        json: {
+          ...commandStatus(fixture.started),
+          observed_cursor: null,
+          delivery: 'dispatch_fenced',
+          review_required: true,
+        },
       });
-      await page.route('**/api/v2/commands/cmd_1', (route) =>
-        confirmed && outcome === 'cancelled'
-          ? route.fulfill({
-              json: {
-                ...commandStatus(fixture.started),
-                status: 'cancelled',
-                turn_sequence: null,
-                observed_cursor: null,
-                delivery: null,
-              },
-            })
-          : route.fallback(),
-      );
-      await page.goto('/agents/agt_contract');
-      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-      await composer.fill(input);
-      await page.getByRole('button', { name: 'Queue message', exact: true }).click();
-      const row = page.getByRole('article', { name: 'Queued message 1', exact: true });
-      await expect(row.getByText(input)).toBeVisible();
+    });
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v2/responses/resp_1')) responseReads.push(pathname);
+    });
 
-      await page.getByRole('button', { name: 'Steering mode: Queue', exact: true }).click();
-      await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
-      await expect(page.getByRole('button', { name: 'Steering mode: Interrupt' })).toBeVisible();
-      await expect(row.getByText(input)).toBeVisible();
-      await row.getByRole('button', { name: 'Remove queued message 1' }).click();
-      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
-      await expect(recover).toBeEnabled();
-      await composer.fill('Keep the draft');
+    await page.goto('/agents/agt_contract');
+    const review = page.getByText('Needs review', { exact: true });
+    await expect(review).toHaveCount(0);
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('An admitted message');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect(review).toBeVisible();
+    expect(commandReads).toEqual(['GET']);
 
-      confirmed = true;
-      if (outcome === 'delivered') {
-        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
-        const turnSequence = fixture.items.length + 1;
-        fixture.append(
-          { type: 'turn_started', turn_sequence: turnSequence },
-          { ...binding, turn_sequence: turnSequence },
-        );
-        fixture.append({ type: 'message', role: 'user', content: input });
-        fixture.append({ type: 'message', role: 'assistant', content: 'The build finished.' });
-        await expect(page.getByText('The build finished.', { exact: true })).toBeVisible();
-      }
-      // A read before confirmation can defer the next command read by ten seconds.
-      await expect(recover).toHaveCount(0, { timeout: outcome === 'cancelled' ? 15_000 : 5_000 });
-      await expect(row).toHaveCount(0);
-      await expect(composer).toHaveValue('Keep the draft');
-      await expect(page.getByRole('button', { name: 'Steering mode: Interrupt' })).toBeVisible();
-      if (outcome === 'delivered') {
-        await expect(page.getByText(input, { exact: true })).toHaveCount(1);
-      } else {
-        const cancelled = page.getByText('Cancelled messages (1)', { exact: true });
-        await expect(cancelled).toBeVisible();
-        const visibleInput = page.getByText(input, { exact: true }).filter({ visible: true });
-        await expect(visibleInput).toHaveCount(0);
-        await cancelled.click();
-        await expect(page.getByText('Message was cancelled.', { exact: true })).toBeVisible();
-        await expect(visibleInput).toHaveCount(1);
-        await cancelled.click();
-        await expect(visibleInput).toHaveCount(0);
-      }
-      expect(fixture.writes.filter(({ path }) => path.endsWith('/responses'))).toHaveLength(1);
-      expect(
-        fixture.writes.filter(({ path }) => path.endsWith('/queued-cancellation')),
-      ).toHaveLength(1);
-      expect(fixture.errors).toEqual([]);
-    } finally {
-      await fixture.close(page);
-    }
-  });
-}
+    await page.reload();
+    await expect(review).toBeVisible();
+    expect(commandReads).toEqual(['GET', 'GET']);
+    expect(fixture.writes.map(({ path }) => path)).toEqual([
+      '/api/v2/agents/agt_contract/responses',
+    ]);
+    expect(fixture.receiptReads).toEqual([]);
+    expect(responseReads).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
@@ -287,9 +231,7 @@ for (const theme of ['light', 'dark']) {
       const recover = page.getByRole('button', { name: 'Recover request', exact: true });
       await expect(recover).toBeEnabled();
       await expect(field).toHaveValue('Keep this editable draft');
-      await expect(
-        page.getByRole('status').filter({ hasText: /^Waiting for a response$/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
       fixture.queued.conflict = true;
       await page.reload();
       await expect(recover).toBeEnabled();
@@ -304,9 +246,7 @@ for (const theme of ['light', 'dark']) {
         page.getByRole('article', { name: 'Queued message 1', exact: true }),
       ).toHaveCount(0);
       await expect(recover).toHaveCount(0);
-      await expect(
-        page.getByRole('status').filter({ hasText: /^Waiting for a response$/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
       const writes = fixture.writes.filter((write) => write.path.endsWith('/queued-cancellation'));
       expect(writes).toHaveLength(3);
       expect(writes[1]).toEqual(writes[0]);

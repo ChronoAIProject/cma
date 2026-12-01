@@ -70,9 +70,12 @@ async fn separate_effect_cursor_retries_failure_without_stalling_queued_frontier
         Ok(None),
     ]));
     let recovery = Recovery::new(frontier.clone(), effects.clone());
-    for _ in 0..3 {
+    assert!(!recovery.has_pending_repair());
+    let expected_pending = [true, true, false];
+    for expected in expected_pending {
         let page = recovery.page(Some("partition-cursor")).await.unwrap();
         assert_eq!(page.next_cursor.as_deref(), Some("next-partition"));
+        assert_eq!(recovery.has_pending_repair(), expected);
     }
     assert_eq!(
         *effects.seen.lock().unwrap(),
@@ -91,9 +94,11 @@ async fn stuck_effect_repair_is_bounded_and_retains_cursor_without_blocking_fron
     let effects = Arc::new(Effects::new([Ok(Some("pending-effect".into()))]));
     let recovery = Recovery::new(frontier.clone(), effects.clone());
     recovery.page(None).await.unwrap();
+    assert!(recovery.has_pending_repair());
     let started = tokio::time::Instant::now();
     recovery.page(Some("next-partition")).await.unwrap();
     assert_eq!(started.elapsed(), STORE_TIMEOUT);
+    assert!(recovery.has_pending_repair());
     assert_eq!(
         recovery.cursor.lock().await.as_deref(),
         Some("pending-effect")

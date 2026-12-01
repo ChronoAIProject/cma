@@ -1,8 +1,13 @@
 use std::collections::BTreeMap;
 
 use crate::ids::AgentResponseId;
-use crate::resource_access::{ResourceAccessError, ResourceCapability, ResourceTarget};
-use crate::sandbox::AgentEventStreamAuthorization;
+use crate::resource_access::{
+    ResourceAccessError, ResourceAccessStoreError, ResourceCapability, ResourceTarget,
+};
+use crate::sandbox::{
+    AgentEventStreamAuthorization, AgentEventStreamHeader, AgentLogEntry, AgentLogKind,
+    AgentOperationDelivery, AgentOperationKind, AgentReadError,
+};
 
 use super::*;
 
@@ -10,12 +15,119 @@ use super::*;
 /// their submitted metadata; recipient history keeps that metadata private.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AgentResponseReading {
+    #[serde(skip)]
+    pub output_binding: Option<CommandOutputBinding>,
     pub deferred_failure_detail: Option<String>,
     pub command: CommandStatusView,
     pub metadata: BTreeMap<String, String>,
 }
 
+/// Original command coordinates required by a capture supplying turn output.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CommandOutputBinding {
+    pub agent_id: crate::AgentId,
+    pub command_id: crate::ids::AgentCommandId,
+    pub operation_sequence: u64,
+    pub turn_sequence: u64,
+    pub fenced_at: String,
+    pub operation: AgentOperationKind,
+}
+
+impl CommandOutputBinding {
+    pub fn from_record(record: &AdmittedAgentCommand) -> Option<Self> {
+        let dispatch = record.work.dispatch.as_ref()?;
+        Some(Self {
+            agent_id: dispatch.claim.agent_id.clone(),
+            command_id: dispatch.claim.command_id.clone(),
+            operation_sequence: dispatch.operation_sequence,
+            turn_sequence: dispatch.turn_sequence,
+            fenced_at: dispatch.fenced_at.clone(),
+            operation: record.receipt.envelope.command.kind(),
+        })
+    }
+
+    pub fn verify(
+        &self,
+        fence: Option<&AgentLogEntry>,
+        turn: Option<&AgentLogEntry>,
+    ) -> Result<(), crate::sandbox::store::SandboxStoreError> {
+        let origin = format!("command:{}", self.command_id);
+        if fence.is_some_and(|fence| {
+            fence.agent_id == self.agent_id
+                && fence.seq == self.operation_sequence
+                && fence.appended_at == self.fenced_at
+                && fence.kind == AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence: self.operation_sequence,
+                    operation: self.operation,
+                    state: AgentOperationDelivery::DispatchFenced,
+                }
+        }) && turn.is_some_and(|turn| {
+            turn.agent_id == self.agent_id
+                && turn.seq == self.turn_sequence
+                && matches!(&turn.kind, AgentLogKind::TurnStarted { turn_sequence, origin_key, .. }
+                    if *turn_sequence == self.turn_sequence && origin_key.as_deref() == Some(&origin))
+        }) {
+            Ok(())
+        } else {
+            Err(crate::sandbox::store::SandboxStoreError::CommandOutputMismatch)
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ObservedResponseReadError {
+    #[error(transparent)]
+    Command(#[from] CommandAdmissionError),
+    #[error(transparent)]
+    Header(#[from] AgentReadError),
+}
+
 impl AgentCommandService {
+    /// Read the exact command binding and review disposition under current authority.
+    pub async fn response_read_disposition(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        receipt: &CommandReceiptView,
+        replay_preflight: bool,
+    ) -> Result<(bool, Option<CommandOutputBinding>), CommandAdmissionError> {
+        let (authorized, agent_id, _) = authorization.resource();
+        let capability = ResourceCapability::ViewHistory;
+        let target = ResourceTarget::Agent {
+            agent_id: agent_id.clone(),
+        };
+        let result = self
+            .with_authority_bound(authorized, capability, async {
+                let (record, review_required) = self
+                    .store
+                    .get_command_for_read(&receipt.command_id)
+                    .await?
+                    .ok_or(CommandLedgerError::NotFound)?;
+                let response_id = receipt
+                    .response_id
+                    .as_ref()
+                    .ok_or(CommandLedgerError::Corrupt)?;
+                let reading = Self::reading(authorization, response_id, &record)?;
+                if reading.command.receipt != *receipt {
+                    return Err(CommandLedgerError::Corrupt.into());
+                }
+                Ok::<_, CommandAdmissionError>((
+                    review_required
+                        || (replay_preflight
+                            && !self.store.response_source_matches(&record).await?),
+                    reading.output_binding,
+                ))
+            })
+            .await;
+        self.with_authority_bound(
+            authorized,
+            capability,
+            self.access
+                .validate_read_result(authorized, &target, capability),
+        )
+        .await??;
+        result?
+    }
+
     /// Observe under an existing nonrenewing history authorization. No request
     /// credential is retained by a stream and no poll renews its membership.
     pub async fn response_for_stream(
@@ -31,23 +143,46 @@ impl AgentCommandService {
         let result = self
             .with_authority_bound(authorized, capability, self.store.get_response_command(id))
             .await;
-        self.fence(authorized, &target, capability).await?;
+        self.with_authority_bound(authorized, capability, async {
+            let validate = || {
+                self.access
+                    .validate_read_result(authorized, &target, capability)
+            };
+            match validate().await {
+                // An interrupted snapshot can recover within the original read
+                // budget. Release still requires fresh authorization evidence.
+                Err(ResourceAccessError::Store(ResourceAccessStoreError::Unavailable)) => {
+                    validate().await
+                }
+                result => result,
+            }
+        })
+        .await??;
         let record = result??.ok_or(CommandLedgerError::NotFound)?;
         Self::reading(authorization, id, &record)
     }
     /// Fresh cohorts can share source records while each subscriber retains its
-    /// own current release fence and redaction.
+    /// own current release fence and redaction. The same fresh snapshot that
+    /// fences the command lookup supplies the current history header.
     pub async fn response_for_observed_stream(
         &self,
         reads: &crate::sandbox::AgentReadService,
         authorization: &AgentEventStreamAuthorization,
         id: &AgentResponseId,
-    ) -> Result<AgentResponseReading, CommandAdmissionError> {
-        let record = reads
-            .observed_command(authorization, id)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        Self::reading(authorization, id, &record)
+    ) -> Result<(AgentResponseReading, AgentEventStreamHeader, bool), ObservedResponseReadError>
+    {
+        let record = reads.observed_command_unreleased(authorization, id).await;
+        // Fence both the command result and its errors before exposing them.
+        let header = reads.current_event_stream_header(authorization).await?;
+        let record = record.map_err(|error| match error {
+            AgentReadError::NotFound => CommandAdmissionError::Ledger(CommandLedgerError::NotFound),
+            _ => CommandAdmissionError::Ledger(CommandLedgerError::Unavailable),
+        })?;
+        Ok((
+            Self::reading(authorization, id, &record.record)?,
+            header,
+            record.review_required,
+        ))
     }
     fn reading(
         authorization: &AgentEventStreamAuthorization,
@@ -76,6 +211,7 @@ impl AgentCommandService {
             return Err(CommandLedgerError::Corrupt.into());
         };
         Ok(AgentResponseReading {
+            output_binding: CommandOutputBinding::from_record(record),
             deferred_failure_detail: record
                 .receipt
                 .envelope

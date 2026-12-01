@@ -43,6 +43,9 @@ impl<'de> Deserialize<'de> for Secret {
 pub struct ChannelSecrets {
     #[serde(default, skip_serializing)]
     #[schema(ignore)]
+    pub update_receipts: Vec<ChannelUpdateReceipt>,
+    #[serde(default, skip_serializing)]
+    #[schema(ignore)]
     pub profile_revisions: Option<super::ProfileRevisions>,
     #[serde(default, skip_serializing)]
     pub native_lark: Option<super::NativeLarkCredentials>,
@@ -65,6 +68,15 @@ pub struct ChannelSecrets {
     /// credentials; only ever in the sealed blob, and only when non-empty.
     #[serde(default, skip_serializing)]
     pub consumer_keys: Vec<(ConsumerId, Secret)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelUpdateReceipt {
+    pub key_hash: String,
+    pub intent: String,
+    pub expires_at: u64,
+    pub result: Value,
 }
 
 impl ChannelDefinition {
@@ -106,6 +118,9 @@ impl ChannelDefinition {
         }
         if let Some(revisions) = &self.secrets.profile_revisions {
             secrets["profile_revisions"] = revisions.private_json();
+        }
+        if !self.secrets.update_receipts.is_empty() {
+            secrets["update_receipts"] = json!(self.secrets.update_receipts);
         }
         if let Some(mutation) = &self.mutation {
             object.insert(

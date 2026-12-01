@@ -11,6 +11,8 @@ pub(super) struct Counts {
     pub source_rows: AtomicUsize,
     pub fail: AtomicBool,
     pub stall: AtomicBool,
+    pub fail_points: AtomicBool,
+    pub fail_binding: AtomicBool,
     pub entered: tokio::sync::Notify,
     pub release: tokio::sync::Notify,
 }
@@ -80,6 +82,32 @@ impl AgentOutputReader for Reader {
     fn metadata(&self) -> &AgentOutputMetadata {
         &self.metadata
     }
+    async fn verify_command(
+        &mut self,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<(), SandboxStoreError> {
+        if self.counts.fail_binding.load(Ordering::SeqCst) {
+            return Err(SandboxStoreError::CommandOutputMismatch);
+        }
+        if self
+            .data
+            .rows
+            .get(&binding.operation_sequence)
+            .is_some_and(|row| matches!(row.kind, AgentLogKind::OperationDeliveryChanged { .. }))
+        {
+            return binding.verify(
+                self.data.rows.get(&binding.operation_sequence),
+                self.data.rows.get(&binding.turn_sequence),
+            );
+        }
+        // Routing tests synthesize a command binding for a generic turn.
+        assert_eq!(self.metadata.agent_id, binding.agent_id);
+        assert_eq!(
+            self.metadata.index.as_ref().unwrap().turn_sequence,
+            binding.turn_sequence
+        );
+        Ok(())
+    }
     async fn changes(
         &mut self,
         from: u64,
@@ -113,6 +141,9 @@ impl AgentOutputReader for Reader {
         if self.counts.stall.load(Ordering::SeqCst) {
             self.counts.entered.notify_one();
             self.counts.release.notified().await;
+        }
+        if self.counts.fail_points.load(Ordering::SeqCst) {
+            return Err(SandboxStoreError::Corrupt("private output fixture".into()));
         }
         seqs.iter()
             .map(|s| {
@@ -347,9 +378,11 @@ pub(super) async fn make_turn(mut kinds: Vec<AgentLogKind>, target: u64) -> Inde
         .with_resource_access(access.clone())
         .with_response_logs(Some(source.clone()));
     let reading = AgentResponseReading {
+        output_binding: None,
         deferred_failure_detail: None,
         metadata: BTreeMap::new(),
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: layer2_core::ids::AgentCommandId("cmd_indexed".into()),
                 response_id: Some(layer2_core::ids::AgentResponseId("resp_indexed".into())),

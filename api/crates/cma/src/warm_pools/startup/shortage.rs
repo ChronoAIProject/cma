@@ -68,42 +68,19 @@ async fn confirm_spare_shortage(
     )))
 }
 
-// A returned retirement may have published a durable failure. Require
-// its recorded settlement before classifying startup as capacity-only.
-async fn confirm_retirement_settlement(
-    store: &dyn PoolTargetStore,
-    attempts: &BTreeMap<String, bool>,
-) -> Result<(), WarmPoolError> {
-    for (id, acknowledged) in attempts {
-        if !acknowledged {
-            return Err(WarmPoolError::Unavailable);
-        }
-        let target = store.find(id).await?.ok_or(WarmPoolError::Unavailable)?;
-        if !target.retired
-            && (!target.retiring
-                || target.lease.is_some()
-                || target.error.is_some()
-                || target.applied_revision != target.revision)
-        {
-            return Err(WarmPoolError::Unavailable);
-        }
-    }
-    Ok(())
-}
-
 pub(super) async fn confirm_after_retirement(
     store: &dyn PoolTargetStore,
     provider: &dyn NativePoolControl,
     plan: &NativePoolConfiguration,
     target_fencing: bool,
     admission: &Admission,
-    attempts: &BTreeMap<String, bool>,
+    retirement: impl std::future::Future<Output = Result<(), WarmPoolError>>,
 ) -> Result<WarmPoolStartup, WarmPoolError> {
     tokio::select! {
         biased;
         () = admission.stopping() => Ok(WarmPoolStartup::Stopping),
         result = tokio::time::timeout(Duration::from_secs(8), async {
-            confirm_retirement_settlement(store, attempts).await?;
+            retirement.await?;
             confirm_spare_shortage(store, provider, plan, target_fencing).await
         }) => result.map_err(|_| WarmPoolError::Unavailable)?,
     }
@@ -128,7 +105,7 @@ pub(in crate::warm_pools) async fn await_ready_with_fencing(
                 plan,
                 policy.target_fencing,
                 admission.ok_or(WarmPoolError::Unavailable)?,
-                &BTreeMap::new(),
+                std::future::ready(Ok(())),
             )
             .await
         }

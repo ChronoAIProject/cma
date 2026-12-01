@@ -10,9 +10,19 @@ use cmaeg_core::{
 use ring::digest::{digest, SHA256};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use super::definition_sources::{build_secrets, build_sources, validate_credentials};
+use super::definition_sources::{self, build_secrets, build_sources, validate_credentials};
 pub use super::requests::*;
 use super::write_gate::{self, WriteFlags};
+
+pub(super) fn project_default_profile(
+    definition: &mut ChannelDefinition,
+    view: cmaeg_core::channel::ProfileRevisionView<'_>,
+) {
+    definition.provider = view.provider.clone();
+    definition.profile_digest = view.profile_digest.to_owned();
+    definition.profile = view.profile;
+    definition.secrets.provider_credential = Some(view.credential.clone());
+}
 
 pub fn build_definition(
     request: &ChannelCreateRequest,
@@ -84,7 +94,7 @@ pub fn validate_create_request(request: &ChannelCreateRequest) -> Result<(), Val
     request.profile.validate().map_err(|error| {
         ValidationError::new(format!("/profile{}", error.pointer), error.message)
     })?;
-    build_sources(&request.sources, None)?;
+    definition_sources::validate_create_identifiers(request)?;
     validate_credentials(&request.credentials)
 }
 
@@ -324,6 +334,7 @@ pub(super) fn validate_definition(
             })
             .collect(),
     };
+    definition_sources::validate_hmac_identifiers(definition, current)?;
     validate_credentials(&credentials)?;
     if definition
         .sources
@@ -450,7 +461,6 @@ impl ChannelCreateRequest {
 #[path = "definition_tests.rs"]
 mod tests;
 
-/// Stored-definition construction and mutation for service test fixtures.
 #[cfg(test)]
 pub(crate) mod fixture {
     use super::{hash_secret, BindingId, ChannelDefinition, Secret};

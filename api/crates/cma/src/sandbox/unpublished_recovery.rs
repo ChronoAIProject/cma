@@ -1,5 +1,6 @@
 //! Composition of model admission with exact retained-home/provider evidence.
-use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
+use layer2_core::{diagnostic_context::DiagnosticContext, SandboxId};
+use layer3_adapter::recovery_diagnostics::{with_refusal_diagnostics, Observation, Reason, Stage};
 use std::sync::Arc;
 
 #[path = "unpublished_recovery_source.rs"]
@@ -12,12 +13,14 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RecoveryConversationHistory,
-    RuntimeRecoveryInspectionRequest, RuntimeStatusRequest, SandboxAdapter,
+    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeStatusRequest,
+    SandboxAdapter,
 };
 
 pub(crate) struct UnpublishedRuntimeRecovery {
     adapter: Arc<dyn SandboxAdapter>,
     deployment: String,
+    refusal_diagnostics_sandbox: Option<SandboxId>,
 }
 
 impl UnpublishedRuntimeRecovery {
@@ -25,7 +28,13 @@ impl UnpublishedRuntimeRecovery {
         Self {
             adapter,
             deployment,
+            refusal_diagnostics_sandbox: None,
         }
+    }
+
+    pub(crate) fn with_refusal_diagnostics(mut self, sandbox: Option<SandboxId>) -> Self {
+        self.refusal_diagnostics_sandbox = sandbox;
+        self
     }
 }
 
@@ -35,14 +44,21 @@ impl SandboxUnpublishedRecoveryVerifier for UnpublishedRuntimeRecovery {
         &self,
         snapshot: &SandboxUnpublishedRecoverySnapshot,
     ) -> Result<SandboxUnpublishedRecoveryProof, SandboxStoreError> {
-        let mut observation = Observation::new(Stage::Proof);
-        let result = self.verify_snapshot(snapshot).await;
-        observation.finish(match &result {
-            Ok(_) => Reason::Success,
-            Err(SandboxStoreError::Unavailable(_)) => Reason::Unavailable,
-            Err(_) => Reason::Ineligible,
-        });
-        result
+        let verify = async {
+            let mut observation = Observation::new(Stage::Proof);
+            let result = self.verify_snapshot(snapshot).await;
+            observation.finish(match &result {
+                Ok(_) => Reason::Success,
+                Err(SandboxStoreError::Unavailable(_)) => Reason::Unavailable,
+                Err(_) => Reason::Ineligible,
+            });
+            result
+        };
+        if self.refusal_diagnostics_sandbox.as_ref() == Some(&snapshot.sandbox.id) {
+            with_refusal_diagnostics(&DiagnosticContext::current().request_hash, verify).await
+        } else {
+            verify.await
+        }
     }
 }
 
@@ -70,6 +86,11 @@ impl UnpublishedRuntimeRecovery {
             .sandbox
             .unpublished_recovery_binding()
             .ok_or_else(refused)?;
+        if !crate::agent_lifecycle::valid_immutable_image(&binding.runtime_version) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "the original runtime image could not be verified",
+            ));
+        }
         let generation = snapshot.runtime_generation()?;
         let home = snapshot.home_identity()?;
         if snapshot.agents.is_empty() {
@@ -168,7 +189,12 @@ impl UnpublishedRuntimeRecovery {
             .ok_or_else(refused)?
             .inspect_recovery(&source)
             .await
-            .map_err(store_failure)?;
+            .map_err(|error| match error {
+                RuntimeRecoveryInspectionError::Refused => SandboxStoreError::InvalidTransaction(
+                    "original runtime recovery evidence refused",
+                ),
+                RuntimeRecoveryInspectionError::Adapter(error) => store_failure(error),
+            })?;
         source::verify_source_at(
             self.adapter.as_ref(),
             &snapshot.sandbox,

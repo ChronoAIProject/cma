@@ -7,7 +7,10 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 
+use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
 use super::AgentWorker;
+
+const MAX_PUBLICATION_RETRIES: usize = 8;
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn finish_dispatch_publication(
@@ -15,6 +18,7 @@ impl AgentWorker {
         current: Agent,
         at: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let agent_id = current.id.clone();
         self.progress(
             current,
             AgentWorkStep::None,
@@ -24,7 +28,9 @@ impl AgentWorker {
             None,
             None,
         )
-        .await
+        .await?;
+        self.wake_command_scheduler(&agent_id);
+        Ok(())
     }
 
     // Retry only publication: the already admitted prompt must never be sent again.
@@ -40,13 +46,24 @@ impl AgentWorker {
         Fut: Future<Output = Result<(), SandboxStoreError>>,
     {
         let started = tokio::time::Instant::now();
-        for attempt in 0..8 {
-            let current = self
-                .dependencies
-                .store
-                .get_agent(&claimed.id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
+        for attempt in 0..MAX_PUBLICATION_RETRIES {
+            let current = match self.dependencies.store.get_agent(&claimed.id).await {
+                Ok(Some(current)) => current,
+                Ok(None) => return Err(SandboxStoreError::NotFound),
+                Err(SandboxStoreError::Unavailable(_)) if attempt + 1 < MAX_PUBLICATION_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if current.work.step == AgentWorkStep::None
+                && current.work.lease.is_none()
+                && current.work.next_fence == claimed.work.next_fence
+                && completed_dispatch(&current, outcome)
+            {
+                self.wake_command_scheduler(&current.id);
+                return Ok(());
+            }
             let durable_at = seconds_from_rfc3339(&current.updated_at)
                 .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
                 .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
@@ -58,8 +75,13 @@ impl AgentWorker {
                 return Err(SandboxStoreError::Conflict);
             }
             match publish(current, at).await {
-                Err(SandboxStoreError::Conflict) if attempt < 7 => {
-                    tokio::task::yield_now().await;
+                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_PUBLICATION_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
+                Err(ref err @ SandboxStoreError::Unavailable(_))
+                    if !is_ambiguous_commit(err) && attempt + 1 < MAX_PUBLICATION_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
                 }
                 result => return result,
             }

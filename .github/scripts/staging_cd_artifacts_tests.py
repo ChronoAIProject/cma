@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import ci_retry
-from staging_cd_artifacts import REUSE_SECONDS, download, qualifies, try_reuse
+from staging_cd_artifacts import REUSE_SECONDS, download, pull_request_run, qualifies, try_reuse
 from staging_cd_common import Refusal
 from staging_cd_receipts_tests import fixture_identity
 
@@ -156,6 +156,16 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(inspect.call_args.kwargs, {"allow_qualified": True, "compatibility": None})
             self.assertEqual(list(root.iterdir()), [path])
 
+    def test_prepared_handoff_requires_the_reserved_release_label(self):
+        expected, _, _, api, download = self.fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("staging_cd_artifacts.inspect", side_effect=Refusal("Reserved release label is absent")) as inspect:
+                self.assertIsNone(try_reuse(expected, root, api, "fixture", download, self.convert,
+                                            require_reserved_label=True))
+            self.assertFalse(inspect.call_args.kwargs["allow_qualified"])
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_split_pr_artifact_uses_only_the_component_workflow(self):
         expected, run, _, api, download = self.fixture()
         run["path"] = ".github/workflows/ci-pr-web.yml"
@@ -167,6 +177,19 @@ class ArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch("staging_cd_artifacts.inspect"):
             self.assertIsNotNone(try_reuse(expected, Path(directory), api, "fixture", download, self.convert))
         self.assertEqual(api.request.call_args_list[-1].args[0], "actions/runs/10/artifacts?per_page=100")
+
+    def test_gateway_candidate_accepts_current_and_historical_workflows(self):
+        expected, run, _, _, _ = self.fixture()
+        expected["component"] = "eg"
+        pr = {"head": {"sha": run["head_sha"]}}
+        api = Mock()
+        unrelated = dict(run, id=11, path=".github/workflows/ci-pr-web.yml")
+        for workflow in ("ci-pr-am.yml", "ci-pr-eg.yml", "ci-pr-web.yml"):
+            candidate = dict(run, path=".github/workflows/" + workflow)
+            api.request.return_value = {"workflow_runs": [candidate, unrelated]}
+            with self.subTest(workflow=workflow):
+                result = pull_request_run(expected, pr, api, deadline=0)
+                self.assertEqual(result, None if workflow == "ci-pr-web.yml" else candidate)
 
     def test_unqualified_manifest_falls_back_before_using_image_archive(self):
         expected, _, metadata, api, download = self.fixture()

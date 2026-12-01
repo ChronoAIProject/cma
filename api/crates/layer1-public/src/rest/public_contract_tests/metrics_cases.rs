@@ -3,6 +3,9 @@ use super::Scenario;
 use async_trait::async_trait;
 use layer2_core::{sandbox_metrics::*, Authorization, Capability};
 use std::sync::Arc;
+#[path = "metrics_receipt_cases.rs"]
+mod receipts;
+
 const ID: &str = "umr_00000000000000000000000000000001";
 const SANDBOX: &str = "sbx_00000000000000000000000000000001";
 struct Store {
@@ -116,6 +119,7 @@ fn row() -> Row {
             display_name: None,
         },
         status: "active".into(),
+        lifecycle: None,
         runtime_version: Some("v1".into()),
         agent_count: u64::MAX,
         last_activity_at: Some(1040),
@@ -136,6 +140,21 @@ fn row() -> Row {
 }
 #[async_trait]
 impl MetricsStore for Store {
+    async fn usage_receipt(
+        &self,
+        scope: &Scope,
+        sandbox: &str,
+        query: ReceiptQuery,
+    ) -> Result<Option<FrozenEvidenceReceipt>> {
+        if self.mode == "receipts_disabled" {
+            return Err(MetricsError::ReceiptsDisabled);
+        }
+        if sandbox != SANDBOX || (!scope.admin && scope.principal != "owner") {
+            return Err(MetricsError::NotFound);
+        }
+        Ok(receipts::read(query))
+    }
+
     async fn initial_snapshot_generation(&self, _: &Report) -> Result<u64> {
         self.check()?;
         Ok(1)
@@ -349,10 +368,11 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
     let mode = tail.strip_prefix("admin_").unwrap_or(tail);
     let initial = mode.starts_with("initial_");
     let mode = mode.strip_prefix("initial_").unwrap_or(mode);
-    let subject = if mode == "anonymous" {
-        None
-    } else {
-        Some(if admin { "operator" } else { "owner" })
+    let subject = match mode {
+        "anonymous" => None,
+        "foreign" => Some("other-owner"),
+        _ if admin => Some("operator"),
+        _ => Some("owner"),
     };
     let capabilities = if mode == "forbidden" {
         vec![]
@@ -360,7 +380,7 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
         vec![Capability::ReadUserDirectory]
     } else if mode == "directory" {
         vec![Capability::ReadAllSandboxes, Capability::ReadUserDirectory]
-    } else if admin {
+    } else if admin && mode != "owner_only" {
         vec![Capability::ReadAllSandboxes]
     } else {
         vec![Capability::UseOwnSandboxes]

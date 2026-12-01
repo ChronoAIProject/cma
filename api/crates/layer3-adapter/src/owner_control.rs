@@ -64,6 +64,7 @@ pub fn agent_target(request: &RequestFrame) -> Option<&str> {
         RequestFrame::InstallAgentSkill(request) => request.request.agent_id.as_str(),
         RequestFrame::OpenAgent(request) => request.request.agent_id.as_str(),
         RequestFrame::CloseAgent(request) => request.request.agent_id.as_str(),
+        RequestFrame::CloseConfirmedAgentOpen(request) => request.request.close.agent_id.as_str(),
         RequestFrame::CaptureAgent(request) => request.agent_id.as_str(),
         RequestFrame::ProveAgentProcessClosed(request) => request.close.agent_id.as_str(),
         RequestFrame::FenceAgentRestart(request) => request.predecessor.close.agent_id.as_str(),

@@ -144,6 +144,7 @@ async fn ownership_retry_hint_discovery_filters_dense_pages_and_matches_claim_pr
         }
     }));
     let measured_client = Client::with_options(options).unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let measured = MongoSandboxStore::open(&measured_client, &name)
         .await
         .unwrap()

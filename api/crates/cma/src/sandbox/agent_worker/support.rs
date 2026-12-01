@@ -19,7 +19,9 @@ mod context;
 mod effects;
 mod failures;
 mod lifecycle_failure;
-pub(super) use failures::{adapter_failure, cleanup_failure, skill_failure};
+pub(super) use failures::{
+    adapter_failure, cleanup_failure, receiver_close_failure, skill_failure,
+};
 use failures::{missing_parent, parent_store_failure};
 #[cfg(test)]
 mod ledger_hold_tests;
@@ -115,6 +117,15 @@ impl WorkerFailure {
             class: self.class.into(),
             detail: bounded(&self.detail, 4 * 1024),
         }
+    }
+
+    #[cfg(test)]
+    pub(in crate::sandbox::agent_worker) fn class(&self) -> &'static str {
+        self.class
+    }
+
+    pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
+        self.retryable
     }
 }
 

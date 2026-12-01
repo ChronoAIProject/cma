@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { accessRequests, type AgentAccessRequest } from './accessRequests';
+import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { AgentAccessRequests } from './AccessRequestDialog';
+import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
@@ -43,6 +44,25 @@ function show() {
     />,
   );
 }
+it('keeps the server retry floor across turn changes and live events', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const list = vi.mocked(accessRequests.list);
+  list.mockRejectedValueOnce(new AgentAccessError(429, 'Limited', 10_000, 'rate_limited'));
+  const { rerender } = renderHook(
+    ({ running, revision }) => useAccessRequests('agent-one', 'owner', true, running, revision),
+    { initialProps: { running: false, revision: 0 } },
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  rerender({ running: true, revision: 1 });
+  rerender({ running: false, revision: 2 });
+  rerender({ running: true, revision: 3 });
+  await act(() => vi.advanceTimersByTimeAsync(9999));
+  expect(list).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
 it('explains that approval updates access without restarting active Agents', async () => {
   show();
   await screen.findByText(/Approving updates service access without restarting/);
@@ -92,7 +112,9 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
   await screen.findByRole('dialog', { name: 'Agent key access' });
   expect(screen.getByText(request.reason)).toBeVisible();
   expect(
-    screen.getByText('GitHub connection selection is separate from service approval.'),
+    screen.getByText(
+      'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
+    ),
   ).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
   for (const scope of ['chrono-llm-public', 'ornn-api']) {
@@ -157,15 +179,14 @@ it('opens owner-scoped GitHub connection management without submitting an approv
     }),
   );
   expect(
-    await screen.findByRole('link', { name: 'Repository access (repository-access)' }),
+    await screen.findByRole('link', { name: /Manage permissions in NyxID.*Repository access/ }),
   ).toHaveAttribute('href', `${manageUrl}/repository-access`);
-  expect(screen.getByRole('link', { name: 'Profile access (profile-only)' })).toHaveAttribute(
-    'href',
-    `${manageUrl}/profile-only`,
-  );
+  expect(
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*Profile access/ }),
+  ).toHaveAttribute('href', `${manageUrl}/profile-only`);
   expect(screen.getByText('Reported scopes: repo')).toBeVisible();
   expect(screen.getByText('Reported scopes: read:user')).toBeVisible();
-  expect(screen.getByText(/CMA has not verified the Agent/)).toBeVisible();
+  expect(screen.getByText(/The current GitHub connection could not be confirmed/)).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Hide GitHub connections' }));
   expect(screen.queryByRole('link', { name: /Repository access/ })).not.toBeInTheDocument();

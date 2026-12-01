@@ -50,3 +50,23 @@ it('preserves a server cooldown when manually resetting an expired budget', () =
   expect(reset.terminal).toBeUndefined();
   expect(reset.retryAt).toBe(600_500);
 });
+
+it('stops immediately on terminal 503 desktop_runtime_unavailable without Retry-After while retrying retryable 503s', () => {
+  const initial = startDesktopAttempt(newDesktopReconnect(), 0);
+  const terminal = failDesktopAttempt(
+    initial,
+    0,
+    new ApiError(503, 'Desktop failed', 'desktop_runtime_unavailable'),
+  );
+  expect(terminal.terminal).toBe('unavailable');
+
+  for (const retryable of [
+    new ApiError(503, 'Starting', 'desktop_runtime_unavailable', undefined, 1_000),
+    new ApiError(503, 'Authority outage', 'desktop_authority_unavailable'),
+    new ApiError(503, 'Gateway unavailable'),
+  ]) {
+    const next = failDesktopAttempt(initial, 0, retryable);
+    expect(next.terminal).toBeUndefined();
+    expect(next.failures).toBe(1);
+  }
+});

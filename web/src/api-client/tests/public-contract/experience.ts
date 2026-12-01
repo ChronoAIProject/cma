@@ -1,5 +1,7 @@
+import assert from 'node:assert/strict';
 import type { Dispatch } from './context.js';
 import { TransportError } from '../../errors.js';
+import { V2ObservationError } from '../../responses-v2/stream.js';
 
 async function captureLegacyStream(prefix: boolean | undefined, run: () => Promise<unknown>) {
   try {
@@ -38,6 +40,15 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup': ({
+    client,
+    param,
+    body,
+    fixture,
+  }) =>
+    client.responsesV2.lookupControlReceipt(param('agent_id'), param('response_id'), body, {
+      idempotencyKey: new Headers(fixture.request.headers).get('idempotency-key') ?? '',
+    }),
   'GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation': ({
     client,
     param,
@@ -68,6 +79,10 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'GET /api/v2/agents/{agent_id}/command-reviews': ({ client, param, query }) =>
+    client.responsesV2.listCommandReviews(param('agent_id'), {
+      after: query.get('after') ?? undefined,
+    }),
   'GET /api/v2/commands/{command_id}': ({ client, param }) =>
     client.responsesV2.readCommand(param('command_id')),
   'GET /api/v2': ({ client }) => client.responsesV2.readCapabilities(),
@@ -86,14 +101,30 @@ export const experienceDispatch: Record<string, Dispatch> = {
     client.responsesV2.readOutputPage(param('response_id'), {
       after: query.get('after') ?? undefined,
     }),
-  'GET /api/v2/responses/{response_id}/events': async ({ client, param, query }) => {
+  'GET /api/v2/responses/{response_id}/events': async ({ client, param, query, fixture }) => {
     const events: unknown[] = [];
-    await client.responsesV2.replay(param('response_id'), {
+    const replay = client.responsesV2.replay(param('response_id'), {
       startingAfter: query.has('starting_after') ? Number(query.get('starting_after')) : undefined,
       onEvent: (event) => {
         events.push(event);
       },
     });
+    const failure =
+      fixture.response.bodyKind === 'sse'
+        ? (fixture.response.body as { event?: string; data: { code?: string } }[]).find(
+            (frame) => frame.event === 'error',
+          )
+        : undefined;
+    if (failure) {
+      assert.equal(typeof failure.data.code, 'string');
+      await assert.rejects(replay, (error) => {
+        assert(error instanceof V2ObservationError);
+        assert.equal(error.code, failure.data.code);
+        return true;
+      });
+    } else {
+      await replay;
+    }
     return events;
   },
   'POST /api/v2/responses': async ({ client, body, command }) => {

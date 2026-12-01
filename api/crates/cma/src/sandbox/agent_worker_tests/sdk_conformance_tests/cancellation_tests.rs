@@ -9,25 +9,36 @@ const INPUT: &str = "Explain the result until interrupted.";
 const PARTIAL: &str = "Partial output before cancellation";
 
 async fn cancel(router: &Router, path: &str, intent: &Value) -> Value {
+    let (status, value) = submit_cancel(router, path, intent).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{value}");
+    value
+}
+
+pub(super) async fn submit_cancel(
+    router: &Router,
+    path: &str,
+    intent: &Value,
+) -> (StatusCode, Value) {
     let response = router
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(path)
-                .header("authorization", TEST_BEARER)
-                .header("content-type", "application/json")
-                .header("idempotency-key", "cancel-public-input")
-                .body(Body::from(intent.to_string()))
-                .unwrap(),
-        )
+        .oneshot(cancel_request(path, intent))
         .await
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(status, StatusCode::ACCEPTED, "{value}");
-    value
+    let value = serde_json::from_slice(&bytes).unwrap();
+    (status, value)
+}
+
+pub(super) fn cancel_request(path: &str, intent: &Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("authorization", TEST_BEARER)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "cancel-public-input")
+        .body(Body::from(intent.to_string()))
+        .unwrap()
 }
 
 async fn exercise(route: Route) -> Vec<Value> {

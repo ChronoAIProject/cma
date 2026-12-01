@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions, filterOwners } from './usage-filter-options.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
@@ -88,7 +88,7 @@ for (const theme of ['light', 'dark', 'system']) {
     await page.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Sandbox usage details' })).toBeVisible();
     await page.getByRole('button', { name: 'Lifecycle history', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'Usage intervals' })).toBeVisible();
+    await expect(page.getByText('No usage intervals recorded.', { exact: true })).toBeVisible();
     for (const width of [768, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(
@@ -116,3 +116,104 @@ for (const theme of ['light', 'dark', 'system']) {
     expect(boundary.writes).toEqual([]);
   });
 }
+
+test.describe('Operations custom Usage range', () => {
+  test.use({ locale: 'en-SG', timezoneId: 'Asia/Singapore' });
+
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark']) {
+      test(`LOCAL Operations retains both custom dates at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        const boundary = new LocalStartup();
+        const metrics = new LocalUsageMetrics();
+        await boundary.route(page, baseURL!);
+        await metrics.route(page);
+        await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+        await new LocalUsageFilterOptions().route(page);
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.clock.setFixedTime(new Date('2026-11-30T00:01:00+08:00'));
+        await page.goto('/operations?tab=sandboxes');
+        const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
+        await expect(
+          dashboard.getByRole('button', { name: 'Research Sandbox', exact: true }),
+        ).toBeVisible();
+        const identifier = dashboard.getByRole('group', { name: /^Sandbox ID: / });
+        await expect(identifier).toBeVisible();
+        expect(await renderedTextLines(identifier.locator('code'))).toBe(1);
+        await identifier.focus();
+        await page.keyboard.press('Tab');
+        await expect(
+          dashboard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
+        ).toBeFocused();
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await page.screenshot({ path: info.outputPath('operations-identifier-focus.png') });
+
+        const form = page.getByRole('form', { name: 'Usage filters' });
+        const from = form.getByLabel('Usage range from');
+        const to = form.getByLabel('Usage range to');
+        const apply = form.getByRole('button', { name: 'Apply usage filters' });
+        const originalFrom = '2026-11-29T10:00';
+        const originalTo = '2026-11-29T11:00';
+        await form.getByRole('button', { name: 'Usage time range' }).click();
+        await page.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }).click();
+
+        // A browser helper may assign the DOM value before dispatching change.
+        // The next date edit must preserve that value even if React suppresses onChange.
+        await from.evaluate((input: HTMLInputElement, value) => {
+          input.value = value;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        }, originalFrom);
+        await expect(from).toHaveValue(originalFrom);
+        await to.fill(originalTo);
+        await expect(from).toHaveValue(originalFrom);
+        await expect(to).toHaveValue(originalTo);
+        expect(metrics.creates).toHaveLength(1);
+        await apply.click();
+        await expect.poll(() => metrics.creates).toHaveLength(2);
+        expect(metrics.creates.at(-1)).toMatchObject({
+          admin: true,
+          input: {
+            from: Date.parse(`${originalFrom}:00+08:00`) / 1000,
+            to: Date.parse(`${originalTo}:00+08:00`) / 1000,
+          },
+        });
+        await expect(page).toHaveURL(/[?&]range=custom(?:&|$)/);
+        await expect(page.locator('.usage-metrics')).toHaveAttribute(
+          'data-usage-state',
+          'committed',
+        );
+        await expect(from).toHaveValue(originalFrom);
+        await expect(to).toHaveValue(originalTo);
+        await form.screenshot({
+          path: info.outputPath('applied-range.png'),
+          animations: 'disabled',
+        });
+
+        for (const [invalidFrom, invalidTo] of [
+          ['2026-11-29T12:00', originalTo],
+          ['2026-10-29T10:00', originalTo],
+          [originalFrom, '2026-11-30T01:00'],
+        ] as const) {
+          const previousTo = await to.inputValue();
+          await from.fill(invalidFrom);
+          await expect(to).toHaveValue(previousTo);
+          await to.fill(invalidTo);
+          await expect(from).toHaveValue(invalidFrom);
+          await apply.click();
+          await expect(form.getByRole('alert')).toContainText('From must be earlier than To.');
+          await expect(from).toHaveValue(invalidFrom);
+          await expect(to).toHaveValue(invalidTo);
+          expect(metrics.creates).toHaveLength(2);
+        }
+        await form.screenshot({
+          path: info.outputPath('invalid-range.png'),
+          animations: 'disabled',
+        });
+        expect(boundary.errors).toEqual([]);
+      });
+    }
+  }
+});

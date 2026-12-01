@@ -158,6 +158,9 @@ pub struct AdmittedTargetedControl {
 pub enum TargetedControlInspection {
     Existing(Box<AdmittedTargetedControl>),
     Missing,
+    /// The exact Cancel key is absent and only same-turn output has advanced
+    /// since the submitted revision. Admission must prove that again.
+    MissingAfterOutputAdvance,
     NotAdmitted,
 }
 

@@ -49,6 +49,7 @@ mod funding_tests;
 mod home_restore_reader_tests;
 mod home_tests;
 mod hot_scope_tests;
+mod installing_publication_tests;
 mod lifecycle_failure_clock_tests;
 mod lifecycle_queue_conflict_tests;
 mod lifecycle_queue_contention_tests;
@@ -58,6 +59,9 @@ mod native_pool_tests;
 mod native_suspension_tests;
 pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
 pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
+pub(crate) use native_suspension_tests::{
+    restart_retirement_capture_fixture, restart_retirement_fixture,
+};
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
@@ -71,7 +75,9 @@ mod warmup_tests;
 mod warmup_transfer_tests;
 mod work_authority_tests;
 mod workspace_adoption_tests;
+mod workspace_paused_removal_tests;
 mod workspace_prepare_recovery_tests;
+mod workspace_retired_parent_tests;
 
 const PROFILE_TIME: &str = "2026-09-05T00:00:00Z";
 

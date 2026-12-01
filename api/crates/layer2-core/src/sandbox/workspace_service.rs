@@ -2,6 +2,8 @@ mod admission;
 mod binding;
 mod inline;
 mod lifecycle;
+#[cfg(test)]
+mod removal_tests;
 pub use inline::{CreateInlineWorkspace, InlineWorkspaceSource};
 mod support;
 use super::service_trust::{validate_workspace_profile, validate_workspace_revision};
@@ -46,6 +48,8 @@ pub enum WorkspaceServiceError {
     NotFound,
     #[error("sandbox is not active")]
     SandboxNotReady,
+    #[error("Resume the Sandbox, then retry Delete workspace.")]
+    RemovalSandboxPaused,
     #[error("workspace name is already in use")]
     NameConflict,
     #[error("workspace limit reached: {live} of {limit}")]
@@ -81,7 +85,7 @@ impl WorkspaceServiceError {
             Self::Forbidden => "forbidden",
             Self::ProfileNotFound => "workspace_profile_not_found",
             Self::NotFound => "workspace_not_found",
-            Self::SandboxNotReady => "sandbox_not_ready",
+            Self::SandboxNotReady | Self::RemovalSandboxPaused => "sandbox_not_ready",
             Self::NameConflict => "workspace_name_conflict",
             Self::LimitReached { .. } => "workspace_limit_reached",
             Self::HasLiveAgents => "workspace_has_live_agents",

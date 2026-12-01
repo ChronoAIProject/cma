@@ -1,12 +1,15 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
 mod admission;
+mod aggregate_projections;
 mod allocation_deadline;
+mod projection_authority;
 pub(super) use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 mod controlled_updates;
 mod diagnostics;
 mod initial_snapshot;
 pub(crate) mod inventory;
+pub(crate) mod lifecycle;
 mod on_demand_views;
 mod options;
 mod owner_allocation;
@@ -15,6 +18,8 @@ mod owners;
 mod progress;
 pub(crate) use progress::Progress;
 mod reads;
+mod receipt;
+mod retirement;
 mod schema;
 mod submission;
 mod view_admission;
@@ -39,6 +44,7 @@ use std::{sync::Arc, time::Duration};
 pub(crate) use cma_am_reporting::{CONTROL, JOBS};
 pub(crate) const ROWS: &str = "sandbox_usage_report_rows";
 pub(crate) const CHARTS: &str = "sandbox_usage_report_charts";
+pub(super) use aggregate_projections::INVALIDATED_FIELD;
 #[cfg(test)]
 use cma_am_reporting::pool::configure_pool;
 pub(super) use cma_am_reporting::pool::DB_DEADLINE;

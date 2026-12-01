@@ -94,7 +94,16 @@ impl AgentSandboxPools {
         member: &DynamicObject,
     ) -> Result<DynamicObject> {
         let proof = RuntimeUpgradeProof::from_member(member, origin)?;
-        self.runtime_desired_with_upgrade(origin, home, request, name, proof.as_ref())
+        let mut desired =
+            self.runtime_desired_with_upgrade(origin, home, request, name, proof.as_ref())?;
+        if let Some(placement) =
+            super::super::resume_placement::Placement::from_member(member, origin)?
+        {
+            if let Some(placement) = placement.for_request(request)? {
+                placement.apply(&mut desired)?;
+            }
+        }
+        Ok(desired)
     }
 
     pub(crate) fn runtime_desired_with_upgrade(
@@ -240,6 +249,8 @@ fn validate_request(
     crate::runtime_bootstrap::RuntimeBootstrapRequest {
         version: crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION,
         pod_uid: "pending-pod".into(),
+        staging_startup_failure: None,
+        staging_startup_confirmed: false,
         environment,
     }
     .validate()

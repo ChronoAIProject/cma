@@ -8,12 +8,15 @@ use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
     RuntimeAdoptionRequest, RuntimeRecovery, RuntimeRecoveryInspection,
-    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
-    SandboxAdapter,
+    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence,
+    RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
 };
 
 use super::CodexAdapter;
 use crate::recovery_diagnostics::{Observation, Reason, Stage};
+
+#[path = "recovery_refusal_code.rs"]
+mod refusal_code;
 
 const LIMIT: usize = 64 * 1024;
 
@@ -23,8 +26,18 @@ impl RuntimeRecovery for CodexAdapter {
         &self,
         handle: &crate::RuntimeHandle,
         proof: &crate::wire::AgentProcessCloseProof,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.hosted.prove_agent_process_closed(handle, proof).await
+    }
+
+    async fn close_confirmed_agent_open(
+        &self,
+        handle: &crate::RuntimeHandle,
+        request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
+    ) -> Result<()> {
+        self.hosted
+            .close_confirmed_agent_open(handle, request)
+            .await
     }
 
     async fn fence_agent_restart(
@@ -86,15 +99,17 @@ impl RuntimeRecovery for CodexAdapter {
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection> {
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError> {
         self.verify_recovery_identity(request).await?;
         let input = recovery_input(request)?;
         let output = self.provider_recovery_command(request, &input).await?;
         self.verify_recovery_identity(request).await?;
-        Observation::new(Stage::History).adapter(
-            checked_inspection(request, &input, output),
-            Reason::CorruptHistory,
-        )
+        Observation::new(Stage::History)
+            .adapter(
+                checked_inspection(request, &input, output),
+                Reason::CorruptHistory,
+            )
+            .map_err(Into::into)
     }
 
     async fn quiesce_recovery(
@@ -183,10 +198,11 @@ impl CodexAdapter {
         &self,
         request: &RuntimeRecoveryInspectionRequest,
         input: &Value,
-    ) -> Result<Value> {
+    ) -> std::result::Result<Value, RuntimeRecoveryInspectionError> {
+        let inspect = input["action"] == "inspect";
         let input = serde_json::to_vec(input).map_err(|_| invalid())?;
         if input.len() > LIMIT {
-            return Err(invalid());
+            return Err(invalid().into());
         }
         let command = RuntimeRecoveryCommand {
             program: "/usr/bin/python3".into(),
@@ -217,13 +233,20 @@ impl CodexAdapter {
         })?;
         if response["version"] != 1 {
             observation.finish(Reason::CorruptHistory);
-            return Err(invalid());
+            return Err(invalid().into());
         }
         if response["status"] == "refused" {
-            observation.finish(provider_refusal(
-                response["code"].as_str().unwrap_or_default(),
-            ));
-            return Err(invalid());
+            let code = response["code"].as_str();
+            let reason = provider_refusal(code.unwrap_or_default());
+            observation.finish(reason);
+            observation.provider_refusal(|| refusal_code::redact(code));
+            if inspect && matches!(reason, Reason::Unavailable | Reason::Deadline) {
+                return Err(AdapterError::Unavailable(
+                    "original runtime recovery evidence is temporarily unavailable".into(),
+                )
+                .into());
+            }
+            return Err(RuntimeRecoveryInspectionError::Refused);
         }
         Ok(response)
     }

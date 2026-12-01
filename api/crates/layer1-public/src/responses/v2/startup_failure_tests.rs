@@ -29,6 +29,107 @@ async fn failed_startup(f: &Fixture) {
 }
 
 #[tokio::test]
+async fn dropped_stream_recovers_the_original_terminal_authority_failure() {
+    let f = fixture().await;
+    let path = "/api/v2/agents/agt_fixture/responses";
+    let input = json!({"stream":true,"input":"Check the result"});
+    let submit = || {
+        f.router.clone().oneshot(request(
+            Method::POST,
+            path,
+            "owner-a",
+            Some("same-key"),
+            Some(input.clone()),
+        ))
+    };
+    let first = submit().await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let response_id = first.headers()["x-cma-response-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    drop(first);
+
+    let record = f
+        .store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .remove(0);
+    f.store
+        .reject_unclaimed_command(
+            &record.receipt.envelope.command_id,
+            record.revision,
+            CommandFailureCode::AuthorityRevoked,
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    let (status, receipt) = read_json(
+        &f.router,
+        Method::POST,
+        "/api/v2/agents/agt_fixture/responses/receipt",
+        "owner-a",
+        Some(input.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt["receipt"]["response_id"], response_id);
+    assert_eq!(receipt["status"], "failed");
+    assert_eq!(receipt["failure"], "authority_revoked");
+    assert!(receipt["turn_sequence"].is_null());
+
+    let replay = submit().await.unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(replay.headers()["x-cma-response-id"], response_id);
+    let stream = axum::body::to_bytes(replay.into_body(), 65_536)
+        .await
+        .unwrap();
+    let frames = events(&stream);
+    let terminal = frames.last().unwrap();
+    assert_eq!(terminal["type"], "response.failed");
+    assert_eq!(
+        terminal["response"]["error"]["code"],
+        "agent_command_authority_revoked"
+    );
+
+    let (status, body) = read_json(
+        &f.router,
+        Method::POST,
+        path,
+        "owner-a",
+        Some(json!({"stream":true,"input":"Changed input"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "agent_command_key_conflict");
+    let (status, _) = read_json(
+        &f.router,
+        Method::GET,
+        &format!("/api/v2/responses/{response_id}"),
+        "unrelated",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let retained = f
+        .store
+        .get_command(&record.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(retained.work.dispatch.is_none());
+    assert!(f
+        .store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+}
+
+#[tokio::test]
 async fn failed_open_replays_the_accepted_key_and_terminal_response() {
     let f = starting_fixture().await;
     let response = create(&f, false).await;

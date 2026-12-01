@@ -1,29 +1,31 @@
-use super::restart_receipt as receipts;
 use super::*;
+use super::{restart_publication, restart_receipt as receipts};
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
     agent_control_receipt::{
-        consume_restart_predecessor, matches_restart_predecessor, owner_stop_operation,
-        STOP_RECEIPT_FIELD,
+        consume_restart_predecessor, matches_restart_predecessor, STOP_RECEIPT_FIELD,
     },
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
-        writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
+        writer_commit::{AggregateUpdate, PublicationInput},
     },
     sandbox_mongo::{is_duplicate_key, record_bson},
     work_publication::FenceError,
 };
 use layer2_core::sandbox::{
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
-    AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
+    AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep,
 };
 use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
 use mongodb::{
     bson::{spec::BinarySubtype, Binary, Timestamp},
     options::ReadConcern,
 };
+
+mod plan;
+use plan::{plan, restart_first_message_turn};
 
 pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
 
@@ -90,7 +92,14 @@ async fn apply(
     store: &MongoSandboxStore,
     request: &AgentRestartRequest,
     mut scope: TransactionScope<'_>,
-) -> Result<(AgentRestartAcceptance, Option<Recorded>, bool), ApplyError> {
+) -> Result<
+    (
+        AgentRestartAcceptance,
+        Option<restart_publication::RecordedRestart>,
+        bool,
+    ),
+    ApplyError,
+> {
     let current = scope.control_snapshot(store, &request.target).await?;
     let records = receipts::records(store);
     if let Some(row) = scope
@@ -108,7 +117,9 @@ async fn apply(
             AgentControlStoreError::RestartEvidenceRequired,
         ));
     }
-    let (mut next, acceptance) = plan(&current, request).map_err(ApplyError::Domain)?;
+    let first_message_turn = restart_first_message_turn(store, &current, &mut scope).await?;
+    let (mut next, acceptance, events) =
+        plan(&current, request, first_message_turn).map_err(ApplyError::Domain)?;
     // New command reservations update the Agent in the same transaction as the
     // lane order. The Agent CAS forces either admission to retry on overlap.
     let command_order = scope
@@ -152,13 +163,33 @@ async fn apply(
         }));
     }
     let row = &current.row;
+    let interrupted = matches!(events.first(), Some(AgentLogKind::TurnInterrupted { .. }));
+    let mut logs = (current.agent.conversation.last_seq..next.conversation.last_seq)
+        .zip(events)
+        .map(|(prior, kind)| AgentLogEntry {
+            agent_id: next.id.clone(),
+            seq: prior + 1,
+            appended_at: acceptance.accepted_at.clone(),
+            kind,
+        })
+        .collect();
+    if interrupted {
+        crate::store::agent_conversation_store::checkpoint::finish_published_text(
+            row,
+            &current.agent,
+            &mut next,
+            &mut logs,
+        )
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
+    }
     let revision = signed(current.agent.revision, "Agent revision")
         .map_err(AgentControlStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
     let sequence = signed(current.agent.conversation.last_seq, "Agent log sequence")
         .map_err(AgentControlStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
-    let mut filter = doc! {
+    let filter = doc! {
         "_id": current.agent.id.as_str(),
         "revision": revision,
         "status": "stopped",
@@ -195,52 +226,50 @@ async fn apply(
     )
     .map_err(store_error)
     .map_err(ApplyError::Domain)?;
-    let publication = if crate::store::agent_log_segments::read_format(row)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?
-        .is_some()
-    {
-        let identity = PublicationIdentity {
-            key: acceptance.operation_id.clone(),
-            fingerprint: Binary {
-                subtype: BinarySubtype::Generic,
-                bytes: request.claim.fingerprint().to_vec(),
+    let identity = PublicationIdentity {
+        key: acceptance.operation_id.clone(),
+        fingerprint: Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: request.claim.fingerprint().to_vec(),
+        },
+        appended_at: acceptance.accepted_at.clone(),
+    };
+    let (publication, session) = restart_publication::record(
+        store,
+        scope,
+        row,
+        PublicationInput {
+            operation: &identity,
+            current: &current.agent,
+            next: &next,
+            logs: &logs,
+            capacity: if logs.len() > 1 {
+                AppendCapacity::StopOrFailure
+            } else {
+                AppendCapacity::Normal
             },
-            appended_at: acceptance.accepted_at.clone(),
-        };
-        let publication = writer_commit::publish_existing(
+            result_digest: publication::result_digest(&acceptance)
+                .map_err(store_error)
+                .map_err(ApplyError::Domain)?,
+        },
+        AggregateUpdate { filter, fields },
+    )
+    .await?;
+    if first_message_turn.is_some() {
+        crate::store::agent_commands::reconcile::settle_interrupted_first_message(
             store,
-            &mut scope,
-            PublicationInput {
-                operation: &identity,
-                current: &current.agent,
-                next: &next,
-                logs: &[],
-                capacity: AppendCapacity::Normal,
-                result_digest: publication::result_digest(&acceptance)
-                    .map_err(store_error)
-                    .map_err(ApplyError::Domain)?,
-            },
-            AggregateUpdate { filter, fields },
+            &current.agent,
+            &logs,
+            session,
         )
         .await
-        .map_err(log_error)?;
-        Some(publication)
-    } else {
-        filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-        carry_integrity_for_revision(row, &current.agent, &next, &mut fields)
-            .map_err(store_error)
-            .map_err(ApplyError::Domain)?;
-        let applied = scope
-            .update_one(&store.agents, filter, doc! {"$set":fields})
-            .await
-            .map_err(ApplyError::Driver)?;
-        if applied.matched_count != 1 {
-            return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
-        }
-        None
-    };
-    let session = scope.release();
+        .map_err(|error| match error {
+            crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+            crate::store::agent_commands::ApplyError::Domain(_) => {
+                ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+            }
+        })?;
+    }
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = store
@@ -265,87 +294,6 @@ async fn apply(
         .await
         .map_err(ApplyError::Driver)?;
     Ok((acceptance, publication, true))
-}
-
-fn plan(
-    current: &ControlSnapshot,
-    request: &AgentRestartRequest,
-) -> Result<(Agent, AgentRestartAcceptance), AgentControlStoreError> {
-    let source = request
-        .observed_process
-        .as_ref()
-        .ok_or(AgentControlStoreError::Conflict)?;
-    let agent = &current.agent;
-    let sandbox = &current.sandbox;
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .and_then(|home| home.identity().ok());
-    if request.target.expected_status != AgentStatus::Stopped
-        || agent.revision != request.target.expected_revision
-        || current.workspace.status != WorkspaceStatus::Ready
-        || sandbox.status != SandboxStatus::Active
-        || !sandbox.credential.delivered
-        || sandbox.lifecycle.operation.is_some()
-        || sandbox.lifecycle.checkpoint_capture.is_some()
-        || source.runtime.runtime.validate().is_err()
-        || source.runtime.runtime.sandbox_id != sandbox.id.as_str()
-        || home.as_ref() != Some(&source.runtime.runtime.home_identity)
-        || sandbox.runtime.as_ref().is_none_or(|binding| {
-            binding.boot_id.as_ref() != Some(&source.runtime.boot_id)
-                || binding.provision_generation != Some(source.runtime.runtime.generation)
-        })
-        || current.worktree.revision != source.worktree_revision
-        || current.workspace.revision != source.workspace_revision
-        || sandbox.revision != source.sandbox_revision
-        || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
-        || !agent.work.receipts.contains(&source.predecessor_open)
-        || !agent.work.receipts.contains(&source.predecessor_close)
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let closed_at = layer2_core::seconds_from_rfc3339(&source.predecessor_close.completed_at)
-        .ok_or(AgentControlStoreError::Conflict)?;
-    if agent
-        .stopped_at
-        .as_deref()
-        .and_then(layer2_core::seconds_from_rfc3339)
-        .is_none_or(|stopped_at| closed_at > stopped_at)
-        || agent
-            .work
-            .receipts
-            .iter()
-            .filter(|receipt| receipt.step == AgentWorkStep::CloseProcess)
-            .count()
-            != 1
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let next_incarnation = successor(agent, source).ok_or(AgentControlStoreError::Conflict)?;
-    if !agent
-        .close_process_request()
-        .is_ok_and(|close| close.operation_id == source.predecessor_close.operation_id)
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let next = agent
-        .admit_owner_restart(&current.worktree, request.requested_at.clone())
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    let acceptance = AgentRestartAcceptance {
-        operation_id: receipts::operation_id(&request.claim),
-        agent_id: agent.id.clone(),
-        worktree_id: agent.worktree_id.clone(),
-        revision: next.revision,
-        accepted_at: request.requested_at.clone(),
-        source: source.clone(),
-        next_incarnation,
-        predecessor_stop_operation: owner_stop_operation(&current.receipts)
-            .ok_or(AgentControlStoreError::Conflict)?
-            .to_owned(),
-    };
-    Ok((next, acceptance))
 }
 
 fn validate_replay(
@@ -414,7 +362,7 @@ async fn reconcile(
     store: &MongoSandboxStore,
     request: &AgentRestartRequest,
     acceptance: AgentRestartAcceptance,
-    publication: Option<Recorded>,
+    publication: Option<restart_publication::RecordedRestart>,
     at: Timestamp,
 ) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
     let mut session = store
@@ -445,13 +393,7 @@ async fn reconcile(
         ));
     }
     if let Some(publication) = publication {
-        if !publication
-            .matches(store, &mut session)
-            .await
-            .map_err(store_error)?
-        {
-            return Err(unknown_control("segmented restart publication is absent"));
-        }
+        publication.verify(store, &mut session).await?;
     }
     Ok(recorded)
 }

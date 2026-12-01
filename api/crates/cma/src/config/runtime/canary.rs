@@ -79,6 +79,17 @@ impl Catalog {
         self.0.iter().find(|release| release.release_key == key)
     }
 
+    pub(crate) fn protects_cold_pool(&self, spec: &NativePoolSpec) -> bool {
+        spec.cold_canary
+            && self.0.iter().any(|release| {
+                exact_image_digest(&release.image.uri)
+                    .zip(exact_image_digest(&spec.image.uri))
+                    .is_some_and(|(left, right)| left == right)
+                    && release.capacity.cpu_millis == spec.cpu_millis
+                    && release.capacity.memory_mib == spec.memory_mib
+            })
+    }
+
     pub(crate) fn fingerprint(&self) -> Result<String, String> {
         layer2_core::profiles::content_digest(&("runtime-canary-catalog-v1", self))
             .map_err(|_| invalid("catalog fingerprint is unavailable"))

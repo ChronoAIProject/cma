@@ -21,7 +21,9 @@ pub(super) fn apply(
     let mode = if create { Mode::Reserve } else { Mode::Lookup };
     Ok(match execute(store, request, mode)? {
         TargetedControlInspection::Existing(existing) => Some(*existing),
-        TargetedControlInspection::Missing | TargetedControlInspection::NotAdmitted => None,
+        TargetedControlInspection::Missing
+        | TargetedControlInspection::MissingAfterOutputAdvance
+        | TargetedControlInspection::NotAdmitted => None,
     })
 }
 

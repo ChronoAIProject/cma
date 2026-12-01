@@ -25,7 +25,7 @@ ARG OMARCHY_CMA_BASE=runtime-tools
 #     output moved, from the signed indexes.
 #  4. Land it only with an independent review of both catalogs, which sets
 #     APPROVED_PACKAGE_EVIDENCE and APPROVED_OMARCHY_PACKAGE_EVIDENCE.
-ARG DEBIAN_SNAPSHOT=20261123T154646Z
+ARG DEBIAN_SNAPSHOT=20261130T115028Z
 # The Omarchy stages install Arch packages exactly as the Arch Linux Archive
 # indexed core, extra and multilib on this one date, so the same source
 # installs the same packages and rebuilds the OpenSSL CLI, wlroots, Aquamarine
@@ -93,6 +93,8 @@ RUN --mount=type=cache,id=cma-runtime-registry,target=/usr/local/cargo/registry,
 FROM compiler-base AS build
 COPY api/ ./
 ARG TARGETARCH
+ARG CHRONO_BUILD=development
+ARG CHRONO_BUILD_SHA=local-unpinned
 # Rebuild every workspace crate from actual source, even when source timestamps
 # predate the cooked placeholder artifacts. The dependency objects remain reusable.
 # Statically linked against musl, so it runs on any base the runtime stage uses.
@@ -101,7 +103,8 @@ RUN --mount=type=cache,id=cma-runtime-registry,target=/usr/local/cargo/registry,
     --mount=type=bind,from=dependencies,source=/build/target,target=/dependency-target \
     cp -a /dependency-target/. /build/target/ \
     && cargo clean --release --workspace --locked \
-    && cargo build --jobs 2 --release --locked --bin layer4-runtime \
+    && CHRONO_BUILD="${CHRONO_BUILD}" CHRONO_BUILD_SHA="${CHRONO_BUILD_SHA}" \
+       cargo build --jobs 2 --release --locked --bin layer4-runtime \
     && mkdir /out \
     && cp /build/target/release/layer4-runtime /out/layer4-runtime
 # The base image carries only debian.sources; any other apt source is refused
@@ -257,13 +260,24 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,targe
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma
 FROM runtime-system AS runtime-tools
 ARG NYXID_CLI_VERSION=v0.10.0
-ARG CODEX_VERSION=0.147.0
-ARG CODEX_NATIVE_SHA256_AMD64=cb0a15567e9a60a5820d54b0f6ae86d504dc3805c1eab21a47f70e3eb7b73a40
-ARG CODEX_NATIVE_SHA256_ARM64=e23d0be344d2496986c985cd3db61e6f649b1ddd900e6afc1b5aaabbffcbb4e2
-ARG CODEX_LAUNCHER_SHA256=134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477
+ARG CODEX_VERSION=0.165.0
+ARG CODEX_UPSTREAM_NATIVE_SHA256_AMD64=c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5
+ARG CODEX_UPSTREAM_NATIVE_SHA256_ARM64=b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f
+ARG CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
+ARG CODEX_FORK_RELEASE=cma-codex-0.165.0-4da72647f7b6
+ARG CODEX_FORK_PACKAGE_SHA256_AMD64=50077dc2d907ed391d763efd0e6c2bf005ad49a7487f3843215540674ad07bcb
+ARG CODEX_FORK_PACKAGE_SHA256_ARM64=1ac0ff616285853434031d1f181b0d99ee00232a48b39e3e97342702ff464769
+ARG CODEX_NATIVE_SHA256_AMD64=e17dbfb3d34f82bfa5e61ad932b4205873d752e3ee3dd9df8bb6df3114311801
+ARG CODEX_NATIVE_SHA256_ARM64=3d8c28edf09eceb91acbe069d65c290c40d0757c1c056a6faabcc64adc6fc699
+ARG CODEX_FORK_CODE_MODE_SHA256_AMD64=818ebc60826426512746863ceaddd57660ed5429cff98a972ab014aba16071b4
+ARG CODEX_FORK_CODE_MODE_SHA256_ARM64=60f0d65a3e3149347b09bf0d5c3dfdb91c73e4c6535786a107a85fe2eb66d336
+ARG CODEX_FORK_BWRAP_SHA256_AMD64=fdedfbcc81efe3509735bfc73c51acc5a2da061ad7f816dd6ad3c332c973166d
+ARG CODEX_FORK_BWRAP_SHA256_ARM64=2ec3517c8fd054be1f9c27a32b79c897fe88017a427d56852df08962dc49ecf3
+ARG CODEX_FORK_RG_SHA256_AMD64=e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849
+ARG CODEX_FORK_RG_SHA256_ARM64=e36d0eb52e70696bdf1781392722e05a21bb91d3b7b762ef5ec20e5df2ec687b
 ARG DESKTOP_CODEX_VERSION=0.165.0
-ARG DESKTOP_CODEX_NATIVE_SHA256_AMD64=c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5
-ARG DESKTOP_CODEX_NATIVE_SHA256_ARM64=b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f
+ARG DESKTOP_CODEX_NATIVE_SHA256_AMD64=e17dbfb3d34f82bfa5e61ad932b4205873d752e3ee3dd9df8bb6df3114311801
+ARG DESKTOP_CODEX_NATIVE_SHA256_ARM64=3d8c28edf09eceb91acbe069d65c290c40d0757c1c056a6faabcc64adc6fc699
 ARG DESKTOP_CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
 ARG CODEX_ACP_VERSION=1.4.0
 ARG CODEX_ACP_UPSTREAM_SHA256=ba74f54f7c89ba61858e544eb3afefbb0c1b90f2b23a136664828816a8430dbf
@@ -307,6 +321,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/npm,target=/tmp/cma
 RUN --mount=type=bind,source=api/crates/layer4-runtime/image/provider,target=/tmp/cma-image-inputs/provider,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/desktop-provider,target=/tmp/cma-image-inputs/desktop-provider,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/install-provider.sh,target=/tmp/install-provider.sh,readonly \
+    --mount=type=bind,source=api/crates/layer4-runtime/image/install-codex-package.py,target=/tmp/install-codex-package.py,readonly \
     sh /tmp/install-provider.sh
 # ACP's dependency can retain an older CLI. Always execute the verified global
 # CLI selected above; this does not alter persisted Agent launch requests.
@@ -353,12 +368,14 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/prepare-skill-docs.
         /home/cma/.codex/skills \
         /var/lib/cma-runtime /var/lib/cma-transfer; \
     mkdir /tmp/baseline-skills; \
-    curl -fsSL -o /tmp/nyxid-source.tar.gz \
+    curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 180 \
+        -o /tmp/nyxid-source.tar.gz \
         "https://github.com/ChronoAIProject/NyxID/archive/${NYXID_SKILL_COMMIT}.tar.gz"; \
     echo "${NYXID_SKILL_ARCHIVE_SHA256}  /tmp/nyxid-source.tar.gz" | sha256sum -c -; \
     tar xzf /tmp/nyxid-source.tar.gz -C /tmp/baseline-skills --strip-components=2 \
         "NyxID-${NYXID_SKILL_COMMIT}/skills/nyxid"; \
-    curl -fsSL -o /tmp/ornn-source.tar.gz \
+    curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 180 \
+        -o /tmp/ornn-source.tar.gz \
         "https://github.com/ChronoAIProject/Ornn/archive/${ORNN_SKILL_COMMIT}.tar.gz"; \
     echo "${ORNN_SKILL_ARCHIVE_SHA256}  /tmp/ornn-source.tar.gz" | sha256sum -c -; \
     tar xzf /tmp/ornn-source.tar.gz -C /tmp/baseline-skills --strip-components=2 \
@@ -427,9 +444,18 @@ FROM runtime-application-inputs AS runtime-qualification
 RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma-codex-source,readonly \
     --mount=type=bind,source=api/crates/layer3-adapter/src/runtime_control_relay.py,target=/tmp/runtime_control_relay.py,readonly \
     cp -a /payload/. / \
-    && export CMA_CODEX_TEST_NATIVE_BINARY=/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex \
-    && export CMA_CODEX_TEST_NATIVE_SHA256="${CODEX_NATIVE_SHA256_AMD64}" \
-    && if [ "${RUNTIME_DESKTOP}" = "1" ]; then export CMA_CODEX_TEST_NATIVE_SHA256="${DESKTOP_CODEX_NATIVE_SHA256_AMD64}"; fi \
+    && case "${TARGETARCH}" in \
+      amd64) platform=x64; target=x86_64-unknown-linux-musl; export CMA_CODEX_TEST_NATIVE_SHA256="${CODEX_NATIVE_SHA256_AMD64}";; \
+      arm64) platform=arm64; target=aarch64-unknown-linux-musl; export CMA_CODEX_TEST_NATIVE_SHA256="${CODEX_NATIVE_SHA256_ARM64}";; \
+      *) exit 1;; \
+    esac \
+    && export CMA_CODEX_TEST_NATIVE_BINARY="/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-${platform}/vendor/${target}/bin/codex" \
+    && export CMA_CODEX_TEST_LEGACY_BINARY="$(find /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/@openai -path "*/vendor/${target}/bin/codex" -type f -print -quit)" \
+    && test -x "$CMA_CODEX_TEST_LEGACY_BINARY" \
+    && test "$("$CMA_CODEX_TEST_LEGACY_BINARY" --version)" = "codex-cli 0.147.0" \
+    && node --test /tmp/cma-codex-source/native_stop_seal.test.cjs \
+    && env CMA_RUNTIME_TEST_BINARY=/usr/local/bin/layer4-runtime CMA_CODEX_TEST_BINARY=/usr/local/bin/codex CMA_ACP_TEST_BRIDGE=/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js \
+      node --test /tmp/cma-codex-source/repository_task.test.cjs /tmp/cma-codex-source/initial_task.test.cjs /tmp/cma-codex-source/suggested_reply.test.cjs /tmp/cma-codex-source/recorded_output.test.cjs /tmp/cma-codex-source/composer_completion.test.cjs /tmp/cma-codex-source/plan_progress.test.cjs \
     && node --test /tmp/cma-codex-source/session_open_overlap.test.cjs /tmp/cma-codex-source/native_process_identity.test.cjs /tmp/cma-codex-source/deferred_metadata_runtime.test.cjs /tmp/cma-codex-source/deferred_session_metadata.test.cjs \
     && node --test /tmp/cma-codex-source/prompt_output_buffer.test.cjs /tmp/cma-codex-source/prompt_output_identity.test.cjs /tmp/cma-codex-source/native_bound_dispatch.test.cjs \
     && node --test /tmp/cma-codex-source/persist_conversations.test.cjs /tmp/cma-codex-source/subscription_auth.test.cjs /tmp/cma-codex-source/native_tools.test.cjs /tmp/cma-codex-source/managed_model_catalog.test.cjs /tmp/cma-codex-source/live_skill_install.test.cjs /tmp/cma-codex-source/runtime_observations.test.cjs /tmp/cma-codex-source/required_access_tool.test.cjs /tmp/cma-codex-source/session_commands.test.cjs /tmp/cma-codex-source/agent_instructions.test.cjs /tmp/cma-codex-source/retained_context.test.cjs /tmp/cma-codex-source/endpoint_migration.test.cjs /tmp/cma-codex-source/turn_steering.test.cjs /tmp/cma-codex-source/open_completion.test.cjs /tmp/cma-codex-source/open_completion_native.test.cjs /tmp/cma-codex-source/recovery_rejoin_native.test.cjs \
@@ -512,6 +538,7 @@ ENV HOME=/home/cma \
     CHRONO_RUNTIME_HOME_IDENTITY="" \
     PATH=/home/cma/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED=false \
+    CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED=true \
     CHRONO_RUNTIME_BIND=0.0.0.0:9090 \
     TERM=xterm-256color
 EXPOSE 9090
@@ -586,6 +613,7 @@ USER 10001:10001
 ENV HOME=/home/cma CHRONO_RUNTIME_GENERATION=1 CHRONO_RUNTIME_HOME_IDENTITY="" \
     PATH=/home/cma/.local/bin:/usr/local/bin:/usr/share/omarchy/bin:/usr/bin \
     CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED=false \
+    CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED=true \
     CHRONO_RUNTIME_BIND=0.0.0.0:9090 TERM=xterm-256color \
     CODEX_PATH=/usr/local/bin/codex OMARCHY_PATH=/usr/share/omarchy
 EXPOSE 9090
@@ -601,6 +629,14 @@ LABEL org.opencontainers.image.source="https://github.com/ChronoAIProject/cma" \
       dev.chrono.cma.omarchy-revision="237f1b4071a0bff2296c6d740ba2b9fd695ebfa0"
 
 COPY --link --from=omarchy-application /payload/ /
+
+FROM runtime AS supervised-debian-desktop
+ARG RUNTIME_DESKTOP
+RUN test "${RUNTIME_DESKTOP}" = "1"
+ENV CHRONO_RUNTIME_DESKTOP_SUPERVISION_ENABLED=true
+
+FROM omarchy AS supervised-omarchy
+ENV CHRONO_RUNTIME_DESKTOP_SUPERVISION_ENABLED=true
 
 FROM runtime AS default-runtime
 ARG CHRONO_BUILD_SHA=local-unpinned

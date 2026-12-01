@@ -10,7 +10,23 @@ use layer2_core::sandbox::{
     agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
     AgentReadError,
 };
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct ResponsesV2ErrorEnvelope<'a> {
+    error: ResponsesV2Error<'a>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ResponsesV2Error<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    code: &'a str,
+    message: &'a str,
+    #[schema(required = true)]
+    param: Option<&'a str>,
+}
 
 pub(super) fn error(
     status: StatusCode,
@@ -18,12 +34,21 @@ pub(super) fn error(
     message: &str,
     param: Option<&str>,
 ) -> Response {
+    let kind = if status.is_server_error() {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
     let mut response = (
         status,
-        Json(json!({"error": {
-            "type": if status.is_server_error() { "server_error" } else { "invalid_request_error" },
-            "code": code, "message": message, "param": param,
-        }})),
+        Json(ResponsesV2ErrorEnvelope {
+            error: ResponsesV2Error {
+                kind,
+                code,
+                message,
+                param,
+            },
+        }),
     )
         .into_response();
     if matches!(
@@ -131,7 +156,9 @@ pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
     // distinct and must not be reclassified as capacity.
     if matches!(
         value,
-        CommandAdmissionError::Ledger(CommandLedgerError::Conflict)
+        CommandAdmissionError::Ledger(
+            CommandLedgerError::Conflict | CommandLedgerError::KnownAborted
+        )
     ) {
         error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -147,9 +174,20 @@ pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {
         AgentReadError::NotFound => missing(),
+        AgentReadError::CommandOutputMismatch => super::review::conflict(),
         _ => unavailable(),
     }
 }
+pub(super) fn admission_aborted() -> Response {
+    tracing::info!("Responses v2 command admission conclusively aborted");
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "agent_command_admission_aborted",
+        "This admission attempt was rolled back. Check for a receipt, then retry the same request and idempotency key if needed.",
+        None,
+    )
+}
+
 pub(super) fn admission(value: CommandAdmissionError) -> Response {
     tracing::debug!(error = %value, "Responses v2 command request refused");
     if let CommandAdmissionError::Ledger(error) = &value {
@@ -184,6 +222,12 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "input",
             "invalid_response_input",
             "The Agent accepts bounded text input; this input is invalid or unsupported.",
+        ),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => error(
+            StatusCode::UNAUTHORIZED,
+            "session_renewal_required",
+            "Refresh your sign-in, then retry with the same idempotency key.",
+            None,
         ),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => error(
             StatusCode::FORBIDDEN,
@@ -220,6 +264,14 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             reason.guidance(),
             None,
         ),
+        CommandAdmissionError::Ledger(CommandLedgerError::OwnerBudgetExhausted { reset_at }) => {
+            error(
+                StatusCode::PAYMENT_REQUIRED,
+                layer2_core::budget::BudgetError::OwnerExhausted.code(),
+                &crate::model_budget_problem::owner_reset_guidance(reset_at),
+                None,
+            )
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => error(
             StatusCode::CONFLICT,
             "agent_command_key_conflict",
@@ -233,11 +285,13 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             None,
         ),
         CommandAdmissionError::Ledger(
-            CommandLedgerError::Conflict | CommandLedgerError::StaleClaim,
+            CommandLedgerError::Conflict
+            | CommandLedgerError::KnownAborted
+            | CommandLedgerError::StaleClaim,
         ) => error(
             StatusCode::CONFLICT,
             "agent_command_admission_conflict",
-            "The Agent cannot admit the request from this observation. Retry using the same key.",
+            "The Agent cannot admit the request from this observation. Check for a receipt using the same key.",
             None,
         ),
         _ => unavailable(),
@@ -262,6 +316,27 @@ fn model_funding(reason: layer2_core::sandbox::model_credit::FundingError) -> Re
     // A funding outcome cannot authorize resending an uncertain original intent.
     response.headers_mut().remove("retry-after");
     response
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn owner_budget_reset_preserves_the_responses_error_shape() {
+    let reset_at = layer2_core::seconds_from_rfc3339("2026-12-01T00:00:00Z").unwrap();
+    let response = admission(CommandLedgerError::OwnerBudgetExhausted { reset_at }.into());
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(response.headers().get("retry-after").is_none());
+
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let error = &body["error"];
+    assert_eq!(error["code"], "owner_budget_exhausted");
+    assert_eq!(error.as_object().unwrap().len(), 4);
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("2026-12-01T00:00:00Z"));
 }
 
 #[cfg(test)]

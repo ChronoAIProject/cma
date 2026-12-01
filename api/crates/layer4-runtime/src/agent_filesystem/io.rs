@@ -172,6 +172,45 @@ pub(super) fn rename(parent: &File, from: &str, to: &str) -> Result<()> {
         Err(io_error(std::io::Error::last_os_error()))
     }
 }
+
+pub(super) fn rename_noreplace(parent: &File, from: &str, to: &str) -> Result<()> {
+    let from = cstring(from)?;
+    let to = cstring(to)?;
+    // SAFETY: both names are confined single components under the same retained FD.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            parent.as_raw_fd(),
+            from.as_ptr(),
+            parent.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe {
+        libc::renameatx_np(
+            parent.as_raw_fd(),
+            from.as_ptr(),
+            parent.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = std::io::Error::last_os_error();
+        if matches!(error.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) {
+            return Err(RuntimeError::rejected(
+                "file_name_taken",
+                "destination already exists",
+            ));
+        }
+        Err(io_error(error))
+    }
+}
 pub(super) fn unlink(parent: &File, name: &str, directory: bool) -> Result<()> {
     let name = cstring(name)?;
     // SAFETY: unlinkat acts on the named entry without following a symlink.

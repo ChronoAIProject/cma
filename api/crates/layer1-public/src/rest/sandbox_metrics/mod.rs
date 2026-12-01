@@ -6,6 +6,7 @@ mod openapi;
 mod options_tests;
 #[cfg(test)]
 mod owner_allocation_tests;
+mod receipt_openapi;
 mod schemas;
 mod view;
 mod view_openapi;
@@ -36,6 +37,7 @@ pub fn sandbox_metrics_router(service: Arc<MetricsService>) -> Router {
     let routes = Router::new()
         .merge(initial::routes())
         .route("/view", get(view::latest))
+        .route("/receipts/sandboxes/{sandbox}", get(receipt))
         .route("/reports", post(create))
         .route("/reports/{report}", get(poll))
         .route("/reports/{report}/sandboxes", get(page))
@@ -59,6 +61,18 @@ pub fn sandbox_metrics_router(service: Arc<MetricsService>) -> Router {
         )
         .layer(axum::middleware::from_fn(private_headers))
         .with_state(service)
+}
+async fn receipt(
+    State(service): Service,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Extension(Admin(admin)): Extension<Admin>,
+    Path(sandbox): Path<String>,
+    query: std::result::Result<Query<ReceiptQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return invalid();
+    };
+    respond(bounded(service.usage_receipt(&caller, admin, &sandbox, query)).await)
 }
 async fn options(
     State(service): Service,
@@ -196,9 +210,14 @@ fn invalid() -> Response {
             .into(),
     ))
 }
+/// Identifies the typed disabled-view response inside the server middleware.
+#[derive(Clone, Copy)]
+pub struct UsageReportViewDisabled;
+
 fn problem(error: MetricsError) -> Response {
     let (status, code) = match &error {
         MetricsError::ViewDisabled => (StatusCode::NOT_IMPLEMENTED, "report_view_disabled"),
+        MetricsError::ReceiptsDisabled => (StatusCode::NOT_IMPLEMENTED, "usage_receipts_disabled"),
         MetricsError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_query"),
         MetricsError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
         MetricsError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
@@ -210,6 +229,9 @@ fn problem(error: MetricsError) -> Response {
         status,
         super::problem_document(status, code, &error.to_string(), code),
     );
+    if matches!(error, MetricsError::ViewDisabled) {
+        response.extensions_mut().insert(UsageReportViewDisabled);
+    }
     if matches!(
         status,
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE

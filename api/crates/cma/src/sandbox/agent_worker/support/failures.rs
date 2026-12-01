@@ -43,7 +43,15 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         AdapterError::Rejected(detail) | AdapterError::OperationIdentityConflict(detail) => {
             WorkerFailure::terminal("agent_runtime_rejected", detail)
         }
-        error @ (AdapterError::DesktopFailed | AdapterError::NativePoolConfigurationDrift) => {
+        error @ (AdapterError::DesktopStarting
+        | AdapterError::DesktopFailed
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolConfigurationDrift) => {
             WorkerFailure::terminal("agent_runtime_rejected", error.to_string())
         }
         AdapterError::Unsupported(detail) => {
@@ -72,6 +80,15 @@ pub(in crate::sandbox::agent_worker) fn cleanup_failure(
         }
         failure
     }
+}
+
+pub(in crate::sandbox::agent_worker) fn receiver_close_failure(
+    mut failure: WorkerFailure,
+) -> WorkerFailure {
+    if failure.retryable && failure.retry_kind == WorkRetryFailure::Transient {
+        failure.class = crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE;
+    }
+    failure
 }
 
 pub(in crate::sandbox::agent_worker) fn skill_failure(

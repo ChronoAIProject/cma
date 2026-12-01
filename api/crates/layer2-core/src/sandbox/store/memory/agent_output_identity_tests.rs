@@ -2,7 +2,7 @@ use super::*;
 #[path = "agent_completed_tools_tests.rs"]
 mod completed_tools;
 
-fn identity_terminal(agent: &crate::sandbox::Agent) -> ConversationUpdate {
+pub(super) fn identity_terminal(agent: &crate::sandbox::Agent) -> ConversationUpdate {
     ConversationUpdate::TurnEndedForPrompt {
         prompt_id: layer3_adapter::PromptIdentity::new(
             agent.conversation.conversation_id.as_deref().unwrap(),
@@ -19,14 +19,20 @@ async fn identity_terminal_rescues_a_quiet_receipt_in_both_observer_orders() {
         let (store, working, recorder) = working_agent().await;
         let mut assembly = AgentMessageAssembly::default();
         recorder
-            .record_update(&working.id, 1, &mut assembly, retained(1, None), NOW.into())
+            .record_update(
+                &working.id,
+                1,
+                &mut assembly,
+                &retained(1, None),
+                NOW.into(),
+            )
             .await
             .unwrap();
         let terminal = retained(2, Some(identity_terminal(&working)));
         let quiet_terminal = retained(2, None);
         if terminal_first {
             let outcome = recorder
-                .record_update(&working.id, 1, &mut assembly, terminal, NOW.into())
+                .record_update(&working.id, 1, &mut assembly, &terminal, NOW.into())
                 .await
                 .unwrap();
             assert!(outcome.turn_closed);
@@ -35,19 +41,19 @@ async fn identity_terminal_rescues_a_quiet_receipt_in_both_observer_orders() {
                     &working.id,
                     1,
                     &mut AgentMessageAssembly::default(),
-                    quiet_terminal,
+                    &quiet_terminal,
                     NOW.into(),
                 )
                 .await
                 .unwrap();
         } else {
             let outcome = recorder
-                .record_update(&working.id, 1, &mut assembly, quiet_terminal, NOW.into())
+                .record_update(&working.id, 1, &mut assembly, &quiet_terminal, NOW.into())
                 .await
                 .unwrap();
             assert!(!outcome.turn_closed);
             let outcome = recorder
-                .record_update(&working.id, 1, &mut assembly, terminal, NOW.into())
+                .record_update(&working.id, 1, &mut assembly, &terminal, NOW.into())
                 .await
                 .unwrap();
             assert!(outcome.turn_closed);
@@ -70,7 +76,13 @@ async fn delayed_terminal_for_a_after_b_is_admitted_cannot_rewind_or_close_b() {
     let (store, working, recorder) = working_agent().await;
     let mut assembly = AgentMessageAssembly::default();
     recorder
-        .record_update(&working.id, 1, &mut assembly, retained(1, None), NOW.into())
+        .record_update(
+            &working.id,
+            1,
+            &mut assembly,
+            &retained(1, None),
+            NOW.into(),
+        )
         .await
         .unwrap();
     recorder
@@ -78,7 +90,7 @@ async fn delayed_terminal_for_a_after_b_is_admitted_cannot_rewind_or_close_b() {
             &working.id,
             1,
             &mut assembly,
-            retained(2, Some(identity_terminal(&working))),
+            &retained(2, Some(identity_terminal(&working))),
             NOW.into(),
         )
         .await
@@ -96,7 +108,7 @@ async fn delayed_terminal_for_a_after_b_is_admitted_cannot_rewind_or_close_b() {
                 &working.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                retained(cursor, None),
+                &retained(cursor, None),
                 NOW.into(),
             )
             .await
@@ -114,7 +126,7 @@ async fn delayed_terminal_for_a_after_b_is_admitted_cannot_rewind_or_close_b() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(2, Some(identity_terminal(&working))),
+            &retained(2, Some(identity_terminal(&working))),
             NOW.into(),
         )
         .await
@@ -135,7 +147,7 @@ async fn delayed_terminal_for_a_after_b_is_admitted_cannot_rewind_or_close_b() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(5, Some(identity_terminal(&working))),
+            &retained(5, Some(identity_terminal(&working))),
             NOW.into(),
         )
         .await;

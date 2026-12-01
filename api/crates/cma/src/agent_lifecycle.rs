@@ -70,7 +70,7 @@ mod repository_preflight;
 pub(crate) mod runtime_canary;
 #[path = "agent_lifecycle_policy.rs"]
 mod task_policy;
-pub(crate) use image::{valid_immutable_image, ImageManagerResolver, ImageResolver};
+pub(crate) use image::{valid_immutable_image, ImageResolver, RetiredImageResolver};
 #[path = "agent_lifecycle_validation.rs"]
 pub(crate) mod validation;
 use validation::{
@@ -78,7 +78,9 @@ use validation::{
     workspace_error,
 };
 
-pub(crate) use profiles::{canary_sandbox_content, prepared_default_agent_profile};
+#[cfg(test)]
+pub(crate) use profiles::prepared_default_agent_profile;
+pub(crate) use profiles::{canary_sandbox_content, prepared_default_agent_profile_for};
 
 pub(crate) struct InlineAgentLifecycle {
     sandbox: Arc<SandboxService>,
@@ -182,9 +184,17 @@ impl InlineAgentLifecycle {
         instance
     }
 
+    #[cfg(test)]
     pub(crate) fn with_session_guidance(self: Arc<Self>, v4: bool, v5: bool) -> Arc<Self> {
+        self.with_admission_guidance(guidance::admission_instructions(v4, v5))
+    }
+
+    pub(crate) fn with_admission_guidance(
+        self: Arc<Self>,
+        instructions: &'static str,
+    ) -> Arc<Self> {
         self.session_guidance
-            .set(guidance::admission_instructions(v4, v5))
+            .set(instructions)
             .expect("session guidance writer is configured once before use");
         self
     }
@@ -435,5 +445,20 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             Some(submission),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+impl InlineAgentLifecycle {
+    pub(crate) async fn hold_worker_slots(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.worker_slots
+            .clone()
+            .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn recover_lifecycle_for_test(&self, id: &str) {
+        self.run_worker(id).await.unwrap();
     }
 }

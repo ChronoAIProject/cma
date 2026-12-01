@@ -232,3 +232,111 @@ async fn shared_details_never_start_owner_enrichment_in_either_mode() {
         }
     }
 }
+
+#[derive(Clone, Default)]
+struct TraceOutput(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for TraceOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn detail_request_keeps_its_enrichment_and_timing_policy_during_flips() {
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    use std::time::{Duration, Instant};
+
+    let reads = Arc::new(Reads::default());
+    reads.wait.store(true, Ordering::SeqCst);
+    let mut fixture = enriched(reads.clone(), false).await;
+    let authority = Arc::new(crate::rest::shared_agent_tests::Authority(
+        std::sync::Mutex::new(crate::rest::shared_agent_tests::Reply::Missing),
+    ));
+    fixture.state.hierarchy = fixture.state.hierarchy.with_resource_access(Arc::new(
+        layer2_core::resource_access::ResourceAccessService::new(fixture.store.clone(), authority),
+    ));
+    let scope = Scope::AgentManager;
+    let policy = Arc::new(SnapshotCell::platform(scope));
+    let epoch = uuid::Uuid::new_v4();
+    let install = |revision, enabled| {
+        let mut values = RegistryV1::defaults(scope);
+        values.insert(RuntimeSwitchKey::SandboxDetailEnrichmentConcurrent, enabled);
+        values.insert(RuntimeSwitchKey::SandboxDetailTimings, enabled);
+        policy
+            .install(
+                ValidatedSnapshot::from_effective(
+                    SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+                    scope,
+                    values,
+                )
+                .unwrap(),
+                Instant::now(),
+                Duration::ZERO,
+            )
+            .unwrap();
+    };
+    let app = hierarchy_router(fixture.state.with_runtime_policy(policy.clone()));
+    let output = TraceOutput::default();
+    let _trace = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer({
+                let output = output.clone();
+                move || output.clone()
+            })
+            .finish(),
+    );
+    let mut expected = None;
+    install(1, false);
+    for (enabled, next) in [
+        (false, Some((2, true))),
+        (true, Some((3, false))),
+        (false, None),
+    ] {
+        output.0.lock().unwrap().clear();
+        reads.names.store(false, Ordering::SeqCst);
+        let request = json_response(
+            &app,
+            authenticated(Method::GET, "/api/v1/sandboxes/sbx_1", None, None),
+        );
+        tokio::pin!(request);
+        assert!(futures_util::poll!(&mut request).is_pending());
+        tokio::time::timeout(Duration::from_secs(1), reads.color_started.notified())
+            .await
+            .unwrap();
+        assert_eq!(reads.names.load(Ordering::SeqCst), enabled);
+        if let Some((revision, next_enabled)) = next {
+            install(revision, next_enabled);
+        }
+        reads.color_release.notify_one();
+        let (status, body) = request.await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["color"], "#c04080");
+        assert_eq!(body["owner_name"], "Fixture owner");
+        assert!(reads.names.load(Ordering::SeqCst));
+        assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
+        let traces = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        for phase in ["auth", "hierarchy", "final_fence", "colors", "names"] {
+            assert_eq!(
+                traces.contains(&format!("phase=\"{phase}\"")),
+                enabled,
+                "{traces}"
+            );
+        }
+        assert!(!traces.contains("outcome=\"cancelled\""));
+    }
+    let (status, _) = json_response(
+        &app,
+        authenticated(Method::GET, "/api/v1/sandboxes/absent", None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

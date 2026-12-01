@@ -31,12 +31,26 @@ FIRST_RESPONSE_TEST = ("store::usage_reports::tests::submission::"
                        "default_day_report_serves_four_hundred_sandboxes_without_polling")
 HISTORY_TEST = ("store::usage_reports::tests::history_batch::"
                 "seven_day_history_generates_and_reuses_complete_421_member_report")
+RANKED_PROJECTION_TEST = ("store::usage_reports::tests::projection_scale::"
+                          "aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources")
+TC070_CONTROL_TEST = ("store::sandbox_mongo_integration_tests::command_ledger_tests::"
+                      "targeted_control_tests::capacity_control_qualification::"
+                      "tc070_admitted_controls_remain_bounded_at_retained_home_capacity")
+RESPONSE_REPLAY_TEST = ("store::sandbox_mongo_integration_tests::resource_access_tests::"
+                       "history_measurement::observation_budget::response_shared::"
+                       "shared_adopted_response_complete_routes_meet_unchanged_budgets_and_exact_replay")
+SDK_REPLAY_TEST = ("store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::"
+                   "capacity_public::capture_advance::live_replay::sdk::"
+                   "web_sdk_reconnects_after_cursor_one_during_live_mongo_writes")
 # The audit keeps its 30-second bound; competing fixtures must not consume its
 # resource window while it validates and promotes a full 10,000-row unit.
+# Ranked projection and response replay also measure fixed windows.
 ISOLATED_TESTS = (("--scale", SCALE_TEST), ("--owner-allocation", OWNER_ALLOCATION_TEST),
                   ("--audit-bounds", AUDIT_BOUNDS_TEST), ("--diagnostics", DIAGNOSTICS_TEST),
                   ("--scan-cooperation", SCAN_COOPERATION_TEST), ("--bson-ceiling", BSON_CEILING_TEST),
-                  ("--first-response", FIRST_RESPONSE_TEST), ("--history", HISTORY_TEST))
+                  ("--first-response", FIRST_RESPONSE_TEST), ("--history", HISTORY_TEST),
+                  ("--ranked-projection", RANKED_PROJECTION_TEST), ("--tc070-control", TC070_CONTROL_TEST),
+                  ("--response-replay", RESPONSE_REPLAY_TEST), ("--sdk-replay", SDK_REPLAY_TEST))
 CLEANUP_FAILURE = 125
 DISCOVERY_TIMEOUT_SECONDS = 120
 SCHEDULE = runpy.run_path(str(Path(__file__).with_name("mongo-contract-schedule.py")))
@@ -183,6 +197,7 @@ def run(script, shard=None):
     children = []
     interrupted = 0
     cleanup_failed = False
+    fixture_env = dict(os.environ, CMA_MONGO_COORDINATOR_SHARD=shard or "all")
     print(f"Mongo shard {shard or 'all'}: {len(isolated_tests)} isolated contracts, "
           f"partitions {partitions} of {count}", flush=True)
 
@@ -198,7 +213,7 @@ def run(script, shard=None):
         for option, _ in isolated_tests:
             if interrupted:
                 break
-            isolated = subprocess.Popen(["bash", str(script), option], start_new_session=True)
+            isolated = subprocess.Popen(["bash", str(script), option], env=fixture_env, start_new_session=True)
             children.append(isolated)
             while not interrupted and isolated.poll() is None:
                 time.sleep(0.1)
@@ -218,7 +233,7 @@ def run(script, shard=None):
             while not interrupted and active < CONCURRENT_FIXTURES and next_partition < len(partitions):
                 partition = f"count:{partitions[next_partition]}/{count}"
                 children.append(subprocess.Popen(
-                    ["bash", str(script), partition], start_new_session=True,
+                    ["bash", str(script), partition], env=fixture_env, start_new_session=True,
                 ))
                 next_partition += 1
                 active += 1

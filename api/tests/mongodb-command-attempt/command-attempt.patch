@@ -1,0 +1,51 @@
+--- a/src/client/options.rs
++++ b/src/client/options.rs
+@@ -525,6 +525,14 @@
+     #[serde(skip)]
+     pub command_event_handler: Option<EventHandler<crate::event::command::CommandEvent>>,
+ 
++    /// Observes prepared, non-redacted command attempts before any automatic
++    /// encryption or network send. A retry may produce another notification.
++    /// The callback runs synchronously and must return promptly.
++    #[derive_where(skip)]
++    #[builder(setter(strip_option))]
++    #[serde(skip)]
++    pub command_attempt_observer: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
++
+     /// The connect timeout passed to each underlying TcpStream when attemtping to connect to the
+     /// server.
+     ///
+--- a/src/client/executor.rs
++++ b/src/client/executor.rs
+@@ -616,10 +616,20 @@
+             message.request_id = Some(request_id);
+ 
+             #[cfg(feature = "opentelemetry")]
++            let stream_description = connection.stream_description()?;
++            if !should_redact {
++                if let Some(observe) = &self.options().command_attempt_observer {
++                    #[cfg(not(feature = "opentelemetry"))]
++                    connection.stream_description()?;
++                    observe();
++                }
++            }
++
++            #[cfg(feature = "opentelemetry")]
+             let span = self.start_command_span(
+                 op,
+                 &connection_info,
+-                connection.stream_description()?,
++                stream_description,
+                 &message,
+                 cmd_attrs,
+             );
+--- a/src/client/options/parse.rs
++++ b/src/client/options/parse.rs
+@@ -153,6 +153,7 @@
+             credential,
+             cmap_event_handler: None,
+             command_event_handler: None,
++            command_attempt_observer: None,
+             original_srv_info: None,
+             #[cfg(test)]
+             original_uri: Some(conn_str.original_uri),

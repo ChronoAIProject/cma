@@ -20,6 +20,9 @@ use std::{
 
 #[path = "agent_filesystem/existing_file.rs"]
 mod existing_file;
+#[path = "agent_filesystem/rename.rs"]
+mod rename;
+pub(crate) use rename::rename as rename_file;
 #[path = "agent_filesystem/io.rs"]
 pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};

@@ -38,8 +38,15 @@ pub(in crate::store) async fn fixture(
     client: &Client,
     name: &str,
 ) -> (MongoSandboxStore, ResourceTarget) {
+    fixture_with_sandbox(client, name, sandbox("sbx_shares")).await
+}
+
+async fn fixture_with_sandbox(
+    client: &Client,
+    name: &str,
+    parent: Sandbox,
+) -> (MongoSandboxStore, ResourceTarget) {
     let store = MongoSandboxStore::open(client, name).await.unwrap();
-    let parent = sandbox("sbx_shares");
     let mut agent = ready_agent(&parent, "agt_share");
     agent.created_at = NOW.into();
     agent.updated_at = NOW.into();

@@ -2,9 +2,27 @@ import { test, expect, type Page } from '@playwright/test';
 import { LocalDocuments } from './documents.fixture';
 
 const scopes = [
-  { value: 'all', label: 'All', heading: 'Your library' },
-  { value: 'owned', label: 'Yours', heading: 'Your library' },
-  { value: 'shared', label: 'Shared with you', heading: 'Shared documents' },
+  {
+    value: 'all',
+    label: 'All',
+    heading: 'Your library',
+    emptyTitle: 'A place for your next idea',
+    emptyDescription: 'Create a document, or save something your Agent makes.',
+  },
+  {
+    value: 'owned',
+    label: 'Yours',
+    heading: 'Your library',
+    emptyTitle: 'A place for your next idea',
+    emptyDescription: 'Create a document, or save something your Agent makes.',
+  },
+  {
+    value: 'shared',
+    label: 'Shared with you',
+    heading: 'Shared documents',
+    emptyTitle: 'No documents have been shared with you yet',
+    emptyDescription: 'When another owner shares a document with your account, it appears here.',
+  },
 ] as const;
 const reads = (fixture: LocalDocuments) =>
   fixture.reads.filter((read) => read.path === '/api/v1/documents');
@@ -41,7 +59,10 @@ for (const populated of [false, true]) {
         await expect(page.getByText('No matching documents')).toHaveCount(0);
         if (populated)
           await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-        else await expect(page.getByText('A place for your next idea')).toBeVisible();
+        else {
+          await expect(page.getByText(scope.emptyTitle)).toBeVisible();
+          await expect(page.getByText(scope.emptyDescription)).toBeVisible();
+        }
       }
       await settled(page);
       expect(lastQuery(fixture).get('scope')).toBe(scope.value);
@@ -116,7 +137,9 @@ test('LOCAL blank-query errors remain errors and Retry recovers the current scop
   await expect(page.getByText('No matching documents')).toBeVisible();
   fixture.registryFailures = 1;
   await page.getByRole('searchbox').fill('   ');
-  await expect(page.getByRole('alert')).toContainText('Artifacts are unavailable');
+  await expect(page.getByRole('alert')).toContainText(
+    'Couldn’t load Artifacts. Check your connection and try again.',
+  );
   await expect(page.getByText('A place for your next idea')).toHaveCount(0);
   await expect(page.getByText('No matching documents')).toHaveCount(0);
   await page.getByRole('searchbox').fill('\u3000\u00a0');
@@ -188,5 +211,97 @@ test('LOCAL actual multiline clipboard paste follows the browser search-input sa
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
   expect(lastQuery(fixture).has('q')).toBe(false);
   await page.locator('#local-clipboard-source').evaluate((node) => node.remove());
+  safe(fixture);
+});
+
+test('LOCAL announces settled search counts in the polite live region while keeping focus in Search artifacts', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  fixture.registryDocuments = [
+    { ...fixture.document, id: `doc_${'a'.repeat(32)}`, title: 'Product brief' },
+    { ...fixture.document, id: `doc_${'b'.repeat(32)}`, title: 'Release checklist' },
+    { ...fixture.document, id: `doc_${'c'.repeat(32)}`, title: 'Release notes' },
+  ];
+  await fixture.route(page, baseURL!);
+  await page.goto('/artifacts');
+  await settled(page);
+
+  const artifacts = page.getByRole('region', { name: 'Artifacts' });
+  const liveStatus = artifacts.locator('[role="status"][aria-live="polite"]');
+  const search = page.getByRole('searchbox', { name: 'Search artifacts' });
+
+  await expect(liveStatus).toHaveCount(1);
+  await expect(liveStatus).toHaveAttribute('aria-atomic', 'true');
+  await expect(liveStatus).toHaveText('');
+  const liveStatusNode = await liveStatus.elementHandle();
+  expect(liveStatusNode).not.toBeNull();
+
+  // 1. Unmatched search populates visible empty copy and the polite live region without moving focus.
+  await search.focus();
+  await search.fill('zz-cma-no-match-20261130');
+  await settled(page);
+  await expect(search).toBeFocused();
+  await expect(page.getByText('No matching documents')).toBeVisible();
+  await expect(page.getByText('Try a different title or search term.')).toBeVisible();
+  await expect(liveStatus).toHaveText('0 documents found');
+  expect(await liveStatus.evaluate((node, initial) => node === initial, liveStatusNode)).toBe(true);
+
+  // 2. Updating to a 1-match query clears the previous status while in-flight, then announces 1 match.
+  let releaseSingle!: () => void;
+  fixture.registryGate = {
+    query: 'Product brief',
+    wait: new Promise<void>((resolve) => {
+      releaseSingle = resolve;
+    }),
+  };
+  await search.fill('Product brief');
+  await expect.poll(() => lastQuery(fixture).get('q')).toBe('Product brief');
+  await expect(liveStatus).toHaveText('');
+  await expect(search).toBeFocused();
+  fixture.registryGate = undefined;
+  releaseSingle();
+  await settled(page);
+  await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+  await expect(liveStatus).toHaveText('1 document found');
+  await expect(search).toBeFocused();
+
+  // 3. Updating to multiple matches clears stale single-match text while in-flight, then announces 2.
+  let releaseMulti!: () => void;
+  fixture.registryGate = {
+    query: 'Release',
+    wait: new Promise<void>((resolve) => {
+      releaseMulti = resolve;
+    }),
+  };
+  await search.fill('Release');
+  await expect.poll(() => lastQuery(fixture).get('q')).toBe('Release');
+  await expect(liveStatus).toHaveText('');
+  await expect(search).toBeFocused();
+  fixture.registryGate = undefined;
+  releaseMulti();
+  await settled(page);
+  await expect(page.getByRole('link', { name: /Release checklist/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Release notes/ })).toBeVisible();
+  await expect(liveStatus).toHaveText('2 documents found');
+  await expect(search).toBeFocused();
+
+  // 4. Clearing the search restores the normal list without any stale status announcement.
+  await search.fill('');
+  await settled(page);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Your library');
+  await expect(page.getByText('No matching documents')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+  await expect(liveStatus).toHaveText('');
+  await expect(search).toBeFocused();
+
+  // 5. Re-entering the same unmatched term reliably re-populates the live region.
+  await search.fill('zz-cma-no-match-20261130');
+  await settled(page);
+  await expect(search).toBeFocused();
+  await expect(page.getByText('No matching documents')).toBeVisible();
+  await expect(liveStatus).toHaveText('0 documents found');
+  expect(await liveStatus.evaluate((node, initial) => node === initial, liveStatusNode)).toBe(true);
   safe(fixture);
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import type { UploadAttachment } from './attachments';
+import { presentUserMessage, type UploadAttachment } from './attachments';
 import type { MessageUser } from './MessageIdentity';
 import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
@@ -216,7 +216,7 @@ function QueueRow({
             }
           }}
         >
-          <UserMessage content={item.input} />
+          <UserMessage message={presentUserMessage(item.input)} />
         </div>
         <Presence>
           {editing ? (

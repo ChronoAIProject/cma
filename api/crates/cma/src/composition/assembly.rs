@@ -7,8 +7,8 @@ impl ControlPlaneComposition {
         let activity = ActivityService::new(stores.activity.clone());
         let documents::DocumentComposition {
             service: documents,
-            maintenance: document_blob_maintenance,
-        } = documents::compose(config, &stores, standing.clone())?;
+            reclaimer: document_reclaimer,
+        } = documents::compose(config, &stores, standing.clone()).await?;
         let users = UserDirectory::new(stores.users.clone());
         let profile_policy = profile_route_policy();
         let authoring_bounds = profile_policy.capacity_bounds;
@@ -90,10 +90,7 @@ impl ControlPlaneComposition {
         .with_history_exporter(Arc::new(AdapterAgentHistoryExporter::new(adapter.clone())));
         let (projections, observations) =
             observation::prepare(config, &stores, &agent_manager, projections).await?;
-        let image_resolver = crate::agent_lifecycle::ImageManagerResolver::new(
-            config.image_manager_base_url.clone(),
-            config.features.image_manager_retirement,
-        )?;
+        let image_resolver = Arc::new(crate::agent_lifecycle::RetiredImageResolver);
         let inline_lifecycle = crate::agent_lifecycle::InlineAgentLifecycle::new(
             Arc::clone(&sandbox_service),
             Arc::clone(&workspace_service),
@@ -110,7 +107,8 @@ impl ControlPlaneComposition {
             Some(stores.sandbox_model.clone()),
             Some(adapter::desktop_creation(config, adapter.clone(), &stores)?),
         );
-        let inline_lifecycle = runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
+        let inline_lifecycle =
+            runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
         let lifecycle_drain = inline_lifecycle.drain_handle();
         if let Some(manager) = &agent_manager {
             manager.register_lifecycle(lifecycle_drain.clone())?;
@@ -132,7 +130,8 @@ impl ControlPlaneComposition {
         let hierarchy = HierarchyReadService::new(stores.sandbox_model.clone())
             .with_detail_timings(config.features.sandbox_detail_timings)
             .with_resource_access(resource_access.clone());
-        let runtime = runtime::RuntimeServices::new(config, &stores, adapter.clone());
+        let runtime =
+            runtime::RuntimeServices::new(config, &stores, adapter.clone(), sandbox_policy.clone());
         let native_warm_pools = runtime.warm_pools;
         let admin = runtime_inventory::admin_state(
             config.features,
@@ -161,7 +160,7 @@ impl ControlPlaneComposition {
             hierarchy,
             Arc::clone(&operations),
         )
-        .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
+        .with_runtime_policy(config.runtime_policy())
         .with_runtime_updates(runtime.updates)
         .with_retained_recovery(runtime.recovery)
         .with_retained_reopening(runtime.reopen)
@@ -204,6 +203,9 @@ impl ControlPlaneComposition {
             runtime::lifecycle_config(config, worker_holder.clone(), ownership.clone(), &stores),
         )?;
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
+        if auth.retirement_wake_enabled() {
+            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
+        }
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,
@@ -237,7 +239,7 @@ impl ControlPlaneComposition {
         })?;
         let (trigger_routes, launch_scheduler) = trigger.into_parts();
         let context = AgentContextService::new(
-            sandbox_service,
+            sandbox_service.clone(),
             workspace_service,
             projections.agents(),
             stores.sandbox_profiles.clone(),
@@ -250,8 +252,7 @@ impl ControlPlaneComposition {
             auth.clone(),
             adapter.clone(),
         )?;
-        let cancel_wake = (config.features.command_cancel_wake && ownership.is_some())
-            .then(|| Arc::new(tokio::sync::Notify::new()));
+        let cancel_wake = media::cancel_wake(config, ownership.is_some());
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
@@ -266,7 +267,9 @@ impl ControlPlaneComposition {
             config.features.command_reconcile_pacing,
             adapters.model_funding.clone(),
         )?
-        .with_cancel_wake(cancel_wake.clone());
+        .with_cancel_wake(cancel_wake.clone())
+        .with_idle_discovery_pacing(stores.sandbox_model.agent_command_admitted.clone())
+        .with_turn_terminal_wake(stores.sandbox_model.agent_turn_terminal.clone());
         let (sandbox_control_scheduler, sandbox_control_service) = access::sandbox_control(
             &stores,
             resource_access.clone(),
@@ -299,6 +302,8 @@ impl ControlPlaneComposition {
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
                 runtime_adapter: adapter.clone(),
+                computer_recovery_enabled: config.features.computer_recovery_enabled,
+                recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
             },
         );
         let projections = projections.with_commands(agent_access.commands.clone());
@@ -321,7 +326,9 @@ impl ControlPlaneComposition {
             "cma_codex".into(),
         );
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let accounts = routes::accounts(config, &stores, deletions, standing, projections.reads());
+        let accounts = routes::accounts(
+            config, &stores, deletions, standing, projections.reads(), sandbox_service,
+        );
         let resource_routes = rest::profiles_router(profiles)
             .merge(accounts)
             .merge(rest::answer_deliverables_router(deliverables))
@@ -417,7 +424,7 @@ impl ControlPlaneComposition {
             recorder,
             (limits, config),
             (
-                crate::health::router_with_workers(stores.clone(), workers.clone()),
+                routes::health(&stores, &workers, config).await?,
                 tool_routes.merge(service_portal::router(
                     auth.clone(),
                     config.gateway.as_ref(),
@@ -429,7 +436,7 @@ impl ControlPlaneComposition {
         Ok(Self {
             activity_worker,
             workers,
-            document_blob_maintenance,
+            document_reclaimer,
             worker_observations,
             router: binding_diagnostics::router(binding_diagnostics, router),
             agent_manager,

@@ -11,7 +11,9 @@ import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure, type AgentLoadLineage } from './loadAgent';
 import { reopenAgent } from './reopenAgent';
 import { agentReadRetryAt } from './controllerError';
+import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { rateLimitDelay } from './transport/readRetry';
+import { discardOpeningReads } from './transport/openingReads';
 
 interface Options {
   readonly client: CmaWebClient;
@@ -70,7 +72,12 @@ export function useAgentDetailRefresh({
           )
             return current;
           metadataVersion.current += 1;
-          return { ...current, detail: next.detail, workspace: next.workspace };
+          return {
+            ...current,
+            detail: next.detail,
+            workspace: next.workspace,
+            ...(current.workspaceUnavailable ? { workspaceUnavailable: false } : {}),
+          };
         });
       } catch (error: unknown) {
         if (!active || controller.signal.aborted) return;
@@ -79,6 +86,20 @@ export function useAgentDetailRefresh({
         queued = false;
         if (onIdentityChange(error)) return;
         if (transientReadFailure(error)) {
+          if (error instanceof WorkspaceReadUnavailable) {
+            setState((current) => {
+              if (
+                current.status !== 'ready' ||
+                current.detail.id !== agentId ||
+                current.workspace.id !== retained.workspace.id ||
+                current.v2 !== retained.v2 ||
+                current.workspaceUnavailable
+              )
+                return current;
+              metadataVersion.current += 1;
+              return { ...current, workspaceUnavailable: true };
+            });
+          }
           const delay = rateLimitDelay(error, 5000);
           // Keep the server floor even after the single automatic retry is exhausted.
           retryAt = Date.now() + delay;
@@ -131,6 +152,7 @@ export function useAgentDetailRefresh({
 
 /** Explicit Retry keeps the established full-load and cooldown behavior. */
 export function useAgentReload(
+  client: CmaWebClient,
   agentId: string | undefined,
   stateRef: RefObject<AgentResourceState>,
   setState: Dispatch<SetStateAction<AgentResourceState>>,
@@ -140,9 +162,11 @@ export function useAgentReload(
 ) {
   return useCallback(() => {
     if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    // A deliberate recheck needs a fresh history read even if navigation warmed this Agent.
+    if (agentId !== undefined) discardOpeningReads(client, agentId);
     setActionError(undefined);
     setStreamError(undefined);
     setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
     setRevision((value) => value + 1);
-  }, [agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
+  }, [client, agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
 }

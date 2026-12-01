@@ -47,11 +47,12 @@ class BrowserFixture:
         except HTTPError as error:
             return error.code, error.headers, error.read()
 
-    def api_request(self, path, cookies=None, expected=(200,)):
+    def api_request(self, path, method='GET', cookies=None, expected=(200,), headers=None):
         jar = self.cookies if cookies is None else cookies
-        headers = {'Host': 'api.localhost.direct', 'Origin': PUBLIC,
-                   'Cookie': '; '.join(name + '=' + value for name, value in jar.items())}
-        status, response, body = self.raw('GET', self.api + path, headers)
+        fields = {'Host': 'api.localhost.direct', 'Origin': PUBLIC,
+                  'Cookie': '; '.join(name + '=' + value for name, value in jar.items())}
+        fields.update(headers or {})
+        status, response, body = self.raw(method, self.api + path, fields)
         self.observations.append({'route': urlsplit(path).path, 'status': status,
                                   'request_id': response.get('x-request-id')})
         if status not in expected:
@@ -127,7 +128,17 @@ class BrowserFixture:
 
     def revoke_session(self):
         self.revoked_cookies = dict(self.cookies)
-        headers, _ = self.api_request('/auth/logout', expected=(303,))
+        # Probe method support without ambient cookies. Either pinned writer
+        # can become the predecessor of a future migration campaign.
+        status, allowed, _ = self.raw('OPTIONS', self.api + '/auth/logout')
+        methods = {value.strip() for value in allowed.get('Allow', '').split(',')}
+        if status != 405 or methods not in ({'GET', 'HEAD'}, {'GET', 'HEAD', 'POST'}):
+            raise RuntimeError('browser_logout_method_contract_mismatch')
+        post = 'POST' in methods
+        intent = {'X-CMA-Logout': '1', 'Sec-Fetch-Site': 'same-origin'} if post else None
+        headers, _ = self.api_request(
+            '/auth/logout', method='POST' if post else 'GET', headers=intent, expected=(303,)
+        )
         cleared = dict(self.cookies)
         self.remember(headers, cleared)
         if headers.get('Location') != '/' or cleared.get('cma_session'):

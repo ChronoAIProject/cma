@@ -168,6 +168,16 @@ async fn activation_supports_300_observers_and_reserves_physical_slots_for_contr
 
 #[tokio::test]
 async fn remote_saturation_is_typed_before_subscription_admission_and_recovers() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer({
+            let log = log.clone();
+            move || AdmissionLog(log.clone())
+        })
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
     let (store, instances) = cluster(2).await;
     let id = AgentId("agt-remote-quota".into());
     let (owner, _authority) = acquire(&store, &instances, &id).await;
@@ -184,6 +194,36 @@ async fn remote_saturation_is_typed_before_subscription_admission_and_recovers()
         peer.updates.admit_live(&id).await,
         Err(AgentLiveError::Capacity)
     ));
+    {
+        let text = log.lock().unwrap();
+        let text = std::str::from_utf8(&text).unwrap();
+        let entries: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("INFO cma::agent_manager::peer_live_admission:"))
+            .collect();
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        for (entry, side, reason) in [
+            (entries[0], "owner", "observer_slots_exhausted"),
+            (entries[1], "follower", "peer_response"),
+        ] {
+            assert!(entry.contains(&format!(
+                "side=\"{side}\" http_status=429 reason=\"{reason}\""
+            )));
+            assert!(!entry.contains(id.as_str()));
+            assert!(!entry.contains(&instances[owner].address));
+        }
+        let request_hash = |entry: &str| {
+            entry
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("request_sha256="))
+                .unwrap()
+                .to_owned()
+        };
+        let hash = request_hash(entries[0]);
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(hash, request_hash(entries[1]));
+    }
     drop(full);
     let admitted = peer.updates.admit_live(&id).await.unwrap().unwrap();
     assert_eq!(
@@ -199,6 +239,75 @@ async fn remote_saturation_is_typed_before_subscription_admission_and_recovers()
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn signed_live_owner_token_mismatch_is_redacted_and_reports_the_check() {
+    use axum::http::{HeaderMap, Method, Uri};
+
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer({
+            let log = log.clone();
+            move || AdmissionLog(log.clone())
+        })
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let (store, instances) = cluster(2).await;
+    let id = AgentId("agt-stale-observation".into());
+    let (owner, authority) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let mut token = authority.token.clone();
+    token.epoch += 1;
+    let uri: Uri = format!("{PREFIX}/live/{id}?live_control=1")
+        .parse()
+        .unwrap();
+    let headers = peer
+        .relay
+        .authentication
+        .signed_headers(
+            &peer.coordinator.instance_id,
+            &token,
+            &Method::GET,
+            &uri,
+            HeaderMap::new(),
+            &[],
+        )
+        .unwrap();
+
+    let response = reqwest::Client::new()
+        .get(format!("{}{uri}", instances[owner].address))
+        .headers(headers)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    let text = log.lock().unwrap();
+    let text = std::str::from_utf8(&text).unwrap();
+    let refusal = text
+        .lines()
+        .find(|line| line.contains("INFO cma::agent_manager::peer_live_admission:"))
+        .unwrap();
+    assert!(refusal.contains(
+        "side=\"owner\" http_status=503 reason=\"authority_changed\" authority_check=\"signed_owner_token\""
+    ));
+    assert!(!refusal.contains(id.as_str()));
+    assert!(!refusal.contains(&instances[owner].address));
+}
+
+struct AdmissionLog(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for AdmissionLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[tokio::test]

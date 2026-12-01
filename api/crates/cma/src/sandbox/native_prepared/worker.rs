@@ -16,6 +16,8 @@ use tokio::time::MissedTickBehavior;
 use crate::config::Config;
 use crate::store::{MongoSandboxStore, NativePreparedClaim, NativePreparedPlan};
 
+use super::refill::{self, Wake};
+
 pub(crate) struct NativePreparedWorker {
     store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn SandboxAdapter>,
@@ -69,7 +71,7 @@ impl NativePreparedWorker {
                         setup_commands: vec![],
                         agent_profiles: vec![],
                     },
-                    crate::agent_lifecycle::prepared_default_agent_profile()?,
+                    crate::agent_lifecycle::prepared_default_agent_profile_for(&config.features)?,
                     reaches,
                     released.agent.clone(),
                     config.execution,
@@ -126,7 +128,13 @@ impl NativePreparedWorker {
         })
     }
 
-    async fn reconcile_targets(&self) -> Result<(), SandboxStoreError> {
+    async fn reconcile_targets(
+        &self,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<(), SandboxStoreError> {
+        if *shutdown.borrow() {
+            return Ok(());
+        }
         let release = self.store.released_runtime();
         let agent = self
             .desired
@@ -140,15 +148,24 @@ impl NativePreparedWorker {
         };
         let now = now_rfc3339();
         self.store
-            .reconcile_native_prepared_release(agent.as_ref(), self.target, &now, false, &release)
+            .reconcile_native_prepared_until(
+                agent.as_ref(),
+                self.target,
+                &now,
+                false,
+                (&release, Some(shutdown)),
+            )
             .await?;
+        if *shutdown.borrow() {
+            return Ok(());
+        }
         self.store
-            .reconcile_native_prepared_release(
+            .reconcile_native_prepared_until(
                 machine.as_ref(),
                 self.machine_target,
                 &now,
                 true,
-                &release,
+                (&release, Some(shutdown)),
             )
             .await
     }
@@ -164,41 +181,55 @@ impl NativePreparedWorker {
                 if *shutdown.borrow() {
                     break;
                 }
-                tokio::select! {
-                    _ = shutdown.changed() => break,
-                    result = jobs.join_next_with_id(), if !jobs.is_empty() => {
-                        match result {
-                            Some(Ok((id, ()))) => { probes.remove(&id); }
-                            Some(Err(error)) => {
-                                probes.remove(&error.id());
-                                tracing::error!(%error, "native preparation worker task failed");
-                            }
-                            None => {}
-                        }
+                match refill::next(
+                    &mut shutdown,
+                    &mut jobs,
+                    &mut ticker,
+                    &worker.store.native_prepared_changed,
+                )
+                .await
+                {
+                    Wake::Stop => break,
+                    Wake::Finished(Ok((id, ()))) => {
+                        probes.remove(&id);
                     }
-                    _ = super::refill::changed(&mut ticker, &worker.store.native_prepared_changed) => {
-                        if let Err(error) = worker.reconcile_targets().await {
+                    Wake::Finished(Err(error)) => {
+                        probes.remove(&error.id());
+                        tracing::error!(%error, "native preparation worker task failed");
+                    }
+                    Wake::Refill => {
+                        if let Err(error) = worker.reconcile_targets(&shutdown).await {
                             tracing::warn!(%error, "native preparation target reconciliation deferred");
                             continue;
                         }
-                    },
+                    }
                 }
                 if *shutdown.borrow() {
                     break;
                 }
-                while jobs.len() < 4 {
+                while jobs.len() < 4 && !*shutdown.borrow() {
                     // Keep the other ready reservation available for admission.
                     // Durable leases continue to fence workers across processes.
                     let ready_classes = [
                         !probes.values().any(|machine: &bool| !*machine),
                         !probes.values().any(|machine| *machine),
                     ];
-                    match worker
-                        .store
-                        .claim_native_prepared_work_for(&now_rfc3339(), &after(60), ready_classes)
-                        .await
-                    {
+                    let claim = tokio::select! {
+                        biased;
+                        () = crate::shutdown::signalled(shutdown.clone()) => break,
+                        result = async {
+                            worker.store.claim_native_prepared_work_for(&now_rfc3339(), &after(60), ready_classes).await
+                        } => result,
+                    };
+                    // A claim whose acknowledgement was lost is only an
+                    // expiring Mongo reservation. Provider work requires the
+                    // returned token and its first successful renewal.
+                    match claim {
                         Ok(Some(claim)) => {
+                            if *shutdown.borrow() {
+                                // No effect started. The reservation token expires normally.
+                                break;
+                            }
                             let probe = (claim.record.state == WarmSandboxState::Ready)
                                 .then_some(claim.plan.machine());
                             let worker = worker.clone();
@@ -219,8 +250,7 @@ impl NativePreparedWorker {
                     }
                 }
             }
-            jobs.abort_all();
-            while jobs.join_next().await.is_some() {}
+            jobs.shutdown().await;
         })
     }
 

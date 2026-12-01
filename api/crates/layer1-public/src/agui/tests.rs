@@ -195,7 +195,7 @@ async fn native_output_roundtrips_through_durable_storage_and_public_agui() {
                 &agent.id,
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                 layer2_core::now_rfc3339(),
             )
             .await

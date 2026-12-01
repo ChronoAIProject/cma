@@ -1,26 +1,15 @@
 import { useMetricFilterDraft } from './useMetricFilterDraft';
+import { CustomRangeFields } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
-import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { FilterOptionPicker } from './FilterOptionPicker';
 import {
   defaultSelection,
-  metricQuery,
   statusOptions,
   type MetricsClient,
   type Range,
   type Selection,
 } from './model';
-
-function localInput(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-function utcValue(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
-}
 
 export function OpsMetricFilters({
   api,
@@ -33,24 +22,30 @@ export function OpsMetricFilters({
   readonly active: boolean;
   readonly onApply: (value: Selection) => void;
 }) {
-  const { draft, error, changed, update: updateDraft, setError } = useMetricFilterDraft(selection);
-  const update = (next: Partial<Selection>) => updateDraft({ ...draft, ...next });
+  const {
+    draft,
+    error,
+    errorId,
+    fromInput,
+    toInput,
+    changed,
+    update: updateDraft,
+    resolveDraft,
+    validate,
+    clearError,
+  } = useMetricFilterDraft(selection, true);
+  const update = (next: Partial<Selection>) => updateDraft((current) => ({ ...current, ...next }));
   return (
     <form
       className="usage-metric-filters"
+      data-range={draft.range}
       data-admin="true"
       data-dropdowns="true"
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        try {
-          const next = { ...draft, search: '', agent: '' };
-          metricQuery(next, true);
-          setError('');
-          onApply(next);
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : 'Invalid range.');
-        }
+        const next = resolveDraft({ search: '', agent: '' });
+        if (validate(next)) onApply(next);
       }}
     >
       <label className="usage-filter-field">
@@ -104,32 +99,13 @@ export function OpsMetricFilters({
         active={active}
         onChange={(sandbox) => update({ sandbox, agent: '', search: '' })}
       />
-      {draft.range === 'custom' && (
-        <>
-          <label className="usage-filter-field">
-            <span>From (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range from"
-              type="datetime-local"
-              required
-              value={localInput(draft.from)}
-              onChange={(event) => update({ from: utcValue(event.target.value) })}
-            />
-          </label>
-          <label className="usage-filter-field">
-            <span>To (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range to"
-              type="datetime-local"
-              required
-              value={localInput(draft.to)}
-              onChange={(event) => update({ to: utcValue(event.target.value) })}
-            />
-          </label>
-        </>
-      )}
+      <CustomRangeFields
+        draft={draft}
+        update={updateDraft}
+        fromInput={fromInput}
+        toInput={toInput}
+        errorId={errorId}
+      />
       {selection.search && (
         <p role="status">
           This saved report has a legacy search. Choose a Sandbox and apply filters to replace it.
@@ -147,8 +123,10 @@ export function OpsMetricFilters({
       </div>
       <Button
         onClick={() => {
-          setError('');
-          onApply({ ...defaultSelection, sort: selection.sort, order: selection.order });
+          const next = { ...defaultSelection, sort: selection.sort, order: selection.order };
+          clearError();
+          updateDraft(next);
+          onApply(next);
         }}
       >
         Clear filters
@@ -158,7 +136,11 @@ export function OpsMetricFilters({
           Changes apply when you select Apply filters.
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="usage-filter-range-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }

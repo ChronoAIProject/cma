@@ -132,6 +132,7 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   enterBundle();
 
   const create = screen.getByRole('button', { name: 'Create channel' });
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   fireEvent.click(create);
   expect(senders.getByText(missingSender)).toBeVisible();
   expect(add).toHaveFocus();

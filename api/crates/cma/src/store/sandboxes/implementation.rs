@@ -122,6 +122,27 @@ impl SandboxStore for MongoSandboxStore {
         self.desktop_verified_runtime_image.as_deref() == Some(target)
     }
 
+    fn machine_runtime_update_scope_allows(&self, id: &SandboxId) -> bool {
+        self.managed_machine_updates.includes(id)
+    }
+
+    fn machine_runtime_target_is_qualified(&self, id: &SandboxId, target: &str) -> bool {
+        self.machine_runtime_update_scope_allows(id)
+            && crate::agent_lifecycle::valid_immutable_image(target)
+    }
+
+    fn managed_runtime_target_is_held(&self, target: &str) -> bool {
+        self.default_pool_holds.image(target)
+    }
+
+    async fn qualify_retained_machine(
+        &self,
+        sandbox: &Sandbox,
+        at: &str,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        crate::store::managed_machine_origin::qualify(self, sandbox, at).await
+    }
+
     async fn unpublished_runtime_recovery_snapshot(
         &self,
         id: &SandboxId,
@@ -339,16 +360,18 @@ impl MongoSandboxStore {
         }
         let mut cursor = self
             .sandboxes
-            .find(crate::store::work_schema::query(filter))
+            .find(crate::store::sandbox_quarantine::exclude(
+                crate::store::work_schema::query(filter),
+            ))
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            .map_err(super::super::mongo_request_unavailable)?;
         let mut items = Vec::new();
         while let Some(document) = cursor
             .try_next()
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::super::mongo_request_unavailable)?
         {
             items.push(read_sandbox(&document)?);
         }

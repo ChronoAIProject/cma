@@ -110,6 +110,7 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     );
     let repeated_receipt = PublicationReceipt {
         segmented: None,
+        retirement_woken: false,
         agent: next.clone(),
         worktree: None,
         logs: store
@@ -208,6 +209,7 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
         .unwrap();
     let receipt = PublicationReceipt {
         segmented: None,
+        retirement_woken: false,
         agent: ready,
         worktree: Some(worktree),
         logs,

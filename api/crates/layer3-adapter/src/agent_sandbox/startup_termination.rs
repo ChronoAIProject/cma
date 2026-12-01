@@ -77,6 +77,25 @@ impl AgentSandboxClient {
             .flatten();
         Some((boot, binding))
     }
+
+    pub(crate) async fn startup_waiting_evidence(
+        &self,
+        runtime: &crate::RuntimeHandle,
+    ) -> Option<(String, Option<StartupTermination>)> {
+        let object = self.get(runtime).await.ok()??;
+        let page = self
+            .pods
+            .list(
+                &ListParams::default()
+                    .labels(&pods::selector(&object.name_any()))
+                    .limit(3),
+            )
+            .await
+            .ok()?;
+        let pod = self.owned_pod_from_page(&object, page).ok()?;
+        let boot = pod.uid().filter(|uid| !uid.is_empty())?;
+        Some((boot, termination(&pod)))
+    }
 }
 
 fn startup_history(pod: &Pod, expected: &PodBinding) -> Option<StartupHistory> {
@@ -125,7 +144,7 @@ fn startup_history(pod: &Pod, expected: &PodBinding) -> Option<StartupHistory> {
     })
 }
 
-fn termination(pod: &Pod) -> Option<StartupTermination> {
+pub(super) fn termination(pod: &Pod) -> Option<StartupTermination> {
     let status = pod
         .status
         .as_ref()?

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -224,6 +224,7 @@ it.each([true, false])(
     };
     const view = render(<SandboxTree {...props} />);
     const live = await screen.findByRole('tree', { name: 'Live sandboxes' });
+    await waitFor(() => expect(live).not.toHaveAttribute('aria-busy'));
     const liveNames = within(live)
       .getAllByRole('treeitem')
       .map((item) => item.textContent);
@@ -241,3 +242,57 @@ it.each([true, false])(
     expect(screen.getByRole('treeitem')).toHaveTextContent('Updating access');
   },
 );
+
+it('keeps sandbox access pending until enrichment settles and shows unavailable only after failure', async () => {
+  const ok = { ...row('sbx_a_ok', 'active'), name: 'Authorized Sandbox' };
+  const denied = { ...row('sbx_b_denied', 'active'), name: 'Revoked Sandbox' };
+  const pending = new Map<string, (response: Response) => void>();
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === '/api/v1/sandboxes') return Response.json({ items: [ok, denied] });
+      if (pathname.startsWith('/api/v1/resource-access/sandbox/')) {
+        const id = pathname.split('/').at(-1)!;
+        return new Promise<Response>((resolve) => {
+          pending.set(id, resolve);
+        });
+      }
+      if (pathname === '/api/v1/organizations')
+        return Response.json({
+          items: [{ id: 'org_1', display_name: 'Research', role: 'viewer' }],
+        });
+      const record = pathname.endsWith('sbx_a_ok') ? ok : denied;
+      return Response.json({ ...record, workspaces: [] });
+    },
+  });
+  render(<SandboxTree client={client} shared onNavigate={vi.fn()} />);
+  const tree = await screen.findByRole('tree', { name: 'Live sandboxes' });
+  await waitFor(() => expect(pending.size).toBe(2));
+
+  expect(tree).toHaveAttribute('aria-busy', 'true');
+  expect(within(tree).getAllByText('Checking access…')).toHaveLength(2);
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+
+  await act(async () => {
+    pending.get('sbx_a_ok')?.(
+      Response.json({
+        owner: { kind: 'organization', organization_id: 'org_1' },
+        capabilities: ['view_details'],
+        revalidate_at: null,
+        policy_revision: 1,
+      }),
+    );
+    pending.get('sbx_b_denied')?.(
+      Response.json({ code: 'forbidden', detail: 'Access removed' }, { status: 403 }),
+    );
+  });
+
+  await waitFor(() =>
+    expect(within(tree).getByText('Owner: Research · Your access: View only')).toBeInTheDocument(),
+  );
+  expect(
+    within(tree).getByText('Owner: Unavailable · Your access: Unavailable'),
+  ).toBeInTheDocument();
+  expect(tree).not.toHaveAttribute('aria-busy');
+});

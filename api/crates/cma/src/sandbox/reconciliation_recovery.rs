@@ -64,12 +64,9 @@ impl Schedule {
                 }
             };
             let last = page_authority.items.last_key_value().map(|(id, _)| id);
-            let latest = service.latest_version();
             for (id, sandbox) in &page_authority.items {
                 if !sandbox.unpublished_recovery_candidate()
-                    || sandbox
-                        .automatic_unpublished_recovery_target_for_release(&latest)
-                        .is_none()
+                    || service.automatic_recovery_target(sandbox).is_none()
                 {
                     continue;
                 }

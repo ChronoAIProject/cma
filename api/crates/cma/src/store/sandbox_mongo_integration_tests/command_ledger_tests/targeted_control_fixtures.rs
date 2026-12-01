@@ -11,7 +11,20 @@ pub(super) async fn composed(
     TargetedControlReservation,
     AdmittedAgentCommand,
 ) {
-    let (store, mut agent, parent) = fixture(name, client).await;
+    let (store, agent, parent) = fixture(name, client).await;
+    compose_active(store, agent, parent).await
+}
+
+pub(super) async fn compose_active(
+    store: MongoSandboxStore,
+    mut agent: Agent,
+    parent: Sandbox,
+) -> (
+    MongoSandboxStore,
+    Agent,
+    TargetedControlReservation,
+    AdmittedAgentCommand,
+) {
     agent.capabilities = layer2_core::RuntimeCapabilities::new([
         layer2_core::RuntimeCapability::Conversation,
         layer2_core::RuntimeCapability::Interrupt,
@@ -64,6 +77,7 @@ pub(super) async fn composed(
             turn_sequence: source.work.dispatch.as_ref().unwrap().turn_sequence,
         },
         observed_agent_revision: agent.revision,
+        allow_cancel_output_advance: false,
         agent_created_at: agent.created_at.clone(),
         retry_deadline: None,
     };
@@ -80,7 +94,7 @@ pub(super) async fn finish_and_start(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

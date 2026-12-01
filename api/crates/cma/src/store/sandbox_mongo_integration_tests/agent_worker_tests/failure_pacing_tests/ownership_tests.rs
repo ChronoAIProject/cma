@@ -68,6 +68,15 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
         );
     }
     claim(&on, &owner, &fresh.id, 451).await;
+    // PublishConnection caps the fresh claim at 150 seconds. Both discovery
+    // modes must see the expired claim before the paced fallback becomes due.
+    for store in [&off, &on] {
+        assert_eq!(
+            store.due_agent_work(&stamp(601), 1).await.unwrap(),
+            vec![fresh.id.clone()]
+        );
+    }
+    claim(&on, &owner, &fresh.id, 601).await;
     for store in [&off, &on] {
         assert!(store
             .due_agent_work(&stamp(749), 1)
@@ -206,6 +215,7 @@ async fn owned_discovery_claims_a_real_segmented_agent_after_restart() {
 async fn owned_discovery_pages_past_a_full_peer_page_without_starving_local_work() {
     let (client, name) = database("owned_discovery_pages").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let mut peers = Vec::new();
     for index in 0..101 {
         peers.push(ready_conversation_fixture(&off, &format!("a_peer_{index:03}")).await);

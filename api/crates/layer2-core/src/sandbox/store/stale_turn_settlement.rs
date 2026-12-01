@@ -9,10 +9,10 @@ use crate::{
     agent_ownership::{OwnershipToken, PROTOCOL_VERSION},
     sandbox::{
         agent_failure_projection::AGENT_TURN_NO_PROGRESS,
-        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus},
+        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
         conversation_fold::{fold_update, FoldedConversationUpdate},
-        AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentStatus, AgentUpdateOutcome,
-        AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
+        Agent, AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentOperationRecord,
+        AgentStatus, AgentUpdateOutcome, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
     },
     seconds_from_rfc3339,
 };
@@ -54,6 +54,46 @@ impl StaleTurnSettlement {
     }
     pub fn checkpoint(&self) -> &AgentMessageCheckpoint {
         &self.checkpoint
+    }
+
+    pub fn owner_matches(owner: &AgentOwner, agent: &Agent) -> bool {
+        matches!(
+            owner,
+            AgentOwner::Person { subject } | AgentOwner::Organization { subject }
+                if *subject == agent.owner
+        )
+    }
+
+    /// Settled turn controls (`Interrupt`, `Steer`, `AnswerApproval`) on the same
+    /// active turn and generation must not permanently block stale-turn recovery.
+    pub fn operation_blocks(
+        operation: &AgentOperationRecord,
+        dispatch: &CommandDispatch,
+        turn: u64,
+        generation: u64,
+    ) -> bool {
+        if operation.turn_sequence != turn || operation.runtime_generation != generation {
+            return true;
+        }
+        if operation.sequence == dispatch.operation_sequence {
+            return operation.intent.kind() != AgentOperationKind::SendMessage;
+        }
+        if operation.sequence < dispatch.operation_sequence {
+            return true;
+        }
+        let is_turn_control = matches!(
+            operation.intent.kind(),
+            AgentOperationKind::Interrupt
+                | AgentOperationKind::Steer
+                | AgentOperationKind::AnswerApproval
+        );
+        let settled = matches!(
+            operation.state,
+            AgentOperationDelivery::WriteConfirmed
+                | AgentOperationDelivery::ExecutionObserved
+                | AgentOperationDelivery::PreWriteFailed
+        );
+        !(is_turn_control && settled)
     }
 
     pub fn target(
@@ -123,7 +163,7 @@ impl StaleTurnSettlement {
             || command.status != AgentResponseStatus::InProgress
             || command_envelope.agent_id != agent.id
             || command_envelope.command.kind() != AgentOperationKind::SendMessage
-            || !matches!(&command_envelope.owner, AgentOwner::Person { subject } if *subject == agent.owner)
+            || !Self::owner_matches(&command_envelope.owner, agent)
             || dispatch.claim.agent_id != agent.id
             || dispatch.claim.command_id != command_envelope.command_id
             || dispatch.turn_sequence != turn
@@ -137,10 +177,7 @@ impl StaleTurnSettlement {
                 .operation
                 .as_ref()
                 .is_some_and(|operation| {
-                    operation.sequence != dispatch.operation_sequence
-                        || operation.turn_sequence != turn
-                        || operation.runtime_generation != generation
-                        || operation.intent.kind() != AgentOperationKind::SendMessage
+                    Self::operation_blocks(operation, dispatch, turn, generation)
                 })
             || snapshot.checkpoint.as_ref().is_none_or(|checkpoint| {
                 !checkpoint.matches(agent)
@@ -273,3 +310,7 @@ impl StaleTurnSettlement {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "stale_turn_settlement_tests.rs"]
+mod tests;

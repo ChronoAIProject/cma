@@ -6,10 +6,11 @@ export type { AgentDeletionPermissions } from './agent/deletionEligibility';
 import type { TreeAction } from './shell/Tree';
 import type { ProvisioningStep } from './sandbox/progress';
 import { readSandboxHistory } from './sandbox/eventHistory';
-import { sandboxRetirementWaitExceeded } from './sandbox/lifecycle';
+import { sandboxRetirementFailed, sandboxRetirementWaitExceeded } from './sandbox/lifecycle';
 import {
   sandboxDeletionReason,
   sandboxHasParkedRuntimeUpdate,
+  workspaceDeletionReason,
 } from './sandbox/deletionEligibility';
 
 export type DeleteAction = Extract<
@@ -20,6 +21,7 @@ export interface DeletionRequest {
   readonly action: DeleteAction;
   readonly key: string;
   readonly accepted: boolean;
+  readonly acceptedAt?: string;
   readonly deleteSent?: boolean;
   readonly stop?: {
     readonly key: string;
@@ -35,6 +37,7 @@ export interface DeletionObservation {
   readonly complete: boolean;
   readonly inProgress?: boolean;
   readonly retirementDelayed?: boolean;
+  readonly retirementFailed?: boolean;
   readonly stopsRuntimeUpdate?: boolean;
   readonly agent?: {
     readonly status: AgentStatus;
@@ -91,9 +94,10 @@ export async function observeDeletion(
     if (sandbox.id !== action.sandboxId)
       throw new Error('Deletion status referred to another Sandbox.');
     const complete = sandbox.status === 'retired';
-    const inProgress = sandbox.status === 'retiring';
+    const retirementFailed = sandboxRetirementFailed(sandbox);
+    const inProgress = sandbox.status === 'retiring' && !retirementFailed;
     const events =
-      accepted || complete || inProgress
+      accepted || complete || inProgress || retirementFailed
         ? await readSandboxHistory(client, sandbox.id, signal, previous)
         : [];
     const completed = new Set(
@@ -109,9 +113,12 @@ export async function observeDeletion(
       .find(
         (event) =>
           event.kind.type === 'work_step_failed' &&
-          ['stop_agents', 'revoke_retirement_credentials', 'teardown_runtime'].includes(
-            String((event.kind.step as { kind?: string } | undefined)?.kind),
-          ),
+          [
+            'stop_agents',
+            'revoke_retirement_credentials',
+            'teardown_runtime',
+            'mark_retired',
+          ].includes(String((event.kind.step as { kind?: string } | undefined)?.kind)),
       );
     const failureStep = (latestFailure?.kind.step as { kind?: string } | undefined)?.kind;
     const failure =
@@ -124,6 +131,7 @@ export async function observeDeletion(
       complete,
       inProgress,
       retirementDelayed: sandboxRetirementWaitExceeded(sandbox),
+      retirementFailed,
       stopsRuntimeUpdate: sandboxHasParkedRuntimeUpdate(sandbox),
       events,
       failure,
@@ -154,12 +162,7 @@ export async function observeDeletion(
       observedAt: new Date().toISOString(),
       complete,
       events,
-      blocked:
-        sandbox.status === 'paused'
-          ? 'Resume the Sandbox before deleting this Workspace.'
-          : sandbox.lifecycle?.checkpoint !== undefined
-            ? 'Wait for the Sandbox to finish saving.'
-            : undefined,
+      blocked: workspaceDeletionReason(sandbox, workspace),
       failure: workspace.status === 'failed' ? workspace.failure : undefined,
       steps: [
         step('Stop Agents', complete || !live, accepted || workspace.status === 'removing'),
@@ -229,6 +232,10 @@ export async function observeDeletion(
           String(event.kind.step),
         ),
     );
+  const failure =
+    latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
+      ? (latestFailure.kind.failure as Failure)
+      : undefined;
   return {
     sandboxId: agent.sandbox.id,
     agent: { status: agent.status, workspaceId: agent.workspace.id, worktreeId: agent.worktree.id },
@@ -238,10 +245,7 @@ export async function observeDeletion(
     complete,
     events: [],
     agentEvents,
-    failure:
-      latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
-        ? (latestFailure.kind.failure as Failure)
-        : undefined,
+    failure,
     blocked,
     steps: [
       step('Confirm Agent stopped', closed, accepted),

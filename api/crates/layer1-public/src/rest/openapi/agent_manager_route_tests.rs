@@ -37,7 +37,7 @@ impl rest::AgentModelRuntimeSupport for NoProviderCalls {
 async fn every_selected_method_and_path_exists_in_the_actual_routers() {
     let agents = rest::agents_tests::fixture().await;
     let hierarchy = rest::instances_tests::fixture(3);
-    let events = crate::agent_v2::fixtures::fixture(false, false).await;
+    let events = crate::agent_v2::fixtures::fixture_with_control_receipt().await;
     let access = rest::agent_access_requests_tests::app().0;
     let (files, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
     let files = Arc::new(files);

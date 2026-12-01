@@ -2,7 +2,7 @@
 
 use super::acp::Outcome;
 
-const RECOVERY: &str = "The model request failed with HTTP 402 because its billing account has insufficient credits. Ask the Sandbox owner to top up the account used for model requests, then send a new message to continue. This failed turn will not be replayed automatically.";
+const RECOVERY: &str = "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.";
 
 pub(super) fn classify(message: &str, bounded_json: bool) -> Option<Outcome> {
     // Match the observed transport diagnostic, then parse its structured body.

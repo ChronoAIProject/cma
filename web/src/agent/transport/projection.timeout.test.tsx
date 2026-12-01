@@ -41,18 +41,16 @@ it('decodes the public fixture and keeps partial activity nonterminal regardless
   const before = structuredClone(state);
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
-  expect(screen.getByText(/Still waiting for this turn to finish/)).toBeVisible();
-  expect(view.container.querySelector('.thinking time')).toHaveAttribute(
-    'datetime',
-    fixture.waiting_snapshot.items[0]!.appended_at,
-  );
+  expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
+  expect(view.container.querySelector('.thinking time')).toBeNull();
+  expect(view.container.querySelector('.thinking__elapsed')).toBeVisible();
   act(() => vi.advanceTimersByTime(86_400_000));
+  expect(screen.getByText('No new activity seen here')).toBeVisible();
   view.unmount();
   const remount = render(<MessageStream conversation={snapshot()} onApproval={vi.fn()} />);
-  expect(remount.container.querySelector('.thinking time')).toHaveAttribute(
-    'datetime',
-    fixture.waiting_snapshot.items[0]!.appended_at,
-  );
+  expect(remount.container.querySelector('.thinking time')).toBeNull();
+  expect(remount.container.querySelector('.thinking__elapsed')).toBeVisible();
+  expect(screen.queryByText('No new activity seen here')).toBeNull();
   expect(screen.queryByText(/has ended|Waiting for your approval/)).toBeNull();
   expect(state).toEqual(before);
 });
@@ -105,7 +103,7 @@ it('does not replace the committed winner when its cursor is duplicated with con
   expect(foldV2Frame(ended, conflicting, agent)).toBe(ended);
   render(<MessageStream conversation={ended} onApproval={vi.fn()} />);
   expect(screen.getAllByText('This turn reached its time limit and has ended.')).toHaveLength(1);
-  expect(screen.queryByText(/Still waiting for this turn to finish/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'View activity' })).toBeNull();
 });
 
 it('preserves a newer active turn when the original turn terminal arrives late', () => {

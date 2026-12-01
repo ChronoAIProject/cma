@@ -63,6 +63,8 @@ mod lifecycle_validation_tests;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod purge_turn_timeout_tests;
 mod reconciliation;
 #[cfg(test)]
 mod reconciliation_tests;
@@ -83,6 +85,7 @@ mod unpublished_recovery;
 #[cfg(test)]
 mod unpublished_recovery_tests;
 mod workspace_lifecycle;
+mod workspace_store;
 
 #[async_trait]
 impl SandboxStore for InMemorySandboxStore {
@@ -217,6 +220,25 @@ impl SandboxStore for InMemorySandboxStore {
         self.managed_runtime_version.clone()
     }
 
+    fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
+        !self.machine_runtime_update_scope_blocked
+    }
+
+    fn machine_runtime_target_is_qualified(&self, _id: &SandboxId, target: &str) -> bool {
+        !self.machine_runtime_update_scope_blocked
+            && self.managed_machine_runtime_version.as_deref() == Some(target)
+    }
+
+    #[cfg(test)]
+    fn desktop_runtime_target_is_qualified(&self, target: &str) -> bool {
+        self.desktop_runtime_version.as_deref() == Some(target)
+    }
+
+    #[cfg(test)]
+    fn managed_runtime_target_is_held(&self, target: &str) -> bool {
+        self.lock().held_runtime_target.as_deref() == Some(target)
+    }
+
     async fn unpublished_runtime_recovery_snapshot(
         &self,
         id: &SandboxId,
@@ -228,7 +250,16 @@ impl SandboxStore for InMemorySandboxStore {
         &self,
         request: crate::sandbox::SandboxUnpublishedRecoveryRequest,
     ) -> Result<Sandbox, SandboxStoreError> {
-        unpublished_recovery::admit(&mut self.lock(), request)
+        let mut state = self.lock();
+        #[cfg(test)]
+        if state
+            .expected_recovery_release
+            .as_ref()
+            .is_some_and(|expected| request.released_runtime.as_ref() != Some(expected))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        unpublished_recovery::admit(&mut state, request)
     }
 
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
@@ -297,63 +328,6 @@ impl SandboxStore for InMemorySandboxStore {
             .values()
             .filter(|sandbox| &sandbox.owner == owner)
             .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
-            .collect();
-        page(values, request)
-    }
-}
-
-#[async_trait]
-impl WorkspaceStore for InMemorySandboxStore {
-    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        if state.workspaces.values().any(|stored| {
-            stored.sandbox_id == workspace.sandbox_id
-                && stored.name == workspace.name
-                && stored.removed_at.is_none()
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
-        let id = workspace.id.clone();
-        create_record!(state, workspaces, id, workspace)
-    }
-
-    async fn get_workspace(
-        &self,
-        id: &WorkspaceId,
-    ) -> Result<Option<Workspace>, SandboxStoreError> {
-        Ok(self.lock().workspaces.get(id).cloned())
-    }
-
-    async fn save_workspace(
-        &self,
-        expected_revision: u64,
-        workspace: Workspace,
-    ) -> Result<(), SandboxStoreError> {
-        let id = workspace.id.clone();
-        let mut state = self.lock();
-        if state.workspaces.get(&id).is_some_and(|current| {
-            crate::sandbox::ProvisioningExecution::validate_successor(
-                current.work.execution,
-                workspace.work.execution,
-            )
-            .is_err()
-        }) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        save_record!(state, workspaces, id, expected_revision, workspace)
-    }
-
-    async fn list_workspaces(
-        &self,
-        sandbox_id: &SandboxId,
-        request: &PageRequest,
-    ) -> Result<Page<Workspace>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .workspaces
-            .values()
-            .filter(|workspace| &workspace.sandbox_id == sandbox_id)
-            .map(|workspace| (workspace.id.to_string(), workspace.clone()))
             .collect();
         page(values, request)
     }
@@ -490,5 +464,23 @@ impl InMemorySandboxStore {
     pub fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self
+    }
+
+    pub fn with_managed_machine_runtime_version(mut self, version: String) -> Self {
+        self.managed_machine_runtime_version = Some(version);
+        self
+    }
+
+    pub fn with_machine_runtime_update_scope_blocked(mut self, blocked: bool) -> Self {
+        self.machine_runtime_update_scope_blocked = blocked;
+        self
+    }
+
+    pub fn set_admitted_runtime_release(
+        &self,
+        id: SandboxId,
+        release: layer3_adapter::ReleasedRuntime,
+    ) {
+        self.lock().admitted_runtime_releases.insert(id, release);
     }
 }

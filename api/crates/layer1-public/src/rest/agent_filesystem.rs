@@ -46,6 +46,17 @@ pub(crate) struct WriteFileRequest {
     #[serde(default)]
     directory: bool,
 }
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RenameFileRequest {
+    path: String,
+    new_path: String,
+}
+#[derive(Serialize, ToSchema)]
+pub(crate) struct FileRenameView {
+    path: String,
+    new_path: String,
+}
 #[derive(Serialize, ToSchema)]
 pub(crate) struct FileEntryView {
     path: String,
@@ -99,6 +110,10 @@ pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(
                     (MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 + 4096) as usize,
                 )),
+        )
+        .route(
+            "/api/v1/agents/{id}/files/rename",
+            post(rename).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route("/api/v1/agents/{id}/files/tree", get(list))
         .route(
@@ -329,6 +344,32 @@ async fn remove(
     }))
 }
 
+#[utoipa::path(post, path = "/api/v1/agents/{id}/files/rename", tag = "agents",
+    params(("id" = String, Path)), request_body = RenameFileRequest,
+    responses((status = 200, body = FileRenameView)))]
+async fn rename(
+    State(service): State<Arc<AgentFileService>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    resource: Option<AuthenticatedResourceCaller>,
+    Path(id): Path<String>,
+    body: Result<Json<RenameFileRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<FileRenameView>, FileProblem> {
+    let Json(body) = body.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let value = service
+        .rename(
+            &caller,
+            context(&resource),
+            credential(&resource),
+            &AgentId(id),
+            (&body.path, &body.new_path),
+        )
+        .await?;
+    Ok(Json(FileRenameView {
+        path: value.path,
+        new_path: value.new_path,
+    }))
+}
+
 pub(super) fn download_name(path: &str, sha256: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or("download");
     let encoded: String = name
@@ -399,6 +440,21 @@ impl IntoResponse for FileProblem {
                 StatusCode::CONFLICT,
                 "file_conflict",
                 "The file changed; refresh before saving.",
+            ),
+            AgentFileError::RenameDisabled => (
+                StatusCode::CONFLICT,
+                "file_rename_disabled",
+                "File rename is not enabled.",
+            ),
+            AgentFileError::NameTaken => (
+                StatusCode::CONFLICT,
+                "file_name_taken",
+                "A file or folder already has that name. Choose a different name.",
+            ),
+            AgentFileError::RenamePermission => (
+                StatusCode::FORBIDDEN,
+                "file_rename_permission",
+                "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions.",
             ),
             AgentFileError::Unsupported => (
                 StatusCode::CONFLICT,

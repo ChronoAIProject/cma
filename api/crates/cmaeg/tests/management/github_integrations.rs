@@ -12,6 +12,8 @@ mod dispatch_batches;
 mod legacy;
 #[path = "github_integrations/lifecycle.rs"]
 mod lifecycle;
+#[path = "github_integrations/readiness.rs"]
+mod readiness;
 #[path = "github_integrations/registration.rs"]
 mod registration;
 #[path = "github_integrations/retirement.rs"]
@@ -79,39 +81,30 @@ impl Fixture {
             authoring: false,
             routed_records: Vec::new(),
         };
-        fixture.base = fixture.replica_with_flag(Some(true)).await;
-        if migrated {
-            fixture.wait_for_github(&fixture.base).await;
-        }
+        fixture.base = if migrated {
+            fixture.replica().await
+        } else {
+            fixture.spawn_replica().await.0
+        };
         fixture
     }
 
     async fn replica(&mut self) -> String {
-        let base = self.replica_with_flag(Some(true)).await;
+        let (base, log) = self.spawn_replica().await;
+        let child = self
+            .children
+            .last_mut()
+            .expect("just started GitHub replica");
+        readiness::wait_for_initialization(child, &log).await;
         self.wait_for_github(&base).await;
         base
     }
 
     async fn wait_for_github(&self, base: &str) {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let capabilities = self
-                    .read(base, "/v1/github/capabilities", "token-alice")
-                    .await
-                    .json::<serde_json::Value>()
-                    .await
-                    .unwrap();
-                if capabilities["store_ready"] == true {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("GitHub integration storage becomes available");
+        readiness::wait_for_capabilities(&self.client, base).await;
     }
 
-    async fn replica_with_flag(&mut self, enabled: Option<bool>) -> String {
+    async fn spawn_replica(&mut self) -> (String, std::path::PathBuf) {
         let address = free_address();
         let base = format!("http://{address}");
         let mut command = self
@@ -137,18 +130,8 @@ impl Fixture {
                 },
             )
             .env_remove("CMAEG_GITHUB_CONFIG_FILE");
-        match enabled {
-            Some(enabled) => {
-                command.env("CMAEG_GITHUB_ENABLED", enabled.to_string());
-            }
-            None => {
-                command.env_remove("CMAEG_GITHUB_ENABLED");
-            }
-        }
         if self.authoring {
-            command.env("CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED", "true")
-                .env("CMAEG_MULTI_CONSUMER_WRITES_ENABLED", "true")
-                .env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
+            command.env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
                 .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
                 .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
                 .env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
@@ -171,7 +154,7 @@ impl Fixture {
             .join(format!("github-{}.log", self.children.len()));
         self.children
             .push(spawn_ready(command, &address, &log).await);
-        base
+        (base, log)
     }
 
     async fn allow_startup_migration(&mut self) {

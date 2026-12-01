@@ -92,8 +92,8 @@ enum AttachmentInput {
 impl AttachmentInput {
     fn sender(&self) -> Option<&ConversationInputSender> {
         match self {
-            Self::Opening => None,
-            Self::Connected { input, .. } => Some(input),
+            Self::Connected { input, .. } if !input.is_closed() => Some(input),
+            Self::Opening | Self::Connected { .. } => None,
         }
     }
 }
@@ -118,6 +118,9 @@ pub(crate) struct LiveAgentRegistry {
     state: Mutex<RegistryState>,
     next_nonce: AtomicU64,
     loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
+    #[cfg(test)]
+    pub(crate) before_missing_attachment:
+        Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl LiveAgentRegistry {
@@ -197,6 +200,7 @@ impl LiveAgentRegistry {
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
         self.lock().entries.get(&target.agent_id).and_then(|entry| {
             (entry.published
+                && entry.input.sender().is_some()
                 && entry.conversation_id == target.conversation_id
                 && entry.runtime_generation == target.runtime_generation)
                 .then(|| LiveAgentConnection {
@@ -206,12 +210,27 @@ impl LiveAgentRegistry {
     }
 
     pub(crate) fn published_target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        target_matches(&self.lock().entries, target)
+        target_matches_published(&self.lock().entries, target)
     }
 
     pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        let state = self.lock();
-        target_matches(&state.entries, target) || target_matches(&state.staged, target)
+        target_matches_published(&self.lock().entries, target)
+    }
+
+    pub(crate) fn has_published_entry(&self, agent_id: &AgentId) -> bool {
+        self.lock().entries.get(agent_id).is_some_and(|entry| {
+            entry.published
+                && entry.input.sender().is_some()
+                && entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|owner| owner.is_current())
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target_is_staged(&self, target: &LiveAgentTarget) -> bool {
+        target_matches(&self.lock().staged, target)
     }
 
     pub(crate) fn attachment(
@@ -263,6 +282,7 @@ impl LiveAgentRegistry {
         let Some(entry) = state.entries.get(&target.agent_id).filter(|entry| {
             entry.conversation_id == target.conversation_id
                 && entry.runtime_generation == target.runtime_generation
+                && entry.input.sender().is_some()
         }) else {
             return Ok(None);
         };
@@ -369,6 +389,10 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         self.reconnect_target(target).await
     }
 
+    async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {
+        self.recover_unresolved(target).await;
+    }
+
     async fn fence(
         &self,
         agent_id: &AgentId,
@@ -429,6 +453,23 @@ fn attachment(agent_id: &AgentId, entry: &RegistryEntry, inserted: bool) -> Live
     }
 }
 
+fn target_matches_published(
+    entries: &HashMap<AgentId, RegistryEntry>,
+    target: &LiveAgentTarget,
+) -> bool {
+    entries.get(&target.agent_id).is_some_and(|entry| {
+        entry.published
+            && entry.input.sender().is_some()
+            && entry.conversation_id == target.conversation_id
+            && entry.runtime_generation == target.runtime_generation
+            && entry
+                .manager_authority
+                .as_ref()
+                .is_none_or(|owner| owner.is_current())
+    })
+}
+
+#[cfg(test)]
 fn target_matches(entries: &HashMap<AgentId, RegistryEntry>, target: &LiveAgentTarget) -> bool {
     entries.get(&target.agent_id).is_some_and(|entry| {
         entry.conversation_id == target.conversation_id

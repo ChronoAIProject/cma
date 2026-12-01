@@ -1,27 +1,13 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
+import { CustomRangeFields } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { ReportSelector } from './ReportSelector';
-import {
-  metricQuery,
-  statusOptions,
-  type MetricsClient,
-  type Range,
-  type Selection,
-} from './model';
+import { statusOptions, type MetricsClient, type Range, type Selection } from './model';
 
-function localInput(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-function utcValue(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
-}
 export function MetricFilters({
   api,
   selection,
@@ -41,21 +27,20 @@ export function MetricFilters({
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
 }) {
-  const { draft, error, changed, update, setError } = useMetricFilterDraft(selection);
+  const { draft, error, errorId, fromInput, toInput, changed, update, resolveDraft, validate } =
+    useMetricFilterDraft(selection, admin);
+  const searchId = useId();
+  const searchHintId = `${searchId}-hint`;
   return (
     <form
       className="usage-metric-filters"
+      data-range={draft.range}
       data-admin={admin}
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        try {
-          metricQuery(draft, admin);
-          setError('');
-          onApply(draft);
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : 'Invalid range.');
-        }
+        const next = resolveDraft();
+        if (validate(next)) onApply(next);
       }}
     >
       <label className="usage-filter-field">
@@ -71,35 +56,16 @@ export function MetricFilters({
             { value: '30d', label: 'Last 30 days' },
             { value: 'custom', label: 'Custom (up to 30 days)' },
           ]}
-          onChange={(range: Range) => update({ ...draft, range })}
+          onChange={(range: Range) => update((current) => ({ ...current, range }))}
         />
       </label>
-      {draft.range === 'custom' && (
-        <>
-          <label className="usage-filter-field">
-            <span>From (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range from"
-              type="datetime-local"
-              required
-              value={localInput(draft.from)}
-              onChange={(event) => update({ ...draft, from: utcValue(event.target.value) })}
-            />
-          </label>
-          <label className="usage-filter-field">
-            <span>To (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range to"
-              type="datetime-local"
-              required
-              value={localInput(draft.to)}
-              onChange={(event) => update({ ...draft, to: utcValue(event.target.value) })}
-            />
-          </label>
-        </>
-      )}
+      <CustomRangeFields
+        draft={draft}
+        update={update}
+        fromInput={fromInput}
+        toInput={toInput}
+        errorId={errorId}
+      />
       {admin && (
         <div className="usage-filter-discovery">
           <ReportSelector
@@ -109,7 +75,9 @@ export function MetricFilters({
             active={active}
             kind="owner"
             value={draft.owner}
-            onChange={(owner) => update({ ...draft, owner, sandbox: '', agent: '' })}
+            onChange={(owner) =>
+              update((current) => ({ ...current, owner, sandbox: '', agent: '' }))
+            }
           />
         </div>
       )}
@@ -121,7 +89,7 @@ export function MetricFilters({
             label="Usage Sandbox status"
             value={draft.status}
             options={[{ value: '', label: 'Any status' }, ...statusOptions]}
-            onChange={(status) => update({ ...draft, status })}
+            onChange={(status) => update((current) => ({ ...current, status }))}
           />
         </label>
       )}
@@ -133,20 +101,33 @@ export function MetricFilters({
             aria-label="Usage runtime version"
             value={draft.runtime}
             maxLength={255}
-            onChange={(event) => update({ ...draft, runtime: event.target.value })}
+            onChange={(event) => {
+              const runtime = event.target.value;
+              update((current) => ({ ...current, runtime }));
+            }}
           />
         </label>
       )}
-      <label className="usage-filter-field">
-        <span>Sandbox name or ID starts with</span>
+      <div className="usage-filter-field">
+        <label className="usage-filter-label" htmlFor={searchId}>
+          Sandbox name or ID starts with
+        </label>
+        <span className="usage-filter-label" id={searchHintId}>
+          Copy the ID below the Sandbox name.
+        </span>
         <Input
+          id={searchId}
+          aria-describedby={searchHintId}
           placement="usage-filter-control"
           type="search"
           value={draft.search}
           maxLength={200}
-          onChange={(event) => update({ ...draft, search: event.target.value })}
+          onChange={(event) => {
+            const search = event.target.value;
+            update((current) => ({ ...current, search }));
+          }}
         />
-      </label>
+      </div>
       <div className="usage-filter-discovery">
         <ReportSelector
           api={api}
@@ -157,7 +138,7 @@ export function MetricFilters({
           value={draft.sandbox}
           selectedReport={sandboxReport}
           unavailable={selectionUnavailable && draft.sandbox === selection.sandbox}
-          onChange={(sandbox) => update({ ...draft, sandbox, agent: '' })}
+          onChange={(sandbox) => update((current) => ({ ...current, sandbox, agent: '' }))}
         />
       </div>
       {agentPicker && <div className="usage-filter-agent">{agentPicker(draft, update)}</div>}
@@ -176,7 +157,11 @@ export function MetricFilters({
           Changes apply when you select Apply filters.
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="usage-filter-range-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }

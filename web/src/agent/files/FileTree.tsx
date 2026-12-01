@@ -1,6 +1,6 @@
 import { absoluteFilePath } from './filePath';
 import { FileChangeStats } from './FileChangeStats';
-import { useId } from 'react';
+import { useId, type Ref } from 'react';
 import type { FileChange } from '../fileChanges';
 import type { AgentFileEntry } from '../../api/agentFiles';
 import {
@@ -17,6 +17,7 @@ export function FileTree({
   expanded,
   hidden,
   selected,
+  selectedRowRef,
   loading,
   disabled = false,
   onDirectory,
@@ -30,6 +31,7 @@ export function FileTree({
   readonly expanded: ReadonlySet<string>;
   readonly hidden: boolean;
   readonly selected?: string;
+  readonly selectedRowRef?: Ref<HTMLButtonElement>;
   readonly loading: ReadonlySet<string>;
   readonly disabled?: boolean;
   readonly onDirectory: (path: string) => void;
@@ -62,6 +64,7 @@ export function FileTree({
             <li key={file.path}>
               <button
                 type="button"
+                ref={selected === file.path ? selectedRowRef : undefined}
                 className="agent-files__row"
                 aria-expanded={folder ? open : undefined}
                 aria-current={selected === file.path ? 'true' : undefined}

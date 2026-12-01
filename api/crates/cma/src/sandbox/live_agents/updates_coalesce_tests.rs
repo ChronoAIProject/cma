@@ -19,7 +19,7 @@ impl AgentUpdateRecorder for BatchRecorder {
         _: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        _: ConversationUpdate,
+        _: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         panic!("live consumption must use the explicit commit result")
@@ -29,13 +29,13 @@ impl AgentUpdateRecorder for BatchRecorder {
         _: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         _: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
-        let ConversationUpdate::RuntimeOutput { receipt, .. } = update else {
+        let Some(receipt) = update.delivery_receipt() else {
             panic!("expected receipt")
         };
-        *self.last.lock().unwrap() = Some(receipt.source);
+        *self.last.lock().unwrap() = Some(receipt.source.clone());
         Ok(AgentOutputCommit {
             outcome: AgentUpdateOutcome {
                 appended: vec![],
@@ -91,6 +91,7 @@ async fn quiet_batch_acks_only_last_receipt_after_unavailable_flush_retries() {
                 update: None,
             },
             &mut pending,
+            None,
         )
         .await
         .unwrap();

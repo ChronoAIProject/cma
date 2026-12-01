@@ -115,10 +115,14 @@ pub(super) fn sandbox_credentials(
     };
     let ordinary: Arc<dyn SandboxCredentialController> = match key_issuer(config) {
         Some(issuer) => {
+            let retirement_reauthorization = config.features.retirement_reauthorization
+                && auth.service_authorization_recovery_available();
             let tokens =
                 crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
             ManagedSandboxCredentials::new(issuer, tokens, stores.sandbox_credentials.clone())
                 .with_exact_connections(broker)
+                .with_retirement_receipts(config.features.credential_retirement_receipts)
+                .with_retirement_reauthorization(retirement_reauthorization)
         }
         None => Arc::new(UnavailableSandboxCredentials),
     };
@@ -145,11 +149,13 @@ pub(super) fn authentication(
         silent_sign_in: config.features.silent_sign_in,
         browser_session_join: config.browser_session_join_enabled,
         identity_proxy: config.features.nyxid_proxy,
+        proxy_require_request_proof: config.features.nyxid_proxy_require_request_proof,
         proxy_issuer: &config.nyxid_proxy_issuer,
         proxy_jwks: &config.nyxid_proxy_jwks_url,
         proxy_audience: &config.nyxid_proxy_audience,
     }
     .build(stores.auth.clone(), users, activity, settings)?
+    .with_runtime_policy(config.runtime_policy())
     .with_binding_store(stores.sandbox_model.clone())
     .with_platform_spend(stores.sandbox_model.clone())
     .with_service_authorization(
@@ -168,7 +174,34 @@ pub(super) fn authentication(
             .as_ref()
             .map(|father| father.username.clone()),
     )?;
+    // This service identity is already assigned to the Gateway. The
+    // projection separately verifies its audience and narrow read grant.
+    let auth = runtime_switch_reader(
+        auth,
+        config.activity_gateway_audit_subject.as_ref(),
+        config.nyxid_oauth_api_resource.as_ref(),
+    );
+    let auth = if config.features.retirement_reauthorization
+        && auth.service_authorization_recovery_available()
+    {
+        auth.with_retirement_wake(stores.sandbox_model.clone())
+    } else {
+        auth
+    };
     Ok(auth)
+}
+
+pub(super) fn runtime_switch_reader(
+    auth: Arc<crate::auth::AuthState>,
+    subject: Option<&layer2_core::SubjectId>,
+    audience: Option<&String>,
+) -> Arc<crate::auth::AuthState> {
+    match (subject, audience) {
+        (Some(subject), Some(audience)) => {
+            auth.with_runtime_switch_reader(subject.clone(), audience.clone())
+        }
+        _ => auth,
+    }
 }
 
 pub(super) fn account_authentication(
@@ -188,6 +221,7 @@ pub(super) fn account_authentication(
         silent_sign_in: config.silent_sign_in,
         browser_session_join: config.browser_session_join,
         identity_proxy: config.nyxid_proxy,
+        proxy_require_request_proof: config.nyxid_proxy_require_request_proof,
         proxy_issuer: &config.nyxid_proxy_issuer,
         proxy_jwks: &config.nyxid_proxy_jwks_url,
         proxy_audience: &config.nyxid_proxy_audience,
@@ -207,6 +241,7 @@ struct Authentication<'a> {
     silent_sign_in: bool,
     browser_session_join: bool,
     identity_proxy: bool,
+    proxy_require_request_proof: bool,
     proxy_issuer: &'a Option<String>,
     proxy_jwks: &'a Option<String>,
     proxy_audience: &'a Option<String>,
@@ -235,6 +270,7 @@ impl Authentication<'_> {
         .with_agent_key_service(self.service_id.clone())
         .with_oauth_api_resource(self.oauth_resource.clone())
         .with_resource_request_enabled(self.resource_request)
+        .with_proxy_require_request_proof(self.proxy_require_request_proof)
         .with_silent_sign_in(self.silent_sign_in)
         .with_browser_session_join(self.browser_session_join)
         .with_identity_proxy(

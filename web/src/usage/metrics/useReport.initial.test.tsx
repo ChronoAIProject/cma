@@ -1,7 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { defaultSelection, type MetricsClient } from './model';
+import {
+  defaultSelection,
+  type MetricsClient,
+  type Selection,
+  type UsageInitialView,
+} from './model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
 import { useUsageReport } from './useReport';
 
@@ -105,6 +110,96 @@ it('falls back to the existing latest and report flow only when the initial rout
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('stops observing a pending initial report at two minutes and retries the same selection', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const selection: Selection = { ...defaultSelection, range: '7d', search: 'sample sandbox' };
+  const owner = { principal: 'owner-1', cacheKey: 'operations-owner' };
+  const first = reportFixture(true, 'pending-report');
+  const replacement = reportFixture(true, 'replacement-report');
+  const pending = (report: typeof first): UsageInitialView => ({
+    view: {
+      schema_version: 1,
+      window: '7d',
+      requested_range: { from: report.query.from, to: report.query.to },
+      generated_at: null,
+      stale: false,
+      refresh: { state: 'pending', report_id: report.report_id, retry_after_seconds: 2 },
+      report: { ...report, status: 'pending', report_complete: false, summary: null },
+    },
+  });
+  const api = {
+    ...metricsClient(true),
+    createInitial: vi.fn<NonNullable<MetricsClient['createInitial']>>(),
+    latestInitial: vi
+      .fn<NonNullable<MetricsClient['latestInitial']>>()
+      .mockResolvedValueOnce(pending(first))
+      .mockResolvedValueOnce(pending(replacement)),
+    initialReport: vi.fn<NonNullable<MetricsClient['initialReport']>>((id) =>
+      id === replacement.report_id
+        ? Promise.resolve({
+            report: replacement,
+            initial: {
+              projection: {
+                first_page: { limit: 50, sort: selection.sort, order: selection.order },
+                total_metrics: [],
+              },
+              rows: initialPage(id),
+              charts: [],
+            },
+          })
+        : new Promise(() => {}),
+    ),
+  };
+  const { result } = renderHook(() =>
+    useUsageReport(api, selection, true, true, owner, false, false, true),
+  );
+  await act(async () => {});
+  expect(result.current.pending?.report_id).toBe(first.report_id);
+  expect(api.initialReport).not.toHaveBeenCalled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(119_999));
+  expect(result.current.stopped).toBe(false);
+  expect(result.current.error).toBeUndefined();
+  const observations = api.initialReport.mock.calls.slice();
+  expect(observations.length).toBeGreaterThan(0);
+  for (const [id] of observations) expect(id).toBe(first.report_id);
+  expect(observations.at(-1)?.[2]?.signal?.aborted).toBe(false);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(result.current.stopped).toBe(true);
+  expect(result.current.busy).toBe(false);
+  expect(result.current.error?.title).toBe('This report is taking longer than expected');
+  for (const [, , options] of observations) expect(options?.signal?.aborted).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(120_000));
+  expect(api.latestInitial).toHaveBeenCalledTimes(1);
+  expect(api.initialReport).toHaveBeenCalledTimes(observations.length);
+
+  await act(async () => result.current.refresh());
+  expect(api.latestInitial).toHaveBeenCalledTimes(2);
+  const firstRequest = api.latestInitial.mock.calls[0]?.[0];
+  expect(firstRequest?.selection).toMatchObject({
+    window: '7d',
+    filters: { search: selection.search },
+    refresh: false,
+  });
+  expect(api.latestInitial.mock.lastCall?.[0]).toEqual({
+    ...firstRequest,
+    selection: { ...firstRequest?.selection, refresh: true },
+  });
+  expect(result.current.pending?.report_id).toBe(replacement.report_id);
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(api.initialReport).toHaveBeenCalledTimes(observations.length + 1);
+  expect(api.initialReport.mock.lastCall?.[0]).toBe(replacement.report_id);
+  expect(result.current.report?.report_id).toBe(replacement.report_id);
+  expect(result.current.initial?.rows.items).toEqual([metricRow]);
+  expect(result.current.error).toBeUndefined();
+  expect(result.current.stopped).toBe(false);
+  expect(api.createInitial).not.toHaveBeenCalled();
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.report).not.toHaveBeenCalled();
 });
 
 it.each(['pending', 'deferred'] as const)(

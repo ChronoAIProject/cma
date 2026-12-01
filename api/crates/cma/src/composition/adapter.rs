@@ -1,5 +1,11 @@
 use crate::config::Config;
+use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use std::sync::Arc;
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static LEGACY_KUBE_FIXTURE: kube::Client;
+}
 
 pub(super) struct ProductionAdapters {
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
@@ -7,6 +13,7 @@ pub(super) struct ProductionAdapters {
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
     pub preparation: crate::sandbox::native_prepared::NativePreparedWorker,
+    pub pool_admission: Option<Arc<MongoNativePoolAdmission>>,
 }
 
 pub(super) fn desktop_creation(
@@ -34,7 +41,7 @@ pub(super) async fn production_adapter(
     use layer3_adapter::hosted::{
         HostedDeployment, ProviderHostedBackend, ProviderHostedControlTransport,
     };
-    use layer3_adapter::provider::{BatchSandboxReclaimer, SandboxClient};
+    use layer3_adapter::provider::SandboxClient;
 
     let mut owner_controls = Vec::new();
     let subscriptions = crate::connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
@@ -54,10 +61,11 @@ pub(super) async fn production_adapter(
     crate::store::isolation::verify_with_authority(&runtime_database, config.mongodb_authority)
         .await
         .map_err(|error| format!("runtime database authority is not usable: {error}"))?;
-    let routing = crate::store::runtime_routing::MongoRuntimeRouting::open(
+    let routing = crate::store::runtime_routing::MongoRuntimeRouting::open_with_default_pool_holds(
         &runtime_database,
         &config.deployment_id,
         config.runtime.allocate_agent_sandbox,
+        store.default_pool_holds.clone(),
     )
     .await?;
     let mut backends = layer3_adapter::hosted::RuntimeBackends {
@@ -68,11 +76,10 @@ pub(super) async fn production_adapter(
         home_routes: None,
     };
     if !config.runtime.allocate_agent_sandbox || config.runtime.retain_opensandbox {
-        let reclaimer =
-            BatchSandboxReclaimer::infer_namespaced(config.runtime.sandbox_namespace.clone())
-                .await
-                .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
-                .for_creator(config.deployment_id.clone());
+        let reclaimer = legacy_reclaimer(config)
+            .await
+            .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
+            .for_creator(config.deployment_id.clone());
         reclaimer
             .preflight_cleanup_authority()
             .await
@@ -102,6 +109,7 @@ pub(super) async fn production_adapter(
     let runtime_capacity =
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
+    let mut pool_admission = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -119,6 +127,19 @@ pub(super) async fn production_adapter(
         )
         .await
         .map_err(|e| e.to_string())?;
+        let admission = Arc::new(
+            MongoNativePoolAdmission::for_sandbox_store(
+                &store,
+                &connection.authority,
+                &settings.namespace,
+                &settings.deployment,
+            )
+            .map_err(|e| e.to_string())?
+            .with_audit_recording(
+                config.runtime.native_pool_audit_principal.clone(),
+                config.runtime.native_pool_dispatch_marker,
+            ),
+        );
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
@@ -156,7 +177,10 @@ pub(super) async fn production_adapter(
             &connection.authority,
             runtime_capacity.clone(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .with_staging_startup_failure(config.staging_startup_failure.clone())
+        .with_native_pool_admission(admission.clone());
+        pool_admission = Some(admission);
         client
             .inventory()
             .await
@@ -187,10 +211,18 @@ pub(super) async fn production_adapter(
             }
             _ => transport,
         };
+        let transport = match &config.runtime.staging_sandbox.open_reply_loss {
+            Some(sandbox_id) => transport.with_open_reply_loss(
+                sandbox_id.clone(),
+                Arc::new(store.open_reply_loss_claim(sandbox_id.clone())),
+            ),
+            None => transport,
+        };
         let transport = register_owner_control(config, "native", transport, &mut owner_controls);
-        backends.agent_sandbox = Some(Arc::new(layer3_adapter::hosted::AgentSandboxBackend::new(
-            client, transport,
-        )));
+        backends.agent_sandbox = Some(Arc::new(
+            layer3_adapter::hosted::AgentSandboxBackend::new(client, transport)
+                .with_single_exchange_file_reads(config.features.agent_file_single_exchange),
+        ));
     }
     let mut home_store: Option<Arc<dyn layer3_adapter::HomeVolumeStore>> = None;
     let mut local_homes = None;
@@ -255,6 +287,7 @@ pub(super) async fn production_adapter(
         model_funding: None,
         runtime_capacity,
         owner_controls,
+        pool_admission,
         owned: Arc::new(adapter),
         preparation: crate::sandbox::native_prepared::NativePreparedWorker::new(
             store,
@@ -278,4 +311,17 @@ fn register_owner_control(
         Arc::new(transport.with_owner_router(route.clone()));
     routes.push((route, transport.clone()));
     transport
+}
+
+async fn legacy_reclaimer(
+    config: &Config,
+) -> Result<layer3_adapter::provider::BatchSandboxReclaimer, layer3_adapter::provider::ProviderError>
+{
+    use layer3_adapter::provider::BatchSandboxReclaimer;
+    let namespace = config.runtime.sandbox_namespace.clone();
+    #[cfg(test)]
+    if let Ok(client) = LEGACY_KUBE_FIXTURE.try_with(Clone::clone) {
+        return Ok(BatchSandboxReclaimer::namespaced(client, namespace));
+    }
+    BatchSandboxReclaimer::infer_namespaced(namespace).await
 }

@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { ResourceLink } from './ResourceLink';
 import { Button } from '../ui/Button';
 import { creationLabels } from '../agent/provenance';
@@ -92,6 +93,8 @@ export function SharedAgentNavigation({
     [client, cursor, organization, shared, statusFilter],
   );
   const current = useAuthorizedRead(read, true);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, current.reload);
   const page = current.state.status === 'ready' ? current.state.value : undefined;
   const stale = current.state.status === 'ready' && current.state.stale;
   const accessSummaries = useAccessSummaries(
@@ -100,14 +103,19 @@ export function SharedAgentNavigation({
     current.state.status === 'ready' && !current.state.stale
       ? current.state.value.items.map((row) => row.agent_id)
       : [],
-    scopeValue(organization, shared),
+    scope,
   );
+  const accessPending =
+    accessSummaries.pending ||
+    (current.state.status === 'ready' &&
+      current.state.stale === true &&
+      (current.refreshing || current.state.refreshError === undefined));
   return (
     <div className="scoped-navigation__tree resource-tree">
       <ResourceLink route={{ kind: 'inventory', shared, organization }} onNavigate={onNavigate}>
         All authorized Agents
       </ResourceLink>
-      <Button size="sm" onClick={current.reload}>
+      <Button size="sm" onClick={refresh}>
         Refresh Agents
       </Button>
       {current.state.status === 'loading' ? (
@@ -120,53 +128,70 @@ export function SharedAgentNavigation({
           {current.state.value.items.length === 0 ? (
             <p>No Agents match this scope and status on this page.</p>
           ) : (
-            <div
-              className="agent-navigation shared-agent-navigation"
-              role="tree"
-              aria-label={label}
-              onKeyDown={keyboardNavigation}
-            >
-              {current.state.value.items.map((row) => (
-                <TreeRow
-                  key={row.agent_id}
-                  nodeId={`agent:${row.agent_id}`}
-                  level={1}
-                  label={
-                    page?.titles.get(row.agent_id) ??
-                    taskTitle({
-                      id: row.agent_id,
-                      title: row.title === 'New Agent' ? undefined : row.title,
-                    })
-                  }
-                  icon={<IconAgentPresetOutline16 />}
-                  route={{ kind: 'agent', agentId: row.agent_id }}
-                  selected={route?.kind === 'agent' && route.agentId === row.agent_id}
-                  disabled={stale}
-                  meta={
-                    <>
-                      <span
-                        title={
-                          taskWords[taskStatus({ status: row.status, taskStatus: row.task_status })]
-                        }
-                      >
-                        {taskStateMeta(
-                          taskStatus({ status: row.status, taskStatus: row.task_status }),
-                          stale,
-                        )}
-                      </span>
-                      <span title={creationLabels[row.creation_origin]}>
-                        {creationLabels[row.creation_origin]}
-                      </span>
-                      <span title={channelLabel(row.channel_usage)}>
-                        {channelLabel(row.channel_usage)}
-                      </span>
-                      <ResourceAccessSummary compact value={accessSummaries.get(row.agent_id)} />
-                    </>
-                  }
-                  onNavigate={onNavigate}
-                />
-              ))}
-            </div>
+            <>
+              {accessPending ? (
+                <p className="sr-only" role="status">
+                  Checking Agent access…
+                </p>
+              ) : null}
+              <div
+                className="agent-navigation shared-agent-navigation"
+                role="tree"
+                aria-label={label}
+                aria-busy={accessPending || undefined}
+                onKeyDown={keyboardNavigation}
+              >
+                {current.state.value.items.map((row) => (
+                  <TreeRow
+                    key={row.agent_id}
+                    nodeId={`agent:${row.agent_id}`}
+                    level={1}
+                    label={
+                      page?.titles.get(row.agent_id) ??
+                      taskTitle({
+                        id: row.agent_id,
+                        title: row.title === 'New Agent' ? undefined : row.title,
+                      })
+                    }
+                    icon={<IconAgentPresetOutline16 />}
+                    route={{ kind: 'agent', agentId: row.agent_id }}
+                    selected={route?.kind === 'agent' && route.agentId === row.agent_id}
+                    disabled={stale}
+                    meta={
+                      <>
+                        <span
+                          title={
+                            taskWords[
+                              taskStatus({ status: row.status, taskStatus: row.task_status })
+                            ]
+                          }
+                        >
+                          {taskStateMeta(
+                            taskStatus({ status: row.status, taskStatus: row.task_status }),
+                            stale,
+                          )}
+                        </span>
+                        <span title={creationLabels[row.creation_origin]}>
+                          {creationLabels[row.creation_origin]}
+                        </span>
+                        <span title={channelLabel(row.channel_usage)}>
+                          {channelLabel(row.channel_usage)}
+                        </span>
+                        <ResourceAccessSummary
+                          compact
+                          value={
+                            accessPending
+                              ? { status: 'pending' }
+                              : accessSummaries.get(row.agent_id)
+                          }
+                        />
+                      </>
+                    }
+                    onNavigate={onNavigate}
+                  />
+                ))}
+              </div>
+            </>
           )}
           <div className="scoped-navigation__pages">
             <Button

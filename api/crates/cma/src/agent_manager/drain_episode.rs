@@ -7,6 +7,7 @@ pub(crate) enum DrainCause {
     Shutdown,
     OwnershipFailure,
     HttpFailure,
+    StartupStalled,
 }
 
 impl DrainCause {
@@ -16,6 +17,7 @@ impl DrainCause {
             Self::Shutdown => "shutdown",
             Self::OwnershipFailure => "ownership_failure",
             Self::HttpFailure => "http_failure",
+            Self::StartupStalled => "startup_stalled",
         }
     }
 }

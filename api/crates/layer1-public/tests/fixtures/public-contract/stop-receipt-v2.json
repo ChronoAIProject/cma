@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "stop-receipt-v2-unknown",
+      "operation": "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+      "scenario": "response_controls_v2_receipt_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls/lookup",
+        "headers": {
+          "Idempotency-Key": "fixture-missing-key",
+          "content-type": "application/json"
+        },
+        "body": {
+          "turn_sequence": 4,
+          "expected_agent_revision": 4,
+          "command": {
+            "type": "cancel"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "state": "unknown"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "stop-receipt-v2-foreign-submit",
+      "operation": "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+      "scenario": "response_controls_v2_receipt_foreign",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls/lookup",
+        "headers": {
+          "Idempotency-Key": "foreign",
+          "content-type": "application/json"
+        },
+        "body": {
+          "turn_sequence": 4,
+          "expected_agent_revision": 4,
+          "command": {
+            "type": "cancel"
+          }
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "response_not_found",
+            "message": "The requested response or conversation is unavailable.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "stop-receipt-v2-anonymous-submit",
+      "operation": "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+      "scenario": "response_controls_v2_receipt_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls/lookup",
+        "headers": {
+          "Idempotency-Key": "anonymous",
+          "content-type": "application/json"
+        },
+        "body": {
+          "turn_sequence": 4,
+          "expected_agent_revision": 4,
+          "command": {
+            "type": "cancel"
+          }
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "authentication_required",
+            "message": "A current authenticated request credential is required.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "stop-receipt-v2-missing-key",
+      "operation": "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+      "scenario": "response_controls_v2_receipt_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "turn_sequence": 4,
+          "expected_agent_revision": 4,
+          "command": {
+            "type": "cancel"
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "invalid_idempotency_key",
+            "message": "Supply exactly one retained idempotency key.",
+            "param": "Idempotency-Key"
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "stop-receipt-v2-unknown-body",
+      "operation": "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+      "scenario": "response_controls_v2_receipt_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls/lookup",
+        "headers": {
+          "Idempotency-Key": "unknown",
+          "content-type": "application/json"
+        },
+        "body": {
+          "turn_sequence": 4,
+          "expected_agent_revision": 4,
+          "command": {
+            "type": "cancel"
+          },
+          "actor": "forged"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "invalid_control_request",
+            "message": "Supply only turn_sequence, expected_agent_revision and a supported control command.",
+            "param": "body"
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

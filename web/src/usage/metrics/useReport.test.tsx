@@ -122,14 +122,19 @@ it('ignores a late response from the previous selection', async () => {
   await act(async () => resolveOld(reportFixture(false, 'old-report')));
   expect(result.current.report?.report_id).toBe('new-report');
 });
-it.each([401, 403, 404])('clears retained report data after access refusal %s', async (status) => {
+it.each([
+  [401, 'signInRequired'],
+  [403, 'denied'],
+  [404, 'denied'],
+] as const)('clears retained report data after HTTP %s', async (status, classification) => {
   const api = metricsClient();
   const { result } = renderHook(() => useUsageReport(api, defaultSelection, false));
   await waitFor(() => expect(result.current.report).toBeDefined());
   api.create.mockRejectedValueOnce(new ApiError(status, 'Refused'));
   act(() => result.current.refresh());
-  await waitFor(() => expect(result.current.error?.denied).toBe(true));
+  await waitFor(() => expect(result.current.error?.[classification]).toBe(true));
   expect(result.current.report).toBeUndefined();
+  expect(result.current.fallback).toBeUndefined();
 });
 it('honors backoff before automatically retrying without showing a zero total', async () => {
   const api = metricsClient();
@@ -279,4 +284,19 @@ it('uses the legacy report flow only for an explicitly unsupported latest route'
   await waitFor(() => expect(result.current.report?.report_id).toBe('report-one'));
   expect(latest).toHaveBeenCalledTimes(1);
   expect(api.create).toHaveBeenCalledTimes(1);
+});
+
+it('reuses a disabled view negotiation for repeated selections within the same session', async () => {
+  const api = metricsClient(true);
+  const latest = vi.fn().mockRejectedValue(new ApiError(501, 'disabled', 'report_view_disabled'));
+  (api as unknown as { latest: typeof latest }).latest = latest;
+  const first = renderHook(() => useUsageReport(api, defaultSelection, true));
+  await waitFor(() => expect(first.result.current.report?.report_id).toBe('report-one'));
+  first.unmount();
+
+  const nextSelection = { ...defaultSelection, range: '7d' as const };
+  const second = renderHook(() => useUsageReport(api, nextSelection, true));
+  await waitFor(() => expect(second.result.current.report?.report_id).toBe('report-one'));
+  expect(latest).toHaveBeenCalledTimes(1);
+  expect(api.create).toHaveBeenCalledTimes(2);
 });

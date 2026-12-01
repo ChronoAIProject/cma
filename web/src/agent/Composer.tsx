@@ -23,6 +23,7 @@ import {
   type DraftAttachment,
   type UploadAttachment,
 } from './attachments';
+import type { MessageMediaAccess } from './mediaSources';
 import { useComposerAttachments } from './useComposerAttachments';
 import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
@@ -31,12 +32,11 @@ import { commandRefusal, type SessionCommand } from './slashCommands';
 import { SteeringModePicker, type SteeringMode } from './SteeringMode';
 import './Composer.css';
 import type { ResponseControlAvailability } from './controlReadiness';
-import { ResponseStop, useResponseStop } from './ResponseStop';
+import { ResponseStop, useResponseStop, type ResponseStopState } from './ResponseStop';
 import {
   ComposerSuggestionEditor,
   type ComposerSuggestionEditorHandle,
 } from './ComposerSuggestionEditor';
-
 interface ComposerProps {
   readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;
@@ -54,7 +54,9 @@ interface ComposerProps {
   readonly starting?: boolean;
   readonly controlsUnavailable?: boolean;
   readonly responseControls?: ResponseControlAvailability;
+  readonly responseStopState?: ResponseStopState;
   readonly requestPending?: boolean;
+  readonly inputCoolingDown?: boolean;
   readonly acceptedMessage?: string;
   readonly acceptedSteeringMessage?: string;
   readonly acceptedInterruptionMessage?: string;
@@ -62,6 +64,7 @@ interface ComposerProps {
   readonly busy: boolean;
   readonly quickMessages?: readonly TriggerQuickMessage[];
   readonly uploadAttachment?: UploadAttachment;
+  readonly attachmentMedia?: MessageMediaAccess;
   readonly firstTextSend?: FirstTextSend;
   readonly onSend: (
     content: string,
@@ -72,7 +75,6 @@ interface ComposerProps {
   /** The interrupt request is pending; the active turn remains server-authoritative. */
   readonly stopping?: boolean;
 }
-
 export function Composer({
   editorRef,
   suggestionScope,
@@ -90,7 +92,9 @@ export function Composer({
   starting = false,
   controlsUnavailable = false,
   responseControls,
+  responseStopState,
   requestPending = false,
+  inputCoolingDown = false,
   acceptedMessage,
   acceptedSteeringMessage,
   acceptedInterruptionMessage,
@@ -98,6 +102,7 @@ export function Composer({
   busy,
   quickMessages = [],
   uploadAttachment,
+  attachmentMedia,
   firstTextSend,
   onSend,
   onStop,
@@ -126,9 +131,11 @@ export function Composer({
     availability: responseControls ?? (controlsUnavailable ? 'unbound' : 'available'),
     busy,
     stopping,
+    state: responseStopState,
     onStop,
   });
   const noticeId = useId();
+  const sendBlocked = busy || requestPending || inputCoolingDown;
   const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
   const preparing = status === 'starting' && queueWhileStarting;
   const notice = inputAvailability.notice ?? pausedNotice;
@@ -219,7 +226,12 @@ export function Composer({
       inputRef.current?.focus({ preventScroll: true });
   }, [usable]);
 
-  useComposerResize(inputRef, visibleContent);
+  const inputPlaceholder = preparing
+    ? 'Message Agent'
+    : running && queueWhileRunning
+      ? "Add a follow-up — it'll be queued while the agent works"
+      : placeholder(status, onRestart !== undefined);
+  useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const prepare = quickMessage === undefined && canPrepareFirstSend;
@@ -227,12 +239,11 @@ export function Composer({
       message === '' ||
       composing.current ||
       !usable ||
-      busy ||
+      sendBlocked ||
       (running && !queueWhileRunning) ||
       (running && steeringMode === 'interrupt' && controlsUnavailable) ||
       starting ||
       (inputBlocked && !prepare) ||
-      requestPending ||
       (quickMessage === undefined && attachments.blocked) ||
       sending.current
     )
@@ -331,12 +342,11 @@ export function Composer({
         messages={quickMessages}
         disabled={
           !usable ||
-          busy ||
+          sendBlocked ||
           (running && !queueWhileRunning) ||
           starting ||
           inputBlocked ||
-          submitting ||
-          requestPending
+          submitting
         }
         onSend={submit}
       />
@@ -374,6 +384,7 @@ export function Composer({
         <div className="agent-composer__box">
           <ComposerAttachments
             {...attachments}
+            attachmentMedia={attachmentMedia}
             items={visibleAttachments}
             enabled={attachmentEnabled && uploadAttachment !== undefined}
             locked={submitting || requestPending}
@@ -387,16 +398,9 @@ export function Composer({
             aria-describedby={hasNotice ? noticeId : undefined}
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.open}
             aria-controls={commands.open ? commands.id : undefined}
             aria-activedescendant={commands.activeId}
-            placeholder={
-              preparing
-                ? 'Message Agent'
-                : running && queueWhileRunning
-                  ? "Add a follow-up — it'll be queued while the agent works"
-                  : placeholder(status, onRestart !== undefined)
-            }
+            placeholder={inputPlaceholder}
             onChange={(event) => {
               firstTextSend?.cancel();
               editorRef?.current?.discardUndo();
@@ -458,8 +462,8 @@ export function Composer({
             {steering && onSteeringModeChange !== undefined ? (
               <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
             ) : null}
-            <div className="agent-composer__actions">
-              {!running || (messageContent !== '' && queueWhileRunning) ? (
+            {!running || (messageContent !== '' && queueWhileRunning) ? (
+              <div className="agent-composer__actions">
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"
@@ -470,27 +474,23 @@ export function Composer({
                   disabled={
                     !usable ||
                     (running && !queueWhileRunning) ||
-                    busy ||
+                    sendBlocked ||
                     submitting ||
                     starting ||
                     (inputBlocked && !canPrepareFirstSend) ||
-                    requestPending ||
                     messageContent === '' ||
                     attachments.blocked ||
                     (running && steeringMode === 'interrupt' && controlsUnavailable)
                   }
                   aria-describedby={hasNotice ? noticeId : undefined}
                 />
-              ) : null}
-              {running && (messageContent === '' || !queueWhileRunning) ? (
-                <ResponseStop
-                  control={stopControl}
-                  shortcut={
-                    stopControl.enabled && inputFocused && !inputComposing && !commands.open
-                  }
-                />
-              ) : null}
-            </div>
+              </div>
+            ) : (
+              <ResponseStop
+                control={stopControl}
+                shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
+              />
+            )}
           </div>
         </div>
       </form>

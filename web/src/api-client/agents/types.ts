@@ -189,6 +189,7 @@ export const transcriptOutcome = tagged({
 export type TranscriptOutcome = Output<typeof transcriptOutcome>;
 export const transcriptMessage = object({
   sequence: positiveInteger,
+  command_id: optional(text),
   role: enumeration('user', 'assistant'),
   content: text,
   appended_at: text,

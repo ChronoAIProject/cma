@@ -50,6 +50,46 @@ impl AgentLogStore for InMemorySandboxStore {
         Ok(rows)
     }
 
+    async fn agent_log_prefix_with_tail(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+        let state = self.lock();
+        let current = state
+            .agents
+            .get(&agent.id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if current.created_at != agent.created_at
+            || current.owner != agent.owner
+            || current.worktree_id != agent.worktree_id
+            || current.workspace_id != agent.workspace_id
+            || current.sandbox_id != agent.sandbox_id
+        {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        let entries = state
+            .agent_logs
+            .get(&agent.id)
+            .map_or(&[][..], Vec::as_slice);
+        if entries.len() as u64 != current.conversation.last_seq
+            || agent.conversation.last_seq > current.conversation.last_seq
+            || entries
+                .iter()
+                .enumerate()
+                .any(|(offset, entry)| entry.agent_id != agent.id || entry.seq != offset as u64 + 1)
+        {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        #[cfg(test)]
+        self.log_rows_read.fetch_add(
+            agent.conversation.last_seq as usize,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        Ok(Some(
+            entries[..agent.conversation.last_seq as usize].to_vec(),
+        ))
+    }
+
     async fn agent_log_range(
         &self,
         agent_id: &AgentId,

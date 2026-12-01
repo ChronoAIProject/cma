@@ -19,6 +19,8 @@ pub mod transport;
 
 mod renewal;
 pub use renewal::{RenewalArm, RenewalEvidence, RenewalOutcome};
+mod revoke;
+pub use revoke::{RevokeArm, RevokeCase};
 
 const MAX_ARMS: usize = 32;
 const MAX_LIFETIME: Duration = Duration::from_secs(30);
@@ -27,6 +29,7 @@ const MAX_LIFETIME: Duration = Duration::from_secs(30);
 pub struct Registry {
     entries: Arc<Mutex<HashMap<ControlContext, Entry>>>,
     renewal: Arc<Mutex<Option<renewal::Entry>>>,
+    revoke: Arc<Mutex<std::sync::Weak<revoke::Entry>>>,
 }
 
 struct Entry {

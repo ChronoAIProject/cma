@@ -30,12 +30,14 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     super::usage_reports::JOBS,
     super::usage_reports::ROWS,
     super::usage_reports::CHARTS,
+    super::migrations::usage_projections::COLLECTION,
     super::usage_reports::CONTROL,
     super::request_limits::COLLECTION,
     "visitor_launch_days",
     crate::document_artifacts::COLLECTION,
     crate::document_artifacts::QUOTA_COLLECTION,
     super::native_warm_pools::COLLECTION,
+    super::native_cold_pool_retirements::COLLECTION,
     super::native_prepared::COLLECTION,
     "runtime_backend_routes",
     "activity",
@@ -192,6 +194,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
 ];
 // These stores activate separately. Existing credentials still start while disabled.
 pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
+    super::migrations::usage_projections::COLLECTION,
     retained_consents::COLLECTION,
     super::migrations::measured_custody::COLLECTION,
     super::migrations::measured_batches::COLLECTION,
@@ -210,6 +213,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::agent_observation::COLLECTION,
     super::released_runtimes::COLLECTION,
     super::released_runtimes::TRANSITIONS_COLLECTION,
+    super::native_cold_pool_retirements::COLLECTION,
     super::creation_outcomes::COLLECTION,
     // Resource execution reads its activation record on ordinary share and
     // revocation paths; credentials issued before it still start.
@@ -218,6 +222,8 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     "resource_execution_records_v1",
     "resource_revocation_operations_v1",
 ];
+const USAGE_PROJECTIONS: &str = super::migrations::usage_projections::COLLECTION;
+const USAGE_PROJECTION_ACTIONS: &[&str] = &["find", "insert", "remove", "listIndexes"];
 mod measured;
 #[cfg(test)]
 use measured::MEASURED_CUSTODY;
@@ -322,6 +328,8 @@ fn validate_index_role(
                 action == "listCollections"
             } else if collection == super::provenance_progress::COLLECTION {
                 super::provenance_progress::ACTIONS.contains(&action)
+            } else if collection == USAGE_PROJECTIONS {
+                USAGE_PROJECTION_ACTIONS.contains(&action)
             } else if MEASURED_APPEND_ONLY.contains(&collection) {
                 MEASURED_CUSTODY_ACTIONS.contains(&action)
             } else if collection == MEASURED_MANIFESTS {
@@ -330,12 +338,10 @@ fn validate_index_role(
                 retained_consents::ACTIONS.contains(&action)
             } else if migration_ledger && collection == MIGRATION_COLLECTION {
                 MIGRATION_ACTIONS.contains(&action)
-            } else if metadata_collections.contains(&collection)
-                && (ACTIONS.contains(&action) || ACTIVITY_INSPECTION_ACTIONS.contains(&action))
-            {
-                true
             } else {
-                ACTIONS.contains(&action)
+                runtime_role::actions_for(collection).contains(&action)
+                    || (metadata_collections.contains(&collection)
+                        && ACTIVITY_INSPECTION_ACTIONS.contains(&action))
                     || (collection == "binding_conversations" && action == "dropIndex")
             }) {
                 return Err(denied());
@@ -366,13 +372,21 @@ fn validate_index_role(
     {
         return Err(denied());
     }
+    if grants.get(USAGE_PROJECTIONS).is_some_and(|actions| {
+        !USAGE_PROJECTION_ACTIONS
+            .iter()
+            .all(|action| actions.contains(*action))
+    }) {
+        return Err(denied());
+    }
     if !measured::complete(&grants)
         || !COLLECTIONS.iter().all(|name| {
             *name == retained_consents::COLLECTION
                 || *name == MEASURED_MANIFESTS
+                || *name == USAGE_PROJECTIONS
                 || MEASURED_APPEND_ONLY.contains(name)
                 || (OPTIONAL_COLLECTIONS.contains(name) && !grants.contains_key(*name))
-                || ACTIONS
+                || runtime_role::actions_for(name)
                     .iter()
                     .all(|action| grants.get(*name).is_some_and(|s| s.contains(*action)))
         })
@@ -432,16 +446,6 @@ pub(crate) async fn verify_with_authority(
             .map_err(|error| StoreError::Unavailable(error.into()))
         }
     }
-}
-
-#[cfg(test)]
-pub(crate) fn verify_activity_index_authority(
-    status: &Document,
-    database: &str,
-    authority: cma_service_auth::mongodb_authority::MongoAuthorityMode,
-    build: bool,
-) -> Result<(), StoreError> {
-    verify_index_operation_authority(status, database, authority, &["activity"], build)
 }
 
 pub(crate) fn verify_index_operation_authority(

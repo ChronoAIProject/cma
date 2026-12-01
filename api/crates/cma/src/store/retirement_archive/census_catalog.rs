@@ -11,19 +11,22 @@ pub(super) enum Policy {
     Independent,
     Empty,
 }
+use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 use Policy::*;
 
-// Deployment release authority is independent of any Sandbox. Keep it out
+// Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
 // of the persisted census so the preceding build can read these archives.
 pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     crate::store::released_runtimes::COLLECTION,
     crate::store::released_runtimes::TRANSITIONS_COLLECTION,
+    COLD_POOL_RETIREMENTS,
 ];
 
-// Detached receipts and measured billing custody have no entry in the Sandbox manifest.
+// Detached custody and disposable report projections have no Sandbox archive entry.
 pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
     super::super::retained_consents::COLLECTION,
     crate::store::migrations::measured_custody::COLLECTION,
+    crate::store::migrations::usage_projections::COLLECTION,
     crate::store::migrations::measured_batches::COLLECTION,
     crate::store::migrations::measured_index::PROJECTIONS,
     crate::store::migrations::measured_index::MANIFESTS,
@@ -51,6 +54,7 @@ pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("cma_document_artifacts", Documents),
     ("cma_document_quotas", Independent),
     ("native_warm_pool_targets", Independent),
+    (COLD_POOL_RETIREMENTS, Independent),
     ("released_runtimes", Independent),
     ("released_runtime_transitions", Independent),
     ("native_prepared_sandboxes", Empty),

@@ -77,12 +77,19 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
     };
   }
   if (next.activeRunId === undefined) next = { ...next, responseBinding: undefined };
+  if (
+    next.livePrefixUnverifiedRun !== undefined &&
+    (next.activeRunId !== next.livePrefixUnverifiedRun ||
+      (item.kind?.type === 'message' && item.kind.role === 'assistant'))
+  )
+    next = { ...next, livePrefixUnverifiedRun: undefined };
   if (item.kind?.type === 'stopped' || item.kind?.type === 'deleted')
     next = settleLiveRecovery({
       ...next,
       agentStatus: item.kind.type,
       agentStatusAt: item.appended_at,
       liveGapRuns: undefined,
+      livePrefixUnverifiedRun: undefined,
       activeRunId: undefined,
       activeRunStartedAt: undefined,
       responseBinding: undefined,
@@ -181,14 +188,16 @@ export function foldV2Frame(
     const runId =
       frame.data.turn_sequence === null ? state.latestTurnId : String(frame.data.turn_sequence);
     if (runId !== undefined && state.turnOutcomes?.[runId] !== undefined) return state;
-    // This is also the initial stream handshake after a complete snapshot.
-    // An active server turn alone is not evidence that this view lost anything.
+    // This handshake does not assert that frames were lost. An active turn's
+    // first visible reply may nevertheless start after the provider's prefix.
     if (
       frame.data.reason === 'reconnected' &&
-      !state.messages.some((message) => message.liveOnly) &&
-      state.reasoning.length === 0
+      !state.messages.some((message) => message.liveOnly && message.runId === runId) &&
+      !state.reasoning.some((block) => block.runId === runId)
     )
-      return state;
+      return runId !== undefined && runId === state.activeRunId && frame.data.turn_sequence !== null
+        ? { ...state, livePrefixUnverifiedRun: runId }
+        : state;
     return gap(
       state,
       `live-gap:${state.cursor}`,

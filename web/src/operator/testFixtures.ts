@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import { metricsClient } from '../usage/metrics/testFixtures';
 import type {
+  ActivitySummary,
   AdminProfileSummary,
   AdminSandboxDetail,
   AdminSandboxSummary,
@@ -12,6 +13,14 @@ import type {
 import type { OperatorClient } from './client';
 
 export const now = '2026-09-06T01:00:00Z';
+export const activityRow = (id: string): ActivitySummary => ({
+  id,
+  at: now,
+  actor: null,
+  action: 'read',
+  target: { kind: 'resource', id },
+  outcome: { status: 'succeeded' },
+});
 export const sandboxRow: AdminSandboxSummary = {
   id: 'sbx-1',
   name: 'Research Sandbox',
@@ -131,6 +140,13 @@ export function operatorClient() {
         id,
         target_replicas: body.target_replicas,
         revision: body.expected_revision + 1,
+      })),
+    reconcileWarmPool: vi
+      .fn<OperatorClient['admin']['reconcileWarmPool']>()
+      .mockImplementation(async (id, body) => ({
+        ...warmPool,
+        id,
+        revision: body.expected_revision,
       })),
     listSandboxes: vi
       .fn<OperatorClient['admin']['listSandboxes']>()

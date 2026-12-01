@@ -1,11 +1,14 @@
+use super::client_network::normalize_client_ip;
 use async_trait::async_trait;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use layer1_public::rest::{LaunchQuota, LaunchQuotaError};
 use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, Caller,
     Capability, Page, PlatformSettings, PlatformSettingsService, PlatformSettingsStore, StoreError,
     StoredPlatformSettings, SubjectId,
 };
+use std::net::SocketAddr;
 use std::{
     num::NonZeroU32,
     sync::Mutex,
@@ -39,6 +42,7 @@ impl MutableSettings {
         let mut settings = PlatformSettings::default();
         settings.limits.visitor_max_launches_per_day = visitor_launch_limit;
         Self(Mutex::new(StoredPlatformSettings {
+            changes: Default::default(),
             revision: 1,
             settings,
         }))
@@ -70,6 +74,7 @@ impl PlatformSettingsStore for MutableSettings {
             });
         }
         *stored = StoredPlatformSettings {
+            changes: Default::default(),
             revision: expected_revision + 1,
             settings: settings.clone(),
         };

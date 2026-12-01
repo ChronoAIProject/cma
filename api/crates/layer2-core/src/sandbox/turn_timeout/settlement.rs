@@ -70,13 +70,16 @@ impl TurnTimeoutSettlement {
         }
         if let Some(previous) = &snapshot.checkpoint {
             previous.validate().map_err(|_| TurnTimeoutError::Invalid)?;
-            if !previous.matches(current) {
+            if previous.runtime_generation > target.runtime_generation
+                || (!previous.assembly.is_empty() && !previous.matches(current))
+            {
                 return Err(TurnTimeoutError::Conflict);
             }
         }
         let assembly = snapshot
             .checkpoint
             .as_ref()
+            .filter(|previous| previous.matches(current))
             .map(|previous| previous.assembly.clone())
             .unwrap_or_default();
         let terminal = timeout.expire(expected_revision, now_ms)?;
@@ -156,6 +159,10 @@ impl TurnTimeoutSettlement {
             output: snapshot
                 .checkpoint
                 .as_ref()
+                .filter(|previous| {
+                    previous.native_conversation_id == target.conversation_id
+                        && previous.runtime_generation == target.runtime_generation
+                })
                 .and_then(|previous| previous.output.clone()),
         };
         checkpoint

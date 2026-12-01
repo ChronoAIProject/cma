@@ -58,11 +58,13 @@ pub(crate) async fn enforce(
     // Request cancellation must not make capacity reusable while the execution
     // or its driver work is still being joined. The bounded stage owns custody.
     let context = layer2_core::diagnostic_context::DiagnosticContext::current();
-    let execution = tokio::spawn(context.scope(async move {
-        let _permit = permit;
-        let _priority = crate::background::shared().foreground();
-        next.run(request).await
-    }));
+    let execution = tokio::spawn(layer1_public::request_custody::hold(context.scope(
+        async move {
+            let _permit = permit;
+            let _priority = crate::background::shared().foreground();
+            next.run(request).await
+        },
+    )));
     match execution.await {
         Ok(response) => response,
         Err(_) => {

@@ -18,12 +18,16 @@ fn view() -> WarmPoolView {
         cpu_millis: 1000,
         memory_mib: 1024,
         target_replicas: 2,
+        provider_target_replicas: None,
         ready_replicas: None,
         observed: false,
         status: "pending".into(),
+        retirement_status: None,
         resource_name: None,
         error: None,
+        reconciliation_failure: None,
         machine: false,
+        current_runtime: None,
     }
 }
 
@@ -47,14 +51,46 @@ impl Pools {
 #[async_trait]
 impl WarmPoolAdministration for Pools {
     async fn list(&self, _: &Caller) -> Result<WarmPoolList, WarmPoolError> {
+        let retiring_desktop = WarmPoolView {
+            id: "wp_contract_retiring_desktop".into(),
+            config_sha256: "f".repeat(64),
+            resource_name: Some("pool-contract-retiring-desktop".into()),
+            cpu_millis: 2000,
+            target_replicas: 0,
+            provider_target_replicas: Some(2),
+            retirement_status: Some("pending".into()),
+            ..desktop_view()
+        };
         self.result(WarmPoolList {
-            items: vec![view(), desktop_view()],
+            items: vec![
+                WarmPoolView {
+                    current_runtime: Some(true),
+                    ..view()
+                },
+                WarmPoolView {
+                    current_runtime: Some(true),
+                    ..desktop_view()
+                },
+                WarmPoolView {
+                    current_runtime: Some(false),
+                    ..retiring_desktop
+                },
+            ],
             default_image: view().image,
             default_cpu_millis: 1000,
             default_memory_mib: 1024,
             default_config_sha256: Some("d".repeat(64)),
             available: true,
             machine_image: Some(desktop_view().image),
+            machine_config_sha256: Some("e".repeat(64)),
+            default_claim_pool_id: None,
+            machine_claim_pool_id: Some(desktop_view().id),
+            default_capacity_pool_id: None,
+            machine_capacity_pool_id: Some(desktop_view().id),
+            runtime_versions: vec![WarmPoolRuntimeVersion {
+                image: desktop_view().image,
+                version: "1.2.3".into(),
+            }],
         })
     }
 
@@ -81,6 +117,18 @@ impl WarmPoolAdministration for Pools {
         self.result(WarmPoolView {
             revision: body.expected_revision + 1,
             target_replicas: body.target_replicas,
+            ..view()
+        })
+    }
+
+    async fn reconcile(
+        &self,
+        _: &Caller,
+        _: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        self.result(WarmPoolView {
+            revision: body.expected_revision,
             ..view()
         })
     }

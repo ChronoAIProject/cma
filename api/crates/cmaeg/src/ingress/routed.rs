@@ -39,6 +39,9 @@ use cmaeg_core::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 use tokio::sync::OwnedSemaphorePermit;
+
+pub(crate) const TARGET_UNKNOWN: &str = "target_unknown";
+
 #[derive(Clone)]
 pub struct VerifiedIngress {
     quote: super::quoted_context::Intake,
@@ -255,18 +258,8 @@ impl RoutedIngress {
                     ));
                 }
                 custom::validate_media(request, &plan, &self.custom_media_providers)?;
-                validate_routed_delivery_with_sync(
-                    &request.channel,
-                    &plan,
-                    self.sync_delivery_enabled,
-                )
-                .map_err(|_| {
-                    Problem::new(
-                        ProblemCode::AdmissionRefused,
-                        422,
-                        "routed_delivery_unsupported",
-                    )
-                })?;
+                self.require_sync_delivery(request)?;
+                self.validate_delivery(request, &plan)?;
                 let (assigned, assignment) = if let Some(target) =
                     plan.targets.iter_mut().find(|target| {
                         target.consumer.is_default()
@@ -279,7 +272,18 @@ impl RoutedIngress {
                     desired.consumer = None;
                     desired.conversation_id = target.event.conversation_id.clone();
                     let (mut assigned, assignment) = self.assign_profile(&desired).await?;
-                    target.provider = assigned.channel.definition.provider.clone();
+                    target.provider = assigned
+                        .channel
+                        .consumer(Some(&target.consumer))
+                        .ok_or_else(|| {
+                            Problem::new(
+                                ProblemCode::AdmissionRefused,
+                                403,
+                                "routing_admission_refused",
+                            )
+                        })?
+                        .provider
+                        .clone();
                     assigned.consumer = request.consumer.clone();
                     assigned.conversation_id = request.conversation_id.clone();
                     (assigned, assignment)

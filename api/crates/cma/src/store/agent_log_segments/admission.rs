@@ -22,6 +22,7 @@ use layer2_core::sandbox::{
     AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus,
 };
 use mongodb::bson::doc;
+mod first_message;
 mod history;
 pub(in crate::store) mod replay;
 mod reuse;
@@ -78,6 +79,9 @@ pub(in crate::store) async fn apply_catalogue(
         return Ok(replay);
     }
 
+    // Retained admissions replay above with their original execution identity.
+    let path = first_message::AdmissionPath::classify(admission, common_launch.is_some())
+        .map_err(ApplyError::Domain)?;
     if let Some(launch) = &persisted_launch {
         let database = store.client.database(&store.agents.namespace().db);
         if !crate::store::trigger_definitions::fence_new_agent_publisher(
@@ -280,13 +284,12 @@ pub(in crate::store) async fn apply_catalogue(
         | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
+    let destination = store
+        .managed_resume_destination(&sandbox, scope.session())
+        .await
+        .map_err(ApplyError::Domain)?;
     let revival = admission
-        .record_parent_admission(
-            &mut next_sandbox,
-            &workspace,
-            cause,
-            store.managed_agent_release_for(&sandbox).as_deref(),
-        )
+        .record_parent_admission(&mut next_sandbox, &workspace, cause, destination.as_deref())
         .map_err(ApplyError::Domain)?;
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
     advance_sandbox(store, &sandbox, &next_sandbox, scope.session()).await?;
@@ -313,16 +316,28 @@ pub(in crate::store) async fn apply_catalogue(
         .await
         .map_err(classify_log_insert)?;
 
-    if let Some(launch) = common_launch {
+    if path.attaches() {
         Box::pin(crate::store::trigger_first_messages::attach(
             store,
-            launch,
+            common_launch,
             admission,
             &mut creation.agent,
             scope.session(),
         ))
         .await
         .map_err(ApplyError::from)?;
+    }
+    if path == first_message::AdmissionPath::Onboarding
+        && creation
+            .agent
+            .conversation
+            .first_message
+            .as_ref()
+            .is_none_or(|first| first.common_binding.is_none())
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+            "lifecycle first-message binding was not attached",
+        )));
     }
     let revival_event = match revival {
         Some(event) => Some(

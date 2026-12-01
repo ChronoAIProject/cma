@@ -122,6 +122,9 @@ pub(super) fn validate_advance_history(
         return Err(SandboxStoreError::Conflict);
     }
     let mut expected_debt = current.work.cleanup_debt.clone();
+    if retired_process_absent && current.work.step == AgentWorkStep::RemoveWorktree {
+        expected_debt.retain(|debt| debt.step != AgentWorkStep::AddWorktree);
+    }
     if let Some(receipt) = appended {
         if receipt.step != current.work.step
             || receipt.completed_at != mutation.appended_at
@@ -322,6 +325,11 @@ pub(super) fn validate_evidence(
             mutation.agent_logs.as_slice(),
             [AgentLogKind::Stopped { reason }]
                 | [AgentLogKind::TurnInterrupted { .. }, AgentLogKind::Stopped { reason }]
+                | [
+                    AgentLogKind::TurnInterrupted { .. },
+                    AgentLogKind::FirstMessageChanged { state: crate::sandbox::FirstMessageDelivery::Failed, .. },
+                    AgentLogKind::Stopped { reason },
+                ]
                 if next.stop_reason.as_ref().is_some_and(|stop| stop.as_str() == reason)
         ),
         PublicationKind::Delete => {

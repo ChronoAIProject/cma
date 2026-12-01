@@ -106,6 +106,25 @@ pub trait AgentLogStore: Send + Sync {
         Ok(entries)
     }
 
+    /// Read exactly `limit` consecutive legacy rows after `after` within
+    /// the authorized Agent's captured log. `None` means the byte budget
+    /// was exhausted. Persistent stores enforce the byte budget as they read.
+    async fn agent_log_answer_range(
+        &self,
+        agent: &Agent,
+        after: u64,
+        limit: u16,
+        _byte_budget: usize,
+    ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+        let through = after
+            .checked_add(u64::from(limit))
+            .filter(|through| *through <= agent.conversation.last_seq)
+            .ok_or(SandboxStoreError::InvalidPage)?;
+        self.agent_log_range(&agent.id, after, through, limit)
+            .await
+            .map(Some)
+    }
+
     /// Stream one validated source interval into a bounded projection. Mongo
     /// overrides this to retain only one raw BSON row at a time. The visitor is
     /// called for every row, even after its output byte budget has been filled.
@@ -198,6 +217,31 @@ pub trait AgentLogStore: Send + Sync {
         _agent: &Agent,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         Ok(None)
+    }
+
+    /// Complete command-bound reads require one snapshot for the prefix and
+    /// its dispatch proof. A paged compatibility read cannot supply it.
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &Agent,
+        binding: &crate::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        let entries = self
+            .agent_log_prefix_with_tail(agent)
+            .await?
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("bound log capture is unavailable".into())
+            })?;
+        let point = |sequence: u64| {
+            usize::try_from(sequence.checked_sub(1)?)
+                .ok()
+                .and_then(|i| entries.get(i))
+        };
+        binding.verify(
+            point(binding.operation_sequence),
+            point(binding.turn_sequence),
+        )?;
+        Ok(entries)
     }
 
     /// Read the exact prefix needed for a captured Agent projection.

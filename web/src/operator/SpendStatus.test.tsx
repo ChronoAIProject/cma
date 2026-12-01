@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ApiError, type PlatformSpend } from '@cma/client';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
@@ -58,9 +58,21 @@ async function check(spend: PlatformSpend) {
   return { client, user };
 }
 
-it('distinguishes metering that is not enabled from an unavailable enabled period', async () => {
+it('distinguishes metering that is not enabled from an unavailable enabled period (#4955)', async () => {
   const { client } = await check({ metering_enabled: false, settings_revision: 1 });
-  await screen.findByText(/Platform spend metering is not enabled/);
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent(
+    'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
+  );
+  expect(status).not.toHaveTextContent(/in the platform period/i);
+  expect(screen.getByRole('link', { name: 'Platform period' })).toHaveAttribute(
+    'href',
+    '#setting-platform_period',
+  );
+  expect(screen.getByRole('link', { name: 'Cloud metering' })).toHaveAttribute(
+    'href',
+    '#setting-cloud_metering',
+  );
   expect(screen.queryByText(/Metering unavailable/)).not.toBeInTheDocument();
   expect(
     screen.queryByRole('button', { name: 'Record cloud observation' }),
@@ -151,4 +163,101 @@ it('reports unavailable writes and unavailable platform spend as retained entrie
     expect(client.admin.recordSpendObservation).toHaveBeenCalledTimes(1);
     cleanup();
   }
+});
+
+it('keeps focus on Check platform spend and announces loading and settled status in a persistent polite live region (#4930)', async () => {
+  const client = operatorClient();
+  let finishFirst!: (value: PlatformSpend) => void;
+  let finishSecond!: (value: PlatformSpend) => void;
+  client.admin.readSpend
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        }),
+    );
+
+  render(<SpendStatus client={client} disabled={false} />);
+  const liveRegion = screen.getByRole('status');
+  expect(liveRegion).toHaveAttribute('aria-live', 'polite');
+  expect(liveRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(liveRegion).toHaveTextContent('');
+
+  const checkButton = screen.getByRole('button', { name: 'Check platform spend' });
+  checkButton.focus();
+  expect(checkButton).toHaveFocus();
+
+  fireEvent.click(checkButton);
+  expect(checkButton).toBeDisabled();
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent('Checking platform spend…');
+
+  await act(async () => finishFirst({ metering_enabled: false, settings_revision: 1 }));
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent(
+    'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
+  );
+  expect(checkButton).toBeEnabled();
+  expect(checkButton).toHaveFocus();
+
+  // Second check transitions back through Checking… -> settled on the same live region node.
+  fireEvent.click(checkButton);
+  expect(liveRegion).toHaveTextContent('Checking platform spend…');
+
+  await act(async () => finishSecond(open));
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent(
+    'Platform spend is open. New spend commitments are admitted.',
+  );
+  expect(checkButton).toHaveFocus();
+});
+
+it('clears loading status on error and restores focus to Check platform spend without hijacking user focus (#4930)', async () => {
+  const client = operatorClient();
+  let rejectFirst!: (reason: unknown) => void;
+  let rejectSecond!: (reason: unknown) => void;
+  client.admin.readSpend
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFirst = reject;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSecond = reject;
+        }),
+    );
+
+  render(
+    <>
+      <SpendStatus client={client} disabled={false} />
+      <button type="button">Other control</button>
+    </>,
+  );
+
+  const liveRegion = screen.getByRole('status');
+  const checkButton = screen.getByRole('button', { name: 'Check platform spend' });
+  const otherButton = screen.getByRole('button', { name: 'Other control' });
+
+  checkButton.focus();
+  fireEvent.click(checkButton);
+  expect(liveRegion).toHaveTextContent('Checking platform spend…');
+
+  await act(async () => rejectFirst(new Error('offline')));
+  expect(liveRegion).toHaveTextContent('');
+  expect(screen.getByRole('alert')).toHaveTextContent(/operation could not be confirmed/);
+  expect(checkButton).toHaveFocus();
+
+  fireEvent.click(checkButton);
+  otherButton.focus();
+  await act(async () => rejectSecond(new Error('offline')));
+  expect(otherButton).toHaveFocus();
 });

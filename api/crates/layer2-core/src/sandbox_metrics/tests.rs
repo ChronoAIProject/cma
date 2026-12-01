@@ -48,7 +48,7 @@ fn series(metric: SourceMetric, values: &[(f64, f64)]) -> PhysicalSeries {
             .iter()
             .map(|(at, value)| Sample {
                 at: *at,
-                value: *value,
+                value: Some(*value),
             })
             .collect(),
     }
@@ -122,6 +122,43 @@ fn disk_capacity_changes_and_expires_independently_of_usage() {
     assert_eq!(disk.capacity_covered_seconds, 120.);
     assert_eq!(disk.capacity_integral, 1000. * 30. + 2000. * 90.);
     assert_eq!(disk.capacity_usage_integral, 100. * 60. + 200. * 60.);
+}
+
+#[test]
+fn stale_samples_end_counter_gauge_and_disk_capacity_coverage() {
+    let mut cpu = series(
+        SourceMetric::CpuCounter,
+        &[(0., 0.), (20., 20.), (30., 0.), (40., 90.), (60., 130.)],
+    );
+    cpu.samples[2].value = None;
+    let mut memory = series(
+        SourceMetric::WorkingSet,
+        &[(0., 100.), (30., 0.), (60., 200.)],
+    );
+    memory.samples[1].value = None;
+    let disk = series(SourceMetric::PvcUsed, &[(0., 100.)]);
+    let mut capacity = series(
+        SourceMetric::PvcCapacity,
+        &[(0., 1000.), (30., 0.), (60., 2000.)],
+    );
+    capacity.samples[1].value = None;
+
+    let totals = aggregate::totals(
+        &aggregate::aggregate(
+            &[binding(BindingKind::Compute), binding(BindingKind::Home)],
+            &[cpu, memory, disk, capacity],
+            Range { from: 0, to: 90 },
+        )
+        .unwrap(),
+    );
+    assert_eq!(totals[0].covered_seconds, 40.);
+    assert_eq!(totals[0].integral, 60.);
+    assert_eq!(totals[0].display_integral, 60.);
+    assert_eq!(totals[1].covered_seconds, 60.);
+    assert_eq!(totals[1].integral, 9_000.);
+    assert_eq!(totals[2].covered_seconds, 90.);
+    assert_eq!(totals[2].capacity_covered_seconds, 60.);
+    assert_eq!(totals[2].capacity_integral, 90_000.);
 }
 #[test]
 fn shared_pvc_is_counted_once_and_conflicting_attachments_are_refused() {
@@ -316,4 +353,70 @@ fn cpu_display_uses_two_minutes_while_integral_uses_exact_deltas() {
     assert_eq!(totals[0].covered_seconds, 15.);
     assert_eq!(totals[0].latest, Some(1.));
     assert_eq!(totals[0].observed_at, Some(120.));
+}
+
+#[test]
+fn row_lifecycle_is_response_only_optional_and_strictly_typed() {
+    let measurement = |metric| Measurement::project(&Aggregate::default(), metric, 1000, true, 0.);
+    let mut row = Row {
+        sandbox_id: "sbx_00000000000000000000000000000001".into(),
+        name: "Sandbox".into(),
+        owner: Owner {
+            subject: "owner".into(),
+            display_name: None,
+        },
+        status: "rotating".into(),
+        lifecycle: None,
+        runtime_version: Some("v2".into()),
+        agent_count: 1,
+        last_activity_at: Some(900),
+        allocation: Capacity::default(),
+        allocated_period: AllocatedPeriod::default(),
+        measured: Measured {
+            cpu: measurement(Metric::Cpu),
+            memory: measurement(Metric::Memory),
+            disk: measurement(Metric::Disk),
+        },
+        billing: Billing::default(),
+        shared_sandbox_usage: false,
+    };
+    let persisted = serde_json::to_value(&row).unwrap();
+    assert!(persisted.get("lifecycle").is_none());
+    let decoded_legacy: Row = serde_json::from_value(persisted).unwrap();
+    assert_eq!(decoded_legacy.lifecycle, None);
+
+    row.lifecycle = Some(UsageMetricLifecycle {
+        availability: UsageLifecycleAvailability::Authoritative,
+        status: Some("rotating".into()),
+        operation_purpose: Some("image_rotation".into()),
+        parked_runtime_update: Some(true),
+    });
+    let parked = serde_json::to_value(&row).unwrap();
+    assert_eq!(
+        parked["lifecycle"],
+        serde_json::json!({
+            "availability": "authoritative",
+            "status": "rotating",
+            "operation_purpose": "image_rotation",
+            "parked_runtime_update": true
+        })
+    );
+    assert_eq!(serde_json::from_value::<Row>(parked).unwrap(), row);
+
+    row.lifecycle = Some(UsageMetricLifecycle::unavailable());
+    let unavailable = serde_json::to_value(&row).unwrap();
+    assert_eq!(
+        unavailable["lifecycle"],
+        serde_json::json!({"availability": "unavailable"})
+    );
+    assert_eq!(serde_json::from_value::<Row>(unavailable).unwrap(), row);
+
+    assert!(
+        serde_json::from_value::<UsageMetricLifecycle>(serde_json::json!({
+            "availability": "authoritative",
+            "result": {"state": "failed"}
+        }))
+        .is_err()
+    );
+    assert_eq!(ALGORITHM_VERSION, 1);
 }

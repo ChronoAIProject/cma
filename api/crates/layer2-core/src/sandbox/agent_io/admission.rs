@@ -18,6 +18,7 @@ pub enum AgentSourceKind {
     UserInterface,
     Api,
     Trigger,
+    Onboarding,
     Channel,
 }
 
@@ -101,6 +102,29 @@ pub struct AgentCommandEnvelope {
 }
 
 impl AgentCommandEnvelope {
+    pub fn is_first_message(&self) -> bool {
+        matches!(self.actor, AgentActor::Trigger { .. })
+            || matches!(
+                self.source.kind,
+                AgentSourceKind::Trigger | AgentSourceKind::Onboarding
+            )
+    }
+
+    pub fn is_ordinary_append(&self) -> bool {
+        self.continuation.is_none()
+            && matches!(
+                self.source.kind,
+                AgentSourceKind::UserInterface | AgentSourceKind::Api
+            )
+            && matches!(
+                self.command,
+                AgentCommand::Message {
+                    order: super::AgentInputOrder::Append,
+                    ..
+                }
+            )
+    }
+
     /// Integrity checking is not authorization. Only the authorization service
     /// may select these identity fields before the ledger writes this record.
     pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {

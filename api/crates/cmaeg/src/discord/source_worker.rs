@@ -1,5 +1,6 @@
 //! One source's reconnect loop. A fresh lease is acquired for every attempt.
 use super::{
+    source_retry::{ResolutionRetry, ResolutionRetryPolicy},
     status::{FailureCode, NativeDiscordConnectionStatus, StatusAttempt, StatusRegistry},
     EndReason, GatewayEnd, GatewayError,
 };
@@ -29,6 +30,7 @@ pub(super) struct Timing {
     pub poll: Duration,
     pub retry: Duration,
     pub stop: Duration,
+    pub resolution_retry: ResolutionRetryPolicy,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -36,6 +38,7 @@ impl Default for Timing {
             poll: Duration::from_secs(10),
             retry: Duration::from_secs(5),
             stop: Duration::from_secs(5),
+            resolution_retry: ResolutionRetryPolicy::Fixed,
         }
     }
 }
@@ -53,21 +56,32 @@ pub(super) async fn run(
     // owns its history. Keep that tag until a successful read replaces it.
     let mut last_known_revision = None;
     let mut failures = 0u32;
+    let mut resolution_retry = ResolutionRetry::new(timing.resolution_retry, timing.poll);
     loop {
         if *shutdown.borrow() {
             break;
         }
         let revision = tokio::select! {
             changed = shutdown.changed() => { if changed.is_err() || *shutdown.borrow() { break; } else { continue; } },
-            revision = port.revision(&record) => revision,
+            revision = observed_revision(port.as_ref(), &record, "preconnect") => revision,
         };
         let revision = match revision {
-            Ok(revision) => revision,
+            Ok(revision) => {
+                resolution_retry.reset();
+                revision
+            }
             Err(error) => {
+                let delay =
+                    resolution_retry.refused(error, || uuid::Uuid::new_v4().as_u128() as u64);
+                metrics::histogram!(
+                    "cmaeg_discord_source_resolution_retry_delay_seconds",
+                    "policy" => timing.resolution_retry.label()
+                )
+                .record(delay.as_secs_f64());
                 status = statuses.begin(&record, last_known_revision.as_deref());
                 status_revision = None;
-                status.finish(error.into(), false, timing.poll);
-                if stopped(&mut shutdown, timing.poll).await {
+                status.finish(error.into(), false, delay);
+                if stopped(&mut shutdown, delay).await {
                     break;
                 }
                 continue;
@@ -99,7 +113,7 @@ pub(super) async fn run(
         let authority = async {
             loop {
                 tokio::time::sleep(timing.poll).await;
-                match port.revision(&record).await {
+                match observed_revision(port.as_ref(), &record, "active").await {
                     Ok(current) if current == revision => {
                         status.poll();
                     }
@@ -164,6 +178,22 @@ pub(super) async fn run(
     }
     status.stopped();
 }
+
+async fn observed_revision(
+    port: &dyn SourcePort,
+    record: &str,
+    phase: &'static str,
+) -> Result<String, GatewayError> {
+    let revision = port.revision(record).await;
+    let result = match revision {
+        Ok(_) => "ok",
+        Err(GatewayError::Authority) => "authority",
+        Err(_) => "other_error",
+    };
+    metrics::counter!("cmaeg_discord_source_revision_total", "phase" => phase, "result" => result)
+        .increment(1);
+    revision
+}
 fn retry_delay(attempt: &Attempt, failures: u32, base: Duration) -> Duration {
     if matches!(attempt.result, Err(GatewayError::SessionLimitUnavailable)) {
         let jitter = uuid::Uuid::new_v4().as_u128() as u64;
@@ -205,3 +235,7 @@ mod tests;
 #[cfg(test)]
 #[path = "source_discovery_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "source_resolution_retry_tests.rs"]
+mod resolution_retry_tests;

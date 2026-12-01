@@ -42,13 +42,13 @@ impl BindingCollections {
     }
 
     /// Requeue bookkeeping only: current binding/conversation must still own this command.
-    pub(in crate::store) async fn continuation_retry_authority(
+    pub(in crate::store) async fn continuation_retry_proof(
         &self,
         envelope: &layer2_core::sandbox::agent_io::AgentCommandEnvelope,
         session: &mut ClientSession,
-    ) -> Result<bool, FenceError> {
+    ) -> Result<Option<BindingConversationAuthority>, FenceError> {
         let Some(id) = envelope.authorization.authority_id.strip_prefix("binding:") else {
-            return Ok(false);
+            return Ok(None);
         };
         self.safety.require_associations()?;
         let Some(binding) = self
@@ -59,18 +59,17 @@ impl BindingCollections {
             .map(read_binding)
             .transpose()?
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(conversation) = self.conversations.find_one(doc! {"binding_id":id,"generation":integer(binding.generation)?,"record.agent_id":envelope.agent_id.as_str()}).session(&mut *session).await?.map(read_conversation).transpose()? else { return Ok(false); };
+        let Some(conversation) = self.conversations.find_one(doc! {"binding_id":id,"generation":integer(binding.generation)?,"record.agent_id":envelope.agent_id.as_str()}).session(&mut *session).await?.map(read_conversation).transpose()? else { return Ok(None); };
         let proof = BindingConversationAuthority {
             binding,
             conversation,
         };
         if proof.require_command(envelope).is_err() {
-            return Ok(false);
+            return Ok(None);
         }
-        self.conversation_authority(Some(&proof), session).await?;
-        Ok(true)
+        Ok(Some(proof))
     }
 
     pub(in crate::store) async fn conversation_authority(

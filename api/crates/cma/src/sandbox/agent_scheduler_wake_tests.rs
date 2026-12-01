@@ -1,6 +1,34 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
+async fn idle_discovery_preserves_admission_wake_and_falls_back_without_it() {
+    for wake in [true, false] {
+        let probe = Arc::new(Probe::default());
+        let scheduler = probe.scheduler(2).with_idle_discovery_pacing(true);
+        let admitted = scheduler.admitted.clone();
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = scheduler.spawn(signal);
+        settle().await;
+        let id = probe.put("agt_after_empty", Behavior::Complete);
+        let before = Instant::now();
+        if wake {
+            admitted.notify_one();
+        } else {
+            tokio::time::advance(Duration::from_secs(4)).await;
+            settle().await;
+            assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+            assert_eq!(probe.calls(&id), 0);
+            tokio::time::advance(SWEEP_INTERVAL).await;
+        }
+        settle().await;
+        assert_eq!(probe.calls(&id), 1);
+        assert_eq!(before.elapsed().as_secs(), if wake { 0 } else { 5 });
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn admission_wake_discovers_before_next_tick_without_extra_reconciliation() {
     let probe = Arc::new(Probe::default());
     let scheduler = probe.scheduler(2);
@@ -152,6 +180,54 @@ async fn event_driven_reconciliation_falls_back_after_a_missed_wake() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn paced_reconciliation_preserves_discovery_and_recovers_without_a_wake() {
+    let probe = Arc::new(Probe::default());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(2)
+        .with_idle_reconciliation_pacing(true)
+        .spawn(signal);
+    settle().await;
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+    let admitted = probe.put("agt_during_quiet_period", Behavior::Complete);
+    tokio::time::advance(SWEEP_INTERVAL).await;
+    settle().await;
+    assert_eq!(probe.calls(&admitted), 1);
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+    tokio::time::advance(PACED_RECONCILIATION_INTERVAL - SWEEP_INTERVAL).await;
+    settle().await;
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 2);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn paced_reconciliation_preserves_parent_and_ownership_wakes() {
+    for parent in [true, false] {
+        let probe = Arc::new(Probe::default());
+        let scheduler = probe.scheduler(2).with_idle_reconciliation_pacing(true);
+        let parent_ready = scheduler.parent_ready.clone();
+        let ownership = scheduler.ownership_acquired.clone();
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = scheduler.spawn(signal);
+        settle().await;
+        tokio::time::advance(SWEEP_INTERVAL).await;
+        settle().await;
+        assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+
+        if parent {
+            parent_ready.notify_waiters();
+        } else {
+            ownership.notify_one();
+        }
+        settle().await;
+        assert_eq!(probe.reconciles.load(Ordering::SeqCst), 2);
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn agent_reconciliation_continuation_resumes_after_fallback_and_yields_capacity() {
     let probe = Arc::new(Probe::default());
     let mut scheduler = probe.scheduler(2).with_resumable_reconciliation(true);
@@ -213,6 +289,26 @@ async fn event_driven_reconciliation_failure_does_not_stop_fallback() {
     settle().await;
 
     assert!(probe.reconciles.load(Ordering::SeqCst) > before + 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn ownership_acquired_wakes_event_driven_reconciliation_without_thirty_second_wait() {
+    let probe = Arc::new(Probe::default());
+    let mut scheduler = probe.scheduler(2);
+    scheduler.event_driven_reconciliation = true;
+    let ownership_acquired = scheduler.ownership_acquired.clone();
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    let before = probe.reconciles.load(Ordering::SeqCst);
+
+    ownership_acquired.notify_one();
+    tokio::time::advance(SWEEP_INTERVAL).await;
+    settle().await;
+
+    assert!(probe.reconciles.load(Ordering::SeqCst) > before);
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }

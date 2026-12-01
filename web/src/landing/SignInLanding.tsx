@@ -1,11 +1,10 @@
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LandingCharacter } from './LandingCharacter';
+import { AgentMascot } from '../brand/AgentMascot';
 import { Button } from '../ui/Button';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
 import './SignInLanding.css';
-import { useImageManagerAvailability } from '../services/ImageManagerRetirement';
 
 /** Where each service card returns after sign-in; every path is a canonical CMA route. */
 const SERVICES = [
@@ -37,14 +36,15 @@ const STEPS = [
 ] as const;
 
 export function SignInLanding({
+  as: Root = 'main',
   onSignIn,
   legalTerms,
 }: {
+  readonly as?: 'main' | 'div';
   readonly onSignIn: (returnTo?: string) => Promise<void>;
   /** Published terms the person accepts by continuing. */
   readonly legalTerms?: LegalTerms;
 }) {
-  const imageManager = useImageManagerAvailability();
   const [entering, setEntering] = useState<{ readonly returnTo?: string }>();
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
@@ -74,7 +74,7 @@ export function SignInLanding({
   }, [entering]);
   const busy = entering !== undefined;
   return (
-    <main
+    <Root
       className={`auth-gate sign-in-landing${busy ? ' sign-in-landing--entering' : ''}`}
       aria-busy={busy}
     >
@@ -117,8 +117,8 @@ export function SignInLanding({
               ) : null}
             </Presence>
           </div>
-          <div className="brand-home sign-in-landing__brand">
-            <LandingCharacter key={String(failed)} />
+          <div className="sign-in-landing__brand">
+            <AgentMascot visual={{ action: 'ready', label: 'Ready' }} size={96} decorative />
           </div>
         </section>
 
@@ -164,17 +164,9 @@ export function SignInLanding({
                 </Button>
               </article>
             ))}
-            {imageManager !== 'retired' ? (
-              <article className="sign-in-landing__card sign-in-landing__card--soon">
-                <h3>
-                  Image Manager <span className="sign-in-landing__soon">Coming soon</span>
-                </h3>
-                <p>Build runtime images and share them privately, with your team, or publicly.</p>
-              </article>
-            ) : null}
           </div>
         </section>
       </div>
-    </main>
+    </Root>
   );
 }

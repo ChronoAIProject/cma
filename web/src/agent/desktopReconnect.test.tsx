@@ -103,7 +103,7 @@ it('recovers from repeated 30-second stream drops followed by runtime unavailabi
     await advance(30_000);
     if (index === 5)
       discover.mockRejectedValueOnce(
-        new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable'),
+        new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable', undefined, 1_000),
       );
     act(() => connections[index]!.dispatchEvent(new Event('disconnect')));
     await advance(Math.min(30_000, 1_000 * 2 ** index));
@@ -210,8 +210,25 @@ it.each([401, 403])('stops on %s without claiming to reconnect', async (status) 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('stops immediately on terminal 503 desktop_runtime_unavailable without Retry-After and allows manual reconnect', async () => {
+  const { discover } = mount(
+    new ApiError(503, '<html>private detail</html>', 'desktop_runtime_unavailable'),
+  );
+  await advance(0);
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Desktop is currently unavailable. Reconnect when it becomes available.',
+  );
+  expect(document.body).not.toHaveTextContent('private detail');
+  expect(vi.getTimerCount()).toBe(0);
+  await advance(600_000);
+  expect(discover).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+  await advance(0);
+  expect(discover).toHaveBeenCalledTimes(2);
+});
+
 it.each([
-  new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable'),
+  new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable', undefined, 1_000),
   new ApiError(503, 'Synthetic failure', 'desktop_unavailable'),
   new Error('desktop_unavailable'),
   { status: 404, code: 'desktop_unavailable' },

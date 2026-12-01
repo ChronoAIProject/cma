@@ -2,14 +2,16 @@
 name = "layer2-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [features]
-qualification-hooks = []
+qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
 test-support = []
 
 [dependencies]
+cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 csv = "1.4"

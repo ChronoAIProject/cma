@@ -55,6 +55,7 @@ struct Retained {
 struct Peer {
     rows: Mutex<BTreeMap<String, Retained>>,
     channels: Mutex<BTreeMap<String, Retained>>,
+    get_counts: Mutex<BTreeMap<String, usize>>,
     requests: Mutex<Vec<Value>>,
     read_fault: Mutex<Option<store_diagnostics::ReadFault>>,
     telegram_calls: std::sync::atomic::AtomicUsize,
@@ -142,7 +143,7 @@ pub(super) fn owner(subject: &str, organization: bool) -> Creator {
         organization,
     }
 }
-pub(super) fn connection(subject: &str, organization: bool) -> Connection {
+pub(crate) fn connection(subject: &str, organization: bool) -> Connection {
     let timestamp = now();
     Connection {
         id: uuid::Uuid::new_v4().to_string(),
@@ -271,6 +272,12 @@ async fn load(
     if let Some(response) = store_diagnostics::read_fault(&peer, "get").await {
         return response;
     }
+    *peer
+        .get_counts
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     match peer.rows.lock().unwrap().get(&id) {
         Some(row) => Json(json!({"blob":row.blob,"version":row.version})).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -403,6 +410,7 @@ mod cancellation;
 mod discovery;
 mod lifecycle;
 mod outbox;
+mod recovery_reads;
 
 mod store_diagnostics;
 

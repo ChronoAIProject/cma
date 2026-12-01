@@ -378,7 +378,12 @@ impl HostedBackend for Backend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<layer3_adapter::wire::ResponseFrame> {
-        self.backend.exchange(handle, request).await
+        let operation = request.operation();
+        let reply = self.backend.exchange(handle, request).await?;
+        if operation == WireOperation::RuntimeStatus {
+            lifecycle::hold_runtime_status(&self.pools).await;
+        }
+        Ok(reply)
     }
     async fn open_agent(
         &self,
@@ -423,8 +428,11 @@ fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
 fn worker_with_config(
     harness: &Harness,
     pools: Arc<Pools>,
-    config: SandboxWorkerConfig,
+    mut config: SandboxWorkerConfig,
 ) -> Arc<SandboxWorker> {
+    config
+        .home_policy
+        .get_or_insert_with(home_tests::home_policy);
     let adapter = Arc::new(
         CodexAdapter::with_backend(
             Backend {
@@ -450,7 +458,7 @@ fn worker_with_config(
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
-        config.with_home_policy(Some(home_tests::home_policy())),
+        config,
     )
 }
 
@@ -475,20 +483,15 @@ pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> 
     })
 }
 
-#[path = "native_pool_lifecycle_tests.rs"]
-mod lifecycle;
-
-#[path = "native_home_routing_tests.rs"]
-mod routing;
-
 #[path = "native_home_admission_conflict_tests.rs"]
 mod admission_conflict;
-
 #[path = "native_claim_assignment_tests.rs"]
 mod assignment;
-
 #[path = "native_claim_cadence_tests.rs"]
 mod cadence;
-
+#[path = "native_pool_lifecycle_tests.rs"]
+mod lifecycle;
 #[path = "native_pool_release_admission_tests.rs"]
 mod release_admission;
+#[path = "native_home_routing_tests.rs"]
+mod routing;

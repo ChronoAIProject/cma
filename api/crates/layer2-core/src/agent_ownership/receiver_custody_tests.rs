@@ -119,3 +119,90 @@ async fn a_join_timeout_never_settles_a_receiver() {
         [ReceiverConfirmationCustody::NeverSent]
     );
 }
+
+#[tokio::test]
+async fn settle_transports_revokes_remaining_healthy_receivers_after_earlier_failure() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct ToggleReceiver {
+        id: &'static str,
+        acknowledge: AtomicBool,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ReceiverRevocation for ToggleReceiver {
+        fn identity(&self) -> String {
+            self.id.into()
+        }
+
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.acknowledge.load(Ordering::Acquire) {
+                Ok(())
+            } else {
+                Err(AdapterError::Unavailable("synthetic receiver error".into()))
+            }
+        }
+    }
+
+    for after_local_drain in [false, true] {
+        let authority = authority();
+        let dead_first = Arc::new(ToggleReceiver {
+            id: "a-dead-pre-pause",
+            acknowledge: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+        });
+        let healthy_middle = Arc::new(ToggleReceiver {
+            id: "b-healthy-post-resume",
+            acknowledge: AtomicBool::new(true),
+            calls: AtomicUsize::new(0),
+        });
+        let dead_last = Arc::new(ToggleReceiver {
+            id: "c-dead-tail",
+            acknowledge: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+        });
+        for receiver in [&dead_first, &healthy_middle, &dead_last] {
+            authority.register_receiver(receiver.clone()).unwrap();
+            authority
+                .begin_receiver_confirmation(&receiver.identity())
+                .unwrap();
+            authority.receiver_confirmed(&receiver.identity());
+        }
+
+        let first = if after_local_drain {
+            authority.revoke_transports_after_local_drain().await
+        } else {
+            authority.revoke_transports().await
+        };
+        assert!(matches!(first, Err(OwnershipError::Unavailable(_))));
+        assert_eq!(dead_first.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(healthy_middle.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(dead_last.calls.load(Ordering::SeqCst), 1);
+        {
+            let remaining = authority.receivers.lock().unwrap();
+            assert!(!remaining.contains_key("b-healthy-post-resume"));
+            assert!(remaining.contains_key("a-dead-pre-pause"));
+            assert!(remaining.contains_key("c-dead-tail"));
+            let confirmed = authority.confirmed_receivers.lock().unwrap();
+            assert!(!confirmed.contains("b-healthy-post-resume"));
+            assert!(confirmed.contains("a-dead-pre-pause"));
+            assert!(confirmed.contains("c-dead-tail"));
+        }
+
+        dead_first.acknowledge.store(true, Ordering::Release);
+        dead_last.acknowledge.store(true, Ordering::Release);
+        let second = if after_local_drain {
+            authority.revoke_transports_after_local_drain().await
+        } else {
+            authority.revoke_transports().await
+        };
+        assert!(second.is_ok());
+        assert_eq!(dead_first.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(healthy_middle.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(dead_last.calls.load(Ordering::SeqCst), 2);
+        assert!(authority.receivers.lock().unwrap().is_empty());
+        assert!(authority.confirmed_receivers.lock().unwrap().is_empty());
+    }
+}

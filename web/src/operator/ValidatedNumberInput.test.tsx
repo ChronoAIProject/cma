@@ -38,3 +38,61 @@ it('preserves explicit server errors and permits fractional steps', () => {
   expect(input).toHaveAttribute('aria-invalid', 'false');
   expect(input).not.toHaveAttribute('aria-describedby');
 });
+
+it('supports external aggregate invalid state and aria-describedby association', () => {
+  const view = render(
+    <>
+      <ValidatedNumberInput
+        aria-label="Seconds"
+        value={0}
+        min={0}
+        max={59}
+        invalid
+        describedBy="group-error"
+        onChange={() => {}}
+      />
+      <p id="group-error">Combined threshold must be at least 60 seconds.</p>
+    </>,
+  );
+  const input = screen.getByLabelText('Seconds');
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input).toHaveAccessibleDescription('Combined threshold must be at least 60 seconds.');
+  view.rerender(
+    <>
+      <ValidatedNumberInput aria-label="Seconds" value={0} min={0} max={59} onChange={() => {}} />
+      <p id="group-error">Combined threshold must be at least 60 seconds.</p>
+    </>,
+  );
+  expect(input).toHaveAttribute('aria-invalid', 'false');
+  expect(input).not.toHaveAttribute('aria-describedby');
+});
+
+it('updates a persistent live region when a focused number becomes invalid and is corrected', () => {
+  const field = (value: number) => (
+    <ValidatedNumberInput
+      aria-label="Count"
+      value={value}
+      min={0}
+      onChange={() => {}}
+      announceErrors
+    />
+  );
+  const view = render(field(1));
+  const input = screen.getByRole('spinbutton', { name: 'Count' }) as HTMLInputElement;
+  const announcement = screen.getByRole('status');
+  expect(announcement).toHaveAttribute('aria-live', 'polite');
+  expect(announcement).toBeEmptyDOMElement();
+
+  input.focus();
+  view.rerender(field(-1));
+  expect(input).toHaveFocus();
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input).toHaveAccessibleDescription(input.validationMessage);
+  expect(screen.getByRole('status')).toBe(announcement);
+  expect(announcement).toHaveTextContent(input.validationMessage);
+
+  view.rerender(field(0));
+  expect(input).toHaveAttribute('aria-invalid', 'false');
+  expect(input).not.toHaveAttribute('aria-describedby');
+  expect(announcement).toBeEmptyDOMElement();
+});

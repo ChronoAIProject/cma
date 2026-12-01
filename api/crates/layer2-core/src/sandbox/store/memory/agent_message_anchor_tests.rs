@@ -66,7 +66,7 @@ async fn attachment_restores_without_native_updates_and_later_publication_keeps_
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "retained prefix"),
+            &message_chunk("reply", "retained prefix"),
             NOW.into(),
         )
         .await
@@ -105,7 +105,7 @@ async fn attachment_restores_without_native_updates_and_later_publication_keeps_
         .unwrap()
         .matches(&published));
     replacement
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -122,7 +122,7 @@ async fn replacement_recovers_prefix_across_repeated_connection_publications() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "retained prefix "),
+            &message_chunk("reply", "retained prefix "),
             NOW.into(),
         )
         .await
@@ -142,7 +142,7 @@ async fn replacement_recovers_prefix_across_repeated_connection_publications() {
             &working.id,
             1,
             &mut fresh,
-            message_chunk("reply", "suffix"),
+            &message_chunk("reply", "suffix"),
             NOW.into(),
         )
         .await
@@ -161,7 +161,7 @@ async fn replacement_recovers_prefix_across_repeated_connection_publications() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            turn_ended(),
+            &turn_ended(),
             NOW.into(),
         )
         .await
@@ -181,7 +181,7 @@ async fn quiet_reattachment_durably_repairs_anchor_before_another_semantic_commi
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "retained prefix"),
+            &message_chunk("reply", "retained prefix"),
             NOW.into(),
         )
         .await
@@ -197,7 +197,7 @@ async fn quiet_reattachment_durably_repairs_anchor_before_another_semantic_commi
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            quiet,
+            &quiet,
             NOW.into(),
         )
         .await
@@ -245,7 +245,7 @@ async fn quiet_reattachment_durably_repairs_anchor_before_another_semantic_commi
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            turn_ended(),
+            &turn_ended(),
             NOW.into(),
         )
         .await
@@ -264,7 +264,7 @@ async fn publication_after_checkpoint_read_retries_the_same_suffix_once() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "prefix "),
+            &message_chunk("reply", "prefix "),
             NOW.into(),
         )
         .await
@@ -272,6 +272,7 @@ async fn publication_after_checkpoint_read_retries_the_same_suffix_once() {
     let interleaved = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(true),
     });
@@ -282,13 +283,13 @@ async fn publication_after_checkpoint_read_retries_the_same_suffix_once() {
             &working.id,
             1,
             &mut fresh,
-            message_chunk("reply", "suffix"),
+            &message_chunk("reply", "suffix"),
             NOW.into(),
         )
         .await
         .unwrap();
     replacement
-        .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -303,6 +304,7 @@ async fn lost_receipt_replay_after_publication_restores_prefix_without_duplicate
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });
@@ -311,7 +313,7 @@ async fn lost_receipt_replay_after_publication_restores_prefix_without_duplicate
     let chunk = message_chunk("reply", "retained answer");
     assert!(matches!(
         recorder
-            .record_update(&working.id, 1, &mut assembly, chunk.clone(), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &chunk, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(_))
     ));
@@ -325,7 +327,7 @@ async fn lost_receipt_replay_after_publication_restores_prefix_without_duplicate
     flaky.fail_next.store(true, Ordering::SeqCst);
     assert!(matches!(
         recorder
-            .record_update(&working.id, 1, &mut assembly, chunk.clone(), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &chunk, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(_))
     ));
@@ -336,7 +338,7 @@ async fn lost_receipt_replay_after_publication_restores_prefix_without_duplicate
         .unwrap();
     assert_eq!(repaired, original.reanchored(&current).unwrap());
     let replay = recorder
-        .record_update(&working.id, 1, &mut assembly, chunk, NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &chunk, NOW.into())
         .await
         .unwrap();
     assert_eq!(replay, original.outcome);
@@ -367,7 +369,7 @@ async fn lost_receipt_replay_after_publication_restores_prefix_without_duplicate
         .unwrap()
         .matches(&next));
     recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -385,7 +387,7 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
                 &working.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                message_chunk("reply", "prefix"),
+                &message_chunk("reply", "prefix"),
                 NOW.into(),
             )
             .await
@@ -437,7 +439,7 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
         assert!(
             matches!(
                 recorder
-                    .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+                    .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
                     .await,
                 Err(AgentConversationError::Corrupt(_))
                     | Err(AgentConversationError::Unavailable(_))

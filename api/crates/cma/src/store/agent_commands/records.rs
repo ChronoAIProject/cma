@@ -213,6 +213,7 @@ pub(in crate::store) async fn ensure_indexes(
             )
             .build(),
     );
+    indexes.push(super::command_review::startup_index());
     collection
         .create_indexes(indexes)
         .await

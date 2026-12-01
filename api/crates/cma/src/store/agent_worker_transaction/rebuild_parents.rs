@@ -34,30 +34,28 @@ pub(super) async fn fence(
             }
         }
     };
-    let delayed_workspace_retry = mutation.agent.work.step == AgentWorkStep::WaitForWorkspace
-        && mutation.agent.work.ready_at > mutation.appended_at
-        && mutation.agent.work.lease.is_none()
-        && mutation.agent_logs.is_empty()
-        && mutation.worktree.is_none()
-        && mutation.sandbox_event.is_none();
     let refresh_workspace_wait = agent.work.step == AgentWorkStep::WaitForWorkspace
         && agent.has_no_runtime_effects()
         && parents.lineage == AgentWorkPublicationLineage::Authorized
-        && (mutation.agent.work.step == AgentWorkStep::AddWorktree || delayed_workspace_retry);
+        && (mutation.agent.work.step == AgentWorkStep::AddWorktree
+            || persistence::is_effect_free_workspace_wait_requeue(mutation));
+    let refresh_restart_ready = agent.work.step == AgentWorkStep::RestartConversation
+        && mutation.agent.status == AgentStatus::Ready
+        && parents.lineage == AgentWorkPublicationLineage::Authorized;
     for (collection, id, revision, owner, refresh) in [
         (
             &store.sandboxes,
             agent.sandbox_id.as_str(),
             parents.sandbox_revision,
             owner.clone(),
-            refresh_workspace_wait,
+            refresh_workspace_wait || refresh_restart_ready,
         ),
         (
             &store.workspaces,
             agent.workspace_id.as_str(),
             parents.workspace_revision,
             workspace_owner,
-            refresh_workspace_wait,
+            refresh_workspace_wait || refresh_restart_ready,
         ),
         (
             &store.worktrees,
@@ -69,12 +67,19 @@ pub(super) async fn fence(
     ] {
         let revision = signed(revision, "publication parent revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-        let mut filter = doc! {
+        let filter = doc! {
             "_id": id, "owner": owner,
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "revision": revision,
             "channel_reuse_cleanup_execution": { "$exists": false },
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
+        };
+        let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
+            && mutation.agent.work.step == AgentWorkStep::PublishStopped
+        {
+            crate::store::work_schema::for_collection(collection, filter)
+        } else {
+            filter
         };
         let result = scope
             .update_one(
@@ -102,4 +107,59 @@ pub(super) async fn fence(
         }
     }
     Ok(())
+}
+
+// Allocate these parent reads and fences only for the selected validation.
+// The publication may otherwise retain both branches while scanning history.
+#[inline(never)]
+pub(super) fn fence_workspace_binding<'a>(
+    store: &'a MongoSandboxStore,
+    current: &'a Agent,
+    mutation: &'a AgentWorkMutation,
+    session: &'a mut mongodb::ClientSession,
+) -> impl std::future::Future<Output = Result<(), ApplyError>> + Send + 'a {
+    Box::pin(async move {
+        let sandbox = store
+            .sandboxes
+            .find_one(doc! {"_id": current.sandbox_id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .as_ref()
+            .map(crate::store::sandboxes::read_sandbox)
+            .transpose()
+            .map_err(ApplyError::Domain)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        let workspace = store
+            .workspaces
+            .find_one(doc! {"_id": current.workspace_id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .as_ref()
+            .map(crate::store::workspaces::read_workspace)
+            .transpose()
+            .map_err(ApplyError::Domain)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        layer2_core::sandbox::store::validate_agent_workspace_binding(
+            current, mutation, &sandbox, &workspace,
+        )
+        .map_err(ApplyError::Domain)?;
+        for (collection, id, revision) in [
+            (&store.sandboxes, sandbox.id.as_str(), sandbox.revision),
+            (&store.workspaces, workspace.id.as_str(), workspace.revision),
+        ] {
+            let written = collection.update_one(crate::store::work_schema::for_collection(collection, doc! {"_id": id,
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "revision": signed(revision, "bootstrap parent revision").map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+                "owned_workspace_cleanup_admission_v1": {"$exists": false},
+                "channel_reuse_cleanup_execution": {"$exists": false}}),
+                doc! {"$inc": {"agent_bootstrap_binding_fence": 1_i64}})
+                .session(&mut *session).await.map_err(ApplyError::Driver)?;
+            if written.matched_count != 1 {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+        }
+        Ok(())
+    })
 }

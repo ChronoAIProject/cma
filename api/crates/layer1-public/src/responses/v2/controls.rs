@@ -32,14 +32,32 @@ type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NoQuery {}
-type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>;
+pub(super) type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>;
 
-fn query_error() -> Response {
+pub(super) fn query_error() -> Response {
     response_error::field(
         "query",
         "controls_field_unsupported",
         "This control endpoint accepts no query parameters.",
     )
+}
+
+pub(super) fn decode_body(
+    body: Result<Json<V2ResponseControlRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<V2ResponseControlRequest, Box<Response>> {
+    match body {
+        Ok(Json(body)) => Ok(body),
+        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
+            Err(Box::new(response_error::field("body", "invalid_control_request",
+                "Supply only turn_sequence, expected_agent_revision and a supported control command.")))
+        }
+        Err(_) => Err(Box::new(response_error::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+            "A JSON response control request is required.",
+            Some("body"),
+        ))),
+    }
 }
 
 #[utoipa::path(get, path = "/api/v2/agents/{agent_id}/responses/{response_id}/controls", tag = "response controls v2",
@@ -100,20 +118,9 @@ pub(super) async fn submit(
     if query.is_err() {
         return query_error();
     }
-    let body = match body {
-        Ok(Json(body)) => body,
-        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
-            return response_error::field("body", "invalid_control_request",
-                "Supply only turn_sequence, expected_agent_revision and a supported control command.");
-        }
-        Err(_) => {
-            return response_error::error(
-                StatusCode::BAD_REQUEST,
-                "invalid_json",
-                "A JSON response control request is required.",
-                Some("body"),
-            )
-        }
+    let body = match decode_body(body) {
+        Ok(body) => body,
+        Err(response) => return *response,
     };
     let submission = match parse::parse(agent_id, response_id, &headers, body) {
         Ok(value) => value,

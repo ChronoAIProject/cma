@@ -89,10 +89,9 @@ for (const width of [1440, 390]) {
     await page.goto(`/agents/${boundary.agent.id}`);
     await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
     const skills = page.getByRole('region', { name: 'Agent skills', exact: true });
-    await expect(skills.getByText('TypeScript', { exact: true })).toBeVisible();
-    await expect(skills.getByRole('list', { name: 'Agent skill status' })).toContainText(
-      '1.2 · Installed',
-    );
+    const installed = skills.getByRole('list', { name: 'Agent skill status', exact: true });
+    await expect(installed.getByText('TypeScript', { exact: true })).toBeVisible();
+    await expect(installed).toContainText('1.2 · Installed');
     await page.getByRole('button', { name: 'Close Agent details', exact: true }).click();
     noEffects(boundary);
   });
@@ -100,6 +99,97 @@ for (const width of [1440, 390]) {
 
 const runtimeVersion = `registry.example/runtime@sha256:${'a'.repeat(64)}`;
 const nextRuntime = `registry.example/runtime@sha256:${'b'.repeat(64)}`;
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Shared desktop runtime warning clears and can recur at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (appearance) => localStorage.setItem('cma:appearance', appearance),
+        theme,
+      );
+      const boundary = new LocalStartup();
+      const warning = 'The current Desktop runtime could not be confirmed';
+      const confirmed = {
+        image_origin: 'managed_machine',
+        current_version: runtimeVersion,
+        current_version_confirmed: true,
+        latest_version: runtimeVersion,
+        state: 'up_to_date',
+        update_available: false,
+        can_update: false,
+        preserves_home: true,
+        automatic_update_eligible: true,
+        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
+      } as const;
+      const unknown = {
+        ...confirmed,
+        current_version: null,
+        current_version_confirmed: false,
+        automatic_update_eligible: false,
+        blocked_reason: `${warning}.`,
+        automatic_update_blocked_reason: `${warning}.`,
+      };
+      boundary.sandbox = { ...boundary.sandbox, status: 'reviving', runtime_update: unknown };
+      await boundary.route(page, baseURL!);
+      const path = `/sandboxes/${boundary.sandbox.id}`;
+      await page.goto(path);
+      const main = page.locator('.sandbox-page');
+      const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
+      const summary = runtime.locator('summary');
+      const notice = runtime.getByText(warning);
+      const preserved = runtime.getByText(
+        /Your existing home disk, files and conversations are preserved/,
+      );
+      const observe = async (status: 'active' | 'reviving', isConfirmed = false) => {
+        boundary.sandbox = {
+          ...boundary.sandbox,
+          status,
+          revision: boundary.sandbox.revision + 1,
+          runtime_update: isConfirmed ? confirmed : unknown,
+        };
+        const read = boundary.waitForReadBody(page, new URL(`/api/v1${path}`, baseURL));
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        expect(await read).toMatchObject({ revision: boundary.sandbox.revision });
+      };
+
+      await expect(main.locator('header').getByText('Resuming')).toBeVisible();
+      await expect(runtime.getByRole('status')).toHaveText('Runtime version unconfirmed');
+      await expect(notice).toHaveCount(1);
+      await expect(preserved).toBeVisible();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await summary.press('Enter');
+      expect((await runtime.ariaSnapshot()).split(warning)).toHaveLength(2);
+      await expect(summary).toBeFocused();
+      await runtime.screenshot({ path: info.outputPath('runtime-unconfirmed.png') });
+
+      await observe('reviving');
+      await expect(notice).toHaveCount(1);
+      await expect(summary).toBeFocused();
+
+      await observe('active', true);
+      await expect(runtime.getByRole('status')).toHaveText('Runtime up to date');
+      await expect(notice).toHaveCount(0);
+      await expect(runtime.getByText(/Daily at 02:00 SGT/)).toBeVisible();
+      expect(await runtime.ariaSnapshot()).not.toContain(warning);
+      await expect(preserved).toBeVisible();
+      await expect(summary).toBeFocused();
+      await runtime.screenshot({ path: info.outputPath('runtime-confirmed.png') });
+
+      await observe('active');
+      await expect(runtime.getByRole('status')).toHaveText('Runtime version unconfirmed');
+      await expect(notice).toHaveCount(1);
+      expect((await runtime.ariaSnapshot()).split(warning)).toHaveLength(2);
+      await expect(preserved).toBeVisible();
+      await expect(summary).toBeFocused();
+      noEffects(boundary);
+    });
+  }
+}
+
 const lifecycleCases = [
   ['latest', 'Runtime up to date', 'done'],
   ['unknown', 'Runtime version unconfirmed', 'neutral'],

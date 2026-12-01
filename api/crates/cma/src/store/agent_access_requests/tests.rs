@@ -20,6 +20,10 @@ pub(super) async fn approved_fixture_with_connection(
     Arc<MongoSandboxStore>,
     AgentAccessRecord,
 ) {
+    let service = connection.as_ref().map_or_else(
+        || ServiceId::new("github"),
+        |selection| selection.service.clone(),
+    );
     let (client, database, store, state) =
         crate::store::agent_access_tools::tests::persisted().await;
     let creation = state.creation.unwrap();
@@ -42,7 +46,7 @@ pub(super) async fn approved_fixture_with_connection(
             AgentAccessProposal {
                 retry_of: None,
                 request_key: "access-request-fixture".into(),
-                services: vec!["github".into()],
+                services: vec![service.to_string()],
                 reason: "Read owner repository".into(),
             },
         )
@@ -53,7 +57,7 @@ pub(super) async fn approved_fixture_with_connection(
             &record.requester.owner,
             &record.requester.agent_id,
             &record.id,
-            vec![ServiceId::new("github")],
+            vec![service],
             connection,
             &[],
             AgentAuthorizationRevision {

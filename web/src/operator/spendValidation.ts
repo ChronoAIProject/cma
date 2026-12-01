@@ -10,26 +10,13 @@ export type SpendErrors = Record<string, string>;
 const safe = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value);
 
-function instant(value: string): number {
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
-  if (!match || !match[7]) return NaN;
-  const [, year, month, day, hour, minute, second] = match;
-  const zone = match[7];
-  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
-  if (
-    Number(month) < 1 ||
-    Number(month) > 12 ||
-    Number(day) < 1 ||
-    Number(day) > days ||
-    Number(hour) > 23 ||
-    Number(minute) > 59 ||
-    Number(second) > 59
-  )
-    return NaN;
-  if (zone !== 'Z' && zone !== 'z' && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4)) > 59))
-    return NaN;
-  return Date.parse(value);
+function periodInstant(value: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) return undefined;
+  const milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined;
+  // Date.parse can roll invalid calendar dates forward. The API rejects them.
+  const canonical = new Date(milliseconds).toISOString().replace('.000Z', 'Z');
+  return canonical === value ? milliseconds : undefined;
 }
 function timezone(value: string) {
   if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value)) return false;
@@ -87,15 +74,12 @@ export function validateSpendBudget(budget: SpendBudget): SpendErrors {
         errors['platform.protected_reserve'] =
           'Reserve plus lag allowance must be below the hard-stop threshold.';
     }
-    for (const key of ['period_start', 'period_end'] as const)
-      if (!Number.isFinite(instant(platform[key])))
-        errors[`platform.${key}`] =
-          'Enter a valid RFC3339 instant with an explicit timezone offset.';
-    if (
-      !errors['platform.period_start'] &&
-      !errors['platform.period_end'] &&
-      instant(platform.period_start) >= instant(platform.period_end)
-    )
+    const dateError = 'Enter a valid UTC timestamp in YYYY-MM-DDTHH:MM:SSZ format.';
+    const start = periodInstant(platform.period_start);
+    const end = periodInstant(platform.period_end);
+    if (start === undefined) errors['platform.period_start'] = dateError;
+    if (end === undefined) errors['platform.period_end'] = dateError;
+    if (start !== undefined && end !== undefined && start >= end)
       errors['platform.period_end'] = 'Period end must be after period start.';
   }
   function ownerPolicy(policy: OwnerBudget, path: string) {

@@ -67,11 +67,12 @@ impl AgentAccessWorker {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
+                    biased;
                     changed = shutdown.changed() => {
                         if changed.is_err() || *shutdown.borrow() { break; }
                     }
                     _ = self.store.access_admitted.notified() => {
-                        if self.tick().await.is_err() {
+                        if self.tick(&shutdown).await.is_err() {
                             tracing::warn!("Agent access admitted work will retry");
                         }
                     }
@@ -79,7 +80,7 @@ impl AgentAccessWorker {
                         if *shutdown.borrow() { break; }
                         // Drain bounded immediately ready durable phases; pending
                         // owner connections release their lease for other work.
-                        if self.tick().await.is_err() {
+                        if self.tick(&shutdown).await.is_err() {
                             tracing::warn!("Agent access workflow will retry a durable request");
                         }
                     }
@@ -88,12 +89,23 @@ impl AgentAccessWorker {
         })
     }
 
-    async fn tick(&self) -> Result<(), AgentAccessError> {
-        let Some(mut record) = self.store.claim_access_request(&self.holder).await? else {
+    async fn tick(&self, shutdown: &watch::Receiver<bool>) -> Result<(), AgentAccessError> {
+        if *shutdown.borrow() {
+            return Ok(());
+        }
+        let Some(mut record) = self
+            .store
+            .claim_access_request_until(&self.holder, Some(shutdown))
+            .await?
+        else {
             return Ok(());
         };
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
         for _ in 0..12 {
+            // Leave the durable phase and expiring token for the next worker.
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             // Every effect has its own finite timeout; renew while waiting on IO.
             // Lost leases stop this attempt without borrowing another claim.
             let result = {
@@ -105,11 +117,19 @@ impl AgentAccessWorker {
                     tokio::select! {
                         result = &mut work => break result.unwrap_or(Err(AgentAccessError::Unavailable)),
                         _ = heartbeat.tick() => {
-                            self.store.renew_access_lease(&lease).await?;
+                            let started = tokio::time::Instant::now();
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal", "transaction phase entered");
+                            let renewed = self.store.renew_access_lease(&lease).await;
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal",
+                                elapsed_ms = started.elapsed().as_millis(), "transaction phase completed");
+                            renewed?;
                         }
                     }
                 }
             };
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             if result.is_ok() {
                 let Some(current) = self.store.agent_access_request(&record.id).await? else {
                     return Err(AgentAccessError::NotFound);
@@ -129,6 +149,9 @@ impl AgentAccessWorker {
                     record = current;
                     continue;
                 }
+            }
+            if *shutdown.borrow() {
+                return Ok(());
             }
             match result {
                 Ok(()) | Err(AgentAccessError::Conflict | AgentAccessError::Unavailable) => {

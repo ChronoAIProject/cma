@@ -117,6 +117,77 @@ async fn zero_candidate_target_cannot_authorize_a_promotion() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn timed_out_zero_target_or_capacity_candidate_can_retry_without_historical_poisoning() {
+    use crate::store::released_runtimes::COLLECTION as LANES_COLLECTION;
+    use layer2_core::released_runtime::{CandidateState, ReleasedLane};
+
+    let rig = Rig::new().await;
+    let leader = rig.controller(&rig.first).await;
+    let follower = rig.controller(&rig.second).await;
+    rig.boot(leader.as_ref(), follower.as_ref()).await;
+
+    let candidate = rig.prepare(leader.as_ref(), Lane::Agent, 'b').await;
+    leader.resize_preparation(&candidate, 0).await;
+    leader.reconcile(Lane::Agent).await.unwrap();
+    assert_eq!(rig.first.target_for(&candidate).await.target_replicas, 0);
+
+    // Backdate observed.since past CANDIDATE_DEADLINE_SECS; zero-target must
+    // time out cleanly instead of deadlocking forever in Preparing.
+    rig.fixture
+        .database
+        .collection::<mongodb::bson::Document>(LANES_COLLECTION)
+        .update_one(
+            doc! {"_id": format!("{DEPLOYMENT}:agent")},
+            doc! {"$set": {"record.candidate.since": "2020-01-01T00:00:00Z"}},
+        )
+        .await
+        .unwrap();
+    leader.reconcile(Lane::Agent).await.unwrap();
+    assert_eq!(leader.durable_release(Lane::Agent).await.candidate, None);
+
+    // Retire the timed-out never-activated pool target cleanly.
+    leader.expire_release_settle(Lane::Agent).await;
+    leader.retire_once(&candidate).await.unwrap();
+
+    // Restore positive replicas and re-observe 'b' after moving through 'a';
+    // 'b' must NOT be poisoned as historical_target and must promote once ready.
+    let active = rig.fixture.plan(Lane::Agent, 'a', capacity());
+    let active_row = rig.first.target_for(&active).await;
+    rig.first
+        .store
+        .resize(
+            &active_row.id,
+            &layer1_public::rest::admin::warm_pools::ResizeWarmPoolBody {
+                expected_revision: u64::try_from(active_row.revision).unwrap(),
+                target_replicas: TARGET,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    rig.registry.point(Lane::Agent, 'a');
+    leader.reconcile(Lane::Agent).await.unwrap();
+    let retried = rig.prepare(leader.as_ref(), Lane::Agent, 'b').await;
+    rig.fixture.readiness(&retried, TARGET);
+    leader.reconcile(Lane::Agent).await.unwrap();
+    assert_eq!(
+        follower.durable_release(Lane::Agent).await.active,
+        image(Lane::Agent, 'b')
+    );
+    let lanes = crate::store::released_runtimes::MongoReleasedRuntimes::open(
+        &rig.fixture.database,
+        DEPLOYMENT,
+    );
+    let lane = lanes.load(ReleasedLane::Agent).await.unwrap().unwrap();
+    assert!(!matches!(
+        lane.candidate.map(|c| c.state),
+        Some(CandidateState::Refused { .. })
+    ));
+    rig.fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn registry_outage_preserves_admission_and_blocks_ready_candidate() {
     let mut rig = Rig::new().await;
     let registry = rig.registry.clone();

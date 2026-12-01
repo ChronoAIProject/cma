@@ -53,6 +53,14 @@ export function failDesktopAttempt(
   if (refused) return { ...state, terminal: 'refused' };
   if (cause instanceof ApiError) {
     if (cause.status === 404) return { ...state, terminal: 'unavailable' };
+    // Terminal desktop runtime failures omit Retry-After on the public 503 problem;
+    // retryable runtime unavailability and proxy 503s keep retrying within budget.
+    if (
+      cause.status === 503 &&
+      cause.code === 'desktop_runtime_unavailable' &&
+      cause.retryAfterMs === undefined
+    )
+      return { ...state, terminal: 'unavailable' };
     if (cause.status === 401 || cause.status === 403)
       return { ...state, terminal: 'authorization' };
   }

@@ -13,6 +13,7 @@ export async function readPreparation(
   state: RefObject<AgentResourceState>,
   publish: Dispatch<SetStateAction<AgentResourceState>>,
   wake = new ReadinessWake(),
+  onAuthorizedRead?: (startedAt: number) => void,
 ) {
   const current = state.current;
   if (current.status !== 'ready' || current.detail.id !== agentId)
@@ -34,6 +35,7 @@ export async function readPreparation(
       if (document.hidden) await wake.wait(0, signal);
       await current.v2?.authorize(signal);
       signal.throwIfAborted();
+      const startedAt = performance.now();
       const detail = await client.readAgent(agentId, { signal });
       signal.throwIfAborted();
       if (
@@ -43,6 +45,7 @@ export async function readPreparation(
         detail.worktree.id !== current.detail.worktree.id
       )
         throw new Error('Agent projections changed identity.');
+      onAuthorizedRead?.(startedAt);
       if (
         detail.status !== current.detail.status ||
         detail.sandbox.status !== current.detail.sandbox.status ||

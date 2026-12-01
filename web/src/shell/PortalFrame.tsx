@@ -30,12 +30,14 @@ export function PortalFrame({
 }) {
   const { state, signOut, signIn } = useAuth();
   const navigationLocked = landing || route.kind === 'home';
+  const gateway = serviceFor(route) === 'event_gateway';
+  const Content = gateway ? 'main' : 'div';
   return (
     <AppFrame
       phoneTitle={
         landing || route.kind === 'home'
           ? 'ChronoAI Managed Agent'
-          : serviceFor(route) === 'event_gateway'
+          : gateway
             ? 'Event Gateway'
             : 'Agent Manager'
       }
@@ -80,12 +82,12 @@ export function PortalFrame({
         />
       )}
       center={
-        <div
+        <Content
           className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
           data-layout={fullWidth ? 'workspace' : undefined}
         >
           {children}
-        </div>
+        </Content>
       }
     />
   );

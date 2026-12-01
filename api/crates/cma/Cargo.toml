@@ -2,6 +2,7 @@
 name = "cma"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [features]
@@ -9,6 +10,8 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-effective-config = { workspace = true }
+cma-runtime-policy = { workspace = true }
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-am-auth = { path = "../cma-am-auth" }
@@ -60,12 +63,14 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
+cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }
 kube = { workspace = true }
 cmaeg-core = { path = "../cmaeg-core" }
-cmaeg = { path = "../cmaeg" }
+cmaeg = { path = "../cmaeg", features = ["test-support"] }
 layer2-core = { workspace = true, features = ["test-support"] }
 # Holds PTY receipt, output, and disconnect boundaries so socket races are
 # proved without sleeps or scheduler assumptions.

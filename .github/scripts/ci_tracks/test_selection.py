@@ -1,7 +1,9 @@
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import selection
 import test_batch_selection
@@ -153,7 +155,7 @@ class CIEventSelectionTests(unittest.TestCase):
         cd = selection.determine(self.root, push, 'push')
         selective = selection.determine_ci(self.root, pull, 'pull_request', repository)
         self.assertEqual(selective, dict(selection.determine(self.root, pull, 'pull_request'),
-                                         approval_contract=False))
+                                         approval_contract=False, two_am_features=False, pr_image_candidate='none'))
         self.assertFalse(selective['am'])
         self.assertEqual(cd['deployables'], ['cma-web'])
         self.assertFalse(cd['eg'])
@@ -167,6 +169,7 @@ class CIEventSelectionTests(unittest.TestCase):
                 self.assertEqual(result['deployables'], baseline['deployables'])
                 self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=True))
                 self.assertTrue(result['approval_contract'])
+                self.assertEqual(result['pr_image_candidate'], 'none')
                 self.assertEqual(result['head'], head)
                 for track in ('am', 'eg'):
                     self.assertEqual(result[track + '_packages'], sorted(Workspace(metadata(self.root), self.root).owned[track] | SHARED))
@@ -181,6 +184,138 @@ class CIEventSelectionTests(unittest.TestCase):
         self.assertEqual(queued, selection.determine_ci(self.root, pull, 'pull_request', repository))
         self.assertFalse(queued['am'])
         self.assertEqual((queued['base'], queued['head']), (release_base, head))
+
+    def test_image_candidate_uses_the_verified_merge_checkout(self):
+        repository = 'example/repository'
+        base = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-qb', 'mongo-validation')
+        self.write('.github/scripts/mongo-contract-gate.py', '# Synthetic gate change\n')
+        head = self.commit()
+        self.git('checkout', '-q', 'develop')
+        self.git('merge', '--no-ff', '-qm', 'Synthetic PR merge', 'mongo-validation')
+        checkout = self.git('rev-parse', 'HEAD')
+        pull = {'number': 7, 'repository': {'full_name': repository}, 'pull_request': {
+            'base': {'ref': 'develop', 'sha': base, 'repo': {'full_name': repository}},
+            'head': {'ref': 'mongo-validation', 'sha': head, 'repo': {'full_name': repository}}}}
+        with patch.dict(os.environ, GITHUB_SHA=checkout):
+            selection.validate_ci_checkout(self.root, pull, 'pull_request')
+            result = selection.determine_ci(self.root, pull, 'pull_request', repository)
+        self.assertEqual(result['pr_image_candidate'], 'mongo-validation-only')
+        self.assertEqual(result['deployables'], [])
+        self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=True))
+
+    def test_two_manager_fixture_change_selects_the_agent_manager_images(self):
+        base = self.git('rev-parse', 'HEAD')
+        self.write('.github/scripts/multi-am-features/probe.py', 'print("fixture")\n')
+        head = self.commit()
+        repository = 'example/repository'
+        event = {'number': 7, 'repository': {'full_name': repository}, 'pull_request': {
+            'base': {'ref': 'develop', 'sha': base, 'repo': {'full_name': repository}},
+            'head': {'ref': 'feature', 'sha': head, 'repo': {'full_name': repository}},
+        }}
+        result = selection.determine_ci(self.root, event, 'pull_request', repository)
+        self.assertTrue(result['two_am_features'])
+        self.assertTrue(result['am'])
+        self.assertEqual(result['deployables'], [])
+        event['pull_request']['head']['repo']['full_name'] = 'example/fork'
+        self.assertFalse(selection.determine_ci(self.root, event, 'pull_request', repository)['two_am_features'])
+
+    def test_ci_uses_checkout_rust_packages_for_stale_pr_and_merge_queue(self):
+        retired = 'cma-image-manager'
+        added = 'cma-journey-probe'
+        self.write(f'api/crates/{retired}/Cargo.toml', '# historical workspace member')
+        old_base = self.commit()
+        self.git('checkout', '-qb', 'stale-pr')
+        self.write('api/crates/cma/src/lib.rs', 'pub fn changed() {}')
+        pr_head = self.commit()
+        self.git('checkout', '-q', 'develop')
+        (self.root / 'api/crates' / retired / 'Cargo.toml').unlink()
+        self.write(f'api/crates/{added}/Cargo.toml', '# current workspace member')
+        queue_base = self.commit()
+        self.git('merge', '--no-ff', '-qm', 'Synthetic merge checkout', 'stale-pr')
+        checkout = self.git('rev-parse', 'HEAD')
+        repository = 'example/repository'
+        pull = {'number': 7, 'repository': {'full_name': repository}, 'pull_request': {
+            'base': {'ref': 'develop', 'sha': old_base, 'repo': {'full_name': repository}},
+            'head': {'ref': 'stale-pr', 'sha': pr_head, 'repo': {'full_name': repository}}}}
+        queue = {'action': 'checks_requested', 'repository': {'full_name': repository},
+                 'merge_group': {'base_sha': queue_base, 'head_sha': checkout,
+                                 'base_ref': 'refs/heads/develop',
+                                 'head_ref': 'refs/heads/gh-readonly-queue/develop/pr-7-' + queue_base}}
+
+        def workspace(tree):
+            data = metadata(tree)
+            for name in (retired, added):
+                manifest = tree / 'api/crates' / name / 'Cargo.toml'
+                if manifest.exists():
+                    data['workspace_members'].append(name)
+                    data['packages'].append({'id': name, 'name': name, 'dependencies': [],
+                                             'manifest_path': str(manifest)})
+            return Workspace(data, tree)
+
+        with patch.object(selection, 'workspace', side_effect=workspace):
+            compared = selection.determine(self.root, pull, 'pull_request')
+            self.assertIn(retired, compared['am_packages'])
+            for event, name, source in [(pull, 'pull_request', pr_head), (queue, 'merge_group', checkout)]:
+                with self.subTest(event=name):
+                    result = selection.determine_ci(self.root, event, name, repository)
+                    self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=False, web=False))
+                    self.assertEqual(result['head'], source)
+                    self.assertEqual(result['base'], old_base if name == 'pull_request' else queue_base)
+                    self.assertEqual(result['deployables'], compared['deployables'])
+                    self.assertEqual(result['am_packages'], sorted(workspace(self.root).owned['am']))
+                    self.assertEqual(result['eg_packages'], [])
+
+        with patch.dict(os.environ, GITHUB_SHA=checkout):
+            selection.validate_ci_checkout(self.root, queue, 'merge_group')
+            self.git('checkout', '-q', 'stale-pr')
+            with self.assertRaisesRegex(ValueError, 'CI checkout differs'):
+                selection.validate_ci_checkout(self.root, queue, 'merge_group')
+        with patch.dict(os.environ, GITHUB_SHA=pr_head):
+            with self.assertRaisesRegex(ValueError, 'merge queue checkout differs'):
+                selection.validate_ci_checkout(self.root, queue, 'merge_group')
+
+    def test_pr_checkout_preserves_removed_paths_and_adds_new_rust_owners(self):
+        checkout_marker = self.root / 'new-eg-owner'
+        helper = 'cma-journey-probe'
+        helper_path = f'api/crates/{helper}/src/lib.rs'
+        changed = {'src': helper_path}
+
+        def graph(tree):
+            data = metadata(tree)
+            if tree != self.root or changed['src'] == helper_path:
+                manifest = tree / 'api/crates' / helper / 'Cargo.toml'
+                data['workspace_members'].append(helper)
+                data['packages'].append({'id': helper, 'name': helper, 'dependencies': [],
+                                         'manifest_path': str(manifest)})
+                if checkout_marker.exists() and tree == self.root:
+                    eg = next(package for package in data['packages'] if package['name'] == 'cmaeg')
+                    eg['dependencies'].append({'path': str(manifest.parent), 'kind': None})
+            return Workspace(data, tree)
+
+        repository = 'example/repository'
+        pull = {'number': 7, 'repository': {'full_name': repository}, 'pull_request': {
+            'base': {'ref': 'develop', 'sha': self.base, 'repo': {'full_name': repository}},
+            'head': {'ref': 'feature', 'sha': self.third, 'repo': {'full_name': repository}}}}
+        base_result = selection.select([helper_path], graph(self.root))
+        base_result.update(base=self.base, head=self.third, deployables=['cma-web'])
+        with patch.object(selection, 'determine', side_effect=lambda *_args, **_kw: dict(base_result)), \
+                patch.object(selection, 'workspace', side_effect=graph), \
+                patch.object(selection, 'changed_paths', side_effect=lambda *_args: [changed['src']]):
+            checkout_marker.touch()
+            result = selection.determine_ci(self.root, pull, 'pull_request', repository)
+            self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=False))
+            self.assertIn(helper, result['eg_packages'])
+            self.assertTrue(result['approval_contract'])
+            changed['src'] = 'api/crates/cma-image-manager/src/lib.rs'
+            result = selection.determine_ci(self.root, pull, 'pull_request', repository)
+            self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=False, web=False))
+            self.assertEqual(result['am_packages'], sorted(graph(self.root).owned['am']))
+            self.assertEqual(result['deployables'], ['cma-web'])
+            base_result.update(am=True, eg=True, web=True, reasons=['unknown-input-path'])
+            result = selection.determine_ci(self.root, pull, 'pull_request', repository)
+            self.assertEqual(set(result['eg_packages']), graph(self.root).owned['eg'] | SHARED)
+            self.assertEqual(result['deployables'], ['cma-web'])
 
     def test_approval_contract_web_inputs_do_not_select_rust_product_tracks(self):
         repository = 'example/repository'
@@ -232,11 +367,11 @@ class CIEventSelectionTests(unittest.TestCase):
         real = selection.summarize
         calls = []
 
-        def summarize(tree, fallback):
+        def summarize(tree, fallback, **kwargs):
             calls.append(tree)
             if len(calls) == 2:
                 raise ValueError('missing or ambiguous package ownership')
-            return real(tree, fallback)
+            return real(tree, fallback, **kwargs)
 
         with mock.patch.object(selection, 'summarize', side_effect=summarize):
             result = selection.determine_ci(self.root, pull('main', 'develop'), 'pull_request', repository)
@@ -261,7 +396,7 @@ class CIEventSelectionTests(unittest.TestCase):
 
     def test_develop_verification_is_full_and_uses_the_exact_event_commit(self):
         from unittest import mock
-        repository = 'example/repository'
+        repository = 'ChronoAIProject/cma'
         event = {'repository': {'full_name': repository}}
         environment = {'GITHUB_REF': 'refs/heads/develop', 'GITHUB_SHA': self.third}
         for name in ('schedule', 'workflow_dispatch'):
@@ -269,6 +404,7 @@ class CIEventSelectionTests(unittest.TestCase):
                 result = selection.determine_ci(self.root, event, name, repository)
                 self.assertEqual((result['base'], result['head']), (self.second, self.third))
                 self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=True))
+                self.assertTrue(result['two_am_features'])
             for change in ({'GITHUB_REF': 'refs/heads/main'}, {'GITHUB_SHA': '0' * 40}):
                 with self.subTest(event=name, change=change), mock.patch.dict('os.environ', environment | change):
                     with self.assertRaises(ValueError):

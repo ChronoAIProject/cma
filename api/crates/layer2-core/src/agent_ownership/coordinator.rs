@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use futures_util::{stream, StreamExt, TryStreamExt};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
@@ -15,7 +15,11 @@ use super::{
 };
 use crate::AgentId;
 
-const RECONCILIATION_OWNER_READ_BUDGET: Duration = Duration::from_millis(200);
+#[path = "acquisition_locks.rs"]
+mod acquisition_locks;
+#[path = "coordinator_reconciliation.rs"]
+mod reconciliation;
+pub use reconciliation::ForeignReconciliationOwners;
 #[path = "coordinator_acquisition.rs"]
 mod acquisition;
 #[path = "coordinator_activation.rs"]
@@ -54,6 +58,8 @@ enum Lifecycle {
     Failed,
 }
 
+type AcquiredWake = Arc<dyn Fn(&AgentId) + Send + Sync>;
+
 /// One process incarnation. Membership or authority invariant loss revokes it;
 /// an unavailable renewal cancels only its still-live captured Agent authority,
 /// and an unavailable member heartbeat skips one tick while membership holds.
@@ -66,10 +72,13 @@ pub struct OwnershipCoordinator {
     owned: std::sync::Mutex<BTreeMap<AgentId, slot::Slot>>,
     #[cfg(feature = "qualification-hooks")]
     qualification_renewal: std::sync::OnceLock<Arc<dyn crate::qualification::RenewalHook>>,
-    acquisition: Mutex<()>,
+    acquisition: RwLock<()>,
+    agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
+    acquired_wake: std::sync::OnceLock<AcquiredWake>,
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     skipped_heartbeats: AtomicU32,
+    dependency_hold: AtomicBool,
     draining: AtomicBool,
     lifecycle: watch::Sender<Lifecycle>,
     retry: Mutex<super::heartbeat_retry::RetryState>,
@@ -117,12 +126,34 @@ impl OwnershipCoordinator {
             && Instant::now() < *self.member_deadline.lock().unwrap()
     }
 
+    /// Expiry applies only to a previously confirmed membership.
+    pub fn membership_expired(&self) -> bool {
+        self.is_registered() && Instant::now() >= *self.member_deadline.lock().unwrap()
+    }
+
+    pub fn hold_new_ownership(&self, hold: bool) {
+        let _deadline = self.member_deadline.lock().unwrap();
+        self.dependency_hold.store(hold, Ordering::Release);
+    }
+
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Acquire)
     }
 
     pub fn failure_signal(&self) -> watch::Receiver<bool> {
         self.failed.subscribe()
+    }
+
+    /// Install a non-blocking wake invoked whenever this replica publishes new
+    /// ownership authority for an Agent (after coordinator locks are released).
+    pub fn install_acquired_wake(&self, wake: AcquiredWake) {
+        let _ = self.acquired_wake.set(wake);
+    }
+
+    pub(super) fn notify_acquired(&self, id: &AgentId) {
+        if let Some(wake) = self.acquired_wake.get() {
+            wake(id);
+        }
     }
 
     pub async fn maintenance_stopped(&self) {
@@ -140,6 +171,22 @@ impl OwnershipCoordinator {
             self.acquire_contained(id).await
         } else {
             self.acquire_legacy(id).await
+        }
+    }
+
+    /// Resolve local authority for an observed owner and correlate any refusal
+    /// with the request hash supplied by the caller.
+    pub async fn acquire_observed_owner(
+        &self,
+        id: &AgentId,
+        token: &OwnershipToken,
+        request_sha256: &str,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        let acquire = self.acquire(id);
+        if token.agent_id == *id && self.store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
+        } else {
+            acquire.await
         }
     }
 
@@ -163,34 +210,6 @@ impl OwnershipCoordinator {
             .and_then(|slot| slot.authority.as_ref())
             .filter(|authority| authority.is_current())
             .cloned()
-    }
-
-    /// A live foreign lease can defer one background reconciliation visit.
-    /// The store checks expiry. No lease observation is retained or grants authority.
-    pub async fn observe_foreign_reconciliation_owner(&self, id: &AgentId) -> bool {
-        if !self.can_observe_reconciliation_owner(id).await {
-            return false;
-        }
-        let Ok(Ok(Some(lease))) =
-            tokio::time::timeout(RECONCILIATION_OWNER_READ_BUDGET, self.store.owner(id)).await
-        else {
-            return false;
-        };
-        let token = lease.token;
-        token.agent_id == *id
-            && token.protocol == super::PROTOCOL_VERSION
-            && token.epoch > 0
-            && !token.instance_id.is_empty()
-            && token.instance_id != self.instance_id
-            && self.can_observe_reconciliation_owner(id).await
-    }
-
-    async fn can_observe_reconciliation_owner(&self, id: &AgentId) -> bool {
-        // Let ordinary acquisition handle all locally tracked authorities,
-        // including revoked authorities and unresolved cancelled receivers.
-        self.is_ready()
-            && self.skipped_heartbeats.load(Ordering::Acquire) == 0
-            && !self.owned.lock().unwrap().contains_key(id)
     }
 
     /// A successful renewal never revives an authority already cancelled locally.
@@ -224,9 +243,11 @@ impl OwnershipCoordinator {
         }
         let started = Instant::now();
         let established_deadline = *self.member_deadline.lock().unwrap();
-        let heartbeat = tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.store.heartbeat(&self.instance_id, false),
+        let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let heartbeat = tokio::time::timeout_at(
+            store_until,
+            self.store
+                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
         );
         let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
             .await

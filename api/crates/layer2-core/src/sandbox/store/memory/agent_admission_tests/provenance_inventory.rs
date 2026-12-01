@@ -184,3 +184,192 @@ async fn provenance_inventory_personal_scope_excludes_explicit_org_even_with_sam
         .items
         .is_empty());
 }
+
+#[tokio::test]
+async fn provenance_inventory_prefers_current_agent_title_over_stale_metadata_description() {
+    use crate::sandbox::AgentDescriptionSource::{PromptPreview, ProviderTitle};
+    let store = Arc::new(ready_store(8).await);
+    let stale_provider = create(&store, 0, AgentOrigin::Manual).await;
+    let stale_legacy = create(&store, 1, AgentOrigin::Manual).await;
+    let stale_preview = create(&store, 2, AgentOrigin::Manual).await;
+    let owner_renamed = create(&store, 3, AgentOrigin::Manual).await;
+    {
+        let mut state = store.lock();
+        for (id, description, source) in [
+            (&stale_provider, "New Agent", Some(ProviderTitle)),
+            (&stale_legacy, "New Agent", None),
+            (
+                &stale_preview,
+                "Check git status without modifying files",
+                Some(PromptPreview),
+            ),
+        ] {
+            let agent = state.agents.get_mut(id).unwrap();
+            agent.title = Some("Read Only Git Repository Checks".into());
+            let metadata = &mut agent.conversation.observations.metadata;
+            metadata.description = Some(description.into());
+            metadata.description_source = source;
+            metadata.description_is_setup_preview = false;
+        }
+        let renamed = state.agents.get_mut(&owner_renamed).unwrap();
+        renamed.conversation.preferences.title = Some("Owner chosen title".into());
+        renamed.title = Some("Read Only Git Repository Checks".into());
+        renamed.conversation.observations.metadata.description = Some("New Agent".into());
+        renamed
+            .conversation
+            .observations
+            .metadata
+            .description_source = Some(ProviderTitle);
+    }
+    let page = service(store)
+        .list_personal(
+            &owner(),
+            &AgentProvenanceInventoryQuery::default(),
+            &PageRequest::default(),
+        )
+        .await
+        .unwrap();
+    let titles: std::collections::HashMap<_, _> = page
+        .items
+        .into_iter()
+        .map(|row| (row.agent_id, row.title))
+        .collect();
+    assert_eq!(
+        titles[&stale_provider].as_deref(),
+        Some("Read Only Git Repository Checks")
+    );
+    assert_eq!(
+        titles[&stale_legacy].as_deref(),
+        Some("Read Only Git Repository Checks")
+    );
+    assert_eq!(
+        titles[&stale_preview].as_deref(),
+        Some("Read Only Git Repository Checks")
+    );
+    assert_eq!(
+        titles[&owner_renamed].as_deref(),
+        Some("Owner chosen title")
+    );
+}
+
+#[tokio::test]
+async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setup_previews() {
+    use crate::sandbox::AgentDescriptionSource::{PromptPreview, ProviderTitle};
+    let store = Arc::new(ready_store(8).await);
+    let untitled_with_metadata = create(&store, 0, AgentOrigin::Manual).await;
+    let id_placeholder = create(&store, 1, AgentOrigin::Manual).await;
+    let prefixed_placeholder = create(&store, 2, AgentOrigin::Manual).await;
+    let setup_only = create(&store, 3, AgentOrigin::Manual).await;
+    let provider_setup_text = create(&store, 4, AgentOrigin::Manual).await;
+    let placeholder_without_metadata = create(&store, 5, AgentOrigin::Manual).await;
+    let blank_title = create(&store, 6, AgentOrigin::Manual).await;
+    let padded_title = create(&store, 7, AgentOrigin::Manual).await;
+    {
+        let mut state = store.lock();
+        let untitled = state.agents.get_mut(&untitled_with_metadata).unwrap();
+        untitled.title = None;
+        untitled.conversation.observations.metadata.description =
+            Some("  Provider task summary  ".into());
+        untitled
+            .conversation
+            .observations
+            .metadata
+            .description_source = Some(ProviderTitle);
+
+        let raw_id = state.agents.get_mut(&id_placeholder).unwrap();
+        raw_id.title = Some(id_placeholder.to_string());
+        raw_id.conversation.observations.metadata.description =
+            Some("Initial prompt preview".into());
+        raw_id.conversation.observations.metadata.description_source = Some(PromptPreview);
+
+        let prefixed = state.agents.get_mut(&prefixed_placeholder).unwrap();
+        prefixed.title = Some(format!("Agent {prefixed_placeholder}"));
+        prefixed.conversation.observations.metadata.description =
+            Some("Native session title".into());
+        prefixed
+            .conversation
+            .observations
+            .metadata
+            .description_source = Some(ProviderTitle);
+
+        let setup = state.agents.get_mut(&setup_only).unwrap();
+        setup.title = None;
+        setup.conversation.observations.metadata.description =
+            Some("Prepare this empty workspace and wait for the owner.".into());
+        setup.conversation.observations.metadata.description_source = Some(PromptPreview);
+        setup
+            .conversation
+            .observations
+            .metadata
+            .description_is_setup_preview = true;
+
+        let explicit_setup = state.agents.get_mut(&provider_setup_text).unwrap();
+        explicit_setup.title = None;
+        explicit_setup
+            .conversation
+            .observations
+            .metadata
+            .description = Some("Prepare this empty workspace and wait for the owner.".into());
+        explicit_setup
+            .conversation
+            .observations
+            .metadata
+            .description_source = Some(ProviderTitle);
+        explicit_setup
+            .conversation
+            .observations
+            .metadata
+            .description_is_setup_preview = true;
+
+        let bare_placeholder = state.agents.get_mut(&placeholder_without_metadata).unwrap();
+        bare_placeholder.title = Some(format!("Agent {placeholder_without_metadata}"));
+
+        let blank = state.agents.get_mut(&blank_title).unwrap();
+        blank.title = Some("   ".into());
+        blank.conversation.observations.metadata.description =
+            Some("  Fallback description  ".into());
+
+        let padded = state.agents.get_mut(&padded_title).unwrap();
+        padded.title = Some("  Generated title  ".into());
+        padded.conversation.observations.metadata.description = Some("New Agent".into());
+    }
+    let page = service(store)
+        .list_personal(
+            &owner(),
+            &AgentProvenanceInventoryQuery::default(),
+            &PageRequest::default(),
+        )
+        .await
+        .unwrap();
+    let titles: std::collections::HashMap<_, _> = page
+        .items
+        .into_iter()
+        .map(|row| (row.agent_id, row.title))
+        .collect();
+    assert_eq!(
+        titles[&untitled_with_metadata].as_deref(),
+        Some("Provider task summary")
+    );
+    assert_eq!(
+        titles[&id_placeholder].as_deref(),
+        Some("Initial prompt preview")
+    );
+    assert_eq!(
+        titles[&prefixed_placeholder].as_deref(),
+        Some("Native session title")
+    );
+    assert_eq!(titles[&setup_only], None);
+    assert_eq!(
+        titles[&provider_setup_text].as_deref(),
+        Some("Prepare this empty workspace and wait for the owner.")
+    );
+    assert_eq!(
+        titles[&placeholder_without_metadata].as_deref(),
+        Some(format!("Agent {placeholder_without_metadata}").as_str())
+    );
+    assert_eq!(
+        titles[&blank_title].as_deref(),
+        Some("Fallback description")
+    );
+    assert_eq!(titles[&padded_title].as_deref(), Some("Generated title"));
+}

@@ -190,12 +190,15 @@ class ContentPolicyTests(unittest.TestCase):
         with self.assertRaises(ScanError):
             catalog_index(dict(catalog, schema="cma-image-content-policy-v1"), self.report)
 
-    def test_reviewed_agent_manager_binary_candidate_is_exact_and_narrow(self):
+    def test_first_party_binary_candidates_are_exact_and_narrow(self):
         catalog = json.loads((Path(__file__).parent / "image-content-policy.json").read_text())
         self.assertEqual(catalog["binary_candidates"], [{
             "component": "am", "path": "usr/local/bin/cma", "rule": "gitleaks.generic-api-key",
             "candidate_sha256": "eee389a1fcecdde9bd6383b996396c5559dbf3b420ed5d80cead274341b0ab39",
-            "classification": "public-material", "reason": catalog["binary_candidates"][0]["reason"]}])
+            "classification": "public-material", "reason": catalog["binary_candidates"][0]["reason"]}, {
+            "component": "eg", "path": "usr/local/bin/cmaeg", "rule": "gitleaks.generic-api-key",
+            "candidate_sha256": "1a24b29f4a2d5d135ac5c75aac5f7be7dcd980f465ad358bfd373cff3eff0ecc",
+            "classification": "public-material", "reason": catalog["binary_candidates"][1]["reason"]}])
 
     def test_real_decision_overrides_matching_public_material(self):
         self.catalog["entries"].append(dict(self.entry, classification="REAL"))

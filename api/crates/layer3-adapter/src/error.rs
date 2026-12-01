@@ -28,6 +28,8 @@ pub enum AdapterError {
     InputAuthorityUnavailable(String),
     #[error("runtime unavailable: {0}")]
     Unavailable(String),
+    #[error("the desktop is starting")]
+    DesktopStarting,
     #[error("the desktop has stopped recovering")]
     DesktopFailed,
     /// A create readiness observation; it does not prove runtime loss or permit replacement.
@@ -35,8 +37,21 @@ pub enum AdapterError {
     NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason),
     #[error("runtime rejected request: {0}")]
     Rejected(String),
+    /// The admitted identity is intact, but the provider's current spec differs.
+    #[error("Sandbox spec differs from its admitted configuration")]
+    AdmittedSandboxSpecDrift,
     #[error("native pool or template differs from its recorded configuration")]
     NativePoolConfigurationDrift,
+    #[error("native pool binding UID changed")]
+    NativePoolBindingUidMismatch,
+    #[error("native pool target changed outside its watermark")]
+    NativePoolTargetWatermarkDrift,
+    #[error("native pool target generation was superseded")]
+    NativePoolTargetSuperseded,
+    #[error("native spare drain found an unrecorded or ambiguous Claim")]
+    NativePoolDrainUnrecordedClaim,
+    #[error("native spare drain found a retained or unproven Sandbox attached to the pool")]
+    NativePoolDrainAttachedMember,
     #[error("recorded native definitions absent (pool={pool}, template={template})")]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
@@ -92,11 +107,17 @@ impl AdapterError {
                 context(Self::InputAuthorityUnavailable, message, detail)
             }
             Self::Unavailable(message) => context(Self::Unavailable, message, detail),
-            Self::DesktopFailed => Self::DesktopFailed,
+            desktop @ (Self::DesktopStarting | Self::DesktopFailed) => desktop,
             held @ Self::RuntimeStartupHold(_) => held,
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
+            Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
+            Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
+            Self::NativePoolTargetWatermarkDrift => Self::NativePoolTargetWatermarkDrift,
+            Self::NativePoolTargetSuperseded => Self::NativePoolTargetSuperseded,
+            Self::NativePoolDrainUnrecordedClaim => Self::NativePoolDrainUnrecordedClaim,
+            Self::NativePoolDrainAttachedMember => Self::NativePoolDrainAttachedMember,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,

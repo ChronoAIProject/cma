@@ -22,6 +22,7 @@ export function prepareOpeningReplay(
       externalApprovals: true,
       messageBindings: true,
       toolOutput: true,
+      toolExitCodes: true,
       retainedOutput: true,
     }),
   );

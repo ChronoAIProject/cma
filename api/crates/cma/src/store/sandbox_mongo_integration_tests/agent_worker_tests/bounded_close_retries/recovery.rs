@@ -126,6 +126,7 @@ async fn close_retry_unknown_commit_uses_complete_receipt_proof_without_reappend
     let mutation = retry(&f.agent);
     let receipt = PublicationReceipt {
         segmented: None,
+        retirement_woken: false,
         agent: mutation.agent,
         worktree: None,
         event: None,

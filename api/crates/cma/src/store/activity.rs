@@ -4,16 +4,19 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt as _;
 use layer2_core::{
-    ActivityAction, ActivityQuery, ActivityRecord, ActivityStore, ActivitySummary, Page, StoreError,
+    ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
+    ActivityStore, ActivitySummary, Page, StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
+    options::Hint,
     Client, Collection,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
     durability::majority_collection,
+    migrations::activity_audit_index,
     schema::{self as document_schema, Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION},
 };
 
@@ -40,15 +43,68 @@ impl ActivityDoc {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "runtime composition is provided by the dependent refresh slice"
+    )
+)]
+pub(super) async fn insert_runtime_switch_activity(
+    database: &mongodb::Database,
+    record: &ActivityRecord,
+    committed_at_ms: i64,
+) -> Result<(), layer2_core::runtime_switches::SwitchFailure> {
+    let entries = majority_collection::<ActivityDoc>(database, ACTIVITY);
+    let mut entry = ActivityDoc::from_record(record);
+    entry.recorded_at = DateTime::from_millis(committed_at_ms);
+    match entries.insert_one(entry).await {
+        Ok(_) => Ok(()),
+        Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+            // Another projector may have inserted the deterministic ID. Verify
+            // majority visibility before allowing its checkpoint to advance.
+            match entries.find_one(doc! {"_id": &record.id.0}).await {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err(layer2_core::runtime_switches::SwitchFailure::Unavailable),
+                Err(error) => Err(super::runtime_switches::unavailable(
+                    "activity_replay_read",
+                    &error,
+                )),
+            }
+        }
+        Err(error) => Err(super::runtime_switches::unavailable(
+            "activity_project",
+            &error,
+        )),
+    }
+}
+
 impl<T> ActivityDoc<T> {
     fn cursor(&self) -> String {
         format!("{}:{}", self.recorded_at.timestamp_millis(), self.id)
     }
+
+    fn into_page_item(mut self) -> Result<T, StoreError>
+    where
+        T: ActivityPageItem,
+    {
+        let recorded_at = self
+            .recorded_at
+            .try_to_rfc3339_string()
+            .map_err(|_| StoreError::Malformed("invalid Activity recorded time".into()))?;
+        self.record.set_recorded_at(recorded_at);
+        Ok(self.record)
+    }
 }
+
+mod page_item;
+use page_item::ActivityPageItem;
 
 /// Durable activity adapter with bounded, cursor-based reads.
 pub struct MongoActivityStore {
     entries: Collection<ActivityDoc>,
+    indexes: schema::PageIndexes,
+    retention: Duration,
 }
 
 impl MongoActivityStore {
@@ -74,24 +130,86 @@ impl MongoActivityStore {
         observer: &mut StartupObserver,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        document_schema::verify_existing_collections(&database, &[ACTIVITY]).await?;
-        observer
+        let assessment = observer
             .assess(Contract::Activity, schema::inspect(&database, retention))
             .await?;
+        tracing::info!(
+            audit_index_ready = assessment.capability.audit,
+            global_page_index_ready = assessment.capability.global,
+            "Activity query index observation"
+        );
         Ok(Self {
             entries: majority_collection(&database, ACTIVITY),
+            indexes: assessment.capability,
+            retention,
         })
     }
 }
 
 #[async_trait::async_trait]
 impl ActivityStore for MongoActivityStore {
+    fn retention_policy(&self) -> Option<Duration> {
+        Some(self.retention)
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
             .await
             .map_err(|error| StoreError::Unavailable(format!("append activity: {error}")))?;
         Ok(())
+    }
+
+    async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
+        self.entries
+            .find_one(doc! {"_id": &id.0})
+            .await
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
+            .map(|entry| {
+                document_schema::require_current(entry.document_schema_version)?;
+                Ok(entry.record)
+            })
+            .transpose()
+    }
+
+    async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
+        let mut filter = open_attempt(&record.id);
+        filter.insert("record.actor", Bson::Null);
+        let metadata = mongodb::bson::serialize_to_bson(&record.detail)
+            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        let target = mongodb::bson::serialize_to_bson(&record.target)
+            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        let actor = record
+            .actor
+            .as_ref()
+            .ok_or_else(|| StoreError::Malformed("missing audit actor".into()))?;
+        self.update_attempt(
+            filter,
+            doc! {
+                "record.actor": actor.as_str(),
+                "record.detail": metadata,
+                "record.target": target,
+            },
+        )
+        .await
+    }
+
+    async fn finish_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+    ) -> Result<(), StoreError> {
+        let outcome = mongodb::bson::serialize_to_bson(outcome)
+            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        self.update_attempt(
+            open_attempt(id),
+            doc! {
+                "record.outcome": outcome,
+                "record.detail.http_status": status.to_string(),
+            },
+        )
+        .await
     }
 
     async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
@@ -124,14 +242,40 @@ impl ActivityStore for MongoActivityStore {
     }
 }
 
+fn open_attempt(id: &ActivityId) -> Document {
+    doc! {"_id": &id.0, "record.outcome.status": "failed",
+    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+    "$expr": {"$in": [{"$type":"$document_schema_version"}, ["int", "long"]]},
+    "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
+}
+
 fn summary_projection() -> Document {
     doc! {"_id":1,"document_schema_version":1,"recorded_at":1,
     "record.id":1,"record.at":1,"record.actor":1,"record.action":1,
-    "record.target":1,"record.outcome":1}
+    "record.target":1,"record.outcome":1,"record.detail.activity_channel":1,
+    "record.detail.request_id":1,"record.detail.request_method":1,"record.detail.request_route":1,
+    "record.detail.credential_kind":1,"record.detail.actor_scope":1,"record.detail.http_status":1}
 }
 
 impl MongoActivityStore {
-    async fn read_page<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn update_attempt(&self, filter: Document, update: Document) -> Result<(), StoreError> {
+        let result = self
+            .entries
+            .update_one(filter, doc! {"$set": update})
+            .await
+            .map_err(|error| {
+                StoreError::Unavailable(format!("update activity attempt: {error}"))
+            })?;
+        if result.matched_count == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::Unavailable(
+                "activity attempt is absent or settled".into(),
+            ))
+        }
+    }
+
+    async fn read_page<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -149,7 +293,7 @@ impl MongoActivityStore {
         result
     }
 
-    async fn read_page_inner<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn read_page_inner<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -157,6 +301,10 @@ impl MongoActivityStore {
         query
             .validate()
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        let default_audit =
+            query.exclude_successful_reads && query.actor.is_none() && query.action.is_none();
+        let use_audit_index = default_audit && self.indexes.audit;
+        let use_global_index = default_audit && !use_audit_index && self.indexes.global;
         let mut clauses = Vec::<Document>::new();
         if let Some(actor) = &query.actor {
             clauses.push(doc! { "record.actor": actor.as_str() });
@@ -164,7 +312,34 @@ impl MongoActivityStore {
         if let Some(action) = query.action {
             clauses.push(doc! { "record.action": action_bson(action)? });
         }
-        if query.exclude_successful_reads {
+        if let Some(result) = query.result {
+            clauses.push(doc! { "record.outcome.status": result.as_str() });
+        }
+        if let Some(channel) = query.channel {
+            if channel == ActivityChannel::Unknown {
+                clauses.push(
+                    doc! { "record.detail.activity_channel": { "$in": ["unknown", Bson::Null] } },
+                );
+            } else {
+                clauses.push(doc! { "record.detail.activity_channel": channel.as_str() });
+            }
+        }
+        let (from, before) = query
+            .recorded_bounds_ms()
+            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        if from.is_some() || before.is_some() {
+            let mut range = Document::new();
+            if let Some(from) = from {
+                range.insert("$gte", DateTime::from_millis(from));
+            }
+            if let Some(before) = before {
+                range.insert("$lt", DateTime::from_millis(before));
+            }
+            clauses.push(doc! { "recorded_at": range });
+        }
+        if use_audit_index {
+            clauses.push(activity_audit_index::filter());
+        } else if query.exclude_successful_reads {
             let reads = [
                 ActivityAction::Read,
                 ActivityAction::List,
@@ -180,8 +355,12 @@ impl MongoActivityStore {
                 }],
             });
         }
-        if let Some(cursor) = query.cursor.as_deref() {
-            let (recorded_at, id) = decode_cursor(cursor)?;
+        let boundary = query.cursor.as_deref().map(decode_cursor).transpose()?;
+        if let Some((recorded_at, id)) = boundary.filter(|_| use_global_index) {
+            // MongoDB's min bound is inclusive on the two-key global index.
+            // Exclude only the exact cursor tuple to keep pagination exclusive.
+            clauses.push(doc! { "$nor": [{ "recorded_at": recorded_at, "_id": id }] });
+        } else if let Some((recorded_at, id)) = boundary.filter(|_| !use_audit_index) {
             clauses.push(doc! {
                 "$or": [
                     { "recorded_at": { "$lt": recorded_at } },
@@ -195,9 +374,9 @@ impl MongoActivityStore {
             _ => doc! { "$and": clauses },
         };
         let fetch = i64::from(query.limit.saturating_add(1));
-        let mut cursor = self
-            .entries
-            .clone_with_type::<ActivityDoc<T>>()
+        let entries = self.entries.clone_with_type::<ActivityDoc<T>>();
+        let sort = doc! { "recorded_at": -1, "_id": -1 };
+        let find = entries
             .find(filter)
             .with_options(
                 mongodb::options::FindOptions::builder()
@@ -206,8 +385,28 @@ impl MongoActivityStore {
                     .max_time(Duration::from_secs(5))
                     .build(),
             )
-            .sort(doc! { "recorded_at": -1, "_id": -1 })
-            .limit(fetch)
+            .sort(sort.clone())
+            .limit(fetch);
+        let find = if use_audit_index {
+            let find = find.hint(Hint::Name(activity_audit_index::INDEX.into()));
+            if let Some((recorded_at, id)) = boundary {
+                // The prefix identifies exactly one row. Start beyond its
+                // trailing action key to seek directly to the next page.
+                find.min(doc! {"recorded_at":recorded_at,"_id":id,"record.action":Bson::MaxKey})
+            } else {
+                find
+            }
+        } else if use_global_index {
+            let find = find.hint(Hint::Keys(sort));
+            if let Some((recorded_at, id)) = boundary {
+                find.min(doc! { "recorded_at": recorded_at, "_id": id })
+            } else {
+                find
+            }
+        } else {
+            find
+        };
+        let mut cursor = find
             .await
             .map_err(|error| StoreError::Unavailable(format!("read activity: {error}")))?;
         let mut rows = Vec::new();
@@ -229,7 +428,9 @@ impl MongoActivityStore {
                 .cursor()
         });
         Ok(Page::new(
-            rows.into_iter().map(|row| row.record).collect(),
+            rows.into_iter()
+                .map(ActivityDoc::into_page_item)
+                .collect::<Result<_, _>>()?,
             next_cursor,
         ))
     }

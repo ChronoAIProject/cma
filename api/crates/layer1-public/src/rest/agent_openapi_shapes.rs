@@ -291,15 +291,7 @@ impl AgentView {
                 .as_ref()
                 .map(|task| task.summary().into()),
             id: agent.id.to_string(),
-            desktop: !agent.profile.content.isolated_agent
-                && sandbox
-                    .profile
-                    .content
-                    .environment_variables
-                    .iter()
-                    .any(|variable| {
-                        variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1"
-                    }),
+            desktop: layer2_core::sandbox::has_desktop(&agent, &sandbox),
             bootstrap,
             status: agent.status,
             profile: (&agent).into(),
@@ -455,6 +447,9 @@ pub(crate) struct AgentTranscriptTurnView {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct AgentTranscriptMessageView {
     pub(crate) sequence: u64,
+    /// Durable command for the original input of a personal command-backed turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) command_id: Option<String>,
     pub(crate) role: AgentTranscriptRoleView,
     pub(crate) content: String,
     pub(crate) appended_at: String,

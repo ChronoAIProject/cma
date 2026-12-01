@@ -3,11 +3,21 @@ import { Button } from '../ui/Button';
 import { IconStopFill16 } from '../ui/icons';
 import type { ResponseControlAvailability } from './controlReadiness';
 import { RESPONSE_STOP_COMMAND_NOTICE } from './stopAgentCopy';
+import type { StopRequestState } from './transport/controlStatus';
+
+export interface ResponseStopState {
+  readonly turn?: string;
+  readonly request?: StopRequestState;
+  readonly statusInConversation?: boolean;
+}
 
 const notices: Record<Exclude<ResponseControlAvailability, 'available'>, string> = {
   checking: 'Checking response controls…',
   'checking-access': 'Checking Agent access…',
-  unbound: 'Stop is unavailable for this response.',
+  'check-failed': 'Could not verify Stop for this response.',
+  inactive: 'This response is no longer active.',
+  unsupported: 'This Agent’s runtime does not support stopping this response.',
+  unbound: 'Stop is unavailable because this turn has no bound response.',
   denied: 'Only the owner can stop this response.',
 };
 
@@ -16,33 +26,41 @@ export function useResponseStop({
   availability,
   busy,
   stopping,
+  state,
   onStop,
 }: {
   running: boolean;
   availability: ResponseControlAvailability;
   busy: boolean;
   stopping: boolean;
+  state?: ResponseStopState;
   onStop: () => void | Promise<void>;
 }) {
   const pending = useRef(false);
-  const [submitting, setSubmitting] = useState(false);
-  const inProgress = stopping || submitting;
-  const enabled = running && availability === 'available' && !busy && !inProgress;
-  const notice =
-    availability !== 'available'
-      ? notices[availability]
-      : inProgress
-        ? 'Stopping…'
+  const [submitting, setSubmitting] = useState<{ turn?: string }>();
+  const request =
+    stopping || (submitting !== undefined && submitting.turn === state?.turn)
+      ? 'stopping'
+      : state?.request;
+  const canShowRequest = availability !== 'checking-access' && availability !== 'denied';
+  const inProgress = request === 'stopping' && canShowRequest;
+  const enabled = running && availability === 'available' && !busy && !request;
+  const notice = inProgress
+    ? 'Stopping…'
+    : request === 'checking-request' && canShowRequest
+      ? 'Checking Stop request…'
+      : availability !== 'available'
+        ? notices[availability]
         : busy
           ? 'Another Agent action is pending.'
           : undefined;
   const stop = () => {
     if (!enabled || pending.current) return;
     pending.current = true;
-    setSubmitting(true);
+    setSubmitting({ turn: state?.turn });
     const finish = () => {
       pending.current = false;
-      setSubmitting(false);
+      setSubmitting(undefined);
     };
     try {
       void Promise.resolve(onStop()).then(finish, finish);
@@ -51,7 +69,7 @@ export function useResponseStop({
       finish();
     }
   };
-  return { enabled, inProgress, notice, stop };
+  return { enabled, inProgress, notice, stop, statusInConversation: state?.statusInConversation };
 }
 
 export function ResponseStop({
@@ -64,30 +82,39 @@ export function ResponseStop({
   const id = useId();
   const scopeId = `${id}-scope`;
   const hint = control.notice ?? (shortcut ? 'Esc to stop' : undefined);
+  const hiddenHint =
+    control.statusInConversation &&
+    (control.inProgress || control.notice === 'Checking Stop request…');
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
   return (
     <>
-      {hint ? (
-        <span id={id} className="agent-composer__stop-hint">
-          {hint}
-        </span>
-      ) : null}
       {control.enabled ? (
-        <span className="sr-only" id={scopeId}>
+        <span className="agent-composer__stop-scope" id={scopeId}>
           {RESPONSE_STOP_COMMAND_NOTICE}
         </span>
       ) : null}
-      <Button
-        placement="agent-composer__submit agent-composer__submit--stop"
-        variant="primary"
-        icon={<IconStopFill16 />}
-        aria-label={control.inProgress ? 'Stopping response' : 'Stop response'}
-        aria-describedby={description || undefined}
-        title={control.notice ?? `${action}. ${RESPONSE_STOP_COMMAND_NOTICE}`}
-        disabled={!control.enabled}
-        onClick={control.stop}
-      />
+      <div className="agent-composer__actions">
+        {hint ? (
+          <span
+            id={id}
+            className={hiddenHint ? 'sr-only' : 'agent-composer__stop-hint'}
+            role={control.notice && !hiddenHint ? 'status' : undefined}
+          >
+            {hint}
+          </span>
+        ) : null}
+        <Button
+          placement="agent-composer__submit agent-composer__submit--stop"
+          variant="primary"
+          icon={<IconStopFill16 />}
+          aria-label={control.inProgress ? 'Stopping response' : 'Stop response'}
+          aria-describedby={description || undefined}
+          title={control.notice ?? `${action}. ${RESPONSE_STOP_COMMAND_NOTICE}`}
+          disabled={!control.enabled}
+          onClick={control.stop}
+        />
+      </div>
     </>
   );
 }

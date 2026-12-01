@@ -1,5 +1,7 @@
 //! Bounded trusted-prefix checks and fail-closed invalidation.
 use super::*;
+use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
+use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
 pub(super) async fn validate_summary(
@@ -40,6 +42,17 @@ pub(super) async fn read_only_summary(
     session: &mut mongodb::ClientSession,
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
+    read_only_summary_budgeted(store, agent, row, session, snapshot, None).await
+}
+
+pub(super) async fn read_only_summary_budgeted(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+    snapshot: bool,
+    mut budget: Option<&mut PreviewBudget>,
+) -> Result<Option<LogSummary>, TransactionLogError> {
     if row.contains_key(QUARANTINE_FIELD) {
         return Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(
             "Agent log integrity is quarantined".into(),
@@ -48,12 +61,13 @@ pub(super) async fn read_only_summary(
     let parsed = parse_integrity(row)?;
     let Some(integrity) = parsed else {
         if agent.conversation.last_seq == 0
-            && point_read(
+            && summary_point(
                 store,
                 doc! { "agent_id": agent.id.as_str() },
                 true,
                 session,
                 snapshot,
+                budget.as_deref_mut(),
             )
             .await?
             .is_some()
@@ -89,7 +103,7 @@ pub(super) async fn read_only_summary(
         );
     }
     if integrity.head_seq > 0 {
-        let raw = point_read(
+        let raw = summary_point(
             store,
             // Match the same owner of the log row as the sequence scan before
             // returning a trusted tail's payload to the integrity validator.
@@ -97,6 +111,7 @@ pub(super) async fn read_only_summary(
             false,
             session,
             snapshot,
+            budget.as_deref_mut(),
         )
         .await?;
         let Some(raw) = raw else {
@@ -125,7 +140,7 @@ pub(super) async fn read_only_summary(
     if integrity.head_seq > 0 {
         extra_filter.insert("seq", doc! { "$gt": integrity.head_seq as i64 });
     }
-    let extra = point_read(store, extra_filter, true, session, snapshot).await?;
+    let extra = summary_point(store, extra_filter, true, session, snapshot, budget).await?;
     if extra.is_some() {
         return Err(SandboxStoreError::Corrupt(
             "Agent log has rows beyond its trusted head".into(),
@@ -214,10 +229,14 @@ pub(in crate::store) async fn trusted_summary(
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let result = validate_summary(store, agent, row, caller, session, snapshot).await;
-    if matches!(
-        &result,
-        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
-    ) {
+    // Reconciliation retains a command-specific disposition in this same
+    // transaction. It reports proof failures without quarantining the Agent.
+    if caller != ScanCaller::CommandReconciliation
+        && matches!(
+            &result,
+            Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+        )
+    {
         let _ = session.abort_guarded().await;
         quarantine_row(store, row).await?;
     }
@@ -257,8 +276,7 @@ pub(super) async fn point_read(
     } else {
         find
     };
-    let raw = find
-        .session(session)
+    let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(raw) = &raw {
@@ -266,4 +284,19 @@ pub(super) async fn point_read(
     }
     observation.complete();
     Ok(raw)
+}
+
+async fn summary_point(
+    store: &MongoSandboxStore,
+    filter: Document,
+    id_only: bool,
+    session: &mut mongodb::ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget>,
+) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+    if let Some(budget) = budget {
+        budget.raw(&store.agent_log, filter, None, session).await
+    } else {
+        point_read(store, filter, id_only, session, snapshot).await
+    }
 }

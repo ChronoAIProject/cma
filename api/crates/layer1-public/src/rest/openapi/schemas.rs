@@ -5,10 +5,12 @@ pub(super) use super::super::admin::sandboxes::{
 pub(super) use super::super::admin::settings::{
     InactivitySettingsBody, MarketplaceSettingsBody, PatchRequest, PlatformDefaultsBody,
     PlatformLimitsBody, PlatformSettingsBody, ProfileReferenceBody, ReplaceRequest, ResetRequest,
-    RetentionSettingsBody, SettingsView, TriggerSettingsBody, UsageReportingSettingsBody,
+    RetentionSettingsBody, SettingChangeView, SettingsView, TriggerSettingsBody,
+    UsageReportingSettingsBody,
 };
 pub(super) use super::super::admin::{
-    ActivityActorView, ActivityPageView, ActivityView, RuntimeEntryView, RuntimeInventoryView,
+    ActivityActorView, ActivityCoverageView, ActivityPageView, ActivityView, RuntimeEntryView,
+    RuntimeInventoryView,
 };
 pub(super) use super::super::agent_openapi_shapes::*;
 pub(super) use super::super::agent_shared_shapes::*;

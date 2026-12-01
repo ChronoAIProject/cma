@@ -23,8 +23,15 @@ pub(super) struct Ownership {
     pub checks: AtomicUsize,
     pub revoked: AtomicBool,
     pub block_renewal: AtomicBool,
+    pub renewal_blocked: AtomicBool,
     pub renewal_entered: Notify,
     pub resume_renewal: Notify,
+    pub refuse_revocation: AtomicBool,
+    pub revocation_entered: Notify,
+    pub resume_revocation: Notify,
+    pub block_release: AtomicBool,
+    pub release_entered: Notify,
+    pub resume_release: Notify,
 }
 
 #[derive(Default)]
@@ -127,6 +134,14 @@ impl DesktopOwnershipControl for Ownership {
         Ok(())
     }
     async fn revoke_ownership(&self, owner: &DesktopOwnership) -> layer3_adapter::Result<()> {
+        if self.refuse_revocation.load(Ordering::SeqCst) {
+            assert!(!self.renewal_blocked.load(Ordering::SeqCst));
+            self.revocation_entered.notify_one();
+            self.resume_revocation.notified().await;
+            return Err(AdapterError::Unavailable(
+                "desktop revocation uncertain".into(),
+            ));
+        }
         let mut state = self.state.lock().unwrap();
         if state
             .receiver
@@ -171,6 +186,14 @@ impl SandboxSessionStore for Ownership {
         assert_eq!(request.session_id, owner.session_id);
         assert_eq!(request.sandbox_id.as_str(), owner.sandbox_id);
         if self.block_renewal.load(Ordering::SeqCst) {
+            struct Reset<'a>(&'a AtomicBool);
+            impl Drop for Reset<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            self.renewal_blocked.store(true, Ordering::SeqCst);
+            let _reset = Reset(&self.renewal_blocked);
             self.renewal_entered.notify_one();
             self.resume_renewal.notified().await;
         }
@@ -189,6 +212,10 @@ impl SandboxSessionStore for Ownership {
         &self,
         owner: &DesktopOwnership,
     ) -> Result<(), SandboxStoreError> {
+        if self.block_release.load(Ordering::SeqCst) {
+            self.release_entered.notify_one();
+            self.resume_release.notified().await;
+        }
         let mut state = self.state.lock().unwrap();
         if state
             .claim

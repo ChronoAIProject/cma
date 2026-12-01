@@ -1,32 +1,71 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { OwnerPolicyFields } from './OwnerPolicyFields';
 import { SpendField } from './SpendField';
 import { blankOwner, exactAmount, type SpendBudget } from './spendBudget';
 import type { SpendErrors } from './spendValidation';
 
-export function SpendPolicyLists({
-  budget,
-  disabled,
-  requestWritesAvailable,
-  errors,
-  onChange,
-}: {
+type Props = {
   readonly budget: SpendBudget;
   readonly disabled: boolean;
   readonly requestWritesAvailable: boolean;
   readonly errors: SpendErrors;
   readonly onChange: (budget: SpendBudget) => void;
-}) {
-  const models = budget.request_models ?? [];
-  const requestDisabled = disabled || !requestWritesAvailable;
+};
+
+type PendingFocus = { readonly kind: 'row'; readonly index: number } | { readonly kind: 'add' };
+
+function useListRowFocus(rowCount: number) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<PendingFocus | null>(null);
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    if (target.kind === 'row') {
+      const rows = Array.from(containerRef.current?.children ?? []).filter(
+        (element) => element.getAttribute('role') === 'group',
+      );
+      const control = rows[target.index]?.querySelector<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled)',
+      );
+      if (control) {
+        control.focus();
+        return;
+      }
+    }
+    addButtonRef.current?.focus();
+  }, [rowCount]);
+
+  return {
+    containerRef,
+    addButtonRef,
+    focusAfterAdd: () => {
+      pendingFocus.current = { kind: 'row', index: rowCount };
+    },
+    focusAfterRemove: (removedIndex: number) => {
+      const nextCount = rowCount - 1;
+      pendingFocus.current =
+        nextCount > 0
+          ? { kind: 'row', index: Math.min(removedIndex, nextCount - 1) }
+          : { kind: 'add' };
+    },
+  };
+}
+
+export function OwnerOverridesEditor({
+  budget,
+  disabled,
+  errors,
+  onChange,
+}: Omit<Props, 'requestWritesAvailable'>) {
+  const { containerRef, addButtonRef, focusAfterAdd, focusAfterRemove } = useListRowFocus(
+    budget.owners.length,
+  );
   return (
-    <>
-      <h4>Owner overrides</h4>
-      <p className="operator-notice">
-        Each override replaces the default policy for that owner. Removing an override returns the
-        owner to the default policy, or outside enforcement if no default is configured. Existing
-        reservations remain.
-      </p>
+    <div ref={containerRef}>
       {errors.owners ? (
         <p role="alert" className="operator-failure">
           {errors.owners}
@@ -59,9 +98,10 @@ export function SpendPolicyLists({
             />
             <Button
               disabled={disabled}
-              onClick={() =>
-                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) })
-              }
+              onClick={() => {
+                focusAfterRemove(index);
+                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) });
+              }}
             >
               Remove owner override {index + 1}
             </Button>
@@ -69,24 +109,33 @@ export function SpendPolicyLists({
         );
       })}
       <Button
+        ref={addButtonRef}
         disabled={disabled || budget.owners.length >= 1024}
-        onClick={() =>
-          onChange({ ...budget, owners: [...budget.owners, { owner: '', policy: blankOwner() }] })
-        }
+        onClick={() => {
+          focusAfterAdd();
+          onChange({ ...budget, owners: [...budget.owners, { owner: '', policy: blankOwner() }] });
+        }}
       >
         Add owner override
       </Button>
-      <h4>Request models</h4>
-      <p className="operator-notice">
-        List approved model names and their input framing overhead. Owner token valuations must
-        cover every listed model. Unlisted models are refused for owners within the enabled scope;
-        adding a model does not establish provider usage finality.
-      </p>
-      {!requestWritesAvailable ? (
-        <p role="status" className="operator-notice">
-          Saving request models is not available yet. Current models remain readable.
-        </p>
-      ) : null}
+    </div>
+  );
+}
+
+export function RequestModelsEditor({
+  budget,
+  disabled,
+  requestWritesAvailable,
+  errors,
+  onChange,
+}: Props) {
+  const models = budget.request_models ?? [];
+  const requestDisabled = disabled || !requestWritesAvailable;
+  const { containerRef, addButtonRef, focusAfterAdd, focusAfterRemove } = useListRowFocus(
+    models.length,
+  );
+  return (
+    <div ref={containerRef}>
       {errors.request_models ? (
         <p role="alert" className="operator-failure">
           {errors.request_models}
@@ -120,9 +169,10 @@ export function SpendPolicyLists({
             </div>
             <Button
               disabled={requestDisabled}
-              onClick={() =>
-                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) })
-              }
+              onClick={() => {
+                focusAfterRemove(index);
+                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) });
+              }}
             >
               Remove request model {index + 1}
             </Button>
@@ -130,16 +180,18 @@ export function SpendPolicyLists({
         );
       })}
       <Button
+        ref={addButtonRef}
         disabled={requestDisabled || models.length >= 64}
-        onClick={() =>
+        onClick={() => {
+          focusAfterAdd();
           onChange({
             ...budget,
             request_models: [...models, { model: '', input_overhead_tokens: '' }],
-          })
-        }
+          });
+        }}
       >
         Add request model
       </Button>
-    </>
+    </div>
   );
 }

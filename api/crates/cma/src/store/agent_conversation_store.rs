@@ -3,15 +3,20 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentId;
+use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, PendingAgentApprovals};
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
+    FirstMessagePurpose, PendingAgentApprovals,
+};
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
-use mongodb::options::ReadConcern;
+use mongodb::error::{ErrorKind, WriteFailure};
+use sha2::{Digest, Sha256};
 
-use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
+use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{
     ensure_append_batch_size, prepare_append, trusted_summary, AppendCapacity, TransactionLogError,
 };
@@ -35,6 +40,7 @@ mod checkpoint_tests;
 mod cleanup_admission;
 mod implementation;
 pub(in crate::store) mod publication;
+mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
 #[cfg(test)]
 use publication::apply_mutation;
@@ -43,6 +49,24 @@ pub(in crate::store) mod reopen;
 mod reopen_tests;
 
 pub(super) use checkpoint::carry_fields as carry_checkpoint_fields;
+#[cfg(test)]
+pub(super) use reconciliation::reconcile_conversation;
+use reconciliation::reconcile_conversation_after_commit;
+pub(super) use reconciliation::reconcile_conversation_snapshot;
+
+fn publish_work(store: &MongoSandboxStore, logs: &[AgentLogEntry], confirmation: &'static str) {
+    crate::telemetry::work::published(logs, confirmation);
+    if let Some(terminal) = logs.iter().find(|entry| {
+        matches!(
+            entry.kind,
+            layer2_core::sandbox::AgentLogKind::TurnCompleted { .. }
+                | layer2_core::sandbox::AgentLogKind::TurnFailed { .. }
+                | layer2_core::sandbox::AgentLogKind::TurnInterrupted { .. }
+        )
+    }) {
+        let _ = store.agent_turn_terminal.send(terminal.agent_id.clone());
+    }
+}
 
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct ConversationReceipt {
@@ -78,6 +102,24 @@ async fn commit_conversation_inner(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let previous_revision = mutation.expected_agent_revision;
+    let conversation = &mutation.agent.conversation;
+    let writer = if mutation
+        .trigger_execution_fence
+        .as_ref()
+        .is_some_and(|fence| fence.binding().is_onboarding())
+        && conversation.first_message.as_ref().is_some_and(|first| {
+            first.purpose == Some(FirstMessagePurpose::Setup)
+                && first.turn_sequence == conversation.active_turn
+        })
+        && mutation.agent_logs.iter().any(|kind| {
+            matches!(kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+                if Some(*turn_sequence) == conversation.active_turn)
+        }) {
+        "onboarding_setup"
+    } else {
+        "conversation"
+    };
     ensure_append_batch_size(mutation.agent_logs.len())?;
     store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
@@ -121,6 +163,38 @@ async fn commit_conversation_inner(
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
+                let write_conflict = match error.kind.as_ref() {
+                    ErrorKind::Command(error) => error.code == 112,
+                    ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
+                    _ => false,
+                };
+                if write_conflict {
+                    let operation = match mutation.agent_logs.as_slice() {
+                        [AgentLogKind::TitleSet { source, .. }] if source == "owner_override" => {
+                            Some("rename")
+                        }
+                        [AgentLogKind::SkillInstallationChanged {
+                            status: AgentSkillInstallStatus::Pending,
+                            ..
+                        }] => Some("skill_install"),
+                        [AgentLogKind::OperationDeliveryChanged {
+                            operation: AgentOperationKind::UpdateSettings,
+                            state: AgentOperationDelivery::DispatchFenced,
+                            ..
+                        }] => Some("settings"),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        tracing::debug!(
+                            target: "cma::agent_manager::writer_publication",
+                            parent: None,
+                            agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
+                            operation,
+                            failure = "known_aborted_cas",
+                            "Agent writer publication transaction aborted before retry"
+                        );
+                    }
+                }
                 last_transient = Some(error.to_string());
                 continue;
             }
@@ -132,7 +206,14 @@ async fn commit_conversation_inner(
         admission::require_current(&mutation, &mut session).await?;
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
-                crate::telemetry::work::published(&receipt.logs, "committed");
+                crate::telemetry::work::admission_writer_committed(
+                    &receipt.agent,
+                    previous_revision,
+                    &receipt.logs,
+                    writer,
+                    "committed",
+                );
+                publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
             CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
@@ -153,7 +234,14 @@ async fn commit_conversation_inner(
                     ))
                     .await?
                     {
-                        crate::telemetry::work::published(&receipt.logs, "reconciled");
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            writer,
+                            "reconciled",
+                        );
+                        publish_work(&store, &receipt.logs, "reconciled");
                         Ok(receipt.logs)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
@@ -257,13 +345,21 @@ pub(super) fn conversation_logs(
 
 async fn replace_agent(
     store: &MongoSandboxStore,
-    current: &Agent,
+    source: (&Agent, &mongodb::bson::Document),
     mutation: &AgentConversationMutation,
     integrity: mongodb::bson::Document,
     exact_checkpoint: Option<&layer2_core::sandbox::store::AgentMessageCheckpoint>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
+    let (current, row) = source;
     let mut fields = agent_replacement_fields(&mutation.agent).map_err(ApplyError::Domain)?;
+    super::cancel_output_revisions::record(
+        row,
+        current,
+        &mutation.agent,
+        &mutation.agent_logs,
+        &mut fields,
+    );
     if let Some(value) = exact_checkpoint {
         checkpoint::set_field(&mut fields, value).map_err(ApplyError::Domain)?;
     }
@@ -333,96 +429,6 @@ fn classify_write(error: mongodb::error::Error) -> ApplyError {
     }
 }
 
-#[cfg(test)]
-pub(super) async fn reconcile_conversation(
-    store: &MongoSandboxStore,
-    receipt: &ConversationReceipt,
-) -> Result<bool, SandboxStoreError> {
-    let mut session = snapshot_session(store, None).await?;
-    reconcile_conversation_snapshot(store, receipt, &mut session).await
-}
-
-async fn reconcile_conversation_after_commit(
-    store: &MongoSandboxStore,
-    receipt: &ConversationReceipt,
-    snapshot_time: mongodb::bson::Timestamp,
-) -> Result<bool, SandboxStoreError> {
-    let mut session = snapshot_session(store, Some(snapshot_time)).await?;
-    reconcile_conversation_snapshot(store, receipt, &mut session).await
-}
-
-pub(super) async fn reconcile_conversation_snapshot(
-    store: &MongoSandboxStore,
-    receipt: &ConversationReceipt,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, SandboxStoreError> {
-    let agent = store
-        .agents
-        .find_one(doc! { "_id": receipt.agent.id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut *session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_agent)
-        .transpose()?;
-    if receipt.segmented.is_none() && agent.as_ref() != Some(&receipt.agent) {
-        return Ok(false);
-    }
-    if let Some(dispatch) = &receipt.command_dispatch {
-        if !super::agent_commands::binding::matches_snapshot(store, dispatch, session).await? {
-            return Ok(false);
-        }
-    }
-    if let Some(recorded) = &receipt.segmented {
-        if recorded.next != receipt.agent || recorded.logs != receipt.logs {
-            return Ok(false);
-        }
-        return recorded.matches(store, session).await;
-    }
-    let Some(first_receipt_seq) = receipt.logs.first().map(|entry| entry.seq) else {
-        return Ok(false);
-    };
-    let mut logs = Vec::with_capacity(receipt.logs.len());
-    scan_complete_log_with_snapshot_session(
-        ScanCaller::UnknownCommitProof,
-        store,
-        &receipt.agent.id,
-        receipt.agent.conversation.last_seq,
-        session,
-        |entry| {
-            if entry.seq >= first_receipt_seq {
-                logs.push(entry);
-            }
-            Ok(())
-        },
-    )
-    .await
-    .map_err(|error| snapshot_error(error.into()))?;
-    receipt_logs_match(&logs, receipt)
-}
-
-fn receipt_logs_match(
-    logs: &[AgentLogEntry],
-    receipt: &ConversationReceipt,
-) -> Result<bool, SandboxStoreError> {
-    if receipt.logs.last().map(|entry| entry.seq) != Some(receipt.agent.conversation.last_seq) {
-        return Ok(false);
-    }
-    if logs.len() != receipt.logs.len() {
-        return Ok(false);
-    }
-    for (actual, expected) in logs.iter().zip(&receipt.logs) {
-        if actual.seq != expected.seq {
-            return Ok(false);
-        }
-        if actual != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-    }
-    Ok(true)
-}
-
 async fn pending_approvals(
     store: &MongoSandboxStore,
     id: &AgentId,
@@ -432,4 +438,4 @@ async fn pending_approvals(
 }
 
 pub(super) mod reads;
-use reads::{pending_approvals_snapshot, snapshot_error, snapshot_session};
+use reads::{pending_approvals_snapshot, snapshot_session};

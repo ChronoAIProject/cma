@@ -1,7 +1,7 @@
 //! A challenge pins the original endpoint and assignment through confirmation.
 //! No ambiguous desktop mutation is retried or rediscovered on another receiver.
 use super::*;
-use crate::desktop_ownership::{wire::*, DesktopOwnedRuntime};
+use crate::desktop_ownership::{diagnostics, wire::*, DesktopOpenError, DesktopOwnedRuntime};
 use crate::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 use tokio::time::Instant;
 
@@ -26,6 +26,22 @@ pub(super) struct Pending {
 
 #[async_trait::async_trait]
 impl DesktopOwnedRuntime for ProviderHostedControlTransport {
+    async fn check_readiness(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox_id: &str,
+        expected_boot: Option<&str>,
+        status_request: Option<&crate::RuntimeStatusRequest>,
+    ) -> crate::Result<()> {
+        let captured = self.capture_desktop(handle).await?;
+        if captured.identity.sandbox_id.as_deref() != Some(sandbox_id) {
+            return Err(refused());
+        }
+        captured
+            .readiness(self, expected_boot, status_request)
+            .await
+    }
+
     async fn challenge(&self, handle: &RuntimeHandle) -> crate::Result<DesktopOwnershipChallenge> {
         let started = Instant::now();
         let captured = bounded(
@@ -70,47 +86,92 @@ impl DesktopOwnedRuntime for ProviderHostedControlTransport {
         owner: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
     ) -> crate::Result<crate::DesktopConnectionHandle> {
-        owner.validate()?;
+        self.open_fenced(handle, owner, challenge)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    async fn open_fenced(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &DesktopOwnership,
+        challenge: &DesktopOwnershipChallenge,
+    ) -> std::result::Result<crate::DesktopConnectionHandle, DesktopOpenError> {
+        owner.validate().map_err(DesktopOpenError::released)?;
         let pending = self
             .state
             .lock()
             .await
             .desktop_challenges
             .remove(&challenge.nonce)
-            .ok_or_else(refused)?;
+            .ok_or_else(|| DesktopOpenError::released(refused()))?;
         if pending.challenge != *challenge
             || pending.captured.handle != *handle
             || owner.runtime_id != handle.as_str()
             || pending.captured.identity.sandbox_id.as_deref() != Some(&owner.sandbox_id)
         {
-            return Err(refused());
+            return Err(DesktopOpenError::released(refused()));
         }
-        bounded(pending.deadline, async {
+        if pending.deadline <= Instant::now() {
+            return Err(DesktopOpenError::released(refused()));
+        }
+        // Recheck assignment/pod before sending confirm so pre-confirm refusal
+        // is a definite no-effect outcome without wire ambiguity.
+        bounded(pending.deadline, pending.captured.current(self))
+            .await
+            .map_err(DesktopOpenError::released)?;
+        // Any failure once confirm starts is ambiguous (a lost ACK may have
+        // installed ownership at the receiver) and must retain the durable claim.
+        let control = bounded(pending.deadline, async {
             let request = DesktopConfirmation {
                 ownership: owner.clone(),
                 nonce: challenge.nonce.clone(),
             };
-            let reply: DesktopAcknowledgement = observe(
-                "runtime_confirm",
-                pending.captured.exchange(self, "confirm", &request),
-            )
+            diagnostics::observe("receiver_confirmation", async {
+                let reply: DesktopAcknowledgement = observe(
+                    "runtime_confirm",
+                    pending.captured.exchange(self, "confirm", &request),
+                )
+                .await?;
+                if reply.ownership != *owner {
+                    return Err(refused());
+                }
+                Ok(())
+            })
             .await?;
-            if reply.ownership != *owner {
-                return Err(refused());
-            }
-            let control = Arc::new(control::Control::new(
+            Ok(Arc::new(control::Control::new(
                 self.clone(),
                 pending.captured.clone(),
                 owner.clone(),
                 pending.deadline,
-            ));
-            observe(
-                "runtime_handshake",
-                pending.captured.connect(self, owner, control),
-            )
-            .await
+            )))
         })
         .await
+        .map_err(DesktopOpenError::uncertain)?;
+        let opened = bounded(
+            pending.deadline,
+            observe(
+                "runtime_handshake",
+                pending.captured.connect(self, owner, control.clone()),
+            ),
+        )
+        .await;
+        match opened {
+            Ok(connection) => Ok(connection),
+            Err(error) => {
+                // Handshake failed after confirm installed ownership. Revoke at
+                // the captured receiver; only an acknowledged revoke permits
+                // releasing the durable claim early.
+                let revoked =
+                    tokio::time::timeout(Duration::from_secs(2), control.revoke_ownership(owner))
+                        .await;
+                if matches!(revoked, Ok(Ok(()))) {
+                    Err(DesktopOpenError::released(error))
+                } else {
+                    Err(DesktopOpenError::uncertain(error))
+                }
+            }
+        }
     }
 }
 

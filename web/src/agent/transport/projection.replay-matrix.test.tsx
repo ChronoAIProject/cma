@@ -133,10 +133,11 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
 
   const subscriptions = () =>
     transport.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
-  const assertActive = () => {
+  const assertActive = (recovering = false) => {
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
-    expect(screen.getByText('Thinking', { exact: true })).toBeVisible();
+    if (recovering) expect(screen.queryByRole('button', { name: 'View activity' })).toBeNull();
+    else expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
     expect(screen.queryByText(reply)).not.toBeInTheDocument();
   };
 
@@ -159,12 +160,12 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   ).toBe(cursor(beforeReply));
   await act(async () => transport.gap('reconnected', 1));
   expect(screen.getByText('Refreshing live updates…')).toBeVisible();
-  assertActive();
+  assertActive(true);
 
   vi.useFakeTimers();
   vi.setSystemTime(new Date(history[0]!.appended_at));
   act(() => vi.advanceTimersByTime(60_000));
-  assertActive();
+  assertActive(true);
   vi.useRealTimers();
 
   transport.snapshot.mockResolvedValueOnce(json(page(history.slice(0, beforeReply), beforeReply)));
@@ -175,10 +176,10 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   const [message, terminal] = history.slice(beforeReply);
   await act(async () => transport.durable(message!.sequence, message!.kind));
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
-  expect(screen.getByText('Thinking', { exact: true })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
   await act(async () => transport.durable(terminal!.sequence, terminal!.kind));
   await waitFor(() =>
-    expect(screen.queryByText('Thinking', { exact: true })).not.toBeInTheDocument(),
+    expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument(),
   );
   expect(screen.getAllByText(reply)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();

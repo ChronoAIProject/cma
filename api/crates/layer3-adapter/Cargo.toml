@@ -2,7 +2,11 @@
 name = "layer3-adapter"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
+
+[features]
+qualification-hooks = []
 
 [dependencies]
 agent-client-protocol-schema = { workspace = true }

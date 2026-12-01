@@ -14,6 +14,7 @@ mod composition;
 mod credential;
 pub(crate) mod funding;
 mod lifecycle_failure;
+pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
 pub(crate) use credential::owner_tokens::ServiceAccessOwnerTokens;
 mod home;
@@ -25,6 +26,7 @@ mod policy;
 mod provenance_backfill;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 mod model_request_budget;
+pub(crate) mod native_retirement_delivery;
 mod native_retirement_finalizer;
 mod reconciliation;
 pub(crate) mod retained_recovery;
@@ -81,9 +83,13 @@ mod agent_worker_tests;
 #[cfg(test)]
 mod worker_tests;
 #[cfg(test)]
+pub(crate) use runtime_mapping::sandbox_spec;
+#[cfg(test)]
 pub(crate) use worker_tests::exercise_native_retirement_finality;
 #[cfg(test)]
 pub(crate) use worker_tests::exercise_runtime_update_reopen_http;
+#[cfg(test)]
+pub(crate) use worker_tests::{restart_retirement_capture_fixture, restart_retirement_fixture};
 #[cfg(test)]
 pub(crate) use worker_tests::{
     seed_sandbox_profile_with_capacity, ActionLog, AgentStopRecorder, MemoryCredentials,
@@ -95,6 +101,7 @@ pub(crate) mod legacy_credentials;
 #[cfg(test)]
 pub(crate) mod binding_lifecycle_test_support {
     pub(crate) use super::agent_skills::EmptyAgentSkillResolver;
+    pub(crate) use super::agent_worker::connection_output::drain_for_test as drain_connection_output;
     pub(crate) use super::agent_worker::{
         AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, ConnectionSweep,
     };
@@ -106,6 +113,7 @@ pub(crate) mod binding_lifecycle_test_support {
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
         LiveAgentConnectionLossHandler,
     };
+    pub(crate) use super::worker::lifecycle::reopen_output::drain as drain_reopen_output;
     pub(crate) use super::workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,

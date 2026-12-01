@@ -114,6 +114,7 @@ impl MetricsStore for Store {
                         display_name: Some("Current public name".into()),
                     },
                     status: "active".into(),
+                    lifecycle: None,
                     runtime_version: None,
                     agent_count: 1,
                     last_activity_at: None,

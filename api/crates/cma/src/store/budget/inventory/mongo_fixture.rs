@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::sandbox::Agent;
 use mongodb::Collection;
 
-pub(super) struct Fixture {
+pub(in crate::store::budget::inventory) struct Fixture {
     pub admin: Client,
     pub database: Database,
     pub reader: Client,

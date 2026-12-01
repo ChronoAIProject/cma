@@ -1,10 +1,10 @@
 use super::{
     MongoNativeWarmPools, NativePoolBinding, NativePoolConfiguration, PoolTarget, PoolTargetStore,
 };
-use crate::warm_pools::OperatorReplicas;
+use crate::warm_pools::{OperatorReplicas, RetirementScan};
 use async_trait::async_trait;
 use layer1_public::rest::admin::warm_pools::{ResizeWarmPoolBody, WarmPoolError};
-use layer3_adapter::{agent_sandbox::NativePoolDrain, HomeVolumeAttachment};
+use layer3_adapter::HomeVolumeAttachment;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
@@ -17,6 +17,7 @@ struct RetirementHold {
 pub(super) struct RetirementStore {
     store: Arc<MongoNativeWarmPools>,
     hold: Mutex<Option<RetirementHold>>,
+    preparation: Mutex<Option<RetirementHold>>,
 }
 
 impl RetirementStore {
@@ -24,7 +25,27 @@ impl RetirementStore {
         Self {
             store,
             hold: Mutex::new(None),
+            preparation: Mutex::new(None),
         }
+    }
+
+    pub(super) fn hold_preparation(
+        &self,
+        id: &str,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, observation) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        assert!(self
+            .preparation
+            .lock()
+            .unwrap()
+            .replace(RetirementHold {
+                config_sha256: id.into(),
+                reached,
+                resume,
+            })
+            .is_none());
+        (observation, release)
     }
 
     pub(super) fn hold_marker(
@@ -69,6 +90,14 @@ impl PoolTargetStore for RetirementStore {
         self.store.activate(id).await
     }
 
+    async fn default_pin_conflicts(
+        &self,
+        plan: &NativePoolConfiguration,
+        machine: bool,
+    ) -> Result<bool, WarmPoolError> {
+        self.store.default_pin_conflicts(plan, machine).await
+    }
+
     async fn retirement_homes(
         &self,
         target: &PoolTarget,
@@ -77,12 +106,16 @@ impl PoolTargetStore for RetirementStore {
         self.store.retirement_homes(target, image).await
     }
 
-    async fn retirement_drain_homes(
+    async fn scan_retirement_drain(
         &self,
         target: &PoolTarget,
         image: &str,
-    ) -> Result<Option<NativePoolDrain>, WarmPoolError> {
-        self.store.retirement_drain_homes(target, image).await
+    ) -> Result<RetirementScan, WarmPoolError> {
+        self.store.scan_retirement_drain(target, image).await
+    }
+
+    async fn defer_quarantined_retirement(&self, target: &PoolTarget) -> Result<(), WarmPoolError> {
+        self.store.defer_quarantined_retirement(target).await
     }
 
     async fn begin_retirement(&self, target: &PoolTarget) -> Result<PoolTarget, WarmPoolError> {
@@ -105,7 +138,17 @@ impl PoolTargetStore for RetirementStore {
     }
 
     async fn list(&self) -> Result<Vec<PoolTarget>, WarmPoolError> {
-        self.store.list().await
+        let rows = self.store.list().await?;
+        let gate = self
+            .preparation
+            .lock()
+            .unwrap()
+            .take_if(|gate| rows.iter().any(|row| row.id == gate.config_sha256));
+        if let Some(gate) = gate {
+            gate.reached.send(()).expect("preparation observer dropped");
+            gate.resume.await.expect("preparation was not released");
+        }
+        Ok(rows)
     }
 
     async fn find(&self, id: &str) -> Result<Option<PoolTarget>, WarmPoolError> {

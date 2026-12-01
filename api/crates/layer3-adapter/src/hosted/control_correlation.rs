@@ -66,6 +66,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                         && receipt.sha256 == format!("{:x}", Sha256::digest(bytes))
                 })
         }
+        (RequestFrame::RenameAgentFile(request), ResponseFrame::RenameAgentFile(receipt)) => {
+            receipt.path == request.path && receipt.new_path == request.new_path
+        }
         (RequestFrame::DeleteAgentFile(request), ResponseFrame::DeleteAgentFile(receipt)) => {
             receipt.path == request.path
         }
@@ -214,6 +217,16 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
             RequestFrame::ProveAgentProcessClosed(request),
             ResponseFrame::ProveAgentProcessClosed(proof),
         ) => request == proof,
+        (
+            RequestFrame::CloseConfirmedAgentOpen(request),
+            ResponseFrame::CloseConfirmedAgentOpen(receipt),
+        ) => {
+            let close = &request.request.close;
+            receipt.authority_fence == request.authority_fence
+                && receipt.receipt.operation_id == close.operation_id
+                && receipt.receipt.request_sha256 == close.request_sha256
+                && receipt.receipt.agent_id == close.agent_id
+        }
         (RequestFrame::FenceAgentRestart(request), ResponseFrame::FenceAgentRestart(receipt)) => {
             request == receipt
         }

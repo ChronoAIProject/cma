@@ -5,18 +5,60 @@ use std::collections::BTreeMap;
 use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::{ids::ProviderSlug, require_string, ValidationError};
+use crate::{ids::ProviderSlug, require_string, require_trimmed_string, ValidationError};
 
 pub const PROFILE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_PROFILE_NAME_BYTES: usize = 80;
 pub const MAX_PROFILE_DESCRIPTION_BYTES: usize = 2_000;
+pub const MAX_OWNER_SUBJECT_BYTES: usize = 512;
+pub const MAX_MODEL_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_SERVICE_SCOPE: usize = 64;
+pub const MAX_SERVICE_SCOPE_BYTES: usize = 512;
 pub const MAX_SKILLS: usize = 32;
+pub const MAX_SKILL_ID_BYTES: usize = 64;
+pub const MAX_SKILL_VERSION_BYTES: usize = 128;
 pub const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1_024;
 pub const MAX_MCP_SERVERS: usize = 8;
 pub const MAX_ENVIRONMENT_BYTES: usize = 64 * 1_024;
+const MAX_MCP_URL_BYTES: usize = 4_096;
+
+/// Whether `value` satisfies the runtime-safe Skill ID grammar
+/// (`^[A-Za-z0-9_-]{1,64}$`), matching the sandbox resolver's `safe_skill_id`.
+pub fn is_safe_skill_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SKILL_ID_BYTES
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn require_safe_skill_id(value: &str, pointer: &str) -> Result<(), ValidationError> {
+    require_string(value, pointer, 1, MAX_SKILL_ID_BYTES)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not be empty or whitespace-only",
+        ));
+    }
+    if trimmed.len() != value.len() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not have leading or trailing whitespace",
+        ));
+    }
+    if !is_safe_skill_id(value) {
+        return Err(ValidationError::new(
+            pointer,
+            "must contain 1..=64 ASCII letters, digits, '_' or '-'",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -150,8 +192,23 @@ pub struct ProfileMetadata {
 }
 
 impl EventWorkerProfile {
-    /// Validate the snapshot before it is bound to a channel.
+    /// Validate a profile submitted for channel creation, update, or publication.
     pub fn validate(&self) -> Result<(), ValidationError> {
+        self.validate_retained()?;
+        for (index, server) in self.context.mcp_servers.iter().enumerate() {
+            if !is_absolute_https_mcp_url(&server.url) {
+                return Err(ValidationError::new(
+                    format!("/context/mcp_servers/{index}/url"),
+                    "must be an absolute HTTPS URL with a valid host",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check snapshots already admitted under the original profile contract.
+    /// They must remain readable so owners can replace an invalid endpoint.
+    pub(crate) fn validate_retained(&self) -> Result<(), ValidationError> {
         if self
             .queue_lifetime_seconds
             .is_some_and(|seconds| !(1..=86400).contains(&seconds))
@@ -167,10 +224,9 @@ impl EventWorkerProfile {
                 "unsupported schema version",
             ));
         }
-        require_string(
+        require_trimmed_string(
             &self.metadata.name,
             "/metadata/name",
-            1,
             MAX_PROFILE_NAME_BYTES,
         )?;
         require_string(
@@ -179,14 +235,21 @@ impl EventWorkerProfile {
             0,
             MAX_PROFILE_DESCRIPTION_BYTES,
         )?;
-        require_string(
+        require_trimmed_string(
             &self.metadata.owner.subject,
             "/metadata/owner/subject",
-            1,
-            512,
+            MAX_OWNER_SUBJECT_BYTES,
         )?;
-        require_string(&self.model.service, "/model/service", 1, 512)?;
-        require_string(&self.model.model, "/model/model", 1, 512)?;
+        require_trimmed_string(
+            &self.model.service,
+            "/model/service",
+            MAX_MODEL_IDENTIFIER_BYTES,
+        )?;
+        require_trimmed_string(
+            &self.model.model,
+            "/model/model",
+            MAX_MODEL_IDENTIFIER_BYTES,
+        )?;
         if self.permission.service_scope.len() > MAX_SERVICE_SCOPE {
             return Err(ValidationError::new(
                 "/permission/service_scope",
@@ -194,20 +257,23 @@ impl EventWorkerProfile {
             ));
         }
         for (index, service) in self.permission.service_scope.iter().enumerate() {
-            require_string(
+            require_trimmed_string(
                 service,
                 &format!("/permission/service_scope/{index}"),
-                1,
-                512,
+                MAX_SERVICE_SCOPE_BYTES,
             )?;
         }
         if self.context.skills.len() > MAX_SKILLS {
             return Err(ValidationError::new("/context/skills", "too many skills"));
         }
         for (index, skill) in self.context.skills.iter().enumerate() {
-            require_string(&skill.id, &format!("/context/skills/{index}/id"), 1, 512)?;
+            require_safe_skill_id(&skill.id, &format!("/context/skills/{index}/id"))?;
             if let Some(version) = &skill.version {
-                require_string(version, &format!("/context/skills/{index}/version"), 1, 128)?;
+                require_trimmed_string(
+                    version,
+                    &format!("/context/skills/{index}/version"),
+                    MAX_SKILL_VERSION_BYTES,
+                )?;
             }
         }
         require_string(
@@ -227,7 +293,7 @@ impl EventWorkerProfile {
                 &server.url,
                 &format!("/context/mcp_servers/{index}/url"),
                 1,
-                4_096,
+                MAX_MCP_URL_BYTES,
             )?;
             if !server.url.starts_with("https://") {
                 return Err(ValidationError::new(
@@ -256,6 +322,44 @@ impl EventWorkerProfile {
         let bytes = digest(&SHA256, canonical_json(value).as_bytes());
         format!("sha256:{}", hex(bytes.as_ref()))
     }
+}
+
+fn is_absolute_https_mcp_url(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    // The URL parser can repair missing authorities and strip whitespace.
+    // Check the supplied form before relying on its normalized host.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.starts_with('@')
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '\\' | '\u{feff}'))
+    {
+        return false;
+    }
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    match url.host() {
+        Some(Host::Ipv4(_) | Host::Ipv6(_)) => true,
+        Some(Host::Domain(domain)) => {
+            let domain = domain.strip_suffix('.').unwrap_or(domain);
+            domain.len() <= 253 && domain.split('.').all(is_mcp_domain_label)
+        }
+        None => false,
+    }
+}
+
+fn is_mcp_domain_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    bytes.len() <= 63
+        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 /// Serialize JSON with recursively sorted object keys and stable array order.

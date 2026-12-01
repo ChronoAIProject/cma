@@ -66,6 +66,7 @@ async fn agent_work_reopen_reconciliation_requires_every_exact_artifact() {
         .collect::<Vec<_>>();
     let receipt = PublicationReceipt {
         segmented: None,
+        retirement_woken: false,
         agent: next,
         worktree: Some(worktree),
         sign_in_sandbox: None,

@@ -39,6 +39,8 @@ pub(super) struct ToolServices {
     pub task_experience: Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub github_connection_approval: bool,
     pub runtime_adapter: Arc<dyn SandboxAdapter>,
+    pub computer_recovery_enabled: bool,
+    pub recovery_desktop_admitted: bool,
 }
 
 pub(super) fn sandbox_control(
@@ -87,6 +89,18 @@ pub(super) fn compose(
     holder: String,
     tools: ToolServices,
 ) -> AccessComposition {
+    let computer_recovery =
+        tools
+            .computer_recovery_enabled
+            .then(|| layer1_public::mcp::ComputerRecoveryTools {
+                service: AgentFileService::new(
+                    resource_access.clone(),
+                    tools.runtime_adapter.clone(),
+                )
+                .with_task_experience(tools.task_experience.clone())
+                .with_computer_recovery(true, tools.recovery_desktop_admitted),
+                owner_authority: auth.clone(),
+            });
     let commands =
         AgentCommandService::new(stores.sandbox_model.clone(), resource_access, auth.clone())
             .with_task_experience(tools.task_experience)
@@ -113,12 +127,13 @@ pub(super) fn compose(
         worker,
         owner_routes: layer1_public::rest::agent_access_requests_router(service.clone()),
         // Tool capabilities authenticate independently from human browser auth.
-        tool_routes: layer1_public::mcp::agent_delivery_tools_router(
+        tool_routes: layer1_public::mcp::agent_platform_tools_router(
             tools.source,
             service,
             tools.documents,
             Some(tools.deliverables),
             &tools.public_origin,
+            computer_recovery,
         ),
     }
 }

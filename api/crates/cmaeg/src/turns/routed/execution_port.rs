@@ -52,14 +52,21 @@ pub trait ExecutionPort: Send + Sync {
         binding: &'a ProviderBinding,
         credential: &'a Secret,
     ) -> BoxFuture<'a, StartResult>;
+    /// Invoke the observer when submission begins, after any transport preflight.
     fn start_observed<'a>(
         &'a self,
         body: &'a FrozenTurn,
         binding: &'a ProviderBinding,
         credential: &'a Secret,
         _timing: Option<crate::telemetry::timing::IngressTiming>,
+        on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
     ) -> BoxFuture<'a, StartResult> {
-        self.start(body, binding, credential)
+        Box::pin(async move {
+            if let Some(on_submit) = on_submit {
+                on_submit();
+            }
+            self.start(body, binding, credential).await
+        })
     }
     /// Persist independent continuation scheduling after immutable body freeze.
     /// Failure must prevent the original provider POST; a wake-up never grants

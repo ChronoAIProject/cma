@@ -4,6 +4,7 @@
 mod model;
 mod observation;
 mod public_admission;
+mod receipt;
 mod reservation;
 mod service;
 

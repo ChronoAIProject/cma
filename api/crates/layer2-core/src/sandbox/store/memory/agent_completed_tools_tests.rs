@@ -42,7 +42,7 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
                     &working.id,
                     1,
                     &mut old,
-                    retained(cursor, Some(update)),
+                    &retained(cursor, Some(update)),
                     NOW.into(),
                 )
                 .await
@@ -120,7 +120,7 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
                     &working.id,
                     1,
                     &mut fresh,
-                    retained(cursor, Some(message_chunk("final", "Native final answer."))),
+                    &retained(cursor, Some(message_chunk("final", "Native final answer."))),
                     NOW.into(),
                 )
                 .await
@@ -143,7 +143,13 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
         let started = std::time::Instant::now();
         if !terminal_first {
             recorder
-                .record_update(&working.id, 1, &mut old, retained(cursor, None), NOW.into())
+                .record_update(
+                    &working.id,
+                    1,
+                    &mut old,
+                    &retained(cursor, None),
+                    NOW.into(),
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -162,14 +168,20 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
                 &working.id,
                 1,
                 &mut fresh,
-                retained(cursor, Some(terminal.clone())),
+                &retained(cursor, Some(terminal.clone())),
                 NOW.into(),
             )
             .await
             .unwrap();
         if terminal_first {
             recorder
-                .record_update(&working.id, 1, &mut old, retained(cursor, None), NOW.into())
+                .record_update(
+                    &working.id,
+                    1,
+                    &mut old,
+                    &retained(cursor, None),
+                    NOW.into(),
+                )
                 .await
                 .unwrap();
         }
@@ -178,7 +190,7 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
                 &working.id,
                 1,
                 &mut fresh,
-                retained(cursor, Some(terminal)),
+                &retained(cursor, Some(terminal)),
                 NOW.into(),
             )
             .await

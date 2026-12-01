@@ -76,6 +76,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let settings = Arc::new(Settings(Mutex::new(StoredPlatformSettings {
+            changes: Default::default(),
             revision: 1,
             settings: PlatformSettings::default(),
         })));
@@ -183,7 +184,11 @@ fn assert_limit(result: Result<Sandbox, SandboxServiceError>, live: u16) {
     assert_eq!(error.code(), "sandbox_limit_reached");
     assert_eq!(
         error,
-        SandboxServiceError::SandboxLimitReached { limit: 2, live }
+        SandboxServiceError::SandboxLimitReached {
+            limit: 2,
+            live,
+            usage: Default::default(),
+        }
     );
 }
 

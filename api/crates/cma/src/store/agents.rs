@@ -15,7 +15,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
-mod save;
+pub(super) mod save;
 
 pub(super) const LIVE_STATUSES: &[&str] =
     &["starting", "ready", "working", "waiting_approval", "paused"];
@@ -337,7 +337,7 @@ impl AgentStore for MongoSandboxStore {
             .agents
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::mongo_request_unavailable)?
             .as_ref()
             .map(read_agent)
             .transpose()?;
@@ -377,12 +377,12 @@ impl AgentStore for MongoSandboxStore {
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            .map_err(super::mongo_request_unavailable)?;
         let mut items = Vec::new();
         while let Some(document) = read
             .next(&mut cursor)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::mongo_request_unavailable)?
         {
             items.push(read_agent(&document)?);
         }

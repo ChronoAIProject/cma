@@ -169,6 +169,23 @@ pub(crate) async fn adopt_bound_runtime(
         .0)
 }
 
+pub(crate) async fn adopt_bound_runtime_for_owner_reopen(
+    adapter: &dyn SandboxAdapter,
+    sandbox: &Sandbox,
+    deployment_id: &str,
+) -> layer3_adapter::Result<RuntimeHandle> {
+    let admission = if sandbox.retained_home_recovery().is_some() {
+        layer3_adapter::InspectionAdmission::owner_reopen()
+    } else {
+        layer3_adapter::InspectionAdmission::ready()
+    };
+    Ok(
+        inspect_bound_runtime_after(adapter, sandbox, deployment_id, &admission)
+            .await?
+            .0,
+    )
+}
+
 /// Fresh identity proof and optional capabilities from that same runtime process.
 pub(crate) async fn inspect_bound_runtime(
     adapter: &dyn SandboxAdapter,

@@ -1,5 +1,5 @@
 use super::*;
-use futures_util::{stream, StreamExt, TryStreamExt};
+use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
     sandbox::AgentWorkStep,
@@ -74,18 +74,14 @@ impl AgentManager {
         let cleanup = stream::iter(pending)
             .map(|authority| async move {
                 self.registry.detach_owner(&authority.token);
-                if self
-                    .coordinator
-                    .retirement_background(&authority)
-                    .await?
-                    .is_some()
-                {
-                    self.containment_times.lock().unwrap().remove(&authority);
+                match self.coordinator.retirement_background(&authority).await {
+                    Ok(Some(_)) => self.containment_times.lock().unwrap().remove(&authority),
+                    Ok(None) => {}
+                    Err(error) => authority.log_retirement_pending(&error),
                 }
-                Ok::<_, OwnershipError>(())
             })
             .buffer_unordered(4)
-            .try_collect::<Vec<_>>();
+            .collect::<()>();
         let discovery = async {
             let count = owned.len();
             let start = self.retired_cursor.fetch_add(4, Ordering::Relaxed) % count.max(1);
@@ -105,7 +101,7 @@ impl AgentManager {
             stream::iter(inspections)
                 .map(|(authority, intent)| async move {
                     if !authority.is_current() {
-                        return Ok(());
+                        return;
                     }
                     let observed = tokio::time::timeout(
                         Duration::from_secs(2),
@@ -113,7 +109,7 @@ impl AgentManager {
                     )
                     .await;
                     let Ok(Ok(agent)) = observed else {
-                        return Ok(());
+                        return;
                     };
                     let eligible = match intent {
                         RetirementIntent::Inactive => {
@@ -139,16 +135,19 @@ impl AgentManager {
                         }
                     };
                     if eligible {
-                        authority.begin_retirement(intent)?;
-                        self.registry.detach_owner(&authority.token);
+                        match authority.begin_retirement(intent) {
+                            Ok(()) => self.registry.detach_owner(&authority.token),
+                            Err(error) => authority.log_retirement_pending(&error),
+                        };
                     }
-                    Ok::<_, OwnershipError>(())
                 })
                 .buffer_unordered(4)
-                .try_collect::<Vec<_>>()
-                .await
+                .collect::<()>()
+                .await;
         };
-        tokio::try_join!(cleanup, discovery, self.coordinator.poll_acquisitions())?;
+        let (_, _, acquisitions) =
+            tokio::join!(cleanup, discovery, self.coordinator.poll_acquisitions());
+        acquisitions?;
         Ok(())
     }
 }

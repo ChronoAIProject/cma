@@ -119,6 +119,9 @@ pub(super) fn store_error(error: SandboxStoreError) -> WorkspaceServiceError {
     match error {
         SandboxStoreError::NotFound => WorkspaceServiceError::NotFound,
         SandboxStoreError::SandboxNotReady => WorkspaceServiceError::SandboxNotReady,
+        SandboxStoreError::WorkspaceRemovalSandboxPaused => {
+            WorkspaceServiceError::RemovalSandboxPaused
+        }
         SandboxStoreError::WorkspaceNameConflict | SandboxStoreError::Duplicate => {
             WorkspaceServiceError::NameConflict
         }

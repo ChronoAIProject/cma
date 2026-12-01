@@ -1,0 +1,409 @@
+use super::*;
+use crate::auth::test_resources as resources;
+use layer2_core::{
+    agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
+        DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
+    },
+    sandbox::{
+        store::{AgentStore, InMemorySandboxStore},
+        AgentStatus, AgentWorkStep,
+    },
+};
+use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+struct ToggleReceiver {
+    id: String,
+    acknowledge: AtomicBool,
+    partition_on_ack: Option<Arc<MemoryOwnershipStore>>,
+    calls: AtomicUsize,
+}
+
+impl ToggleReceiver {
+    fn new(id: &str, acknowledge: bool) -> Arc<Self> {
+        Arc::new(Self {
+            id: id.into(),
+            acknowledge: AtomicBool::new(acknowledge),
+            partition_on_ack: None,
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn install(authority: &Authority, receiver: &Arc<Self>) {
+        authority.register_receiver(receiver.clone()).unwrap();
+        authority
+            .begin_receiver_confirmation(&receiver.identity())
+            .unwrap();
+        authority.receiver_confirmed(&receiver.identity());
+    }
+}
+
+#[async_trait::async_trait]
+impl ReceiverRevocation for ToggleReceiver {
+    fn identity(&self) -> String {
+        self.id.clone()
+    }
+
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.acknowledge.load(Ordering::Acquire) {
+            if let Some(store) = &self.partition_on_ack {
+                store.partition(true);
+            }
+            Ok(())
+        } else {
+            Err(layer3_adapter::AdapterError::Unavailable(
+                "synthetic receiver revocation unavailable".into(),
+            ))
+        }
+    }
+}
+
+async fn legacy_manager(
+    cleanup_pacing: bool,
+    contain_release_failures: bool,
+) -> (
+    Arc<MemoryOwnershipStore>,
+    Arc<InMemorySandboxStore>,
+    Arc<AgentManager>,
+) {
+    let ownership = Arc::new(MemoryOwnershipStore::default());
+    let coordinator = OwnershipCoordinator::register_with_cleanup_pacing(
+        ownership.clone(),
+        Member {
+            instance_id: "manager".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://manager.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+        },
+        cleanup_pacing,
+    )
+    .await
+    .unwrap();
+    let agent_store = Arc::new(InMemorySandboxStore::default());
+    let manager = AgentManager::for_test(
+        coordinator,
+        agent_store.clone(),
+        Arc::new(LiveAgentRegistry::default()),
+    );
+    if contain_release_failures {
+        manager.enable_receiver_containment();
+    }
+    (ownership, agent_store, manager)
+}
+
+async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentId) {
+    let worktree = format!("wkt-{}", id.as_str());
+    let mut agent = resources::agent(
+        id.as_str(),
+        &worktree,
+        "wsp-1",
+        "sbx-1",
+        "owner-1",
+        AgentStatus::Stopped,
+    );
+    agent.work.step = AgentWorkStep::EnsureProcessClosed;
+    store.create_agent(agent).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_stop_handoff_recovers_after_lease_expiry_with_pending_delete() {
+    for cleanup_pacing in [false, true] {
+        for contain_release_failures in [false, true] {
+            let (ownership, agent_store, manager) =
+                legacy_manager(cleanup_pacing, contain_release_failures).await;
+            let deleting_id = AgentId("stopped-deleting".into());
+            let healthy_id = AgentId("healthy-peer".into());
+            insert_stopped_deleting_agent(&agent_store, &deleting_id).await;
+            agent_store
+                .create_agent(resources::agent(
+                    healthy_id.as_str(),
+                    "wkt-2",
+                    "wsp-2",
+                    "sbx-2",
+                    "owner-1",
+                    AgentStatus::Ready,
+                ))
+                .await
+                .unwrap();
+
+            let old = manager
+                .coordinator
+                .acquire(&deleting_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let healthy = manager
+                .coordinator
+                .acquire(&healthy_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let receiver = ToggleReceiver::new("pre-pause-dead", false);
+            ToggleReceiver::install(&old, &receiver);
+
+            // Reproduce Stop finishing via direct coordinator.handoff() (bypassing manager.contained).
+            let handoff_err = manager
+                .coordinator
+                .handoff(&old, old.revoke_transports())
+                .await
+                .unwrap_err();
+            assert!(matches!(handoff_err, OwnershipError::Unavailable(_)));
+            assert!(old.is_retiring());
+            assert!(!old.receiver_cancelled());
+            assert!(!old.is_current());
+            assert!(!old.is_unpublished());
+            assert_eq!(manager.contained.pending(), 0);
+
+            // While the durable lease is still live, Delete cannot acquire ownership.
+            assert!(matches!(
+                manager.coordinator.acquire(&deleting_id).await,
+                Err(OwnershipError::Stale)
+            ));
+
+            // Housekeeping picks up the unconfirmed retirement immediately without harming healthy peers.
+            manager.maintain_receivers(vec![]).await.unwrap();
+            assert!(manager.is_ready());
+            assert!(healthy.is_current());
+            assert_eq!(manager.contained.pending(), 1);
+            assert!(matches!(
+                manager.coordinator.acquire(&deleting_id).await,
+                Err(OwnershipError::Stale)
+            ));
+
+            // Advance past lease expiry while keeping membership and healthy peer renewed.
+            for _ in 0..4 {
+                tokio::time::advance(Duration::from_secs(4)).await;
+                manager.coordinator.maintain().await.unwrap();
+            }
+            assert!(ownership.owner(&deleting_id).await.unwrap().is_none());
+
+            // Next housekeeping tick forgets the expired retirement even though work.step != None.
+            manager.maintain_receivers(vec![]).await.unwrap();
+            assert_eq!(manager.contained.pending(), 0);
+            assert!(healthy.is_current());
+
+            // Delete can now acquire a fresh authority with a strictly newer epoch.
+            let next = manager
+                .coordinator
+                .acquire(&deleting_id)
+                .await
+                .unwrap()
+                .expect("Delete must acquire ownership after unconfirmed retirement expires");
+            assert!(next.token.epoch > old.token.epoch);
+            assert!(next.is_current());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_stop_handoff_recovers_when_receiver_acknowledges_while_delete_pending() {
+    let (ownership, agent_store, manager) = legacy_manager(false, true).await;
+    let deleting_id = AgentId("stopped-deleting-recover".into());
+    insert_stopped_deleting_agent(&agent_store, &deleting_id).await;
+
+    let old = manager
+        .coordinator
+        .acquire(&deleting_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let receiver = ToggleReceiver::new("transient-receiver", false);
+    ToggleReceiver::install(&old, &receiver);
+
+    assert!(matches!(
+        manager
+            .coordinator
+            .handoff(&old, old.revoke_transports())
+            .await,
+        Err(OwnershipError::Unavailable(_))
+    ));
+    assert!(matches!(
+        manager.coordinator.acquire(&deleting_id).await,
+        Err(OwnershipError::Stale)
+    ));
+
+    // Tick 1: still unavailable -> contained.
+    manager.maintain_receivers(vec![]).await.unwrap();
+    assert_eq!(manager.contained.pending(), 1);
+    assert!(ownership.owner(&deleting_id).await.unwrap().is_some());
+
+    // Receiver recovers while durable lease is still live.
+    receiver.acknowledge.store(true, Ordering::Release);
+    manager.maintain_receivers(vec![]).await.unwrap();
+    assert_eq!(manager.contained.pending(), 0);
+    assert!(ownership.owner(&deleting_id).await.unwrap().is_none());
+
+    let next = manager
+        .coordinator
+        .acquire(&deleting_id)
+        .await
+        .unwrap()
+        .expect("Delete must acquire ownership once recovered receiver confirms revocation");
+    assert!(next.token.epoch > old.token.epoch);
+    assert!(next.is_current());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_retirement_forgets_immediately_when_lease_already_expired_even_when_paced() {
+    let (ownership, agent_store, manager) = legacy_manager(true, true).await;
+    let id = AgentId("paced-expired-retirement".into());
+    insert_stopped_deleting_agent(&agent_store, &id).await;
+
+    let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    let receiver = ToggleReceiver::new("dead-paced-receiver", false);
+    ToggleReceiver::install(&old, &receiver);
+
+    assert!(matches!(
+        manager.coordinator.handoff_background(&old).await,
+        Err(OwnershipError::Unavailable(_))
+    ));
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+
+    // Expire the durable lease while cleanup_pacing cooldown is still active.
+    for _ in 0..4 {
+        tokio::time::advance(Duration::from_secs(4)).await;
+        manager.coordinator.maintain().await.unwrap();
+    }
+    assert!(ownership.owner(&id).await.unwrap().is_none());
+
+    // recover_unconfirmed_retirements checks forget_unconfirmed_retirement first, unpaced.
+    manager.maintain_receivers(vec![]).await.unwrap();
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(manager.contained.pending(), 0);
+
+    let next = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    assert!(next.token.epoch > old.token.epoch);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_retirement_respects_release_failure_policy() {
+    for contain_release_failures in [false, true] {
+        let (ownership, agent_store, manager) =
+            legacy_manager(false, contain_release_failures).await;
+        let id = AgentId("release-policy-agent".into());
+        insert_stopped_deleting_agent(&agent_store, &id).await;
+
+        let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+        let receiver = Arc::new(ToggleReceiver {
+            id: "release-policy-receiver".into(),
+            acknowledge: AtomicBool::new(false),
+            partition_on_ack: Some(ownership.clone()),
+            calls: AtomicUsize::new(0),
+        });
+        ToggleReceiver::install(&old, &receiver);
+
+        assert!(matches!(
+            manager
+                .coordinator
+                .handoff(&old, old.revoke_transports())
+                .await,
+            Err(OwnershipError::Unavailable(_))
+        ));
+
+        // Receiver now acknowledges, but durable store release fails with Unavailable.
+        receiver.acknowledge.store(true, Ordering::Release);
+        let result = manager.maintain_receivers(vec![]).await;
+        if contain_release_failures {
+            assert!(result.is_ok());
+            assert_eq!(manager.contained.pending(), 1);
+        } else {
+            assert_eq!(
+                result,
+                Err(OwnershipError::Unavailable(
+                    "synthetic store partition".into()
+                ))
+            );
+            assert_eq!(manager.contained.pending(), 0);
+        }
+
+        // Once the store recovers, housekeeping completes release and clears custody.
+        ownership.partition(false);
+        manager.maintain_receivers(vec![]).await.unwrap();
+        assert_eq!(manager.contained.pending(), 0);
+        assert!(ownership.owner(&id).await.unwrap().is_none());
+        let next = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+        assert!(next.token.epoch > old.token.epoch);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_retirements_rotate_round_robin_without_starvation() {
+    let (_ownership, agent_store, manager) = legacy_manager(false, true).await;
+    let mut receivers = Vec::new();
+    for index in 0..6 {
+        let id = AgentId(format!("unconfirmed-{index}"));
+        insert_stopped_deleting_agent(&agent_store, &id).await;
+        let authority = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+        let receiver = ToggleReceiver::new(&format!("rx-{index}"), false);
+        ToggleReceiver::install(&authority, &receiver);
+        assert!(matches!(
+            manager
+                .coordinator
+                .handoff(&authority, authority.revoke_transports())
+                .await,
+            Err(OwnershipError::Unavailable(_))
+        ));
+        receivers.push(receiver);
+    }
+
+    // Tick 1 recovers/contains at most 4 unconfirmed retirements.
+    manager.maintain_receivers(vec![]).await.unwrap();
+    assert_eq!(manager.contained.pending(), 4);
+    assert_eq!(
+        receivers
+            .iter()
+            .filter(|rx| rx.calls.load(Ordering::SeqCst) == 2)
+            .count(),
+        4
+    );
+
+    // Tick 2 picks up the remaining 2 without starving them.
+    manager.maintain_receivers(vec![]).await.unwrap();
+    assert_eq!(manager.contained.pending(), 6);
+    assert!(receivers
+        .iter()
+        .all(|rx| rx.calls.load(Ordering::SeqCst) >= 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn retire_inactive_skips_retiring_authorities() {
+    let (_ownership, agent_store, manager) = legacy_manager(false, true).await;
+    let id = AgentId("already-retiring".into());
+    agent_store
+        .create_agent(resources::agent(
+            id.as_str(),
+            "wkt-1",
+            "wsp-1",
+            "sbx-1",
+            "owner-1",
+            AgentStatus::Stopped,
+        ))
+        .await
+        .unwrap();
+
+    let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    let receiver = ToggleReceiver::new("retiring-rx", false);
+    ToggleReceiver::install(&old, &receiver);
+    assert!(matches!(
+        manager
+            .coordinator
+            .handoff(&old, old.revoke_transports())
+            .await,
+        Err(OwnershipError::Unavailable(_))
+    ));
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+
+    manager
+        .retired_since
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Instant::now() - Duration::from_secs(61));
+    manager.retire_inactive().await.unwrap();
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(manager.contained.pending(), 0);
+}

@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSeccomp } from './desktop-seccomp.mjs';
 
-const [revision, destination] = process.argv.slice(2);
+const [revision, destination, imageReference = 'cma-runtime-omarchy:ci'] = process.argv.slice(2);
 assert.match(revision, /^[0-9a-f]{40}$/);
 mkdirSync(destination, { recursive: true });
 const name = 'cma-omarchy-test-' + randomUUID();
@@ -22,8 +22,10 @@ const run = (command, extra = []) => docker(['exec', '--env', 'DISPLAY=:99',
 async function ready() {
   for (let i = 0; i < 90; i++) {
     if (JSON.parse(docker(['inspect', name]))[0].State.Running !== true) throw new Error('runtime exited during startup');
-    const port = run(['python', '-c', 'import socket; s=socket.socket(); print(s.connect_ex(("127.0.0.1",9090)))']).trim();
-    if (port === '0') return;
+    const state = run(['python', '-c',
+      'import json,urllib.request\ntry:\n print(json.loads(urllib.request.urlopen("http://127.0.0.1:9090/readyz",timeout=2).read()).get("desktop","ready"))\nexcept Exception: print("unreachable")']).trim();
+    if (state === 'ready') return;
+    if (state === 'failed') throw new Error('runtime desktop startup failed');
     await delay(1000);
   }
   throw new Error('runtime desktop startup exceeded 90 seconds');
@@ -42,7 +44,7 @@ try {
     result.graphicsDriver = 'vkms';
   }
   result.graphicsDevices = devices.filter(x => x.startsWith('/dev/dri/'));
-  const image = JSON.parse(docker(['image', 'inspect', 'cma-runtime-omarchy:ci']))[0];
+  const image = JSON.parse(docker(['image', 'inspect', imageReference]))[0];
   assert.equal(image.Config.Labels['org.opencontainers.image.revision'], revision);
   assert.equal(image.Config.Labels['dev.chrono.cma.runtime-contract'], '3');
   assert.equal(image.Config.Labels['dev.chrono.cma.desktop-environment'], 'omarchy-4.0.6');

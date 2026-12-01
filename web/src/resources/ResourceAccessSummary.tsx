@@ -1,30 +1,39 @@
 import { useMemo } from 'react';
 import type { EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { summarizeAccess, type AccessSummary } from './accessSummary';
+import { summarizeAccess, type AccessSummaryState } from './accessSummary';
 import { useAuthorizedRead } from './useAuthorizedRead';
 import './ResourceAccessSummary.css';
+
+const pendingLabel = 'Checking access…';
+
+function summaryText(value: AccessSummaryState | undefined) {
+  if (value?.status === 'pending') return pendingLabel;
+  if (value?.status === 'ready')
+    return `Owner: ${value.summary.owner} · Your access: ${value.summary.role}`;
+  return 'Owner: Unavailable · Your access: Unavailable';
+}
 
 export function ResourceAccessSummary({
   value,
   className = '',
   compact = false,
 }: {
-  readonly value?: AccessSummary;
+  readonly value?: AccessSummaryState;
   readonly className?: string;
   readonly compact?: boolean;
 }) {
+  const pending = value?.status === 'pending';
+  const text = summaryText(value);
   return (
     <span
       className={`resource-access-summary ${className}`.trim()}
       data-compact={compact || undefined}
-      title={
-        compact
-          ? `Owner: ${value?.owner ?? 'Unavailable'} · Your access: ${value?.role ?? 'Unavailable'}`
-          : undefined
-      }
+      data-pending={pending || undefined}
+      aria-busy={pending || undefined}
+      title={compact ? text : undefined}
     >
-      Owner: {value?.owner ?? 'Unavailable'} · Your access: {value?.role ?? 'Unavailable'}
+      {text}
     </span>
   );
 }
@@ -50,7 +59,10 @@ export function ResourceAccessDetails({
   const names = useAuthorizedRead(read);
   return (
     <ResourceAccessSummary
-      value={summarizeAccess(access, names.state.status === 'ready' ? names.state.value : [])}
+      value={{
+        status: 'ready',
+        summary: summarizeAccess(access, names.state.status === 'ready' ? names.state.value : []),
+      }}
     />
   );
 }

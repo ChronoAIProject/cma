@@ -94,11 +94,10 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         owner.register_receiver(receiver.clone()).unwrap();
         let inspection = owner.run(worker.context(&agent)).await.unwrap();
         assert!(inspection.is_err());
-        assert!(drain_receiver_for_test(
-            &manager,
-            &owner,
-            owner.revoke_transports_after_local_drain()
-        )
+        manager.stop_admission();
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(23);
+        assert!(drain_receiver_for_test(&manager, &owner, until, || owner
+            .revoke_transports_after_local_drain())
         .await
         .is_err());
         assert_eq!(
@@ -106,14 +105,11 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
             owner.token
         );
         receiver.0.store(false, Ordering::Relaxed);
-        drain_receiver_for_test(
-            &manager,
-            &owner,
-            owner.revoke_transports_after_local_drain(),
-        )
+        drain_receiver_for_test(&manager, &owner, until, || {
+            owner.revoke_transports_after_local_drain()
+        })
         .await
         .unwrap();
-        manager.stop_admission();
         // Eligibility for placement is read from membership, not the local flag.
         store.heartbeat(instance, true).await.unwrap();
     }
@@ -132,14 +128,14 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["fields"].clone())
         .collect();
-    assert_eq!(fields.len(), 6, "{captured}");
+    assert_eq!(fields.len(), 10, "{captured}");
     for (instance, epoch) in instances.into_iter().zip(epochs) {
         let instance_hash = digest(instance);
         let events: Vec<_> = fields
             .iter()
             .filter(|event| event["instance_sha256"] == instance_hash)
             .collect();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 5);
         for event in &events {
             assert_eq!(event["agent_sha256"], digest(agent.id.as_str()));
             assert_eq!(event["sandbox_sha256"], digest(agent.sandbox_id.as_str()));
@@ -151,10 +147,15 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         assert_eq!(events[0]["message"], "Agent runtime inspection completed");
         assert_eq!(events[0]["succeeded"], false);
         assert_eq!(events[0]["reason"], "runtime_unavailable");
-        for event in &events[1..] {
+        for event in &events[1..4] {
             assert_eq!(event["stage"], "receiver_revocation");
             assert_eq!(event["reason"], "transport_unavailable");
             assert_eq!(event["epoch"], epoch);
         }
+        assert_eq!(events[4]["stage"], "receiver_revocation");
+        assert_eq!(events[4]["message"], "Receiver revocation acknowledged");
+        assert_eq!(events[4]["after_local_drain"], true);
+        assert_eq!(events[4]["outcome"], "acknowledged");
+        assert_eq!(events[4]["epoch"], epoch);
     }
 }

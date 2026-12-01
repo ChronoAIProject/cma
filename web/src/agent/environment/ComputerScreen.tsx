@@ -6,6 +6,7 @@ import { Button } from '../../ui/Button';
 import { DesktopPanel } from '../DesktopPanel';
 import { desktopRuntimeReady } from '../DesktopWorkspace';
 import { BrowserPanel, EnableBrowser } from './BrowserPanel';
+import { ComputerRecoveryActions, type PrepareComputerReview } from './ComputerRecoveryActions';
 import {
   EnvironmentAvailability,
   FeatureAvailability,
@@ -30,8 +31,12 @@ export function ComputerScreen({
   onStopForControl,
   onClose,
   onReturnToConversation,
+  onPrepareComputerReview,
+  authEpoch,
 }: {
   readonly onReturnToConversation?: () => void;
+  readonly onPrepareComputerReview?: PrepareComputerReview;
+  readonly authEpoch?: number;
   readonly agentId: string;
   readonly detail?: AgentDetail;
   readonly shared: boolean;
@@ -52,19 +57,36 @@ export function ComputerScreen({
   const client = useCmaClient();
   const policy = useTaskExperience(client, subject);
   const features = environment.state.status === 'ready' ? environment.state.value : undefined;
+  const plan = features?.recovery;
+  const recovery =
+    plan &&
+    features?.agent_id === agentId &&
+    plan.agent_id === agentId &&
+    plan.runtime_incarnation === features.runtime_incarnation &&
+    plan.permission_revision === features.policy_revision
+      ? plan
+      : undefined;
   const machineAvailable = !shared && detail?.desktop === true;
-  const agentBrowserActive =
-    lastScreen === 'Browser' &&
+  const browserReady =
     features?.browser.state === 'available' &&
-    !!features.runtime_incarnation &&
-    !!client.browser;
+    Boolean(features.runtime_incarnation && client.browser && (!shared || mayViewHistory));
+  const showDesktop = machineAvailable && !(lastScreen === 'Browser' && browserReady);
+  const showBrowser = browserReady && !showDesktop;
+  const showRecovery = active && !shared && !lifecycleHeld && recovery && !showDesktop;
+  const browserControl =
+    !shared &&
+    features?.control.state === 'available' &&
+    features.control.writable &&
+    (!recovery || recovery.actions.some((action) => action.kind === 'take_control'))
+      ? client.browserControl
+      : undefined;
   if (lifecycleHeld && !machineAvailable) return null;
   return (
     <>
       <>
         {!shared && detail === undefined && features?.browser.state === 'unsupported' ? (
           <p role="status">Checking Agent desktop availability…</p>
-        ) : machineAvailable && !agentBrowserActive ? (
+        ) : showDesktop ? (
           active ? (
             <DesktopPanel
               key={agentId}
@@ -84,19 +106,12 @@ export function ComputerScreen({
               embedded
             />
           ) : null
-        ) : features?.browser.state === 'available' &&
-          features.runtime_incarnation &&
-          client.browser &&
-          (!shared || mayViewHistory) ? (
+        ) : showBrowser && features?.runtime_incarnation && client.browser ? (
           <BrowserPanel
             key={`${agentId}:${features.runtime_incarnation}:${features.policy_revision}:${subject}:${connectionRevision}`}
             client={client.browser}
             controlAccountId={subject}
-            controlClient={
-              !shared && features.control.state === 'available' && features.control.writable
-                ? client.browserControl
-                : undefined
-            }
+            controlClient={browserControl}
             agentId={agentId}
             incarnation={features.runtime_incarnation}
             active={active}
@@ -104,7 +119,7 @@ export function ComputerScreen({
             controlAdmission={policy.browser_takeover}
             onReload={environment.reload}
           />
-        ) : features ? (
+        ) : showRecovery ? null : features ? (
           <FeatureAvailability
             name="Browser"
             feature={features.browser}
@@ -119,12 +134,26 @@ export function ComputerScreen({
         )}
       </>
 
+      {showRecovery && (
+        <ComputerRecoveryActions
+          key={JSON.stringify([subject, authEpoch, agentId, recovery.binding])}
+          plan={recovery}
+          browserMounted={showBrowser}
+          controlAvailable={Boolean(browserControl && subject && policy.browser_takeover)}
+          files={client.files}
+          refreshing={environment.refreshing}
+          onCheckAgain={environment.reload}
+          onPrepare={onPrepareComputerReview}
+          onReturn={onReturnToConversation}
+        />
+      )}
       {!lifecycleHeld &&
       !shared &&
       !machineAvailable &&
       policy.desktop_enable &&
       features?.browser.state === 'not_enabled' &&
-      features.runtime_incarnation &&
+      (!recovery || recovery.actions.some((action) => action.kind === 'enable_browser')) &&
+      features?.runtime_incarnation &&
       client.browser ? (
         <EnableBrowser
           key={`${agentId}:${features.runtime_incarnation}`}
@@ -134,10 +163,7 @@ export function ComputerScreen({
           onEnabled={environment.reload}
         />
       ) : null}
-      {!lifecycleHeld &&
-      machineAvailable &&
-      !agentBrowserActive &&
-      environment.state.status === 'error' ? (
+      {!lifecycleHeld && showDesktop && environment.state.status === 'error' ? (
         <Button size="sm" onClick={environment.reload}>
           Check environment again
         </Button>

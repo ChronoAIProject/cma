@@ -13,13 +13,13 @@ use mongodb::{ClientSession, Collection};
 use super::agent_capacity_recovery::source::envelope_filter;
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agent_title_state::record_title_value;
-use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, wait_for_reconciliation,
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
 use super::workspaces::{read_workspace, workspace_replacement_fields};
+use super::{agents::read_agent, initial_worktree_claim};
 
 mod diagnostics;
 
@@ -40,13 +40,6 @@ impl ChildWriterClaim {
         match self {
             Self::Agent(row) => (row.id.as_str(), &row.sandbox_id, &row.owner, row.revision),
             Self::Workspace(row) => (row.id.as_str(), &row.sandbox_id, &row.owner, row.revision),
-        }
-    }
-
-    fn fields(&self) -> Result<Document, SandboxStoreError> {
-        match self {
-            Self::Agent(row) => agent_replacement_fields(row),
-            Self::Workspace(row) => workspace_replacement_fields(row),
         }
     }
 
@@ -177,12 +170,24 @@ pub(super) async fn persist_observed(
             }
         }
     }
+    let detail = if store.workspace_authority_retry
+        && diagnostics.exhausted_on_parent_write_conflicts()
+        && matches!(&claim, ChildWriterClaim::Agent(agent)
+            if agent.status == layer2_core::sandbox::AgentStatus::Starting
+                && agent.work.step == layer2_core::sandbox::AgentWorkStep::WaitForWorkspace)
+    {
+        ClaimDetail::WorkspaceWaitParentFenceExhausted {
+            revision: expected_revision,
+        }
+    } else {
+        ClaimDetail::RetryExhausted
+    };
     Err(unavailable(
         format!(
             "writer claim exhausted its retry budget: {}",
             last_transient.unwrap_or_else(|| "no driver result".into())
         ),
-        ClaimDetail::RetryExhausted,
+        detail,
     ))
 }
 
@@ -339,16 +344,32 @@ async fn apply(
             ClaimPark::Retry(marker) => consumed_park = Some(marker),
         }
         diagnostics.phase = "child_validation";
-        super::agent_log_segments::ordinary::source(store, &current, current_row, session)
+        let source =
+            super::agent_log_segments::ordinary::source(store, &current, current_row, session)
+                .await
+                .map_err(|error| match error {
+                    super::agent_log_integrity::TransactionLogError::Domain(error) => {
+                        ClaimError::domain(error)
+                    }
+                    super::agent_log_integrity::TransactionLogError::Driver(error) => {
+                        ClaimError::read(error)
+                    }
+                })?;
+        if let Some((head, _)) = source {
+            diagnostics.phase = "active_proof_carry";
+            super::agent_log_segments::active_proof::carry_claim(
+                store, &head, &current, agent, session,
+            )
             .await
             .map_err(|error| match error {
                 super::agent_log_integrity::TransactionLogError::Domain(error) => {
                     ClaimError::domain(error)
                 }
                 super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                    ClaimError::read(error)
+                    ClaimError::driver(error)
                 }
             })?;
+        }
         envelope_filter(&current, current_row).map_err(ClaimError::domain)?
     } else {
         doc! {
@@ -390,7 +411,13 @@ async fn apply(
             super::work_claim_authority::eligible(&lease.expires_at).map_err(ClaimError::domain)?;
         filter = super::work_schema::query(doc! {"$and":[filter, acquisition]});
     }
-    let mut fields = claim.fields().map_err(ClaimError::domain)?;
+    let mut fields = match claim {
+        ChildWriterClaim::Agent(agent) => {
+            initial_worktree_claim::fields(agent, current_agent_row.as_ref())
+        }
+        ChildWriterClaim::Workspace(workspace) => workspace_replacement_fields(workspace),
+    }
+    .map_err(ClaimError::domain)?;
     if store.agent_inspection_parking && matches!(claim, ChildWriterClaim::Agent(_)) {
         let proof = if let Some(marker) = consumed_park {
             let get = |field| {

@@ -5,7 +5,8 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
-    AgentContextService, AgentOperationError, AgentOperationService, SandboxStatus,
+    Agent, AgentContextService, AgentOperationError, AgentOperationService, AgentStatus, Sandbox,
+    SandboxStatus,
 };
 
 pub(crate) struct ResourceCommandExecution {
@@ -53,42 +54,71 @@ impl ResourceCommandExecution {
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
         let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
-        if !agent.status.is_live()
-            || command.predates_owner_restart(&agent)
-            || agent.requested_stop_reason.is_some()
-            || matches!(
-                lineage.sandbox.status,
-                SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
-            )
-        {
-            return Err(CommandReadiness::Reject(
-                CommandFailureCode::AgentUnavailable,
-            ));
-        }
-        if agent.status != layer2_core::sandbox::AgentStatus::Ready
-            && matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            tracing::warn!(event = "command_readiness", boundary = "agent_readiness",
-                command_id = %command.receipt.envelope.command_id,
-                agent_id = %agent.id, sandbox_id = %lineage.sandbox.id,
-                agent_status = ?agent.status, sandbox_status = ?lineage.sandbox.status,
-                error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
-        }
-        if !matches!(
+        inspect_lineage_target(&agent, &lineage.sandbox, command)
+    }
+}
+
+fn inspect_lineage_target(
+    agent: &Agent,
+    sandbox: &Sandbox,
+    command: &AdmittedAgentCommand,
+) -> Result<(), CommandReadiness> {
+    if !agent.status.is_live()
+        || command.predates_owner_restart(agent)
+        || agent.requested_stop_reason.is_some()
+        || matches!(
+            sandbox.status,
+            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
+        )
+    {
+        return Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable,
+        ));
+    }
+    if agent.status != AgentStatus::Ready
+        && matches!(
             command.receipt.envelope.command,
             AgentCommand::Message { .. }
-        ) && (command.target_turn.is_none()
-            || command.target_turn != agent.conversation.active_turn)
-        {
-            return Err(CommandReadiness::Reject(
-                CommandFailureCode::TargetTurnChanged,
-            ));
-        }
-        Ok(())
+        )
+    {
+        tracing::warn!(event = "command_readiness", boundary = "agent_readiness",
+            command_id = %command.receipt.envelope.command_id,
+            agent_id = %agent.id, sandbox_id = %sandbox.id,
+            agent_status = ?agent.status, sandbox_status = ?sandbox.status,
+            error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
     }
+    // Publication is durable work driven by the recovery worker. A queued
+    // append can wait without taking another command claim or owner scope.
+    if command.awaits_connection_publication(agent, sandbox) {
+        return Err(CommandReadiness::WaitingForAttachment);
+    }
+    // Ordinary appends behind a live turn or an unsettled first message need
+    // neither an ownership claim nor revival. The driver will re-read durable
+    // readiness after waiting or when publication/turn completion wakes it.
+    if sandbox.status == SandboxStatus::Active
+        && command.receipt.envelope.is_ordinary_append()
+        && ((agent.status == AgentStatus::Working && agent.conversation.active_turn.is_some())
+            || (matches!(
+                agent.status,
+                AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+            ) && agent
+                .conversation
+                .first_message
+                .as_ref()
+                .is_some_and(|first| !first.is_terminal())))
+    {
+        return Err(CommandReadiness::WaitingForActiveTurn);
+    }
+    if !matches!(
+        command.receipt.envelope.command,
+        AgentCommand::Message { .. }
+    ) && (command.target_turn.is_none() || command.target_turn != agent.conversation.active_turn)
+    {
+        return Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged,
+        ));
+    }
+    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -97,7 +127,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
             return CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked);
         }
-        if super::trigger_execution::is_trigger(command) {
+        if super::trigger_execution::is_first_message(command) {
             return self
                 .operations
                 .trigger_ready_for_claim(command)
@@ -128,7 +158,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
             return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
         }
-        if super::trigger_execution::is_trigger(command) {
+        if super::trigger_execution::is_first_message(command) {
             return match self.operations.execute_trigger_claim(command).await {
                 Ok(_) => CommandAttempt::Finished,
                 Err(error) => classify(error),
@@ -185,6 +215,7 @@ pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {
     // The driver rereads binding state before acting on any classification.
     // Errors after an unknown commit therefore only lead to reconciliation.
     match error {
+        RuntimeAttachmentUnavailable(_) => CommandAttempt::RetryAttachment,
         Budget(reason) => CommandAttempt::Reject(Failure::from_budget(reason)),
         SessionCapacityUnavailable => CommandAttempt::Reject(Failure::SessionCapacityUnavailable),
         Connection(layer2_core::sandbox::SandboxCredentialPrerequisiteError::SetupRequired) => {
@@ -223,9 +254,9 @@ pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> C
         | ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(_)) => {
             CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
         }
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
-            CommandReadiness::Retry
-        }
+        ResourceCommandAuthorizationError::Custody(
+            CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
+        ) => CommandReadiness::Retry,
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Store(
             ResourceAccessStoreError::NotFound,
         )) => CommandReadiness::Reject(CommandFailureCode::AgentUnavailable),
@@ -241,19 +272,13 @@ pub(super) fn authorization_error_kind(error: &ResourceCommandAuthorizationError
         ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
             "custody_unavailable"
         }
+        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::RenewalRequired) => {
+            "custody_renewal_required"
+        }
         ResourceCommandAuthorizationError::Resource(error) => command_access_error_kind(error),
     }
 }
 
 #[cfg(test)]
-mod session_capacity_tests {
-    use super::*;
-
-    #[test]
-    fn session_capacity_refusal_is_terminal_before_runtime_dispatch() {
-        assert!(matches!(
-            classify(AgentOperationError::SessionCapacityUnavailable),
-            CommandAttempt::Reject(CommandFailureCode::SessionCapacityUnavailable)
-        ));
-    }
-}
+#[path = "execution_tests.rs"]
+mod session_capacity_tests;

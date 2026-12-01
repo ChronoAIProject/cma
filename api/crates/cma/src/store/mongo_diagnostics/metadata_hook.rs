@@ -68,6 +68,7 @@ impl Tracer for Provider {
             context: SpanContext::NONE,
             failed: false,
             succeeded: false,
+            startup_progress: command.is_some() && crate::startup_timing::tracking_progress(),
         }
     }
 }
@@ -116,6 +117,7 @@ struct MetadataSpan {
     context: SpanContext,
     failed: bool,
     succeeded: bool,
+    startup_progress: bool,
 }
 impl MetadataSpan {
     fn complete(&mut self) {
@@ -150,7 +152,7 @@ impl Span for MetadataSpan {
         &self.context
     }
     fn is_recording(&self) -> bool {
-        self.tracked.is_some()
+        self.tracked.is_some() || self.startup_progress
     }
     fn set_attribute(&mut self, attribute: KeyValue) {
         // The driver sets this only after a successful cursor command. Never
@@ -158,6 +160,9 @@ impl Span for MetadataSpan {
         // positive outcome marker in this API and remain explicitly unknown.
         if attribute.key.as_str() == "db.mongodb.cursor_id" {
             self.succeeded = true;
+            if self.startup_progress {
+                crate::startup_timing::record_progress();
+            }
         }
     }
     fn set_status(&mut self, status: Status) {

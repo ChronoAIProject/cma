@@ -60,16 +60,49 @@ fn receiver_only_and_combined_flags_remain_independent() {
 }
 
 #[test]
-fn startup_health_and_failure_containment_are_rejected_before_composition() {
+fn startup_health_and_failure_containment_are_independent_flags() {
     const STARTUP: &str = "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED";
-    let result = FeatureFlags::from_lookup(&mut |key| {
-        Ok(match key {
-            STARTUP | KEY => Some("true".into()),
-            _ => None,
+    for startup in [false, true] {
+        for containment in [false, true] {
+            let flags = FeatureFlags::from_lookup(&mut |key| {
+                Ok(match key {
+                    STARTUP => Some(startup.to_string()),
+                    KEY => Some(containment.to_string()),
+                    _ => None,
+                })
+            })
+            .unwrap();
+            assert_eq!(flags.am_startup_health_serving, startup);
+            assert_eq!(flags.am_failure_containment_enabled, containment);
+        }
+    }
+}
+
+#[test]
+fn startup_document_containment_is_independent_and_defaults_off() {
+    const SWITCH: &str = "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED";
+    assert!(!GRADUATED.contains(&SWITCH));
+    for (input, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(if key == SWITCH {
+                input.map(str::to_owned)
+            } else {
+                None
+            })
         })
-    });
-    assert_eq!(
-        result.unwrap_err(),
-        format!("{STARTUP} cannot be combined with {KEY}")
+        .unwrap();
+        assert_eq!(flags.startup_document_containment, expected);
+        assert!(!flags.am_failure_containment_enabled);
+    }
+
+    let mut lookup = super::super::feature_switches::with_bundle(
+        |key| Ok((key == "CHRONO_FEATURE_SWITCHES").then(|| format!("{SWITCH}=true"))),
+        [],
+    )
+    .unwrap();
+    assert!(
+        FeatureFlags::from_lookup(&mut lookup)
+            .unwrap()
+            .startup_document_containment
     );
 }

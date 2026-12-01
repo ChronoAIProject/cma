@@ -1,34 +1,20 @@
-import { chooseOptionValue } from '../test/select';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ImageManagerRetirement } from '../services/ImageManagerRetirement';
-import {
-  listAgentImages,
-  resolveAgentImage,
-  type ResolvedAgentImage,
-} from '../create/imageCatalog';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { TriggerInlineTarget } from '@cma/client';
 import { TriggerWizard } from './TriggerWizard';
 import { draft, publisherFixture } from './fixtures';
 import { blankContent } from './model';
 
-vi.mock('../create/imageCatalog', () => ({
-  listAgentImages: vi.fn(),
-  resolveAgentImage: vi.fn(),
-  imageVisibilityLabel: () => 'Private',
-}));
-beforeEach(() => {
-  vi.mocked(listAgentImages).mockResolvedValue([{ id: 'img_custom', name: 'Custom runtime' }]);
-});
 afterEach(() => vi.unstubAllGlobals());
 
-function show(retainedImage?: ResolvedAgentImage) {
+function show(retainedImage?: TriggerInlineTarget['image'], agent?: TriggerInlineTarget['agent']) {
   const content = blankContent();
-  const inline = content.target.inline;
-  const target =
-    retainedImage === undefined || inline === undefined
-      ? content.target
-      : { ...content.target, inline: { ...inline, image: retainedImage } };
+  const inline = content.target.inline!;
+  const target = {
+    ...content.target,
+    inline: { ...inline, image: retainedImage, agent: agent ?? inline.agent },
+  };
   const document = {
     ...draft,
     draft: { ...content, target, presentation: draft.draft.presentation },
@@ -44,19 +30,12 @@ function show(retainedImage?: ResolvedAgentImage) {
       onSaved={vi.fn()}
     />
   );
-  render(
-    retainedImage === undefined ? (
-      wizard
-    ) : (
-      <ImageManagerRetirement>{wizard}</ImageManagerRetirement>
-    ),
-  );
+  render(wizard);
   return fixture;
 }
 
-it('edits a retained Trigger image without requesting the retired catalog', async () => {
-  vi.mocked(listAgentImages).mockClear();
-  const fetcher = vi.fn().mockResolvedValue(new Response('true'));
+it('preserves a legacy Trigger image when saving metadata', async () => {
+  const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const retained = {
     id: 'img_custom',
@@ -65,126 +44,130 @@ it('edits a retained Trigger image without requesting the retired catalog', asyn
   };
   const fixture = show(retained);
   const user = userEvent.setup();
-  await user.type(await screen.findByRole('textbox', { name: 'Model' }), 'edited-model');
   expect(screen.queryByRole('button', { name: 'Image' })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.clear(screen.getByLabelText('title'));
+  await user.type(screen.getByLabelText('title'), 'Updated title');
   await user.click(screen.getByRole('button', { name: 'Save draft' }));
   await waitFor(() => expect(fixture.triggers.save).toHaveBeenCalledOnce());
   expect(fixture.triggers.save.mock.calls[0]?.[1].content.target.inline).toMatchObject({
     image: retained,
-    agent: { model: 'edited-model' },
   });
-  expect(listAgentImages).not.toHaveBeenCalled();
-  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fixture.triggers.save.mock.calls[0]?.[1].content.presentation.title).toBe('Updated title');
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
-it('keeps the resolved image when an edit lands before the resolution renders', async () => {
-  let finish!: (image: ResolvedAgentImage) => void;
-  vi.mocked(resolveAgentImage).mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
+it('saves the deployment default for new Trigger drafts', async () => {
   const fixture = show();
   const user = userEvent.setup();
-  await waitFor(() => expect(vi.mocked(listAgentImages)).toHaveBeenCalled());
-  const image = screen.getByRole('button', { name: 'Image' });
-  await waitFor(() => expect(image).toBeEnabled());
-  await chooseOptionValue(user, image, 'img_custom');
-  const model = screen.getByRole('textbox', { name: 'Model' });
-  await waitFor(() => expect(model).toBeEnabled());
-  const resolved = {
-    id: 'img_custom',
-    version: 'build_one',
-    reference: `registry.example/runtime@sha256:${'b'.repeat(64)}`,
-  };
-  // The resolution's update is queued before React re-renders; an edit handled
-  // in that window still holds the pre-resolution target and must not drop it.
-  await act(async () => {
-    finish(resolved);
-    await Promise.resolve();
-    await Promise.resolve();
-    fireEvent.change(model, { target: { value: 'late-model' } });
-  });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
-  await user.click(screen.getByRole('button', { name: 'Next' }));
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  expect(await screen.findByRole('radiogroup', { name: 'sandbox reuse' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Save draft' }));
-  await waitFor(() => expect(fixture.triggers.save).toHaveBeenCalledOnce());
-  expect(fixture.triggers.save.mock.calls[0]?.[1].content.target.inline).toMatchObject({
-    image: resolved,
-    agent: { model: 'late-model' },
-  });
-});
-
-it('waits for the selected image and preserves edits made while its immutable version resolves', async () => {
-  let finish!: (image: ResolvedAgentImage) => void;
-  vi.mocked(resolveAgentImage).mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  const fixture = show();
-  const user = userEvent.setup();
-  await waitFor(() => expect(vi.mocked(listAgentImages)).toHaveBeenCalled());
-  const image = screen.getByRole('button', { name: 'Image' });
-  await waitFor(() => expect(image).toBeEnabled());
-  await chooseOptionValue(user, image, 'img_custom');
-  expect(image).toHaveTextContent('Custom runtime (Private)');
-  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
-  const model = screen.getByRole('textbox', { name: 'Model' });
-  await waitFor(() => expect(model).toBeEnabled());
+  const model = await screen.findByRole('textbox', { name: 'Model' });
   await user.type(model, 'my-model');
-  await user.type(screen.getByRole('textbox', { name: 'System prompt' }), 'Keep my edits');
-  const resolved = {
-    id: 'img_custom',
-    version: 'build_one',
-    reference: `registry.example/runtime@sha256:${'a'.repeat(64)}`,
-  };
-  await act(async () => {
-    finish(resolved);
-  });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
-  expect(model).toHaveValue('my-model');
-  expect(screen.getByRole('textbox', { name: 'System prompt' })).toHaveValue('Keep my edits');
+  expect(screen.queryByRole('button', { name: 'Image' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Save draft' }));
   await waitFor(() => expect(fixture.triggers.save).toHaveBeenCalledOnce());
-  expect(fixture.triggers.save.mock.calls[0]?.[1].content.target.inline).toMatchObject({
-    image: resolved,
-    agent: { model: 'my-model', system_prompt: 'Keep my edits' },
-  });
-  for (let step = 0; step < 4; step += 1) {
-    const next = screen.getByRole('button', { name: 'Next' });
-    await waitFor(() => expect(next).toBeEnabled());
-    await user.click(next);
-  }
-  expect(screen.getByRole('heading', { name: 'Publish' })).toBeInTheDocument();
-  expect(screen.getByText('img_custom')).toBeInTheDocument();
-  expect(screen.getByText('build_one')).toBeInTheDocument();
-  expect(screen.getByText('my-model')).toBeInTheDocument();
-  expect(screen.getByText('Keep my edits')).toBeInTheDocument();
-  expect(screen.queryByText(/Profile unavailable/)).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: /profile/i })).not.toBeInTheDocument();
+  const inline = fixture.triggers.save.mock.calls[0]?.[1].content.target.inline;
+  expect(inline?.image).toBeUndefined();
+  expect(inline?.agent.model).toBe('my-model');
 });
 
-it('requires an explicit new image choice after resolution fails', async () => {
-  vi.mocked(resolveAgentImage).mockRejectedValue(new Error('Version unavailable'));
+it('describes Model, announces whitespace errors and saves a cleared Model as the default', async () => {
   const fixture = show();
   const user = userEvent.setup();
-  await waitFor(() => expect(vi.mocked(listAgentImages)).toHaveBeenCalled());
-  const image = screen.getByRole('button', { name: 'Image' });
-  await waitFor(() => expect(image).toBeEnabled());
-  await chooseOptionValue(user, image, 'img_custom');
-  await screen.findByText('The selected image has no successful immutable version.');
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
-  await user.click(screen.getByRole('button', { name: 'Next' }));
-  expect(screen.getByRole('heading', { name: 'What it opens' })).toBeInTheDocument();
-  expect(screen.getByRole('alert')).toHaveTextContent('no immutable successful version');
-  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+  const model = screen.getByRole('textbox', { name: 'Model' });
+  expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
+  expect(model).toHaveAccessibleName('Model');
+  fireEvent.change(model, { target: { value: '  ' } });
+  const next = screen.getByRole('button', { name: 'Next' });
+  next.focus();
+  await user.keyboard('{Enter}');
+  const error = 'Enter a model or leave it at the deployment default.';
+  expect(screen.getByRole('alert')).toHaveTextContent(error);
+  expect(model).toHaveAccessibleDescription(error);
+  expect(model).toHaveAttribute('aria-invalid', 'true');
+  expect(model).toHaveFocus();
+  expect(screen.getByRole('heading', { name: 'What it opens' })).toBeVisible();
   expect(fixture.triggers.save).not.toHaveBeenCalled();
-  await chooseOptionValue(user, image, '');
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
-  await user.click(screen.getByRole('button', { name: 'Next' }));
-  expect(screen.getByRole('heading', { name: 'When someone clicks again' })).toBeInTheDocument();
+
+  await user.clear(model);
+  expect(model).not.toHaveAttribute('aria-invalid', 'true');
+  expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
+  await user.click(next);
+  expect(screen.getByRole('heading', { name: 'When someone clicks again' })).toHaveFocus();
+  await user.click(screen.getByRole('radio', { name: 'Always start a new one' }));
+  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(fixture.triggers.save).toHaveBeenCalledOnce());
+  const agent = fixture.triggers.save.mock.calls[0]?.[1].content.target.inline?.agent;
+  expect(JSON.parse(JSON.stringify(agent))).not.toHaveProperty('model');
+});
+
+it.each([
+  ['minimal', 'Minimal'],
+  ['low', 'Low'],
+  ['medium', 'Medium'],
+  ['high', 'High'],
+  ['x_high', 'Very high'],
+] as const)(
+  'reviews the effort label %s and submits the original wire setting',
+  async (effort, label) => {
+    const fixture = show();
+    const user = userEvent.setup();
+    const reasoning = screen.getByRole('button', { name: 'Reasoning effort' });
+    await user.click(reasoning);
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
+      'Minimal',
+      'Low',
+      'Medium',
+      'High',
+      'Very high',
+    ]);
+    await user.click(screen.getByRole('menuitemradio', { name: label }));
+    expect(reasoning).toHaveTextContent(label);
+    const permission = screen.getByRole('button', { name: 'Permission level' });
+    expect(permission).toHaveTextContent('Guarded');
+    await user.click(permission);
+    await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
+    for (let index = 0; index < 4; index += 1) {
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    expect(
+      screen.getByText('Reasoning effort', { selector: 'dt' }).nextElementSibling,
+    ).toHaveTextContent(label);
+    expect(
+      screen.getByText('Permission level', { selector: 'dt' }).nextElementSibling,
+    ).toHaveTextContent('Autonomous');
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(fixture.triggers.save).toHaveBeenCalledOnce());
+    expect(fixture.triggers.save.mock.calls[0]?.[1].content.target.inline?.agent).toMatchObject({
+      reasoning_effort: effort,
+      permission_mode: 'autonomous',
+    });
+  },
+);
+
+it('keeps unknown settings readable on both steps without selecting a known option', async () => {
+  // Inject unexpected values at the view boundary. The SDK enum is unchanged.
+  const agent = {
+    ...blankContent().target.inline!.agent,
+    reasoning_effort: 'future_effort',
+    permission_mode: 'future_permission',
+  } as unknown as TriggerInlineTarget['agent'];
+  show(undefined, agent);
+  const user = userEvent.setup();
+  expect(screen.getByRole('button', { name: 'Reasoning effort' })).toHaveTextContent(
+    'Unknown reasoning effort',
+  );
+  expect(screen.getByRole('button', { name: 'Permission level' })).toHaveTextContent(
+    'Unknown permission level',
+  );
+  for (let index = 0; index < 4; index += 1) {
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+  }
+  expect(
+    screen.getByText('Reasoning effort', { selector: 'dt' }).nextElementSibling,
+  ).toHaveTextContent('Unknown reasoning effort');
+  expect(
+    screen.getByText('Permission level', { selector: 'dt' }).nextElementSibling,
+  ).toHaveTextContent('Unknown permission level');
+  expect(screen.queryByText(/future_/)).not.toBeInTheDocument();
 });

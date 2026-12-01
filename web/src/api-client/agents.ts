@@ -79,7 +79,7 @@ import {
   agentProvenanceInventoryItem,
   type AgentCreationCategory,
 } from './agents/provenance.js';
-import { readAgentEvents } from './agents/events.js';
+import { readAgentEvents, type AgentEventOptions } from './agents/events.js';
 import {
   cancelAgentLifecycle,
   createAgentLifecycle,
@@ -422,10 +422,7 @@ export class Agents extends AgentDeliverables {
     return this.operate(id, '', 'DELETE', options);
   }
 
-  events(
-    id: string,
-    options: EventOptions & { readonly toolOutput?: boolean; readonly cache?: 'no-store' } = {},
-  ) {
+  events(id: string, options: AgentEventOptions = {}) {
     return readAgentEvents(this.config, id, options);
   }
 

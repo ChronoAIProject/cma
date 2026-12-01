@@ -1,13 +1,12 @@
 //! Durable reservation port. A reservation stores input and its response
 //! identity together; it grants no permission to dispatch the runtime input.
 
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::ids::{AgentCommandId, AgentResponseId};
+use crate::ids::AgentResponseId;
 use crate::sandbox::store::SandboxMutationGuard;
-use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+use crate::sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus};
 use crate::RuntimeCapability;
 
 use super::{AdmissionReceipt, AgentCommandEnvelope, AgentOwner, AgentResponseStatus};
@@ -80,6 +79,27 @@ impl AdmittedAgentCommand {
         super::work::validate_work(self)
     }
 
+    /// A normal append can leave publication to the independent recovery worker.
+    /// Callers must first authorize the current Agent and Sandbox lineage.
+    pub fn awaits_connection_publication(&self, agent: &Agent, sandbox: &Sandbox) -> bool {
+        self.receipt.envelope.agent_id == agent.id
+            && agent.sandbox_id == sandbox.id
+            && sandbox.status == SandboxStatus::Active
+            && agent.status == AgentStatus::Ready
+            && agent.requested_stop_reason.is_none()
+            && agent.work.step == AgentWorkStep::PublishConnection
+            && agent
+                .conversation
+                .runtime_generation
+                .is_some_and(|generation| generation > 0)
+            && agent
+                .conversation
+                .conversation_id
+                .as_ref()
+                .is_some_and(|id| !id.trim().is_empty())
+            && self.receipt.envelope.is_ordinary_append()
+    }
+
     pub fn scope(&self) -> String {
         let envelope = &self.receipt.envelope;
         envelope
@@ -98,6 +118,8 @@ pub enum CommandReservationResult {
 pub enum CommandLedgerError {
     #[error(transparent)]
     Budget(crate::budget::BudgetError),
+    #[error("owner budget is exhausted")]
+    OwnerBudgetExhausted { reset_at: u64 },
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
     #[error("active session capacity is unavailable")]
@@ -110,6 +132,13 @@ pub enum CommandLedgerError {
     IdempotencyConflict,
     #[error("Agent admission observation is stale")]
     Conflict,
+    #[error("response control reservation is temporarily busy")]
+    ControlBusy,
+    /// The reservation transaction was explicitly aborted and its abort was
+    /// acknowledged before any commit could be sent. Callers may refresh the
+    /// observation within the original request's retry budget.
+    #[error("Agent admission reservation was conclusively aborted")]
+    KnownAborted,
     #[error("command worker claim is stale")]
     StaleClaim,
     #[error("Agent cannot accept this command")]
@@ -126,12 +155,15 @@ impl CommandLedgerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Budget(reason) => reason.code(),
+            Self::OwnerBudgetExhausted { .. } => crate::budget::BudgetError::OwnerExhausted.code(),
             Self::AdmissionPaused => "admission_paused",
             Self::SessionCapacityUnavailable => "session_capacity_unavailable",
             Self::Invalid => "invalid_agent_command",
             Self::NotFound => "agent_not_found",
             Self::IdempotencyConflict => "agent_command_key_conflict",
             Self::Conflict => "agent_command_admission_conflict",
+            Self::ControlBusy => "response_control_busy",
+            Self::KnownAborted => "agent_command_admission_conflict",
             Self::StaleClaim => "agent_command_claim_stale",
             Self::NotAdmissible => "agent_command_not_admissible",
             Self::QueueFull => "agent_command_queue_full",
@@ -139,118 +171,6 @@ impl CommandLedgerError {
             Self::Unavailable => "agent_command_ledger_unavailable",
         }
     }
-}
-
-#[async_trait]
-pub trait AgentCommandStore: Send + Sync {
-    /// One transaction admits cancellation and its prioritized new response.
-    async fn reserve_interrupting_message(
-        &self,
-        _request: super::InterruptingMessageReservation,
-    ) -> Result<super::AdmittedInterruptingMessage, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Atomically cancel an exact unbound response and retain its effect receipt.
-    /// Older stores cannot claim that a cancellation was applied.
-    async fn cancel_queued_response(
-        &self,
-        _request: super::QueuedCancellationReservation,
-    ) -> Result<super::QueuedCancellationOutcome, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    async fn edit_queued_input(
-        &self,
-        _request: super::QueuedInputReservation,
-    ) -> Result<super::QueuedInputOutcome, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-    async fn list_queued_inputs(
-        &self,
-        _agent_id: &crate::AgentId,
-    ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Atomic explicit-target admission; older store compositions fail closed.
-    async fn reserve_targeted_control(
-        &self,
-        _request: super::TargetedControlReservation,
-    ) -> Result<super::AdmittedTargetedControl, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Recover an exact targeted receipt under a fresh mutation observation.
-    /// This never creates work and still fences current resource authority.
-    async fn lookup_targeted_control(
-        &self,
-        _request: super::TargetedControlReservation,
-    ) -> Result<Option<super::AdmittedTargetedControl>, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Recover an existing receipt, or prove an absent original intent is stale.
-    /// Older stores retain lookup semantics and cannot manufacture refusal proof.
-    async fn inspect_targeted_control(
-        &self,
-        request: super::TargetedControlReservation,
-    ) -> Result<super::TargetedControlInspection, CommandLedgerError> {
-        Ok(match self.lookup_targeted_control(request).await? {
-            Some(existing) => super::TargetedControlInspection::Existing(Box::new(existing)),
-            None => super::TargetedControlInspection::Missing,
-        })
-    }
-
-    /// Read the permanent scope/key index without reserving, changing queue
-    /// order or creating a receipt. Unsupported older compositions fail closed.
-    async fn get_admitted_command(
-        &self,
-        _scope: &str,
-        _key_sha256: &str,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Persistence-only permanent external-event lookup. The service must prove
-    /// current binding and conversation access before exposing the payload.
-    async fn get_external_event_command(
-        &self,
-        _key: &str,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Atomically deduplicate, assign a per-Agent order, check the bounded queue
-    /// and retain the receipt. No TTL may silently make an old key reusable.
-    /// `Conflict` proves this attempt did not commit; an uncertain commit must
-    /// return `Unavailable` so callers retain the original key for recovery.
-    async fn reserve_command(
-        &self,
-        request: CommandReservation,
-    ) -> Result<CommandReservationResult, CommandLedgerError>;
-
-    /// Persistence only; the calling service must authorize every status read.
-    async fn get_command(
-        &self,
-        id: &AgentCommandId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError>;
-
-    /// Persistence-only exact dispatch lookup. Duplicate operation bindings are corrupt.
-    async fn get_operation_command(
-        &self,
-        _agent_id: &crate::AgentId,
-        _operation_sequence: u64,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
-    }
-
-    /// Resolve the response index only. The service authorizes the associated
-    /// resource before exposing any command/response status or receipt.
-    async fn get_response_command(
-        &self,
-        id: &AgentResponseId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError>;
 }
 
 pub fn command_key_digest(key: &str) -> Result<String, CommandLedgerError> {
@@ -261,6 +181,10 @@ pub fn command_key_digest(key: &str) -> Result<String, CommandLedgerError> {
 }
 
 impl CommandReservation {
+    pub fn admission_agent_hash(&self) -> String {
+        format!("{:x}", Sha256::digest(self.envelope.agent_id.as_str()))
+    }
+
     pub fn scope(&self) -> String {
         self.envelope
             .authorization
@@ -383,9 +307,19 @@ pub fn validate_command_reservation(
     {
         return Err(CommandLedgerError::NotAdmissible);
     }
-    if request.expected_agent_revision != agent.revision
-        || request.parent != SandboxMutationGuard::capture(parent)
-    {
+    let agent_revision_matches = request.expected_agent_revision == agent.revision;
+    let parent_guard_matches = request.parent == SandboxMutationGuard::capture(parent);
+    if !agent_revision_matches || !parent_guard_matches {
+        tracing::info!(
+            agent_hash = %request.admission_agent_hash(),
+            expected_agent_revision = request.expected_agent_revision,
+            observed_agent_revision = agent.revision,
+            expected_sandbox_revision = request.parent.expected_revision,
+            observed_sandbox_revision = parent.revision,
+            agent_revision_matches,
+            parent_guard_matches,
+            "Command admission snapshot refused"
+        );
         return Err(CommandLedgerError::Conflict);
     }
     if !matches!(

@@ -99,6 +99,7 @@ export function EventGatewayPortal({
             <IdentityError state={state} />
           ) : (
             <SignInLanding
+              as="div"
               legalTerms={state.status === 'anonymous' ? state.legalTerms : undefined}
               onSignIn={() => signIn(routePath(route))}
             />
@@ -190,6 +191,7 @@ function Consumers({
   if (state.status === 'anonymous')
     return (
       <SignInLanding
+        as="div"
         legalTerms={state.legalTerms}
         onSignIn={async () => {
           retainFatherDraftForSignIn();

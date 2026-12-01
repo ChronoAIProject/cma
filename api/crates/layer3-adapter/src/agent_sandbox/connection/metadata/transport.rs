@@ -3,9 +3,10 @@ use hyper_util::{
     client::legacy::{connect::HttpConnector, Client as HttpClient},
     rt::TokioExecutor,
 };
-use kube::client::{retry::RetryPolicy, Body, ClientBuilder, ConfigExt};
-use tower::{retry::RetryLayer, ServiceBuilder};
+use kube::client::{Body, ClientBuilder, ConfigExt};
+use tower::ServiceBuilder;
 
+use super::super::retry;
 use super::{unavailable, MetadataLayer};
 use crate::Result;
 
@@ -33,11 +34,7 @@ pub(super) fn client(config: kube::Config, metadata: &MetadataLayer) -> Result<k
         .map_err(|_| unavailable("native Kubernetes request headers are invalid"))?;
     let service = ServiceBuilder::new()
         .layer(config.base_uri_layer())
-        .option_layer(
-            config
-                .default_retry
-                .then_some(RetryLayer::new(RetryPolicy::server_retry())),
-        )
+        .option_layer(config.default_retry.then(retry::layer))
         .option_layer(auth)
         .layer(headers)
         .layer(tower_http::trace::TraceLayer::new_for_http())

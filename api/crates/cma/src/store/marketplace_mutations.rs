@@ -101,7 +101,7 @@ pub(super) async fn fork_profile(
     now: String,
 ) -> Result<ForkedProfile, MarketplaceError> {
     let target = collections_for_locator(store, locator);
-    let (_, source) = find_public_profile(target, locator.as_str()).await?;
+    let (_, source) = find_public_profile(store, target, locator.as_str()).await?;
     let revision = find_revision(target, locator.as_str(), revision).await?;
     let (pin, aggregates, revisions) = match target.kind {
         MarketplaceKind::Agent => (

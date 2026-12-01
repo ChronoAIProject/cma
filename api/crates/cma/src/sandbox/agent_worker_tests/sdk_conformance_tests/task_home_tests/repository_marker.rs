@@ -1,5 +1,6 @@
 use super::repository_connection_tests::RepositoryRefusal;
 use super::*;
+use crate::agent_lifecycle::InlineAgentLifecycle;
 use crate::sandbox::worker::SandboxWorker;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::event::{command::CommandEvent, EventHandler};
@@ -67,7 +68,7 @@ impl MarkerPause {
                 {
                     // Cross the worker's five-second renewal deadline before
                     // any provisioning work can run. The late Mongo write may
-                    // still renew the original token; discovery must wait for it.
+                    // still renew the original token before fixture expiry.
                     tokio::task::block_in_place(|| std::thread::sleep(Duration::from_secs(6)));
                 }
                 CommandEvent::Started(event) if is_allocation_marker(&event.command) => {
@@ -101,6 +102,49 @@ impl MarkerPause {
             }
         }));
         Client::with_options(options).unwrap()
+    }
+
+    pub(super) async fn expire_initial_claim(
+        &self,
+        database: &Database,
+        lifecycle: &Arc<InlineAgentLifecycle>,
+        operation_id: &str,
+    ) {
+        // Discovery is paused, so the only task was spawned by the original POST.
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            lifecycle.drain_handle().join_fixture_task(),
+        )
+        .await
+        .expect("the initial worker exits after its renewal timeout");
+        assert!(self.renewal_delayed.load(Ordering::SeqCst));
+
+        let operations = MongoAgentLifecycleStore::open(database).await.unwrap();
+        assert!(!operations
+            .pending()
+            .await
+            .unwrap()
+            .iter()
+            .any(|id| id == operation_id));
+        assert!(operations.claim(operation_id).await.unwrap().is_none());
+
+        let rows = database.collection::<Document>("agent_lifecycle_operations");
+        let mut original = doc! {"_id": operation_id, "status": "running", "attempts": 1_i64};
+        let record = rows.find_one(original.clone()).await.unwrap().unwrap();
+        original.insert("lease_token", record.get_str("lease_token").unwrap());
+        // Advancing this fixture's lease preserves both claim predicates.
+        // A late renewal may update the old expiry before this write, but
+        // cannot revive the lease once the Mongo expiry is in the past.
+        let expired = rows
+            .update_one(
+                original,
+                doc! {"$set": {"lease_expires_at": mongodb::bson::DateTime::from_millis(0)}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(expired.matched_count, 1);
+        assert_eq!(expired.modified_count, 1);
+        lifecycle.resume_pending();
     }
 
     pub(super) async fn fail_before_marker(

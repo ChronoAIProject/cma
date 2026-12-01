@@ -3,6 +3,12 @@
 use crate::{AgentId, OperationClaim};
 use sha2::{Digest, Sha256};
 
+pub use layer3_adapter::owner_protocol::RevokeQualificationFault;
+
+pub trait ReceiverRevokeQualification: Send + Sync {
+    fn consume(&self) -> Option<RevokeQualificationFault>;
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlOperation {
     Stop,

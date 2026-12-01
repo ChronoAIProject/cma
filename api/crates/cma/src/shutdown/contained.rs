@@ -1,11 +1,14 @@
 use super::*;
+#[cfg(test)]
 use crate::agent_manager::{AgentManager, DrainCause};
+#[cfg(test)]
 use std::{future::Future, pin::Pin};
 
-const PROCESS_LIMIT: Duration = Duration::from_secs(63);
-const HTTP_LIMIT: Duration = Duration::from_secs(10);
+pub(super) const PROCESS_LIMIT: Duration = Duration::from_secs(63);
+pub(super) const HTTP_LIMIT: Duration = Duration::from_secs(10);
 
-pub(crate) async fn serve_contained(
+#[cfg(test)]
+async fn serve_contained(
     mut server: Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>,
     http_stop: watch::Sender<bool>,
     trigger: impl Future<Output = DrainCause>,
@@ -51,12 +54,13 @@ pub(crate) async fn serve_contained(
         .and(workers)
 }
 
+#[cfg(test)]
 fn http_result(result: std::io::Result<()>) -> Result<(), String> {
     result.map_err(|error| format!("HTTP server failed: {error}"))
 }
 
 impl ShutdownCoordinator {
-    async fn drain_contained_workers(mut self, until: Instant) -> Result<(), String> {
+    pub(crate) async fn drain_contained_workers(mut self, until: Instant) -> Result<(), String> {
         self.signal();
         let worker_until = until.min(Instant::now() + self.drain_timeout);
         let mut incomplete = self
@@ -64,26 +68,38 @@ impl ShutdownCoordinator {
             .await
             .is_err();
         let mut overdue = Vec::new();
-        for (index, worker) in self.workers.iter_mut().enumerate() {
+        for (index, (name, worker)) in self.workers.iter_mut().enumerate() {
             match timeout_at(worker_until, worker).await {
                 Ok(result) => {
                     incomplete |= result.is_err();
-                    report(result);
+                    report(name, result);
                 }
                 Err(_) => {
+                    tracing::warn!(
+                        worker = *name,
+                        "background worker exceeded its shutdown drain deadline"
+                    );
                     overdue.push(index);
                     incomplete = true;
                 }
             }
         }
         for index in &overdue {
-            self.workers[*index].abort();
+            self.workers[*index].1.abort();
         }
         let mut unconfirmed = 0;
         for index in overdue {
-            match timeout_at(until, &mut self.workers[index]).await {
-                Ok(result) => report(result),
-                Err(_) => unconfirmed += 1,
+            let (name, worker) = &mut self.workers[index];
+            match timeout_at(until, worker).await {
+                Ok(Ok(())) => tracing::info!(worker = *name, "overdue background worker joined"),
+                Ok(result) => report(name, result),
+                Err(_) => {
+                    tracing::error!(
+                        worker = *name,
+                        "background worker termination could not be confirmed"
+                    );
+                    unconfirmed += 1;
+                }
             }
         }
         tracing::info!(parent: None,

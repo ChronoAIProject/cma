@@ -156,7 +156,7 @@ impl Competition<'_> {
                         &agent.id,
                         self.proof.checkpoint().runtime_generation,
                         &mut AgentMessageAssembly::default(),
-                        ConversationUpdate::RuntimeOutput {
+                        &ConversationUpdate::RuntimeOutput {
                             receipt: RuntimeOutputReceipt::new(self.source.clone(), ack),
                             update: None,
                         },
@@ -200,6 +200,7 @@ impl Competition<'_> {
                         turn_sequence: agent.conversation.active_turn.unwrap(),
                     },
                     observed_agent_revision: agent.revision,
+                    allow_cancel_output_advance: false,
                     agent_created_at: agent.created_at.clone(),
                     retry_deadline: None,
                 })
@@ -346,7 +347,7 @@ impl Competition<'_> {
                             &agent.id,
                             1,
                             &mut AgentMessageAssembly::default(),
-                            update,
+                            &update,
                             layer2_core::now_rfc3339(),
                         )
                         .await

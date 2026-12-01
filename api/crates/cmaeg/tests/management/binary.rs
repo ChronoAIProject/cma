@@ -1,7 +1,128 @@
-use super::binary_support::{assert_no_secrets, curl, free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{assert_no_secrets, curl, EphemeralGateway, MountedSecrets};
 use super::*;
 use std::{fs, time::Duration};
 use tokio::process::Command;
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
+    use mongodb::bson::doc;
+
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let files = MountedSecrets::new();
+    let mut database =
+        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+    let application = uuid::Uuid::new_v4().simple().to_string();
+    database.uri.push_str(&format!("&appName={application}"));
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+    database.configure(&mut command);
+    let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+    let admin = database.admin.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 2},
+            "data": {"failCommands": ["find"], "appName": application, "errorCode": 13}
+        })
+        .await
+        .unwrap();
+    let client = reqwest::Client::new();
+    assert_readiness(
+        &client,
+        &gateway,
+        503,
+        json!(["persistent_store_unavailable"]),
+    )
+    .await;
+    assert_readiness(&client, &gateway, 200, json!([])).await;
+    gateway.shutdown().await;
+    provider.close().await;
+    cma.close().await;
+    nyxid.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn compiled_binary_replica_readiness_requires_channel_record_access() {
+    use cmaeg::records::mongo::RECORDS;
+    use mongodb::bson::doc;
+
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let files = MountedSecrets::new();
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+    database.configure(&mut command);
+    command
+        .env("CMAEG_REPLICAS_ENABLED", "true")
+        .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
+        .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
+        .env_remove("CMAEG_REPLICA_ADDRESS");
+    let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+
+    // Membership uses other collections. Withdraw only the channel read grant
+    // so the replica can renew its lease while the admission dependency fails.
+    let db = database.admin.database(&database.name);
+    let privileges = [doc! {
+        "resource": {"db": &database.name, "collection": RECORDS},
+        "actions": ["find"],
+    }];
+    let client = reqwest::Client::new();
+    for (change, status, reasons) in [
+        (
+            "revokePrivilegesFromRole",
+            503,
+            json!(["persistent_store_unavailable"]),
+        ),
+        ("grantPrivilegesToRole", 200, json!([])),
+    ] {
+        db.run_command(doc! {change: "cma_eg_runtime", "privileges": &privileges})
+            .await
+            .unwrap();
+        assert_readiness(&client, &gateway, status, reasons).await;
+    }
+    gateway.shutdown().await;
+    provider.close().await;
+    cma.close().await;
+    nyxid.close().await;
+}
+
+async fn assert_readiness(
+    client: &reqwest::Client,
+    gateway: &EphemeralGateway,
+    expected: u16,
+    reasons: serde_json::Value,
+) {
+    let url = format!("{}/readyz", gateway.base);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let response = client.get(&url).send().await.unwrap();
+            if response.status() == expected {
+                let report: serde_json::Value = response.json().await.unwrap();
+                assert_eq!(report["ready"], expected == 200);
+                assert_eq!(report["cma_reachable"], true);
+                assert_eq!(report["reasons"], reasons);
+                assert_eq!(
+                    client
+                        .get(format!("{}/healthz", gateway.base))
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    200
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("/readyz did not reach {expected}"));
+}
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
@@ -26,9 +147,8 @@ async fn binary_journey(renewable: bool) {
             .store(3, std::sync::atomic::Ordering::SeqCst);
     }
     let files = MountedSecrets::new();
-    let address = free_address();
     let log_path = files.dir.join("trace.log");
-    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     let database =
         database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
     database.configure(&mut command);
@@ -47,8 +167,8 @@ async fn binary_journey(renewable: bool) {
             .env("CMAEG_CMA_CLIENT_ID", "fixture-client")
             .env("CMAEG_CMA_CLIENT_SECRET", "fixture-client-secret");
     }
-    let mut child = spawn_ready(command, &address, &log_path).await;
-    let base = format!("http://{address}");
+    let gateway = EphemeralGateway::start(command, &log_path).await;
+    let base = &gateway.base;
     let create_file = files.dir.join("create.json");
     fs::write(&create_file, create_body().to_string()).unwrap();
     let created = curl(
@@ -145,8 +265,7 @@ async fn binary_journey(renewable: bool) {
     assert!(provider.requests().iter().any(|request| {
         request.method == "DELETE" && request.authorization.as_deref() == Some("Bearer cma-service")
     }));
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
+    gateway.shutdown().await;
     let logs = fs::read_to_string(log_path).unwrap();
     assert!(logs.contains("CMAEG listening"));
     assert_no_secrets(&logs);

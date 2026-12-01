@@ -7,6 +7,9 @@ use layer2_core::sandbox::store::{
 };
 use layer3_adapter::wire::RequestFrame;
 
+mod settlement_fixture;
+mod settlement_tests;
+
 fn workspace_worker(harness: &Harness) -> Arc<WorkspaceWorker> {
     WorkspaceWorker::new(
         WorkspaceWorkerDependencies {

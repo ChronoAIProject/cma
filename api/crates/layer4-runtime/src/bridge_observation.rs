@@ -1,10 +1,15 @@
+use super::OpenDiagnostics;
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt as _, BufReader};
 
 #[path = "bridge_native_state.rs"]
 mod state;
 pub(super) use state::NativeObservation;
 
-pub(super) fn spawn_diagnostics(stderr: tokio::process::ChildStderr) {
+pub(super) fn spawn_diagnostics(
+    stderr: tokio::process::ChildStderr,
+    open_diagnostics: Arc<OpenDiagnostics>,
+) {
     tokio::spawn(async move {
         let mut stderr = BufReader::new(stderr);
         let mut buffer = [0_u8; 8 * 1024];
@@ -12,6 +17,7 @@ pub(super) fn spawn_diagnostics(stderr: tokio::process::ChildStderr) {
             if read == 0 {
                 break;
             }
+            open_diagnostics.stderr(&buffer[..read]);
             tracing::debug!(bytes = read, "agent bridge wrote diagnostics");
         }
     });

@@ -1,5 +1,7 @@
 use super::*;
 
+const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
+
 pub(super) async fn run(
     service: Weak<AgentObservationService>,
     mut receive: mpsc::Receiver<Fence>,
@@ -25,14 +27,23 @@ pub(super) async fn run(
             }
             first = receive.recv() => {
                 let Some(first) = first else { return };
-                // Coalesce independently pending release fences. No completed
-                // decision or snapshot is reused by a later release request.
-                tokio::task::yield_now().await;
+                let Some(service) = service.upgrade() else { return };
                 let mut cohort = vec![first];
                 while cohort.len() < MAX_OBSERVATION_COHORT {
                     match receive.try_recv() { Ok(request) => cohort.push(request), Err(_) => break }
                 }
-                let Some(service) = service.upgrade() else { return };
+                // Other readers can queue their next fence before the fresh
+                // snapshot. Dispatch a lone subscriber or a full batch now.
+                let multiple_readers = service.registry.lock().unwrap().subscribers > 1;
+                if multiple_readers && cohort.len() < MAX_OBSERVATION_COHORT {
+                    let deadline = Instant::now() + RELEASE_BATCH_WINDOW;
+                    while cohort.len() < MAX_OBSERVATION_COHORT {
+                        match tokio::time::timeout_at(deadline, receive.recv()).await {
+                            Ok(Some(request)) => cohort.push(request),
+                            _ => break,
+                        }
+                    }
+                }
                 release(&service, cohort).await;
             }
         }
@@ -45,17 +56,21 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
         .map(|request| request.authorization.id.to_string())
         .collect();
     let ids: Vec<_> = ids.into_iter().map(AgentId).collect();
-    let tokens: Vec<_> = {
+    let authorities: Vec<_> = {
         let registry = service.registry.lock().unwrap();
         ids.iter()
             .filter_map(|id| {
                 registry
                     .lanes
                     .get(id.as_str())
-                    .map(|lane| lane.authority.token.clone())
+                    .map(|lane| lane.authority.clone())
             })
             .collect()
     };
+    let tokens: Vec<_> = authorities
+        .iter()
+        .map(|authority| authority.token.clone())
+        .collect();
     let ids: Vec<_> = tokens.iter().map(|token| token.agent_id.clone()).collect();
     let checked = futures_util::future::join_all(
         cohort
@@ -71,12 +86,23 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
             .map(|(id, fact)| (id.to_string(), fact))
             .collect::<BTreeMap<_, _>>(),
         _ => {
+            for authority in &authorities {
+                fail(service, authority);
+            }
             for request in cohort {
                 let _ = request.reply.send(Err(unavailable()));
             }
             return;
         }
     };
+    for authority in &authorities {
+        if matches!(
+            facts.get(authority.token.agent_id.as_str()),
+            Some(Err(AgentReadError::Unavailable(_)))
+        ) {
+            fail(service, authority);
+        }
+    }
     for (request, membership) in cohort.into_iter().zip(checked) {
         if request.reply.is_closed() {
             continue;
@@ -245,6 +271,10 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
             let Some(snapshot) = row.snapshot else {
                 continue;
             };
+            if matches!(snapshot, Err(AgentReadError::Unavailable(_))) {
+                fail(service, authority);
+                continue;
+            }
             let subscribers: Vec<_> = service
                 .registry
                 .lock()
@@ -320,10 +350,15 @@ fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority
         .lock()
         .unwrap()
         .lanes
-        .get(authority.token.agent_id.as_str())
+        .get_mut(authority.token.agent_id.as_str())
     {
-        for subscriber in lane.subscribers.values() {
-            subscriber.notice.send_replace(Some(Err(unavailable())));
+        if lane.authority.token == authority.token {
+            for subscriber in lane.subscribers.values_mut() {
+                if !subscriber.terminal {
+                    subscriber.terminal = true;
+                    subscriber.notice.send_replace(Some(Err(unavailable())));
+                }
+            }
         }
     }
 }

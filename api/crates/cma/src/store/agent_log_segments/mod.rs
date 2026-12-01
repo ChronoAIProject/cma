@@ -25,7 +25,7 @@ pub(in crate::store) mod publication;
 mod reads;
 pub(in crate::store) mod retention;
 pub(in crate::store) mod schema;
-mod source_keys;
+pub(in crate::store) mod source_keys;
 pub(in crate::store) mod transaction_scope;
 pub(in crate::store) mod writer_admission;
 pub(in crate::store) mod writer_bootstrap;
@@ -66,8 +66,45 @@ pub(in crate::store) const READER: &str = "agent_log_segments_v1";
 pub(in crate::store) const MIGRATION: &str = "2026-11-05-am-log-segment-readers-v1";
 pub(in crate::store) const MAX_SEQUENCE: i64 = 9_007_199_254_740_991;
 pub(in crate::store) const MAX_ENTRIES: i64 = 10_128;
-pub(in crate::store) const MAX_BYTES: i64 = 65 * 1024 * 1024;
+pub(in crate::store) const MAX_BYTES: i64 = 64 * 1024 * 1024
+    + crate::store::agent_log_integrity::STOP_RESERVE_BYTES as i64
+    + crate::store::agent_log_integrity::DELETE_RESERVE_BYTES as i64;
 const MAX_SEAL_BYTES: usize = 1024 * 1024;
+
+pub(in crate::store) async fn verify_startup(
+    database: &mongodb::Database,
+) -> Result<(), layer2_core::StoreError> {
+    use crate::store::schema::floor_indexes::{any, Index};
+    use layer2_core::StoreError;
+    use mongodb::bson::doc;
+
+    // Keep the original migration source byte-identical so deployed receipts
+    // remain valid. Only the startup path needs the indexed legacy witness.
+    let names = database
+        .list_collection_names()
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("Agent log segment schema: {error}")))?;
+    let present = COLLECTIONS
+        .iter()
+        .filter(|name| names.iter().any(|n| n == **name))
+        .count();
+    let compatible = if present == 0 {
+        !any(
+            database,
+            "agents",
+            doc! {"document_schema_version": 2_i64},
+            Index::Versions,
+        )
+        .await?
+    } else {
+        present == COLLECTIONS.len() && schema::pending_count(database).await? == 0
+    };
+    if compatible {
+        Ok(())
+    } else {
+        Err(StoreError::Malformed("Agent log segment DDL is absent, partial or incompatible; run the reviewed additive migration".into()))
+    }
+}
 
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("Agent log segment identity, format or integrity is invalid".into())

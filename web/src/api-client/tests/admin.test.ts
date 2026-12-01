@@ -389,7 +389,47 @@ describe('public operator administration', () => {
         },
       }),
     ).toThrow(ValidationError);
+    for (const field of ['max_sandboxes_per_user', 'visitor_max_sandboxes'] as const) {
+      for (const bad of [-1, 65_536, 4_294_967_295]) {
+        const limits = { ...settings.limits, [field]: bad };
+        expect(() =>
+          t.admin.replaceSettings({ expected_revision: 1, settings: { ...settings, limits } }),
+        ).toThrow(ValidationError);
+        expect(() => t.admin.patchSettings({ expected_revision: 1, limits })).toThrow(
+          ValidationError,
+        );
+      }
+    }
     expect(t.fetch).not.toHaveBeenCalled();
+  });
+
+  it('accepts sandbox quota u16 boundaries and rejects unrepresentable responses', async () => {
+    const t = fixture();
+    for (const boundary of [0, 65_535]) {
+      const limits = {
+        max_sandboxes_per_user: boundary,
+        visitor_max_sandboxes: boundary,
+        visitor_max_launches_per_day: 65_536,
+      };
+      const updated = { ...settings, limits };
+      t.answer({ revision: 2, settings: updated });
+      expect(await t.admin.replaceSettings({ expected_revision: 1, settings: updated })).toEqual({
+        revision: 2,
+        settings: updated,
+      });
+      t.answer({ revision: 3, settings: updated });
+      expect(await t.admin.patchSettings({ expected_revision: 2, limits })).toEqual({
+        revision: 3,
+        settings: updated,
+      });
+    }
+    for (const field of ['max_sandboxes_per_user', 'visitor_max_sandboxes'] as const) {
+      t.answer({
+        revision: 4,
+        settings: { ...settings, limits: { ...settings.limits, [field]: 65_536 } },
+      });
+      await expect(t.admin.readSettings()).rejects.toBeInstanceOf(ProtocolError);
+    }
   });
 
   it.each([

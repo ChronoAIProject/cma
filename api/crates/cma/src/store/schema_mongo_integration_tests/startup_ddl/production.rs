@@ -4,9 +4,9 @@ use cma_service_auth::mongodb_authority::MongoAuthorityMode;
 
 mod partial_binding;
 
-const RUNTIME_USER: &str = "schema-runtime";
+pub(in super::super) const RUNTIME_USER: &str = "schema-runtime";
 
-async fn runtime_uri(db: &Database) -> url::Url {
+pub(in super::super) async fn runtime_uri(db: &Database) -> url::Url {
     let password = uuid::Uuid::new_v4().simple().to_string();
     let name = db.name();
     db.run_command(doc! {"createUser":RUNTIME_USER,"pwd":&password,
@@ -20,7 +20,7 @@ async fn runtime_uri(db: &Database) -> url::Url {
     uri
 }
 
-async fn connect(
+pub(in super::super) async fn connect(
     uri: &url::Url,
     name: &str,
     mode: StartupSchemaMode,
@@ -40,6 +40,7 @@ async fn connect(
             initial_settings: Default::default(),
             released: None,
             runtime_pointer_required: false,
+            startup_document_containment: false,
         },
     )
     .await

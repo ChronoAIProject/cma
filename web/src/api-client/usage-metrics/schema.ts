@@ -53,6 +53,14 @@ const status = enumeration(
   'retiring',
   'retired',
 );
+const lifecycleAvailability = enumeration('authoritative', 'unavailable');
+const lifecycleOperationPurpose = enumeration('pause', 'revive', 'image_rotation');
+const rowLifecycle = object({
+  availability: lifecycleAvailability,
+  status: optional(status),
+  operation_purpose: optional(lifecycleOperationPurpose),
+  parked_runtime_update: optional(boolean),
+});
 const filters = object({
   owner: nullable(text),
   statuses: array(status),
@@ -120,6 +128,7 @@ export const row = object({
   name: text,
   owner: object({ subject: text, display_name: optional(text) }),
   status,
+  lifecycle: optional(rowLifecycle),
   runtime_version: nullable(text),
   agent_count: integer,
   last_activity_at: nullable(integer),
@@ -200,6 +209,9 @@ export type UsageMetricRow = Output<typeof row>;
 export type UsageMetricPage = Output<typeof page>;
 export type UsageMetricSeries = Output<typeof series>;
 export type UsageMetricStatus = Output<typeof status>;
+export type UsageMetricLifecycleAvailability = Output<typeof lifecycleAvailability>;
+export type UsageMetricLifecycleOperationPurpose = Output<typeof lifecycleOperationPurpose>;
+export type UsageMetricLifecycle = Output<typeof rowLifecycle>;
 
 export const owners = object({
   items: array(object({ subject: text, display_name: optional(text) })),

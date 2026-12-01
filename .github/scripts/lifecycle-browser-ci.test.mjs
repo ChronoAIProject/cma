@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
   new URL("../workflows/ci-web.yml", import.meta.url),
@@ -8,8 +9,18 @@ const workflow = readFileSync(
 );
 const suites = [
   {
+    name: "Local Artifacts and Settings focus contracts",
+    id: "artifacts_settings_focus",
+    timeoutMinutes: 5,
+    config: "artifacts-settings-focus",
+    evidence: "CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR",
+    directory: "cma-artifacts-settings-focus",
+    files: ["artifacts-settings-focus"],
+  },
+  {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
+    timeoutMinutes: 8,
     config: "resource-lifecycle",
     evidence: "CMA_LIFECYCLE_EVIDENCE_DIR",
     directory: "cma-resource-lifecycle",
@@ -21,6 +32,7 @@ const suites = [
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
+      "paused-agent-delete-guidance",
       "parked-runtime-status",
       "parked-task-deletion",
       "home-navigation-simplification",
@@ -30,10 +42,11 @@ const suites = [
   {
     name: "Local Sandbox status filter contracts",
     id: "sandbox_status_filter",
+    timeoutMinutes: 5,
     config: "sandbox-status-filter",
     evidence: "CMA_SANDBOX_FILTER_EVIDENCE_DIR",
     directory: "cma-sandbox-filter",
-    files: ["sandbox-status-filter"],
+    files: ["sandbox-status-filter", "sandbox-sidebar-scroll"],
   },
 ];
 
@@ -41,10 +54,14 @@ function invocation(suite) {
   return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
 }
 
-function verify(job, config, suite) {
+function verify(workflow, config, suite) {
+  const job = jobRunning(workflow, suite.name);
   const step = job.split(`name: "${suite.name}"`)[1]?.split("\n      -")[0];
   assert.ok(step, `Web must execute ${suite.config}`);
-  assert.match(step, /timeout-minutes: 5/);
+  assert.equal(
+    step.match(/^\s*timeout-minutes: (\d+)$/m)?.[1],
+    String(suite.timeoutMinutes),
+  );
   assert.ok(step.includes(`id: ${suite.id}\n`));
   assert.ok(
     step.includes(
@@ -67,7 +84,9 @@ function verify(job, config, suite) {
     assert.ok(position >= 0 && position < job.indexOf(`name: "${suite.name}"`));
   }
   assert.equal(job.match(/name: "Production build"/g)?.length, 1);
-  assert.ok(job.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"));
+  assert.ok(
+    workflow.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"),
+  );
   const upload = job
     .split(`if: "failure() && steps.${suite.id}.outcome == 'failure'"`)[1]
     ?.split("\n      -")[0];
@@ -153,6 +172,9 @@ const documentFiles = [
   "documents-unsaved.check.ts",
   "documents-legacy-history.check.ts",
   "documents-creation.check.ts",
+  "documents-image-insertion.check.ts",
+  "documents-outline.check.ts",
+  "documents-quota.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 
@@ -166,11 +188,53 @@ function requireLiteral(config, property, value) {
   assert.deepEqual(
     [...entries].map((entry) => entry[1].trim()),
     [value],
-    `Document config must set ${property} exactly once to ${value}`,
+    `Browser config must set ${property} exactly once to ${value}`,
   );
 }
 
-function verifyDocuments(job, config) {
+const desktopConfig = readFileSync(
+  new URL("../../web/e2e/desktop-conversation.config.ts", import.meta.url),
+  "utf8",
+);
+const desktopCommand = "npx playwright test --config e2e/desktop-conversation.config.ts";
+const keyboardFiles = [
+  "command-search-selection.check.ts",
+  "gateway-docs-fragment.check.ts",
+];
+
+function verifyDesktopKeyboard(workflow, config) {
+  const name = "Desktop and conversation browser layout";
+  const job = jobRunning(workflow, name);
+  const step = job.split(`name: "${name}"`)[1]?.split("\n      -")[0];
+  assert.equal(step?.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], desktopCommand);
+  assert.doesNotMatch(step, /continue-on-error|\bif:/);
+  const build = job.indexOf('name: "Production build"');
+  assert.ok(build >= 0 && build < job.indexOf(desktopCommand));
+  assert.doesNotMatch(config, /\b(?:testIgnore|grep|grepInvert|projects|shard|repeatEach)\b|\.\.\./);
+  assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
+  const selection = config.match(/testMatch:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  const files = [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  for (const file of keyboardFiles)
+    assert.ok(files.includes(file), `Desktop config must discover ${file}`);
+  requireLiteral(config, "testDir", "'.'");
+  requireLiteral(config, "retries", "0");
+  requireLiteral(config, "forbidOnly", "true");
+}
+
+test("Web runs the shell keyboard regressions after the production build", () =>
+  verifyDesktopKeyboard(workflow, desktopConfig));
+test("shell keyboard regressions cannot be omitted or filtered", () => {
+  for (const file of keyboardFiles)
+    assert.throws(() =>
+      verifyDesktopKeyboard(workflow, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
+    );
+  assert.throws(() =>
+    verifyDesktopKeyboard(workflow.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
+  );
+});
+
+function verifyDocuments(workflow, config) {
+  const job = jobRunning(workflow, "Document navigation and creation recovery");
   const step = job
     .split('name: "Document navigation and creation recovery"')[1]
     ?.split("\n      -")[0];

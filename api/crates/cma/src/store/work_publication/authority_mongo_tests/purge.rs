@@ -27,12 +27,7 @@ async fn terminal_purge_retries_aborted_authority_fence_and_removes_hierarchy_on
         .unwrap();
     let claimed = f
         .independent
-        .claim_sandbox_work(
-            &parent.id,
-            "purge-worker",
-            MINUTE.into(),
-            work_lease_deadline(),
-        )
+        .claim_sandbox_work(&parent.id, "purge-worker", now(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();

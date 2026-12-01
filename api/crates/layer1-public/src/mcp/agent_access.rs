@@ -16,6 +16,7 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod computer_recovery;
 mod deliverables;
 mod diagnostics;
 mod dispatch;
@@ -28,12 +29,15 @@ const VERSION: &str = "2025-06-18";
 const BODY_LIMIT: usize = 6 * layer2_core::document_artifacts::MAX_DOCUMENT_BYTES + 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(15);
 
+pub use computer_recovery::ComputerRecoveryTools;
+
 struct AccessState {
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: String,
+    computer_recovery: Option<ComputerRecoveryTools>,
     concurrency: tokio::sync::Semaphore,
     rate: limits::RateLimit,
 }
@@ -65,6 +69,24 @@ pub fn agent_delivery_tools_router(
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: &str,
 ) -> Router {
+    agent_platform_tools_router(
+        auth,
+        admission,
+        documents,
+        deliverables,
+        public_origin,
+        None,
+    )
+}
+
+pub fn agent_platform_tools_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+    documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
+    deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
+    public_origin: &str,
+    computer_recovery: Option<ComputerRecoveryTools>,
+) -> Router {
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
         .layer(axum::middleware::from_fn(headers))
@@ -73,6 +95,7 @@ pub fn agent_delivery_tools_router(
             admission,
             documents,
             deliverables,
+            computer_recovery,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
             concurrency: tokio::sync::Semaphore::new(32),
             rate: limits::RateLimit::default(),
@@ -188,6 +211,19 @@ async fn accept(state: &AccessState, request: Request) -> Response {
         })
     {
         return rpc_error(Value::Null, -32600, "Invalid JSON-RPC request");
+    }
+    let recovery = rpc.method == "tools/call"
+        && rpc.params.get("name").and_then(Value::as_str) == Some(computer_recovery::NAME);
+    if recovery {
+        return match tokio::time::timeout(
+            Duration::from_secs(10),
+            dispatch::invoke(state, &capability, rpc),
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
+        };
     }
     dispatch::invoke(state, &capability, rpc).await
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -93,11 +95,16 @@ it('matches the same Sandbox services with or without surrounding search whitesp
   for (const name of ['GitHub', 'Chrono Storage']) {
     for (const query of [name, ` ${name}`, `${name} `]) {
       fireEvent.change(search, { target: { value: query } });
-      expect(services.getAllByRole('checkbox')).toEqual([services.getByRole('checkbox', { name })]);
+      expect(services.getByRole('checkbox', { name })).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent('1 service matches your search');
+      expect(services.getByRole('checkbox', { name: 'GitHub' })).toBeChecked();
     }
   }
   fireEvent.change(search, { target: { value: 'no matching service' } });
-  expect(services.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByText('No services match your search.')).toBeVisible();
+  expect(services.queryByRole('checkbox', { name: 'Chrono Storage' })).not.toBeInTheDocument();
+  expect(services.getByRole('checkbox', { name: 'GitHub' })).toBeChecked();
+  expect(services.getByRole('checkbox', { name: 'ornn-api Required' })).toBeChecked();
 });
 
 it('continues a retained scope update through the Agent that holds it', async () => {
@@ -155,4 +162,48 @@ it('waits quietly while Agents are still being read, and offers no editor to a n
   );
   expect(screen.queryByRole('group', { name: 'Agent key scope' })).not.toBeInTheDocument();
   expect(screen.getByText('NyxID services')).toBeInTheDocument();
+});
+
+it('keeps scope controls constrained to narrow containers while preserving paused Sandbox scope editing', async () => {
+  const replace = vi.spyOn(accessRequests, 'replace').mockResolvedValue({
+    id: 'access-paused',
+    agent_id: 'agt_1',
+    status: 'applying',
+    services: [...baseline, 'github'],
+    reason: 'Owner revised scope.',
+  });
+  show({
+    workspaces: [workspaceFixture()],
+    agents: [
+      {
+        ...AGENT_DETAIL,
+        status: 'paused',
+        sandbox: { ...AGENT_DETAIL.sandbox, status: 'paused' },
+        reach: baseline,
+      },
+    ],
+    failed: false,
+  });
+  expect(
+    screen.getByText('The Sandbox is paused. Saved access will be applied when you resume it.'),
+  ).toBeVisible();
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'GitHub' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save scope' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Save scope' }));
+  expect(replace).toHaveBeenCalledWith(
+    'agt_1',
+    [...baseline, 'github'],
+    baseline,
+    expect.any(String),
+    expect.any(AbortSignal),
+  );
+
+  const settingsCss = readFileSync(resolve(process.cwd(), 'src/agent/Settings.css'), 'utf8');
+  expect(settingsCss).toMatch(/\.agent-settings\s*\{[^}]*min-width: 0[^}]*overflow-wrap: anywhere/);
+  expect(settingsCss).toMatch(
+    /\.agent-settings-scopes\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*min-width: 0[^}]*min-inline-size: 0/,
+  );
+  const sandboxCss = readFileSync(resolve(process.cwd(), 'src/sandbox/SandboxPage.css'), 'utf8');
+  expect(sandboxCss).toMatch(/\.sandbox-page__band\s*\{[^}]*min-width: 0/);
+  expect(sandboxCss).toMatch(/\.sandbox-page \[data-scope-editor\]\s*\{[^}]*min-width: 0/);
 });

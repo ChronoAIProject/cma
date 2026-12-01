@@ -94,6 +94,45 @@ pub(super) async fn serve_runtime(
                     .await;
                 continue;
             }
+            8 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            9 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            10 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            11 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            12 => {
+                assert!(request.starts_with("POST /runtime/desktop/ownership/challenge "));
+                let _ = stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: starting\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                return;
+            }
             fault
                 if fault >= 1000
                     && ownership_failures::respond(&mut stream, &request, &state, fault).await =>
@@ -101,6 +140,17 @@ pub(super) async fn serve_runtime(
                 return;
             }
             _ => {}
+        }
+        if request.starts_with("GET /readyz ") {
+            let body = *state.desktop_readiness.lock().unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            if stream.write_all(response.as_bytes()).await.is_err() {
+                return;
+            }
+            continue;
         }
         match mode {
             Mode::LostResponse => return,
@@ -340,6 +390,16 @@ fn persistent_response(request: &str) -> String {
             "sandbox_id":request.sandbox_id,"generation":request.generation,"home_identity":request.home_identity,
             "boot_id":"a".repeat(32),"installation_ready":true,"credential_ready":false,"restore_pending":false,"agent_processes":0
         })).unwrap()),
+        RequestFrame::ReadAgentFile(request) => {
+            use sha2::{Digest as _, Sha256};
+            assert!(request.home_identity.is_some());
+            ResponseFrame::ReadAgentFile(crate::AgentFileReadReceipt {
+                path: request.path,
+                size_bytes: 3,
+                sha256: format!("{:x}", Sha256::digest(b"CMA")),
+                content_base64: "Q01B".into(),
+            })
+        }
         RequestFrame::Resources => ResponseFrame::Resources(ResourceReading::default()),
         _ => panic!("unexpected persistent fixture operation"),
     };

@@ -19,11 +19,16 @@ use super::sandbox_mongo::{
 use super::sandboxes::read_sandbox;
 
 pub(super) const FIELD: &str = "native_retirement_action_v1";
+pub(crate) mod capture;
 mod child_write;
 mod parent_write;
 pub(super) use parent_write::preserve_custody;
 mod reconciliation;
+mod transaction;
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
+use transaction::transact;
+#[cfg(test)]
+pub(crate) use transaction::{close_retry_is_due_later, is_receiver_close_failure};
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
 const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
@@ -82,6 +87,13 @@ pub(crate) trait RetirementRecords: Send + Sync {
         previous: &RetirementAction,
         next: Option<&RetirementAction>,
     ) -> Result<(), SandboxStoreError>;
+    async fn resume_close_retry(
+        &self,
+        parent: &Sandbox,
+        admitted: Option<&RetirementAction>,
+        child: Option<&Agent>,
+        at: &str,
+    ) -> Result<(), SandboxStoreError>;
     async fn settle(
         &self,
         request: layer2_core::sandbox::store::SandboxRuntimeLossRequest,
@@ -112,7 +124,7 @@ impl RetirementRecords for MongoSandboxStore {
         parent: &Sandbox,
         action: &RetirementAction,
     ) -> Result<(), SandboxStoreError> {
-        transact(self, parent, None, Some(action)).await
+        transact(self, parent, None, Some(action), None, None).await
     }
     async fn transition(
         &self,
@@ -132,7 +144,16 @@ impl RetirementRecords for MongoSandboxStore {
         if !valid {
             return Err(SandboxStoreError::Conflict);
         }
-        transact(self, parent, Some(previous), next).await
+        transact(self, parent, Some(previous), next, None, None).await
+    }
+    async fn resume_close_retry(
+        &self,
+        parent: &Sandbox,
+        admitted: Option<&RetirementAction>,
+        child: Option<&Agent>,
+        at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        transaction::resume_close_retry(self, parent, admitted, child, at).await
     }
     async fn settle(
         &self,
@@ -254,7 +275,7 @@ impl MongoSandboxStore {
         }
         let stored = record_bson(observation).map_err(SandboxStoreError::Corrupt)?;
         let result = self.sandboxes.update_one(
-            super::work_schema::query(doc! {
+            super::work_claim_authority::without_ledger_maintenance(super::work_schema::query(doc! {
                 "_id": parent.id.as_str(),
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 "record.owner": parent.owner.as_str(),
@@ -262,7 +283,7 @@ impl MongoSandboxStore {
                 "record.work.step": record_bson(&parent.work.step).map_err(SandboxStoreError::Corrupt)?,
                 "record.runtime": record_bson(&observation.binding).map_err(SandboxStoreError::Corrupt)?,
                 FIELD: {"$exists":false},
-            }),
+            })),
             doc! {"$set":{OBSERVATION: stored}},
         ).await.map_err(unavailable)?;
         if result.matched_count == 1 {
@@ -347,120 +368,6 @@ fn writer_fences(row: &Document) -> Result<RetirementFences, SandboxStoreError> 
         };
     }
     Ok(fences)
-}
-
-async fn transact(
-    store: &MongoSandboxStore,
-    parent: &Sandbox,
-    previous: Option<&RetirementAction>,
-    next: Option<&RetirementAction>,
-) -> Result<(), SandboxStoreError> {
-    WorkAuthority::current()?;
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let result = transaction(store, parent, previous, next, &mut session).await;
-        match result {
-            Ok(()) => {}
-            Err(LifecycleLoadError::Driver(error)) if retryable_body_error(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(match error {
-                    LifecycleLoadError::Driver(error) => unavailable(error),
-                    LifecycleLoadError::Domain(error) => error,
-                });
-            }
-        }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(()),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) => {
-                return reconciliation::prove_commit(
-                    store,
-                    &parent.id,
-                    next,
-                    session.operation_time(),
-                    error,
-                )
-                .await;
-            }
-            CommitOutcome::Failed(error) => return Err(unavailable(error)),
-        }
-    }
-    Err(SandboxStoreError::Conflict)
-}
-
-async fn transaction(
-    store: &MongoSandboxStore,
-    parent: &Sandbox,
-    previous: Option<&RetirementAction>,
-    next: Option<&RetirementAction>,
-    session: &mut ClientSession,
-) -> Result<(), LifecycleLoadError> {
-    use LifecycleLoadError::{Domain, Driver};
-    start_transaction(session).await.map_err(Driver)?;
-    let mut filter = super::work_schema::query(doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "revision": signed(parent.revision, "retirement parent revision")
-            .map_err(|_| Domain(SandboxStoreError::Conflict))?,
-        "$and": [super::work_claim_authority::sandbox_claim(parent).map_err(Domain)?],
-    });
-    let row = store
-        .sandboxes
-        .find_one(filter.clone())
-        .session(&mut *session)
-        .await
-        .map_err(Driver)?
-        .ok_or(Domain(SandboxStoreError::Conflict))?;
-    let current = read_sandbox(&row).map_err(Domain)?;
-    if current.id != parent.id
-        || current.runtime != parent.runtime
-        || current.owner != parent.owner
-        || current.status != parent.status
-        || current.lifecycle != parent.lifecycle
-        || action_from(&row).map_err(Domain)?.as_ref() != previous
-    {
-        return Err(Domain(SandboxStoreError::Conflict));
-    }
-    if let Some(action) = next {
-        let first = previous.is_none();
-        let agents = load_sandbox_agents(store, &parent.id, session).await?;
-        if !action.matches(parent)
-            || (first
-                && observation_from(&row).map_err(Domain)?.as_ref() != Some(&action.observation))
-            || (first && writer_fences(&row).map_err(Domain)? != action.writer_fences)
-            || (first && participants(parent, &agents).map_err(Domain)? != action.children)
-            || (!first && !action.covers(parent, &agents).map_err(Domain)?)
-        {
-            return Err(Domain(SandboxStoreError::Conflict));
-        }
-    }
-    filter.insert(
-        FIELD,
-        previous
-            .map_or_else(
-                || Ok(mongodb::bson::Bson::Document(doc! {"$exists":false})),
-                encoded,
-            )
-            .map_err(Domain)?,
-    );
-    let change = match next {
-        Some(action) => doc! {"$set": {FIELD: encoded(action).map_err(Domain)?}},
-        None => doc! {"$unset": {FIELD: ""}},
-    };
-    let updated = store
-        .sandboxes
-        .update_one(filter, change)
-        .session(&mut *session)
-        .await
-        .map_err(Driver)?;
-    if updated.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(Domain(SandboxStoreError::Conflict))
-    }
 }
 
 fn encoded(action: &RetirementAction) -> Result<mongodb::bson::Bson, SandboxStoreError> {

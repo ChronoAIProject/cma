@@ -61,7 +61,10 @@ pub fn command_access_error_kind(error: &ResourceAccessError) -> &'static str {
         ResourceAccessError::Access(AccessError::RevalidationRequired) => "revalidation_required",
         ResourceAccessError::Access(_) => "access_refused",
         ResourceAccessError::Store(ResourceAccessStoreError::Conflict) => "authorization_changed",
-        ResourceAccessError::Store(ResourceAccessStoreError::Corrupt) => "authorization_corrupt",
+        ResourceAccessError::OwnerAgentSandboxMissing
+        | ResourceAccessError::Store(
+            ResourceAccessStoreError::Corrupt | ResourceAccessStoreError::AgentSandboxAbsent(_),
+        ) => "authorization_corrupt",
         ResourceAccessError::Store(ResourceAccessStoreError::Unavailable) => "store_unavailable",
         ResourceAccessError::Store(_) => "authorization_store_refused",
         ResourceAccessError::Membership(_) => "membership_unavailable",

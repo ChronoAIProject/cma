@@ -8,7 +8,7 @@ use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredentia
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::{header, HeaderValue},
+    http::{header, HeaderMap, HeaderValue},
     response::Response,
     routing::get,
     Json, Router,
@@ -64,6 +64,7 @@ pub(crate) async fn events(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<AgentEventPageView>, InstanceProblem> {
     let params = params.map_err(|_| InstanceProblem::InvalidQuery)?.0;
@@ -94,9 +95,15 @@ pub(crate) async fn events(
             .collect();
         (entries, next)
     };
+    let tool_exit_codes = crate::agent_v2::tool_exit_codes(&headers);
     let items = entries
         .into_iter()
         .map(|mut entry| {
+            if !tool_exit_codes
+                && matches!(entry.kind, Some(AgentLogKind::ToolExitCodeReported { .. }))
+            {
+                entry.kind = None;
+            }
             if !params.tool_output {
                 match &mut entry.kind {
                     Some(AgentLogKind::ToolOutputReported { .. }) => entry.kind = None,
@@ -121,7 +128,8 @@ pub(crate) async fn events(
         ("after" = Option<u64>, Query, description = "Continuation source sequence from next."),
         ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Changed histories require a fresh first page.")
     ),
-    responses((status = 200, body = AgentTranscriptView))
+    responses((status = 200, body = AgentTranscriptView),
+        (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))
 )]
 pub(crate) async fn transcript(
     State(state): State<AgentRoutesState>,
@@ -242,7 +250,8 @@ pub(crate) async fn history(
     path = "/api/v1/agents/{id}/usage",
     tag = "agent usage",
     params(("id" = String, Path)),
-    responses((status = 200, body = AgentUsageView))
+    responses((status = 200, body = AgentUsageView),
+        (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))
 )]
 pub(crate) async fn usage(
     State(state): State<AgentRoutesState>,
@@ -302,7 +311,10 @@ pub(crate) async fn resources(
 }
 
 fn public_event(entry: AgentVisibleLogEntry) -> Result<AgentEventView, InstanceProblem> {
-    let Some(kind) = entry.kind else {
+    let Some(kind) = entry
+        .kind
+        .filter(|kind| !matches!(kind, AgentLogKind::AgentMessageDelta { .. }))
+    else {
         return Ok(AgentEventView {
             retained_output: entry.retained_output.map(Into::into),
             seq: entry.seq,
@@ -350,6 +362,21 @@ fn public_transcript(mut value: AgentTranscript) -> Result<AgentTranscriptView, 
         .turns
         .into_iter()
         .map(|turn| {
+            // A command-backed send records TurnStarted and its owner input
+            // consecutively. Shared transcripts have already erased the origin.
+            let command_id = turn
+                .origin_key
+                .as_deref()
+                .and_then(|origin| origin.strip_prefix("command:"))
+                .filter(|id| {
+                    id.strip_prefix("cmd_").is_some_and(|suffix| {
+                        suffix.len() == 32
+                            && suffix
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    })
+                });
+            let input_sequence = turn.turn_sequence.checked_add(1);
             Ok::<_, InstanceProblem>(AgentTranscriptTurnView {
                 retained_output: turn.retained_output.map(Into::into),
                 turn_sequence: turn.turn_sequence,
@@ -361,6 +388,12 @@ fn public_transcript(mut value: AgentTranscript) -> Result<AgentTranscriptView, 
                     .into_iter()
                     .map(|message| AgentTranscriptMessageView {
                         sequence: message.sequence,
+                        command_id: command_id
+                            .filter(|_| {
+                                Some(message.sequence) == input_sequence
+                                    && message.role == AgentTranscriptRole::Owner
+                            })
+                            .map(str::to_owned),
                         role: match message.role {
                             AgentTranscriptRole::Owner => AgentTranscriptRoleView::User,
                             AgentTranscriptRole::Agent => AgentTranscriptRoleView::Assistant,
@@ -424,36 +457,44 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn transcript_preserves_ordered_steering_without_private_turn_metadata() {
+    fn transcript_correlates_only_the_original_command_input() {
         let at = "2026-09-07T00:00:00Z";
+        let command = layer2_core::ids::AgentCommandId::generate();
+        let origin = format!("command:{command}");
         let messages = json!([
             {"sequence":4,"role":"owner","content":"Review","appended_at":at},
             {"sequence":5,"role":"agent","content":"First answer","appended_at":at},
-            {"sequence":7,"role":"owner","content":"Check the boundary","appended_at":at}
+            {"sequence":7,"role":"owner","content":"Review","appended_at":at}
         ]);
-        let transcript = serde_json::from_value(json!({
+        let source = json!({
             "agent_id":"agt_steering","through_seq":7,"turns":[{
-                "turn_sequence":3,"started_at":at,"origin_key":"private-origin",
+                "turn_sequence":3,"started_at":at,
                 "metadata":{"private":"internal"},"owner_message":"Review",
                 "agent_messages":["First answer"],"messages":messages,
                 "outcome":{"type":"active"}
             }]
-        }))
-        .unwrap();
-        let result = serde_json::to_value(
-            public_transcript(transcript).unwrap_or_else(|_| panic!("valid transcript projection")),
-        )
-        .unwrap();
-        let turn = &result["turns"][0];
-        assert_eq!(
-            turn["messages"],
-            json!([
+        });
+        for key in [Some(origin.as_str()), Some("private-origin"), None] {
+            let mut source = source.clone();
+            source["turns"][0]["origin_key"] = json!(key);
+            let transcript = serde_json::from_value(source).unwrap();
+            let result = serde_json::to_value(
+                public_transcript(transcript)
+                    .unwrap_or_else(|_| panic!("valid transcript projection")),
+            )
+            .unwrap();
+            let turn = &result["turns"][0];
+            let mut expected = json!([
                 {"sequence":4,"role":"user","content":"Review","appended_at":at},
                 {"sequence":5,"role":"assistant","content":"First answer","appended_at":at},
-                {"sequence":7,"role":"user","content":"Check the boundary","appended_at":at}
-            ])
-        );
-        assert!(turn.get("origin_key").is_none());
-        assert!(turn.get("metadata").is_none());
+                {"sequence":7,"role":"user","content":"Review","appended_at":at}
+            ]);
+            if key == Some(origin.as_str()) {
+                expected[0]["command_id"] = json!(command.as_str());
+            }
+            assert_eq!(turn["messages"], expected);
+            assert!(turn.get("origin_key").is_none());
+            assert!(turn.get("metadata").is_none());
+        }
     }
 }

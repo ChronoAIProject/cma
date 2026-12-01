@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ConversationState } from './model';
+import { isPendingTool } from './toolStatus';
 
 export const THINKING_NO_PROGRESS_THRESHOLD_MS = 5 * 60_000;
 
@@ -30,23 +31,83 @@ export function thinkingProgressKey(state: ConversationState): string {
   ]);
 }
 
-/** This view's observation age is not a backend deadline or a failed-turn outcome. */
-export function ThinkingProgress() {
-  const [elapsed, setElapsed] = useState(0);
+export type TurnPhase =
+  | 'Running a tool'
+  | 'Responding'
+  | 'Reasoning'
+  | 'Waiting for more activity'
+  | 'Waiting for a response';
+
+export function recordedTurnActivity(state: ConversationState): {
+  phase: TurnPhase;
+  since?: string;
+  lastAt?: string;
+} {
+  const runId = state.activeRunId;
+  const messages = state.messages.filter(
+    (item) => item.runId === runId && item.role === 'assistant' && item.content.trim() !== '',
+  );
+  const tools = state.toolCalls.filter((item) => item.runId === runId);
+  const reasoning = state.reasoning.filter(
+    (item) => item.runId === runId && item.content.trim() !== '',
+  );
+  const plans = state.plans.filter((item) => item.runId === runId && item.entries.length > 0);
+  const pending = tools.find(isPendingTool);
+  const reply = messages.find((message) => message.status === 'streaming');
+  const activeReasoning = reasoning.find((item) => item.status === 'streaming');
+  const start = Date.parse(state.activeRunStartedAt ?? '');
+  const lastAt = [
+    ...messages.map(
+      (item) => item.progressAt ?? (item.sequence === undefined ? undefined : item.at),
+    ),
+    ...tools.map((item) => item.progressAt ?? item.finishedAt ?? item.startedAt),
+    ...reasoning.map((item) => item.progressAt),
+    ...plans.map((item) => item.progressAt),
+  ].reduce<string | undefined>((latest, candidate) => {
+    const time = Date.parse(candidate ?? '');
+    if (!Number.isFinite(time) || time < start) return latest;
+    return latest === undefined || time > Date.parse(latest) ? candidate : latest;
+  }, undefined);
+  if (pending) return { phase: 'Running a tool', since: pending.startedAt, lastAt };
+  if (reply) return { phase: 'Responding', since: reply.at, lastAt };
+  if (activeReasoning) return { phase: 'Reasoning', since: activeReasoning.startedAt, lastAt };
+  return hasVisibleTurnProgress(state)
+    ? { phase: 'Waiting for more activity', since: lastAt, lastAt }
+    : { phase: 'Waiting for a response', since: state.activeRunStartedAt, lastAt };
+}
+
+/** Sample elapsed time throughout the turn and restart the silence window on visible work. */
+export function useTurnClock(progress: string | undefined) {
+  const [now, setNow] = useState(Date.now);
+  const [observation, setObservation] = useState({ progress, age: 0 });
+  const active = progress !== undefined;
+
   useEffect(() => {
-    const observedAt = Date.now();
-    const update = () => setElapsed(Math.max(0, Date.now() - observedAt));
-    const timer = window.setInterval(update, 60_000);
+    if (!active) return;
+    const update = () => setNow(Date.now());
+    const timer = window.setInterval(update, 1000);
     document.addEventListener('visibilitychange', update);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', update);
     };
-  }, []);
-  if (elapsed < THINKING_NO_PROGRESS_THRESHOLD_MS) return null;
-  return (
-    <p className="message__delivery" role="status">
-      No new activity observed here for {Math.floor(elapsed / 60_000)} minutes.
-    </p>
-  );
+  }, [active]);
+
+  useEffect(() => {
+    if (progress === undefined) return;
+    const observedAt = Date.now();
+    const update = () => {
+      setObservation({ progress, age: Math.max(0, Date.now() - observedAt) });
+    };
+    const timer = window.setInterval(update, 60_000);
+    const threshold = window.setTimeout(update, THINKING_NO_PROGRESS_THRESHOLD_MS);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(threshold);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [progress]);
+
+  return { now, observationAge: observation.progress === progress ? observation.age : 0 };
 }

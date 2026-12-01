@@ -47,6 +47,27 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(records)
     }
 
+    #[cfg(feature = "test-support")]
+    async fn command_review_page(
+        &self,
+        _agent: &crate::AgentId,
+        _owner: &crate::SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        if after > i64::MAX as u64
+            || !(1..=crate::sandbox::agent_io::MAX_COMMAND_REVIEW_PAGE).contains(&limit)
+        {
+            return Err(CommandLedgerError::Invalid);
+        }
+        // The test store has no retained reconciliation park records. Mongo
+        // contract tests cover the projection of real parked commands.
+        Ok(crate::sandbox::store::Page {
+            items: Vec::new(),
+            next: None,
+        })
+    }
+
     async fn cancel_queued_response(
         &self,
         request: crate::sandbox::agent_io::QueuedCancellationReservation,
@@ -96,6 +117,35 @@ impl AgentCommandStore for InMemorySandboxStore {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(Some(record.clone()))
+    }
+
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<crate::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError> {
+        use crate::sandbox::agent_io::AdmittedTargetedControl;
+
+        let state = self.lock();
+        let Some(id) = state
+            .agent_command_keys
+            .get(&(scope.into(), key_sha256.into()))
+        else {
+            return Ok(None);
+        };
+        let record = state
+            .agent_commands
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let binding = state
+            .targeted_controls
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        binding.validate(record)?;
+        Ok(Some(AdmittedTargetedControl {
+            record: record.clone(),
+            binding: binding.clone(),
+        }))
     }
 
     async fn get_external_event_command(

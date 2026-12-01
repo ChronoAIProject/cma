@@ -5,6 +5,18 @@ use layer2_core::sandbox_metrics::{
 };
 
 pub(super) const VIEW_KIND: &str = "retained_view_v1";
+
+pub(super) fn check_view_pointer(pointer: &Document, scope: &Scope) -> Result<()> {
+    if pointer.get_i64("document_schema_version").ok()
+        != Some(super::super::schema::DOCUMENT_SCHEMA_VERSION)
+        || pointer.get_str("kind").ok() != Some(VIEW_KIND)
+        || pointer.get_str("principal").ok() != Some(&scope.principal)
+        || pointer.get_bool("admin").ok() != Some(scope.admin)
+    {
+        return Err(MetricsError::Unavailable);
+    }
+    Ok(())
+}
 pub(super) const READ_GRACE_SECONDS: u64 = 30;
 
 #[derive(Clone)]
@@ -71,12 +83,7 @@ impl ReportingStore {
             .map_err(unavailable)?;
         let mut ready = None;
         if let Some(pointer) = &pointer {
-            if pointer.get_str("kind").ok() != Some(VIEW_KIND)
-                || pointer.get_str("principal").ok() != Some(&scope.principal)
-                || pointer.get_bool("admin").ok() != Some(scope.admin)
-            {
-                return Err(MetricsError::Unavailable);
-            }
+            check_view_pointer(pointer, scope)?;
             if pointer.contains_key("latest_id") && pointer.get_str("latest_id").is_err() {
                 return Err(MetricsError::Unavailable);
             }

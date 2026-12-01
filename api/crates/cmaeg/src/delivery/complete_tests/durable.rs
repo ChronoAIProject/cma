@@ -147,7 +147,7 @@ async fn event_side_message_pending_relay_send_leaves_live_answer_and_reply_toke
     );
     let delivery = engine.side_messages_if(true).unwrap();
     let notice = message("side notice".into());
-    let mut side = Box::pin(delivery.send(&channel, &event, &notice, &Ungated));
+    let mut side = Box::pin(delivery.send(&channel, &event, &notice, &Ungated, "pending-notice"));
     tokio::select! {
         _ = transport.side_started.notified() => {},
         _ = &mut side => panic!("the pending side send settled before the transport ran"),
@@ -189,4 +189,225 @@ async fn event_side_message_pending_relay_send_leaves_live_answer_and_reply_toke
             .drain(std::time::Instant::now() + Duration::from_secs(1))
             .await
     );
+}
+
+#[derive(Default)]
+struct RecordedDeliveries(Mutex<Vec<crate::activity::ActivityDelivery>>);
+
+impl crate::turns::observer::ActivityObserver for RecordedDeliveries {
+    fn checkpoint<'a>(
+        &'a self,
+        _: &'a cmaeg_core::ids::RecordId,
+        _: &'a cmaeg_core::ids::EventId,
+        change: crate::activity::Change,
+    ) -> BoxFuture<'a, ()> {
+        if let Some(delivery) = change.delivery {
+            self.0.lock().unwrap().push(delivery);
+        }
+        Box::pin(async {})
+    }
+}
+
+async fn finish_turn(
+    sender: &Sender,
+    channel: Arc<ResolvedChannel>,
+    event: EventRefPayload,
+    failed: bool,
+) {
+    use crate::turns::outcomes::TurnOutcome;
+    let mut state = super::super::event::EventState::new(channel, event);
+    let outcome = if failed {
+        TurnOutcome::Failed {
+            code: "fixture".into(),
+            message: "fixture".into(),
+        }
+    } else {
+        TurnOutcome::Completed {
+            final_text: Some("ordinary answer".into()),
+        }
+    };
+    let config = crate::DeliveryConfig {
+        failure_text: "ordinary failure".into(),
+        ..Default::default()
+    };
+    super::super::step::outcome_event(&mut state, outcome, Some("response"), sender, &config).await;
+}
+
+#[derive(Default)]
+struct SequenceRelay {
+    unknown: bool,
+    calls: Mutex<Vec<serde_json::Value>>,
+}
+
+impl RelayTransport for SequenceRelay {
+    fn post(
+        &self,
+        _: Url,
+        _: HeaderMap,
+        body: Vec<u8>,
+        _: Duration,
+    ) -> BoxFuture<'_, Result<HttpReply, TransportError>> {
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let side = body["reply"]["text"].as_str().unwrap().contains("checking");
+        self.calls.lock().unwrap().push(body);
+        Box::pin(async move {
+            if side && self.unknown {
+                return Err(TransportError::Unavailable);
+            }
+            let id = if side { "progress" } else { "final" };
+            Ok(HttpReply::new(
+                StatusCode::OK,
+                serde_json::to_vec(&json!({
+                    "message_id": format!("out-{id}"), "platform_message_id": id
+                }))
+                .unwrap(),
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn relay_side_message_precedes_terminal_delivery_across_platforms() {
+    use super::super::{gate::Ungated, side_messages::SideMessageDelivery};
+
+    for platform in [
+        Platform::Telegram,
+        Platform::Lark,
+        Platform::Feishu,
+        Platform::Discord,
+        Platform::Slack,
+        Platform::Whatsapp,
+    ] {
+        for (unknown, failed) in [(false, false), (true, false), (true, true)] {
+            let (mut sender, _, mut channel, mut event) = setup();
+            let definition = &mut Arc::get_mut(&mut channel).unwrap().definition;
+            definition.reply.auto_final = true;
+            definition.secrets.channel_key = Some(Secret::new("side-channel-fixture"));
+            if let ReplyAddress::NyxidRelay {
+                platform: actual, ..
+            } = &mut event.reply
+            {
+                *actual = platform;
+            }
+            let transport = Arc::new(SequenceRelay {
+                unknown,
+                ..Default::default()
+            });
+            sender.relay = sender.relay.with_transport(transport.clone());
+            let observer = Arc::new(RecordedDeliveries::default());
+            sender.observer = observer.clone();
+            let delivery = SideMessageDelivery::new(&sender);
+            let receipt = delivery
+                .send(
+                    &channel,
+                    &event,
+                    &message("checking".into()),
+                    &Ungated,
+                    "notice",
+                )
+                .await;
+            assert_eq!(
+                receipt.delivery.kind(),
+                if unknown { "unknown" } else { "confirmed" }
+            );
+            finish_turn(&sender, channel, event, failed).await;
+
+            let calls = transport.calls.lock().unwrap();
+            assert_eq!(calls.len(), 2, "{platform:?}");
+            assert_eq!(calls[0]["reply"]["text"], "Progress: checking");
+            assert_eq!(
+                calls[1]["reply"]["text"],
+                if failed {
+                    "ordinary failure"
+                } else {
+                    "ordinary answer"
+                }
+            );
+            let facts = observer.0.lock().unwrap();
+            assert_eq!(facts.len(), 2);
+            assert_eq!(facts[0].step, "side_message");
+            assert_eq!(facts[0].effect_id.as_deref(), Some("notice"));
+            assert_eq!(
+                facts[0].platform_message_id.as_deref(),
+                (!unknown).then_some("progress")
+            );
+            assert!(facts[0].answer_response_id.is_none());
+            assert_eq!(facts[1].step, if failed { "failure" } else { "answer" });
+            assert_eq!(facts[1].platform_message_id.as_deref(), Some("final"));
+            assert_eq!(
+                facts[1].answer_response_id.as_deref(),
+                (!failed).then_some("response")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_telegram_side_message_preserves_topic_and_allows_final_after_any_outcome() {
+    use super::super::{gate::Ungated, side_messages::SideMessageDelivery, telegram_media_tests};
+    use crate::telegram::media_fixture::{Answer, Fixture};
+
+    for (first, outcome) in [
+        (Answer::ok(), "confirmed"),
+        (
+            Answer::json(
+                StatusCode::BAD_REQUEST,
+                json!({"ok":false,"error_code":400}),
+            ),
+            "rejected",
+        ),
+        (
+            Answer {
+                broken: true,
+                ..Answer::ok()
+            },
+            "unknown",
+        ),
+    ] {
+        let platform = Fixture::new().await;
+        platform.answer(first);
+        platform.answer(Answer::json(
+            StatusCode::OK,
+            json!({
+                "ok":true,"result":{"message_id":801,"chat":{"id":-42},"message_thread_id":7}
+            }),
+        ));
+        let (mut sender, mut channel, event) = telegram_media_tests::setup(&platform);
+        Arc::get_mut(&mut channel)
+            .unwrap()
+            .definition
+            .reply
+            .auto_final = true;
+        let observer = Arc::new(RecordedDeliveries::default());
+        sender.observer = observer.clone();
+        let delivery = SideMessageDelivery::new(&sender);
+        let receipt = delivery
+            .send(
+                &channel,
+                &event,
+                &message("checking".into()),
+                &Ungated,
+                "native-notice",
+            )
+            .await;
+        assert_eq!(receipt.delivery.kind(), outcome);
+        finish_turn(&sender, channel, event, false).await;
+
+        let calls = platform.calls();
+        assert_eq!(calls.len(), 2);
+        for (call, text) in calls.iter().zip(["Progress: checking", "ordinary answer"]) {
+            let body: serde_json::Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["text"], text);
+            assert_eq!(body["message_thread_id"], "7");
+        }
+        let facts = observer.0.lock().unwrap();
+        assert_eq!(facts[0].step, "side_message");
+        assert_eq!(facts[0].outcome, outcome);
+        assert_eq!(
+            facts[0].platform_message_id.as_deref(),
+            (outcome == "confirmed").then_some("800")
+        );
+        assert_eq!(facts[1].step, "answer");
+        assert_eq!(facts[1].platform_message_id.as_deref(), Some("801"));
+    }
 }

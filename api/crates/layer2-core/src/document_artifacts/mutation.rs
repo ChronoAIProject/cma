@@ -48,6 +48,13 @@ impl DocumentService {
         key: &str,
         body: UpdateDocument,
     ) -> Result<DocumentView, DocumentError> {
+        if body
+            .markdown
+            .as_ref()
+            .is_some_and(|source| source.len() > MAX_DOCUMENT_BYTES)
+        {
+            return Err(DocumentError::SourceTooLarge);
+        }
         if body.title.as_ref().is_some_and(|v| !types::valid_title(v))
             || body
                 .markdown
@@ -268,7 +275,7 @@ impl DocumentService {
         key: &str,
         command: &Command,
         record: &mut StoredDocument,
-    ) -> Result<(DocumentMutation, Option<DocumentSourceReservation>), DocumentError> {
+    ) -> Result<(DocumentMutation, Option<DocumentSourceWrite>), DocumentError> {
         let mut comment = None;
         let mut link = None;
         let mut source = None;
@@ -287,9 +294,9 @@ impl DocumentService {
                             markdown.as_bytes(),
                         )
                         .await?;
-                    object = uploaded.object_key();
-                    record.metadata.sha256 = uploaded.sha256.clone();
-                    record.metadata.size_bytes = uploaded.bytes;
+                    object = uploaded.source.object_key();
+                    record.metadata.sha256 = uploaded.source.sha256.clone();
+                    record.metadata.size_bytes = uploaded.source.bytes;
                     source = Some(uploaded);
                 }
                 if let Some(title) = &body.title {

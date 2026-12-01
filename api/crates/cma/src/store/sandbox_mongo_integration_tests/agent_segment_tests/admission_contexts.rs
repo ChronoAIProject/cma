@@ -32,7 +32,7 @@ async fn adopted_contextual_admission_uses_original_answer_and_refuses_wrong_seq
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),
@@ -95,7 +95,7 @@ async fn adopted_targeted_approval_reads_indexed_request_and_replays_exact_recei
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Asked(PermissionRequest {
+            &ConversationUpdate::Asked(PermissionRequest {
                 id: "permission-exact".into(),
                 locator: Some(PermissionLocator::new("private-runtime-locator")),
                 request: RequestPermissionRequest::new(
@@ -129,6 +129,7 @@ async fn adopted_targeted_approval_reads_indexed_request_and_replays_exact_recei
             turn_sequence: working.conversation.active_turn.unwrap(),
         },
         observed_agent_revision: adopted.revision,
+        allow_cancel_output_advance: false,
         agent_created_at: adopted.created_at.clone(),
         retry_deadline: None,
     };

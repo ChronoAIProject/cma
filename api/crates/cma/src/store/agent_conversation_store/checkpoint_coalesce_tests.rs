@@ -66,7 +66,7 @@ async fn quiet_hundred_frames_reduce_real_transactions_and_keep_version_one() {
                 &agent.id,
                 1,
                 &mut assembly,
-                retained(&agent, cursor, ack.clone()),
+                &retained(&agent, cursor, ack.clone()),
                 NOW.into(),
             )
             .await
@@ -110,7 +110,7 @@ async fn quiet_hundred_frames_reduce_real_transactions_and_keep_version_one() {
                 &agent.id,
                 1,
                 &mut assembly,
-                retained(&agent, 100, ack),
+                &retained(&agent, 100, ack),
                 NOW.into()
             )
             .await

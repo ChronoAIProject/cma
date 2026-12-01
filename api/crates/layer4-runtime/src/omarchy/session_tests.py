@@ -60,7 +60,7 @@ def launch_twice(outer, inner):
         executable(tools / "inner", relocate(inner, tools))
         for name in ("Xvfb", "Hyprland"):
             executable(tools / name, "#!/bin/sh\nexec sleep 300\n")
-        for name in ("xdpyinfo", "wlr-randr", "hyprctl", "xwininfo", "xprop"):
+        for name in ("xdpyinfo", "hyprctl", "xwininfo", "xprop"):
             executable(tools / name, "#!/bin/sh\nexit 0\n")
         executable(tools / "xdotool", '#!/bin/sh\n[ "$1" != search ] || echo 1\n')
         executable(tools / "dbus-run-session", '#!/bin/sh\nshift\nexec "$@"\n')
@@ -71,7 +71,36 @@ case "$1" in
 esac
 """)
         executable(tools / "labwc", """#!/bin/sh
-exec "$CMA_FIXTURE_PYTHON" -c 'import os,socket,time; s=socket.socket(socket.AF_UNIX); s.bind(os.environ["XDG_RUNTIME_DIR"]+"/wayland-0"); time.sleep(300)'
+exec "$CMA_FIXTURE_PYTHON" -c '
+import os, socket, time
+from pathlib import Path
+
+address = Path(os.environ["XDG_RUNTIME_DIR"]) / "wayland-0"
+if address.is_socket():
+    # Leave the stale socket in place until the launcher tries to use it.
+    marker = Path(os.environ["CMA_FIXTURE_TMP"]) / "stale-wayland-probed"
+    while not marker.exists():
+        time.sleep(0.02)
+    address.unlink()
+with socket.socket(socket.AF_UNIX) as listener:
+    listener.bind(str(address))
+    listener.listen()
+    time.sleep(300)
+'
+""")
+        executable(tools / "wlr-randr", """#!/bin/sh
+exec "$CMA_FIXTURE_PYTHON" -c '
+import os, socket, sys
+from pathlib import Path
+
+address = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
+with socket.socket(socket.AF_UNIX) as connection:
+    try:
+        connection.connect(str(address))
+    except ConnectionRefusedError:
+        (Path(os.environ["CMA_FIXTURE_TMP"]) / "stale-wayland-probed").touch()
+        sys.exit("failed to connect to display")
+'
 """)
         executable(tools / "jq", """#!/bin/sh
 case "$*" in
@@ -112,8 +141,10 @@ exec sleep 300
 
         for attempt in (1, 2):
             for name in ("compositor-check", "finish-chromium", "proxy-started", "rfb-listener",
-                         "viewer-target", "cma-desktop-runtime/wayland-0"):
+                         "viewer-target", "stale-wayland-probed"):
                 (local / name).unlink(missing_ok=True)
+            if attempt == 2:
+                assert (local / "cma-desktop-runtime/wayland-0").is_socket()
             generation = root / f"generation-{attempt}"
             generation.mkdir(mode=0o700)
             env = dict(
@@ -137,6 +168,7 @@ exec sleep 300
                     assert (local / "viewer-target").read_text().strip() == str(generation / "rfb.sock")
                     if attempt == 2:
                         assert (root / "generation-1/omarchy-ready").is_file()
+                        assert (local / "stale-wayland-probed").is_file()
                     (generation / "token-ready").touch()
                     time.sleep(0.35)
                     assert process.poll() is None

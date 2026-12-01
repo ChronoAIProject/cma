@@ -1,4 +1,10 @@
+#[path = "agent_initial_open_close.rs"]
+mod initial_open_close;
+
 use super::AgentWorkStep;
+
+#[path = "owner_agent_stop.rs"]
+mod owner_agent_stop;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -134,22 +140,6 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Derive the terminal event once the caller has proved the current native Close.
-    /// The command record still carries the exact delivery outcome before the Stop.
-    pub fn settle_owner_stop_turn(&mut self) -> Option<super::AgentLogKind> {
-        if self.work.step != AgentWorkStep::PublishStopped
-            || self.requested_stop_reason != Some(AgentStopReason::Owner)
-            || !self
-                .work
-                .receipts
-                .iter()
-                .any(|receipt| receipt.step == AgentWorkStep::CloseProcess)
-        {
-            return None;
-        }
-        self.conversation.interrupt_active_turn()
-    }
-
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
         if self.work.step == AgentWorkStep::WaitForWorkspace

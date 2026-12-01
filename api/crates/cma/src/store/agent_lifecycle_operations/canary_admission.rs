@@ -108,6 +108,47 @@ pub(in crate::store) fn image_digest(image: &str) -> Option<String> {
         .then(|| digest.to_ascii_lowercase())
 }
 
+pub(in crate::store) async fn protects_canary_pool(
+    database: &Database,
+    spec: &layer3_adapter::agent_sandbox::NativePoolSpec,
+) -> Result<bool, StoreError> {
+    const LIMIT: i64 = 10_000;
+    let filter = doc! {
+        "status": {"$nin": ["failed", "succeeded"]},
+        "$or": [
+            {"canary_admission": {"$exists": true}},
+            {"canary_manifest_digest": {"$exists": true}},
+            {"canary_redemption_key": {"$exists": true}},
+        ],
+    };
+    let unavailable = |_| StoreError::Unavailable("read cold pool canary admissions".into());
+    let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)
+        .find(filter)
+        .limit(LIMIT + 1)
+        .await
+        .map_err(unavailable)?;
+    let mut count = 0;
+    while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+        count += 1;
+        if count > LIMIT || row.verify_canary_worker()?.is_none() {
+            return Err(invalid_authority());
+        }
+        let admission = row
+            .canary_admission
+            .as_ref()
+            .ok_or_else(invalid_authority)?;
+        let release = &admission.release;
+        if spec.cold_canary
+            && image_digest(&release.image.uri) == image_digest(&spec.image.uri)
+            && release.capacity.cpu_millis == spec.cpu_millis
+            && release.capacity.memory_mib == spec.memory_mib
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) async fn ensure_admission_indexes(
     operations: &Collection<LifecycleRecord>,
 ) -> Result<(), StoreError> {

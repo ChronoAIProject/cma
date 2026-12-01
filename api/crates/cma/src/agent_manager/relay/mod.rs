@@ -1,7 +1,12 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
 mod control;
-pub(crate) use control::{prestop, DRAIN};
+#[cfg(test)]
+pub(crate) use control::signed_drain_headers;
+#[cfg(test)]
+pub(crate) use control::DRAIN;
+pub(crate) use control::{prestop, process_drain};
+mod file_identity;
 mod file_read;
 mod file_write;
 mod forward;
@@ -28,7 +33,7 @@ use layer2_core::agent_ownership::{
 };
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::AgentId;
-use relay_diagnostics::Refusal;
+use relay_diagnostics::{AuthorityCheck, Refusal};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -49,20 +54,24 @@ pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,
     observation: std::sync::OnceLock<observation::Observation>,
+    observation_open_trace: std::sync::OnceLock<Option<Arc<cma_runtime_policy::SnapshotCell>>>,
     maintenance: std::sync::OnceLock<maintenance::Maintenance>,
     reopen: std::sync::OnceLock<Arc<crate::sandbox::worker::SandboxWorker>>,
     updates: Weak<DurableAgentUpdateRecorder>,
     authentication: authentication::Authentication,
     public_access: std::sync::OnceLock<Arc<dyn public_access::PublicAuthorization>>,
     settings_owner_routing: std::sync::OnceLock<()>,
+    file_preview_peer_identity: std::sync::OnceLock<()>,
     client: reqwest::Client,
     reopen_client: reqwest::Client,
     slots: Arc<Semaphore>,
     capacity: crate::config::RelayCapacityConfig,
     capacity_gate: std::sync::Mutex<()>,
     body_budget: Arc<Semaphore>,
+    generation_tasks: Option<crate::agent_lifecycle::LifecycleDrain>,
 }
 
+#[derive(Clone)]
 pub(super) struct Destination {
     member: Member,
     token: OwnershipToken,
@@ -87,12 +96,14 @@ impl Relay {
         Ok(Arc::new(Self {
             coordinator,
             observation: std::sync::OnceLock::new(),
+            observation_open_trace: std::sync::OnceLock::new(),
             maintenance: std::sync::OnceLock::new(),
             reopen: std::sync::OnceLock::new(),
             updates: Arc::downgrade(updates),
             authentication: authentication::Authentication::new(key),
             public_access: std::sync::OnceLock::new(),
             settings_owner_routing: std::sync::OnceLock::new(),
+            file_preview_peer_identity: std::sync::OnceLock::new(),
             client: peer_client()
                 .read_timeout(Duration::from_secs(10))
                 .build()
@@ -103,10 +114,25 @@ impl Relay {
                 .build()
                 .map_err(|_| "peer reopen client is unavailable")?,
             slots: Arc::new(Semaphore::new(capacity.limit)),
+            generation_tasks: crate::startup::Dependency::current()
+                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.limit)),
             capacity,
             capacity_gate: std::sync::Mutex::new(()),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
         }))
+    }
+
+    pub(crate) async fn drain_generation_tasks(
+        &self,
+        until: tokio::time::Instant,
+    ) -> Result<(), String> {
+        if let Some(tasks) = &self.generation_tasks {
+            tasks
+                .drain(until.saturating_duration_since(tokio::time::Instant::now()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     pub(crate) fn install_public_access(&self, access: Arc<PublicAccess>) -> Result<(), String> {
@@ -123,7 +149,19 @@ impl Relay {
         self.authentication.enable_file_write_handoff();
     }
 
+    pub(crate) fn enable_file_preview_peer_identity(&self) {
+        self.file_preview_peer_identity.get_or_init(|| ());
+    }
+
     async fn destination(&self, id: &AgentId) -> Result<Destination, Refusal> {
+        self.destination_for_request(id, None).await
+    }
+
+    async fn destination_for_request(
+        &self,
+        id: &AgentId,
+        peer_live_id: Option<uuid::Uuid>,
+    ) -> Result<Destination, Refusal> {
         if !self.coordinator.is_ready() {
             return Err(Refusal::CoordinatorNotReady);
         }
@@ -149,22 +187,38 @@ impl Relay {
             .ok_or(Refusal::OwnerMemberUnavailable)?;
         let remaining = owner.expires_at_ms.min(member.expires_at_ms) - membership.now_ms;
         if remaining <= 0 {
-            return Err(Refusal::AuthorityChanged);
+            return Err(Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline));
         }
         let authority = if member.instance_id == self.coordinator.instance_id {
-            self.coordinator
-                .acquire(id)
-                .await
-                .map_err(|_| Refusal::AuthorityChanged)?
-                .ok_or(Refusal::AuthorityChanged)?
+            let result = match peer_live_id {
+                Some(request_id) if self.coordinator.store.receiver_diagnostics_enabled() => {
+                    let request_sha256 = relay_diagnostics::peer_live_request_hash(request_id);
+                    self.coordinator
+                        .acquire_observed_owner(id, &owner.token, &request_sha256)
+                        .await
+                }
+                _ => self.coordinator.acquire(id).await,
+            };
+            result
+                .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError))?
+                .ok_or(Refusal::AuthorityChanged(
+                    AuthorityCheck::LocalAuthorityUnavailable,
+                ))?
         } else {
             Authority::new(
                 owner.token.clone(),
                 started + Duration::from_millis(remaining as u64),
             )
         };
-        if !authority.is_current() || authority.token != owner.token {
-            return Err(Refusal::AuthorityChanged);
+        if !authority.is_current() {
+            return Err(Refusal::AuthorityChanged(
+                AuthorityCheck::ResolvedAuthorityCurrent,
+            ));
+        }
+        if authority.token != owner.token {
+            return Err(Refusal::AuthorityChanged(
+                AuthorityCheck::ResolvedOwnerToken,
+            ));
         }
         Ok(Destination {
             member,
@@ -199,12 +253,24 @@ impl Relay {
             )),
             None => router,
         };
-        router
+        let router = router
             .layer(axum::middleware::from_fn_with_state(
                 auth,
                 crate::auth::attach_subject,
             ))
-            .layer(axum::middleware::from_fn(ingress::capture))
+            .layer(axum::middleware::from_fn(ingress::capture));
+        if self.file_preview_peer_identity.get().is_some() {
+            router.layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                file_identity::receive,
+            ))
+        } else {
+            router
+        }
+    }
+
+    pub(crate) fn file_preview_identity_route(router: axum::Router) -> axum::Router {
+        router.layer(axum::middleware::from_fn(ingress::file_preview_identity))
     }
 
     pub(crate) fn internal_router(

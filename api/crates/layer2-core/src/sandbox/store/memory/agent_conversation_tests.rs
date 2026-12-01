@@ -30,6 +30,86 @@ mod capacity_planning_tests;
 #[path = "agent_message_recovery_tests.rs"]
 mod message_recovery_tests;
 
+#[tokio::test]
+async fn accepted_text_publishes_before_terminal_and_survives_recorder_replacement() {
+    for reason in [TurnStopReason::EndTurn, TurnStopReason::Cancelled] {
+        let (store, agent) = ready_agent(None).await;
+        let store = Arc::new(store);
+        let mutation = begin_turn(&store, agent);
+        let agent = mutation.agent.clone();
+        store.commit_agent_conversation(mutation).await.unwrap();
+        let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+            store.clone(),
+            Arc::default(),
+            None,
+            false,
+            false,
+            None,
+            true,
+        );
+        let chunk = |text: &str| {
+            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                ContentChunk::new(ContentBlock::from(text)).message_id(MessageId::new("answer")),
+            ))
+        };
+        let first = recorder
+            .record_update(
+                &agent.id,
+                1,
+                &mut AgentMessageAssembly::default(),
+                &chunk("é"),
+                NOW.into(),
+            )
+            .await
+            .unwrap();
+        assert!(!first.turn_closed);
+        assert_eq!(first.appended.len(), 1);
+        assert_eq!(
+            first.appended[0].kind,
+            AgentLogKind::AgentMessageDelta {
+                offset: 0,
+                content: "é".into(),
+            }
+        );
+        let replacement = DurableAgentUpdateRecorder::new(store.clone());
+        let mut assembly = AgentMessageAssembly::default();
+        let second = replacement
+            .record_update(&agent.id, 1, &mut assembly, &chunk(" clair"), NOW.into())
+            .await
+            .unwrap();
+        assert_eq!(second.appended.len(), 1);
+        assert_eq!(
+            second.appended[0].kind,
+            AgentLogKind::AgentMessageDelta {
+                offset: 2,
+                content: " clair".into(),
+            }
+        );
+        let terminal = replacement
+            .record_update(
+                &agent.id,
+                1,
+                &mut assembly,
+                &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+                NOW.into(),
+            )
+            .await
+            .unwrap();
+        assert!(terminal.turn_closed);
+        let messages = store
+            .agent_log(&agent.id, agent.conversation.last_seq, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| match row.kind {
+                AgentLogKind::AgentMessage { content } => Some(content),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(messages, ["é clair"]);
+    }
+}
+
 async fn ready_agent(
     first_message: Option<&str>,
 ) -> (super::InMemorySandboxStore, crate::sandbox::Agent) {
@@ -334,7 +414,7 @@ async fn chunks_stay_live_until_complete_messages_can_be_committed_in_order() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("message-1", "first "),
+            &message_chunk("message-1", "first "),
             NOW.into(),
         )
         .await
@@ -344,7 +424,7 @@ async fn chunks_stay_live_until_complete_messages_can_be_committed_in_order() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("message-1", "answer"),
+            &message_chunk("message-1", "answer"),
             NOW.into(),
         )
         .await
@@ -363,7 +443,7 @@ async fn chunks_stay_live_until_complete_messages_can_be_committed_in_order() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("message-2", "second answer"),
+            &message_chunk("message-2", "second answer"),
             NOW.into(),
         )
         .await
@@ -379,7 +459,7 @@ async fn chunks_stay_live_until_complete_messages_can_be_committed_in_order() {
     assert!(assembly.prompt_evidence);
 
     let terminal = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert!(terminal.turn_closed);
@@ -423,7 +503,7 @@ async fn first_message_progresses_from_write_confirmation_to_completion() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "Done."),
+            &message_chunk("reply", "Done."),
             NOW.into(),
         )
         .await
@@ -445,7 +525,7 @@ async fn first_message_progresses_from_write_confirmation_to_completion() {
     );
 
     recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     let completed = store.get_agent(&working.id).await.unwrap().unwrap();
@@ -467,7 +547,7 @@ async fn recorder_rejects_stale_generations_without_touching_live_assembly() {
                 &working.id,
                 2,
                 &mut assembly,
-                message_chunk("reply", "ignored"),
+                &message_chunk("reply", "ignored"),
                 NOW.into(),
             )
             .await,
@@ -506,7 +586,7 @@ async fn recorder_rejects_updates_after_stop_or_delete_without_mutation() {
 
             assert_eq!(
                 recorder
-                    .record_update(&terminal.id, 1, &mut assembly, update, NOW.into(),)
+                    .record_update(&terminal.id, 1, &mut assembly, &update, NOW.into(),)
                     .await,
                 Err(AgentConversationError::InvalidState(
                     "conversation updates require a live agent"
@@ -548,7 +628,7 @@ async fn approval_requests_wait_and_can_be_reconstructed_after_restart() {
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Asked(request),
+            &ConversationUpdate::Asked(request),
             NOW.into(),
         )
         .await
@@ -596,7 +676,7 @@ async fn concurrent_approval_requests_preserve_the_recorder_and_each_pending_ide
                 &working.id,
                 1,
                 &mut assembly,
-                ConversationUpdate::Asked(request),
+                &ConversationUpdate::Asked(request),
                 NOW.into(),
             )
             .await
@@ -629,7 +709,7 @@ async fn concurrent_approval_requests_preserve_the_recorder_and_each_pending_ide
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "Both requests are visible."),
+            &message_chunk("reply", "Both requests are visible."),
             NOW.into(),
         )
         .await
@@ -647,7 +727,7 @@ async fn failed_turn_returns_to_ready() {
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Failed {
+            &ConversationUpdate::Failed {
                 message: "runtime refused the turn".into(),
                 capability: Some("turn_refused".into()),
             },
@@ -671,7 +751,7 @@ async fn failed_atomic_commits_preserve_the_aggregate_and_live_assembly() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "still live"),
+            &message_chunk("reply", "still live"),
             NOW.into(),
         )
         .await
@@ -698,7 +778,7 @@ async fn failed_atomic_commits_preserve_the_aggregate_and_live_assembly() {
                 &working.id,
                 1,
                 &mut assembly,
-                ConversationUpdate::Lost { frames: 2 },
+                &ConversationUpdate::Lost { frames: 2 },
                 NOW.into(),
             )
             .await,

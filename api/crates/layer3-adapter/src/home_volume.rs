@@ -242,6 +242,13 @@ impl HomeVolumeAttachment {
 /// Control-plane storage effects. Runtime teardown alone never releases a home.
 #[async_trait::async_trait]
 pub trait HomeVolumeStore: Send + Sync {
+    /// Prove the original allocation is absent, without changing provider state.
+    async fn confirm_allocation_absent(&self, _home: &HomeVolumeAttachment) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "exact allocation absence is unavailable".into(),
+        ))
+    }
+
     async fn delete_original_home(
         &self,
         _original: &crate::HomeProvisionReceipt,

@@ -34,6 +34,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.usage-inventory-id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
 .usage-inventory-meta {
   min-width: 0;
   font: var(--dsw-font-xs-13);

@@ -15,6 +15,8 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 
 mod acquisition_backoff;
 mod attempt;
+pub(super) use attempt::ScheduleOutcome;
+mod attempt_timing;
 mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
@@ -26,11 +28,16 @@ mod cleanup_retry;
 pub(super) use cleanup_retry::same_cleanup_claim;
 mod completion_lookup;
 mod connection;
+#[cfg(test)]
+pub(in crate::sandbox) mod connection_output;
+#[cfg(not(test))]
 mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
 #[cfg(test)]
 pub(super) use connection_recovery_progress::same_recovery_claim;
+#[cfg(test)]
+pub(in crate::sandbox) use connection_retry::same_connection_claim;
 mod create_completion;
 mod first_message;
 mod first_message_publication;
@@ -53,6 +60,7 @@ mod startup_publication;
 mod startup_support;
 mod startup_timing;
 mod startup_wait;
+use startup_wait::WorkspaceWaitOutcome;
 mod support;
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
@@ -81,6 +89,8 @@ pub(crate) struct AgentWorkerDependencies {
 
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
+    pub capture_delivery: Option<super::native_retirement_delivery::CaptureDelivery>,
+    pub native_retirement_finality_enabled: bool,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
     pub retirement_reporter:
         Option<Arc<dyn crate::store::native_retirement_action::RetirementRecords>>,
@@ -88,11 +98,13 @@ pub(crate) struct AgentWorkerConfig {
     skip_ineligible_reconciliation: bool,
     defer_foreign_reconciliation: bool,
     pub parent_not_ready_pacing_enabled: bool,
+    pub inspection_refusal: Option<crate::config::InspectionRefusalControl>,
     startup_sibling_hold_enabled: bool,
     pub retry_single_marker_enabled: bool,
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
+    pub confirmed_open_close_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -102,22 +114,27 @@ pub(crate) struct AgentWorkerConfig {
     pub open_timeout: Duration,
     pub sign_in_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
+    command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
 
 impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
+            capture_delivery: None,
+            native_retirement_finality_enabled: false,
             retirement_reporter: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
             defer_foreign_reconciliation: false,
             ownership_retry_hints: None,
             parent_not_ready_pacing_enabled: false,
+            inspection_refusal: None,
             startup_sibling_hold_enabled: false,
             retry_single_marker_enabled: false,
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
             owner_stop_settlement_enabled: false,
+            confirmed_open_close_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),
@@ -127,6 +144,7 @@ impl AgentWorkerConfig {
             open_timeout: DEFAULT_OPEN_TIMEOUT,
             sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
             parent_readiness: None,
+            command_wake: None,
         }
     }
 
@@ -192,6 +210,32 @@ impl AgentWorkerConfig {
     pub(crate) fn with_parent_readiness(mut self, readiness: Arc<tokio::sync::Notify>) -> Self {
         self.parent_readiness = Some(readiness);
         self
+    }
+
+    pub(crate) fn with_command_wake(
+        mut self,
+        wake: tokio::sync::broadcast::Sender<AgentId>,
+    ) -> Self {
+        self.command_wake = Some(wake);
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WorkExecution {
+    Completed,
+    WorkspaceWait(WorkspaceWaitOutcome),
+}
+
+impl From<()> for WorkExecution {
+    fn from((): ()) -> Self {
+        Self::Completed
+    }
+}
+
+impl From<WorkspaceWaitOutcome> for WorkExecution {
+    fn from(outcome: WorkspaceWaitOutcome) -> Self {
+        Self::WorkspaceWait(outcome)
     }
 }
 
@@ -284,29 +328,79 @@ impl AgentWorker {
     }
 
     async fn execute(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
+        self.execute_observed(agent, now).await.map(drop)
+    }
+
+    async fn execute_observed(
+        &self,
+        agent: Agent,
+        now: SystemTime,
+    ) -> Result<WorkExecution, SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        let claimed = agent.clone();
-        let result = if matches!(
+        if matches!(
             agent.work.step,
             AgentWorkStep::RemoveHome
                 | AgentWorkStep::RemoveWorktree
                 | AgentWorkStep::EnsureProcessClosed
         ) {
+            return self
+                .execute_with_retired_cleanup(agent, now, started)
+                .await
+                .map(WorkExecution::from);
+        }
+        let claimed = agent.clone();
+        let result = self.execute_step(agent, now).await;
+        let mut execution = WorkExecution::Completed;
+        let result = result.map(|outcome| execution = outcome);
+        self.finish_execution(&claimed, result, now, started)
+            .await?;
+        Ok(execution)
+    }
+
+    // Keep the cleanup path's parent records and publication futures out of
+    // the common poll frame, including when the selected step is startup.
+    fn execute_with_retired_cleanup(
+        &self,
+        agent: Agent,
+        now: SystemTime,
+        started: tokio::time::Instant,
+    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send + '_ {
+        Box::pin(async move {
+            let claimed = agent.clone();
             let preflight = self.prepare_retired_cleanup(&agent).await;
             let at = now + started.elapsed();
-            match preflight {
+            let result = match preflight {
                 Ok(Some(parents)) => self.complete_retired_cleanup(&agent, parents, at).await,
-                Ok(None) => self.execute_step(agent, at).await,
+                Ok(None) => self.execute_step(agent, at).await.map(drop),
                 Err(error) => return self.finish_cleanup_preflight(&agent, error, at).await,
-            }
-        } else {
-            self.execute_step(agent, now).await
-        };
-        let result = self
-            .finish_capacity_attempt(&claimed, result, now + started.elapsed())
-            .await;
-        self.finish_cleanup_attempt(&claimed, result, now + started.elapsed())
-            .await
+            };
+            self.finish_execution(&claimed, result, now, started).await
+        })
+    }
+
+    pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
+        if let Some(wake) = &self.config.command_wake {
+            let _ = wake.send(agent_id.clone());
+        }
+    }
+
+    fn finish_execution<'a>(
+        &'a self,
+        claimed: &'a Agent,
+        result: Result<(), SandboxStoreError>,
+        now: SystemTime,
+        started: tokio::time::Instant,
+    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send + 'a {
+        Box::pin(async move {
+            let result = self
+                .finish_capacity_attempt(claimed, result, now + started.elapsed())
+                .await;
+            let result = self
+                .finish_cleanup_attempt(claimed, result, now + started.elapsed())
+                .await;
+            self.finish_interaction_step_attempt(claimed, result, now + started.elapsed())
+                .await
+        })
     }
 
     #[cfg(test)]
@@ -318,37 +412,54 @@ impl AgentWorker {
         self.execute(agent, now).await
     }
 
-    /// Keep the per-step futures behind individual heap boundaries. The
-    /// combined match future otherwise contains every startup and cleanup
-    /// state machine and overflows the default test/runtime thread stack before
-    /// the selected step is even polled.
     fn execute_step(
         &self,
         agent: Agent,
         now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + '_>> {
         match agent.work.step {
-            AgentWorkStep::InstallSkill => Box::pin(self.install_skill(agent, now)),
-            AgentWorkStep::WaitForWorkspace => Box::pin(self.wait_for_workspace(agent, now)),
-            AgentWorkStep::AddWorktree => Box::pin(self.add_worktree(agent, now)),
-            AgentWorkStep::MaterializeHome => Box::pin(self.materialize_home(agent, now)),
-            AgentWorkStep::OpenConversation => Box::pin(self.open_conversation(agent, now)),
-            AgentWorkStep::PublishReady => Box::pin(self.publish_ready(agent, now)),
-            AgentWorkStep::PublishConnection => Box::pin(self.publish_connection(agent, now)),
+            AgentWorkStep::InstallSkill => self.box_step(agent, now, Self::install_skill),
+            AgentWorkStep::WaitForWorkspace => self.box_step(agent, now, Self::wait_for_workspace),
+            AgentWorkStep::AddWorktree => self.box_step(agent, now, Self::add_worktree),
+            AgentWorkStep::MaterializeHome => self.box_step(agent, now, Self::materialize_home),
+            AgentWorkStep::OpenConversation => self.box_step(agent, now, Self::open_conversation),
+            AgentWorkStep::PublishReady => self.box_step(agent, now, Self::publish_ready),
+            AgentWorkStep::PublishConnection => self.box_step(agent, now, Self::publish_connection),
             AgentWorkStep::DispatchFirstMessage => {
-                Box::pin(self.dispatch_first_message(agent, now))
+                self.box_step(agent, now, Self::dispatch_first_message)
             }
-            AgentWorkStep::FenceInteraction => Box::pin(self.fence_interaction(agent, now)),
-            AgentWorkStep::CloseProcess => Box::pin(self.close_process(agent, now)),
-            AgentWorkStep::PublishStopped => Box::pin(self.publish_stopped(agent, now)),
-            AgentWorkStep::EnsureProcessClosed => Box::pin(self.ensure_process_closed(agent, now)),
-            AgentWorkStep::RemoveHome => Box::pin(self.remove_home(agent, now)),
-            AgentWorkStep::RemoveWorktree => Box::pin(self.remove_worktree(agent, now)),
-            AgentWorkStep::PublishDeleted => Box::pin(self.publish_deleted(agent, now)),
-            AgentWorkStep::RestartConversation => Box::pin(self.restart_conversation(agent, now)),
-            AgentWorkStep::RestartTeardown => Box::pin(self.restart_teardown(agent, now)),
+            AgentWorkStep::FenceInteraction => self.box_step(agent, now, Self::fence_interaction),
+            AgentWorkStep::CloseProcess => self.box_step(agent, now, Self::close_process),
+            AgentWorkStep::PublishStopped => self.box_step(agent, now, Self::publish_stopped),
+            AgentWorkStep::EnsureProcessClosed => {
+                self.box_step(agent, now, Self::ensure_process_closed)
+            }
+            AgentWorkStep::RemoveHome => self.box_step(agent, now, Self::remove_home),
+            AgentWorkStep::RemoveWorktree => self.box_step(agent, now, Self::remove_worktree),
+            AgentWorkStep::PublishDeleted => self.box_step(agent, now, Self::publish_deleted),
+            AgentWorkStep::RestartConversation => {
+                self.box_step(agent, now, Self::restart_conversation)
+            }
+            AgentWorkStep::RestartTeardown => self.box_step(agent, now, Self::restart_teardown),
             AgentWorkStep::None => Box::pin(async { Err(SandboxStoreError::Conflict) }),
         }
+    }
+
+    // An unoptimized dispatcher that builds every future inline reserves
+    // stack space for all of them even though it polls only the selected step.
+    #[inline(never)]
+    fn box_step<'a, F, T>(
+        &'a self,
+        agent: Agent,
+        now: SystemTime,
+        step: impl FnOnce(&'a Self, Agent, SystemTime) -> F,
+    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + 'a>>
+    where
+        F: Future<Output = Result<T, SandboxStoreError>> + Send + 'a,
+        T: Into<WorkExecution>,
+    {
+        let future = step(self, agent, now);
+        Box::pin(async move { future.await.map(Into::into) })
     }
 }
 

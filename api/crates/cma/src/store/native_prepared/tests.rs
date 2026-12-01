@@ -13,8 +13,10 @@ mod adoption_tests;
 mod agent_replay_schema_tests;
 pub(in crate::store) mod agent_replay_tests;
 mod claim_race_tests;
+mod fresh_machine_origin_tests;
 mod guidance_revision_tests;
 mod installation_transfer_tests;
+mod machine_origin_tests;
 pub(super) mod machine_tests;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
@@ -171,6 +173,80 @@ fn ready(mut record: Record) -> Record {
     record
 }
 
+pub(in crate::store) fn unsettled_ready_doc() -> Document {
+    let p = plan();
+    let record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_claimed_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    let (sandbox, workspace) = actual_profiles(&record.plan);
+    let agent_content = record.plan.warm.workspaces[0].agents[0].content.clone();
+    record.payload.state = WarmSandboxState::Claimed;
+    record.payload.revision += 1;
+    record.ownership = Some(model::Ownership {
+        owner: SubjectId::new("owner-1"),
+        operation_id: "op-claim-1".into(),
+        sandbox,
+        workspace,
+        agent_content,
+        agent: None,
+    });
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_retired_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    record.payload.state = WarmSandboxState::Retired;
+    record.payload.revision += 1;
+    let home = record.payload.home.as_mut().unwrap();
+    home.released = true;
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: vec![],
+    });
+    native.cleaned = true;
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_retired_warm_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    record.payload.state = WarmSandboxState::Retired;
+    record.payload.revision += 1;
+    let home = record.payload.home.as_mut().unwrap();
+    home.released = true;
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: vec![],
+    });
+    native.cleaned = true;
+    crate::store::warm_sandboxes::document(&record.payload).unwrap()
+}
+
 async fn database() -> (mongodb::Client, String, MongoSandboxStore) {
     let uri =
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("requires local disposable replica set");
@@ -263,8 +339,19 @@ async fn sandbox_admission(
     key: &str,
     operation_id: String,
 ) -> SandboxAdmission {
+    sandbox_admission_with_profiles(store, plan, owner, key, operation_id, actual_profiles(plan))
+        .await
+}
+
+async fn sandbox_admission_with_profiles(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    operation_id: String,
+    (profile, workspace): (SandboxProfileSnapshot, WorkspaceProfileSnapshot),
+) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
-    let (profile, workspace) = actual_profiles(plan);
     let revision = WorkspaceProfileRevision {
         profile_id: workspace.id.clone(),
         revision: workspace.revision,
@@ -321,15 +408,12 @@ async fn exact_claim_authority(
     store: &MongoSandboxStore,
     request: &NativePoolClaimRequest,
 ) -> bool {
-    store
+    use layer2_core::sandbox::store::ReconciliationHomeReservation;
+    let reservation = store
         .unowned_home_reservation(&SandboxId(request.home.sandbox_id.clone()))
         .await
-        .unwrap()
-        .is_some_and(|home| {
-            !home.released
-                && home
-                    .native_pool
-                    .as_ref()
-                    .is_some_and(|native| !native.cleaned && native.request == *request)
-        })
+        .unwrap();
+    matches!(reservation, ReconciliationHomeReservation::Present(home) if
+        !home.released && home.native_pool.as_ref().is_some_and(|native|
+            !native.cleaned && native.request == *request))
 }

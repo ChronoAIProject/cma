@@ -124,7 +124,8 @@ async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_an
         .await
         .unwrap()
         .unwrap();
-    Receiver::install(&releasable, "another-receiver-sentinel", false);
+    let receiver = Receiver::install(&releasable, "another-receiver-sentinel", true);
+    let correlation = releasable.receiver_correlation();
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
@@ -149,6 +150,13 @@ async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_an
             newer_epoch: next.token.epoch
         })
     );
+    assert_eq!(
+        manager.retirement_background(&releasable).await.unwrap(),
+        None
+    );
+    receiver
+        .fail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
         manager.retirement_background(&releasable).await.unwrap(),
         Some(Settlement::Released)
@@ -196,4 +204,35 @@ async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_an
         .unwrap();
     assert!(superseded.contains("receiver_housekeeping"));
     assert!(!superseded.contains("released") && !superseded.contains("ACK"));
+
+    let mut matching = captured
+        .lines()
+        .filter(|line| line.contains(&correlation.agent_sha256));
+    let failure = matching
+        .find(|line| line.contains("Receiver revocation could not be confirmed"))
+        .unwrap();
+    let acknowledgement = matching
+        .find(|line| line.contains("Receiver revocation acknowledged"))
+        .unwrap();
+    let release = matching
+        .find(|line| line.contains("Ownership cleanup completed"))
+        .unwrap();
+    for line in [failure, acknowledgement, release] {
+        assert!(line.contains(&correlation.instance_sha256), "{line}");
+        assert!(
+            line.contains(&format!("epoch={}", releasable.token.epoch)),
+            "{line}"
+        );
+    }
+    for line in [failure, acknowledgement] {
+        assert!(
+            line.contains(correlation.receiver_sha256.as_deref().unwrap()),
+            "{line}"
+        );
+    }
+    assert!(release.contains("outcome=\"released\""));
+    assert_eq!(
+        captured.matches("Receiver revocation acknowledged").count(),
+        1
+    );
 }

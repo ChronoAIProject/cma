@@ -234,7 +234,13 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<crate::AgentFileWriteReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
-
+    async fn rename_agent_file(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::AgentFileRenameRequest,
+    ) -> Result<crate::AgentFileRenameReceipt> {
+        Err(unsupported("runtime filesystem access is unavailable"))
+    }
     async fn delete_agent_file(
         &self,
         _handle: &RuntimeHandle,
@@ -258,13 +264,11 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<RestoreBootstrapReceipt> {
         Err(unsupported("restore bootstrap is not supported"))
     }
-
     async fn deliver_credential(
         &self,
         handle: &RuntimeHandle,
         frame: CredentialFrame,
     ) -> Result<()>;
-
     async fn prepare_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -319,7 +323,6 @@ pub trait SandboxAdapter: Send + Sync {
             "combined Agent resource preparation is unavailable",
         ))
     }
-
     async fn add_worktree(
         &self,
         handle: &RuntimeHandle,
@@ -332,7 +335,6 @@ pub trait SandboxAdapter: Send + Sync {
         authority_fence: u64,
         request: &WorktreeRef,
     ) -> Result<()>;
-
     async fn materialize_agent_home(
         &self,
         handle: &RuntimeHandle,
@@ -348,7 +350,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<()> {
         Err(unsupported("skill archive preparation is unavailable"))
     }
-
     async fn install_agent_skill(
         &self,
         _handle: &RuntimeHandle,
@@ -357,14 +358,12 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> crate::Result<()> {
         Err(unsupported("live skill installation is unavailable"))
     }
-
     async fn remove_agent_home(
         &self,
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentHomeRemoveRequest,
     ) -> Result<()>;
-
     async fn open_agent(
         &self,
         handle: &RuntimeHandle,

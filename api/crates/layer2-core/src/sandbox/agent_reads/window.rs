@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use crate::sandbox::agent_io::{AgentEvent, AgentEventKind};
 use crate::sandbox::AgentLogKind;
 use serde::Serialize;
@@ -53,6 +54,7 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<AgentEventStreamHeader, AgentReadError> {
+        diagnostics::phase("tail_header_snapshot");
         authorization
             .bounded(async {
                 let snapshot = self.current_event_stream_snapshot(authorization).await?;
@@ -63,6 +65,7 @@ impl AgentReadService {
                 header(&agent)
             })
             .await
+            .inspect_err(diagnostics::failed)
     }
 
     /// The predecessor was verified in the same page snapshot; no extra source
@@ -88,7 +91,8 @@ impl AgentReadService {
                     .ok_or_else(|| corrupt("authorized event snapshot has no Agent"))?;
                 header(&agent)
             })
-            .await;
+            .await
+            .inspect_err(diagnostics::failed);
         self.validate_event_stream(authorization).await?;
         result
     }
@@ -132,12 +136,16 @@ impl AgentReadService {
         limit: u16,
         suffix: bool,
     ) -> Result<AgentReplayWindow, AgentReadError> {
+        diagnostics::phase("event_window_authority");
         let result = authorization
             .bounded(async {
                 if !(1..=200).contains(&limit) {
                     return Err(AgentReadError::InvalidPage);
                 }
-                let snapshot = self.current_event_stream_snapshot(authorization).await?;
+                let snapshot = self
+                    .current_event_stream_snapshot(authorization)
+                    .await
+                    .inspect_err(diagnostics::failed)?;
                 let agent = snapshot
                     .lineage
                     .agent
@@ -227,14 +235,15 @@ impl AgentReadService {
                 _ => None,
             };
             let visible = AgentVisibleLogEntry::from_entry(entry, authorization.resource().2);
-            let kind = visible.kind.map(|kind| {
-                AgentEvent::from(AgentLogEntry {
+            let kind = visible.kind.and_then(|kind| {
+                AgentEvent::try_from(AgentLogEntry {
                     agent_id: agent.id.clone(),
                     seq: visible.seq,
                     appended_at: visible.appended_at.clone(),
                     kind,
                 })
-                .kind
+                .ok()
+                .map(|event| event.kind)
             });
             let size = serde_json::to_vec(&(visible.seq, &visible.appended_at, &kind))
                 .map_err(|_| {
@@ -276,6 +285,7 @@ impl AgentReadService {
             ));
             Ok(())
         };
+        diagnostics::phase("event_log_page");
         self.visit_observed_page(
             agent,
             after,
@@ -285,12 +295,16 @@ impl AgentReadService {
             &mut visit,
         )
         .await
-        .map_err(log_store_error)?;
+        .map_err(log_store_error)
+        .inspect_err(diagnostics::failed)?;
         if seen != u64::from(count) + u64::from(after > 0) {
             return Err(corrupt("agent log ended before its high-water mark"));
         }
         if !shared_tail_proof {
-            self.reject_uncommitted_tail(agent, header.head).await?;
+            diagnostics::phase("event_log_tail_proof");
+            self.reject_uncommitted_tail(agent, header.head)
+                .await
+                .inspect_err(diagnostics::failed)?;
         }
         Ok(AgentReplayWindow {
             header,

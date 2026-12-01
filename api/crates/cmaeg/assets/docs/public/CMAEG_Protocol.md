@@ -425,52 +425,11 @@ instead of failing startup. An explicit `true` on a dependent is validated as
 before. The graduated gates are:
 
 - `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`
-- `CMAEG_DISCORD_CARD_EDITS_ENABLED`
-- `CMAEG_DISCORD_CARD_EFFECTS_ENABLED`
-- `CMAEG_DISCORD_FORMS_ENABLED`
-- `CMAEG_DISCORD_INTERACTIONS_ENABLED`
-- `CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED`
-- `CMAEG_DISCORD_MULTISELECT_ENABLED`
-- `CMAEG_DISCORD_REACTIONS_ENABLED`
-- `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
-- `CMAEG_GITHUB_ENABLED`
-- `CMAEG_LARK_FORMS_ENABLED`
-- `CMAEG_LARK_MESSAGE_EFFECTS_WRITES_ENABLED`
-- `CMAEG_LARK_RESOURCE_WRITES_ENABLED`
-- `CMAEG_MULTI_CONSUMER_WRITES_ENABLED`
-- `CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED`
-- `CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED`
 - `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`
-- `CMAEG_NATIVE_DISCORD_EDITS_ENABLED`
 - `CMAEG_NATIVE_DISCORD_ENABLED`
 - `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_EDITS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED`
-- `CMAEG_NATIVE_DISCORD_WRITES_ENABLED`
-- `CMAEG_NATIVE_LARK_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED`
-- `CMAEG_NATIVE_LARK_FORMS_ENABLED`
-- `CMAEG_NATIVE_LARK_INTAKE_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_CARD_REPLACEMENTS_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_ENABLED`
-- `CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED`
-- `CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED`
 - `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
-- `CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED`
-- `CMAEG_NATIVE_LARK_STICKERS_ENABLED`
-- `CMAEG_NATIVE_LARK_STICKER_REPLIES_ENABLED`
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
 - `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
@@ -735,6 +694,9 @@ string itself for signing as described in §6.
 Every top-level field above is required. `credentials.agent_key` is required;
 `channel_key` is optional for custom sources and required for relay sources.
 `hmac_secrets` defaults to `[]`; entries are `{key_id,secret}` with unique IDs.
+New HMAC credential IDs and references contain 1–512 UTF-8 bytes without
+leading or trailing Unicode whitespace. The gateway compares the exact IDs.
+Provider slugs use 1–32 lowercase ASCII letters, digits or underscores.
 Agent/channel credentials contain 1–16384 printable non-space ASCII bytes;
 HMAC IDs contain 1–512 bytes and secrets 1–4096 bytes. Public replies never echo
 these credentials. A provider slug MUST be in the operator's allowlist and match
@@ -757,6 +719,8 @@ requires `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`, routed recovery/admission,
 routing authoring, a Custom source and providers configured for response replay.
 Discovery exposes `relay_authoring.custom_durable_execution_enabled` plus
 `response_recovery_providers`; these advertise configuration, not live health.
+`relay_authoring.routed_custom_sync_enabled` advertises the configured replica
+delivery capability for new routed Custom event streams.
 The saved definition carries the immutable marker and default-only routing in
 one definition write. The new default consumer explicitly accepts non-human
 events without changing its binding, credential or reply destinations.
@@ -819,6 +783,9 @@ thirty-minute run.
 An optional `Idempotency-Key` header of 1–256 ASCII bytes replays an identical
 create for the same creator on the same replica for ten minutes. Different
 content under the same key returns 409. It is not durable or cross-replica.
+When the request supplies a record UUID, cached success also requires the
+matching ready channel to remain present and free of an admitted deletion.
+A stale cache entry returns 409.
 
 A creator may additionally reserve a canonical UUID in the optional `record_id`
 create field. CMAEG stores an encrypted pending definition at that identity before
@@ -838,6 +805,23 @@ allocating another. A provider that is not allowlisted is refused with 400
 `invalid_request` before any reservation is written. This is management recovery, not durable event delivery.
 Deletion releases the reservation; callers must never reuse a retired record UUID
 or race cleanup against an outstanding create attempt.
+
+`GET /v1/channel-records/cancel-create-capability` returns `{"contract_version":1}`
+to an authenticated creator with Channel delete permission when the Gateway can
+enforce cancellation on every writer. Availability can change, so callers must
+confirm the cancellation result.
+
+`POST /v1/channel-records/{record_id}/cancel-create` uses the original Gateway
+destination, creator bearer and canonical UUID v4. It takes no body. A 200 reply
+with `status: "creation_fenced_absent"` means any future create for that
+creator and record identity is permanently fenced. The version 1 receipt
+includes the original UUID, the authenticated issuer, human subject and kind,
+and the NyxBot binding derived from that UUID. A repeat returns the same
+receipt. An owned record returns 409 and remains eligible for exact-version
+deletion. An unresolved managed Connection claim also returns 409.
+A record owned by someone else has the same visibility as an absent
+record for the caller. An unavailable capability or an ambiguous response
+provides no receipt.
 
 
 `GET /v1/channel-records/{record_id}/management` inspects a retained record,
@@ -910,35 +894,71 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `GET /v1/channels` | Optional `after` opaque cursor; no body | 200 `{items:[...],next_cursor}` with up to 50 owner-scoped channel responses | 401 unauthenticated; 503 record store unavailable |
 | `POST /v1/channels` | Complete create body; optional idempotency header and reserved record UUID | 201 channel response | 409 reused key with different content; 503 cache capacity |
 | `GET /v1/channel-records/{record_id}` | No body | 200 recovered channel response | 404 absent, unreserved, or other owner |
+| `GET /v1/channel-records/cancel-create-capability` | No body | 200 cancellation contract version | 503 when cancellation is unavailable |
+| `POST /v1/channel-records/{record_id}/cancel-create` | No body | 200 creator-scoped cancellation receipt | 409 when the creator still owns a record |
 | `GET /v1/channel-records/{record_id}/management` | No body | 200 tagged retained-record summary | 400 malformed UUID; 404 absent or other owner; 500 unreadable record; 503 store unavailable |
 | `DELETE /v1/channel-records/{record_id}/management` | Query `expected_version` | 204 legacy channel retired | 400 invalid record or missing version; 404 absent or other owner; 409 stale version or cleanup unconfirmed; 503 store unavailable |
 | `GET /v1/channels/{channel_id}` | No body | 200 channel response | 404 absent or other owner |
+| `GET /v1/channels/{channel_id}/configuration-view` | No body, creator bearer, optional `X-CMAEG-Owner` | 200 owner-scoped configuration snapshot with `Cache-Control: no-store` | 404 absent or other owner, 409 changed channel version |
 | `GET /v1/channels/{channel_id}/activity` | No body | 200 bounded recent activity snapshot with cursor, retention and truncation | 404 absent or other owner; 503 store unavailable |
 | `GET /v1/channels/{channel_id}/activity/stream` | Optional `Last-Event-ID` or `cursor` | SSE `activity`/`reset` full snapshots; initial snapshot on every connection | 400 invalid cursor; 404 absent or other owner |
 | `GET /v1/channels/{channel_id}/activity/history` | UTC `from`, `until`, optional `limit`, or continuation `cursor` | 200 retained receipts, current summaries, coverage and `next_cursor` | 400 invalid range/cursor; 410 expired export; 501 unsupported backend; 503 disabled/unavailable |
 | `GET /v1/channels/{channel_id}/activity/history/events/{event_id}/details` | Required detail `cursor`; opaque history event ID | 200 sealed-generation detail parts and optional `next_cursor` | 400 invalid cursor; 404 absent or other owner; 410 expired export; 503 unavailable |
 | `GET /v1/channels/{channel_id}/partition` | Required `partition_key`; optional `consumer_id` (default `default`) | 200 retained CMA conversation mapping and current Agent status | 400 unsupported affinity; 404 absent/hidden channel or mapping |
 | `POST /v1/channels/{channel_id}/partition/resets` | Required `Idempotency-Key` and owner reset body below | 200 reserved successor receipt; no-store | 409 disabled, ineligible target, changed mapping or reused key; uncertain failures require exact retry |
-| `PUT /v1/channels/{channel_id}` | Complete create policy plus required `expected_version`; optional credential patch | 200 channel response with incremented version | 409 stale version |
+| `POST /v1/channels/{channel_id}/profile-revisions/baseline` | Channel owner's `expected_version` | 200 profile revision receipt; no-store | Stale version or incomplete baseline evidence is refused |
+| `PUT /v1/channels/{channel_id}/profile-revisions` | Channel owner's `expected_version`, complete `profile` and `agent_key` | 200 profile revision receipt; no-store | Stale version or unqualified profile publication is refused |
+| `PUT /v1/channels/{channel_id}` | Complete create policy plus required `expected_version`, optional credential patch and `Idempotency-Key` | 200 channel response with committed version | 409 stale version or changed intent with a retained key |
 | `DELETE /v1/channels/{channel_id}?expected_version=N` | Required unsigned version query; no body | 204, empty body | 400 missing/unknown/invalid query; 409 stale version; 409 `provider_rejected` when the provider refuses to release the binding |
 | `POST /v1/channels/{channel_id}/test` | No body | 200 `{"accepted_after_ms":42,"first_text":"...","level":"l1"}` | Provider refusal, timeout or no usable result |
 | `POST /v1/channels/{channel_id}/rekey` | CMA service bearer; no body | 200 `{"kid":1}` | 401 service authentication failure |
 | `GET /v1/permissions` | No body; creator bearer | 200 `{"subject":"...","roles":[...]}` for the authenticated creator | 401 unauthenticated |
 
+The configuration view reports the retained channel version and observation time.
+Each source has an opaque identity scope and, where applicable, its saved
+`AdmissionPolicy`. Relay ownership and synchronization are unknown until the
+upstream authority supplies evidence. `management.can_edit` describes whether
+the owner can edit the policy saved in Event Gateway. Ingress effectivity remains unconfirmed
+until execution evidence covers the reported revision. The default consumer's
+profile summary reports availability and any retained revision for future
+partition assignments. Publication requires a fresh scoped Agent credential.
+
+The authenticated capabilities catalog advertises this read with
+`channel_configuration_view_v1` in `source_features`. On an older gateway,
+clients may fall back to saved configuration after confirming both that this
+capability is absent and that the same channel is still readable.
+Configuration view statuses and reason codes may grow over time. The SDK keeps
+saved configuration readable and uses conservative states for unrecognized
+status values. An unfamiliar management authority or publication scope grants
+no edit or publication capability.
+
 Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
 `answer_response_id` matches the consumer's `response_id`. Use `produced_at`
 for exact-time metrics. Buffering, failed and uncorrelated receipts provide no
-production bound.
+production bound. Side-message delivery facts have a stable `effect_id` even
+when a send outcome is unknown. Delivery facts may also include
+`confirmed_part_ids` for accepted message parts. In a single consumer's
+Activity record, use the exact platform message ID and destination to associate
+authenticated feedback with its send. Feedback for an accepted part does not
+confirm the outcome of the whole message. Historical records omit these fields.
 
 PUT replaces policy, not a merge patch. Omitted/null `credentials` retains all
 credentials. A supplied patch has optional `agent_key`, `channel_key` and
 `hmac_secrets`; omitted/null fields retain prior values, while a supplied HMAC
 list replaces the list. Referenced secrets must still exist. Update cannot change the provider slug and preserves
-channel identity and enforces the optimistic record version. Every successful PUT
-reconciles the provider binding, including when credentials are retained. This
-repairs a previous update that changed the provider but failed to save the record;
-a GET alone does not establish the provider's credential state.
+channel identity and enforces the optimistic record version. A new PUT
+reconciles the provider binding, including when credentials are retained.
+A GET alone cannot establish the provider's credential state.
+
+When durable update receipts are enabled, an authorized retry with the original
+`Idempotency-Key`, body and `expected_version` returns the committed response
+for ten minutes without another provider call. The response describes that
+update and can have an older version than the current channel. Reusing a
+retained key with changed input or using an unrelated key with a stale version
+returns 409. Each channel retains up to eight receipts, each with a result of
+at most 12 KiB, within the existing channel record limit. A keyed update that
+needs more capacity is refused before contacting the provider.
 Delete unbinds the provider before removing the record; an unbind failure
 preserves the record and is returned to the caller. A definite provider refusal
 other than 404 returns 409 `provider_rejected` naming the provider's HTTP status;
@@ -1030,6 +1050,15 @@ The result contains `consumer_id`, `transport_conversation_id`, and `mapping`
 with `binding_id`, `generation`, canonical `conversation_id`, `agent_id`,
 conversation `state`, nullable `agent_status`, and optional `incarnation` (absent or zero means no reset). A null Agent status means
 the retained mapping has no Agent record; `deleted` means a tombstone remains.
+The top-level `reset_advice` object contains `eligible` and a nullable `reason`.
+`eligible: true` with `reason: null` means the current mapping passed the
+server's read-only reset eligibility checks. When `eligible` is false, `reason`
+is a partition reset refusal code, such as `partition_reset_disabled`,
+`partition_reset_cleanup_pending`, or `partition_reset_parents_unavailable`.
+`partition_reset_eligibility_unknown` covers unavailable advice and operations
+whose eligibility cannot be determined from the source mapping, including
+profile transfers. The reset request checks the Channel version, current
+authority, and admission conditions again.
 An `existing_agent` target resolves its canonical shared conversation alias.
 Inspection never reserves, recreates, deletes, or rebinds an Agent. A 404 can
 mean no mapping exists in the current binding generation. Provider managers
@@ -1053,8 +1082,9 @@ reset. Worker credentials are refused. `X-CMAEG-Owner` may select an organizatio
 through the existing owner authentication path; both its subject and owner kind
 must match the channel.
 
-1. Inspect the partition and retain its exact raw partition key and current
-   mapped Agent ID. Read the channel's current version.
+1. Inspect the partition and use `reset_advice.eligible` to decide whether to
+   offer a new reset. Retain its exact raw partition key and current mapped
+   Agent ID. Read the channel's current version.
 2. Send `POST /v1/channels/{channel_id}/partition/resets` with exactly one
    `Idempotency-Key` containing 1–128 visible ASCII bytes (no whitespace), and
    the request below. Unknown fields, including profile or scope overrides,
@@ -1123,12 +1153,11 @@ not affect replay. Omitted and null `consumer_id` are equivalent; explicitly
 sending `"default"` is a different request representation. Keep that choice
 unchanged on retries.
 
-A concurrent channel edit can occur after the initial version check. A committed
-response describes the authorized snapshot and is returned even if channel
-metadata subsequently changes. A retry after version, owner, consumer, provider,
-or default-binding changes may refuse before CMA can look up its receipt.
-Inspect and reconcile the prior operation; do not silently refresh the version,
-change its scope, or generate another key to work around an uncertain result.
+A committed response describes the authorized snapshot. After a metadata edit,
+the original key and request can recover the committed receipt under the same
+current owner, consumer and binding authority. A stale version with no matching
+receipt returns 409. An authority change can prevent recovery. Keep the original
+version, scope and key while reconciling an uncertain operation.
 
 Recognized reset refusals return HTTP 409, `Problem.code=conflict`, and exactly
 one of these fixed values in `Problem.detail`:
@@ -1247,6 +1276,16 @@ webhooks). `agent_events` limits hand-offs: `max_hops` (default 2),
 `per_consumer_per_minute` (default 10) and `per_channel_per_minute`
 (default 30).
 
+A Telegram relay callback with an unknown explicit `/to` target receives
+the `target_unknown` refusal and creates no Consumer turn. If
+`addressing.unknown_target_notice` is enabled, the gateway attempts a short
+notice in the originating conversation using the callback's single-use reply
+token after confirming the durable, redacted Channel Activity refusal. The
+receipt contains no Consumer turns, including when explanations are disabled.
+A shared expiring claim limits notice delivery to one attempt per event during
+the receipt retention period. A lost or unconfirmed notice outcome is not
+retried with another reply credential.
+
 | Limit | Value |
 | --- | --- |
 | Consumers | `default` plus at most 7 |
@@ -1281,19 +1320,13 @@ metadata are retained server-side. The route cannot provision, remove or retarge
 consumers, and does not call provider lifecycle operations. The existing full
 channel PUT continues to carry stored routing through unchanged.
 
-New or changed routing requires `CMAEG_MULTI_CONSUMER_WRITES_ENABLED=true` after
-all readers support it. Ownership, full policy validation, record size and CAS
-are enforced. A lost success may be confirmed by an exact retry only when the
+New or changed routing is subject to ownership, full policy validation, record
+size and compare-and-swap checks. A lost success may be confirmed by an exact retry only when the
 stored version is `expected_version + 1` and the requested routing is identical;
 this confirms the desired state, not which request performed it. Different
 policy or any later version returns 409. There is no automatic mutation retry.
 
 ## 6. Sources
-
-With dynamic source writes disabled, management creates and updates channels with
-one to four sources: at most one native Telegram source, one NyxID relay of any
-platform and one custom source. `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED=true` admits
-the extended shapes below after every reader supports them.
 
 Every source occupies a slot with a derived, stable source id that is never
 stored: `telegram` for the native Telegram source, `relay_<platform>` for a
@@ -1303,8 +1336,7 @@ NyxID relay (`relay_telegram`, `relay_lark`, `relay_feishu`, `relay_discord`,
 configurable. A relay removed and later added again on the same platform gets
 the same id.
 
-Readers accept extended source lists, and management writes them only after
-`CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED=true`. A stored definition may hold zero to eight sources: at most one native
+A stored definition may hold zero to eight sources: at most one native
 Telegram source, one custom source and one relay per platform, so at most six
 relays. All relays share one `issuer`, `jwks_url` and `key_id`, because NyxID
 signs a channel's callbacks and replies for one agent key and the gateway
@@ -1312,13 +1344,6 @@ answers every relay with one channel key. No route ID appears in two relays, so
 the `x-nyxid-platform` header and the route select exactly one source. A
 channel with no sources refuses every ingress with the refusal below for that
 transport, and its management `GET` still answers.
-
-Writes of these shapes are refused while `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
-is explicitly false; it is a [graduated gate](#graduated-rollout-gates) and an unset value enables them. A write the rules above refuse gets the
-same 400 `invalid_request` it always has, for example
-`/sources/1: source variant is duplicated` for a second relay. A full `PUT` that
-repeats a stored extended source list, its partition and the source credentials
-unchanged is accepted, and so is a write that returns a channel to today's rules.
 
 ### NyxID relay
 
@@ -1556,6 +1581,11 @@ trusted platforms still refuse attachments.
 - A message whose envelope lists attachments while its raw message has no media
   field, or whose media fields yield no usable attachment, is refused as
   `attachment_unsupported`.
+- While inbound media is disabled, an authenticated captioned photo that would
+  otherwise pass Telegram relay admission receives a best-effort notice asking
+  the sender to send text. The gateway first confirms the redacted refusal
+  receipt with no Consumer turns, then claims one reply attempt for the event.
+  The callback retains its 202 refusal. An unconfirmed receipt returns 503.
 
 #### Lark and Feishu interactive cards
 
@@ -1603,18 +1633,17 @@ serialized default-card records are unchanged.
 
 Cards allow at most 4,000 displayed text characters, 100 elements/actions and
 28 KiB serialized card JSON, with a 32 KiB relay request bound. Over-limit cards
-are refused without truncation. With native forms disabled, form fields degrade
-to text; URL card images become links, with explicit
+are refused without truncation. When form context is ineligible, form fields degrade
+to text. URL card images become links, with explicit
 `plain_text_form`/`image_link` rendering outcomes.
 This is a verified code/adapter contract; real platform sends require separate
 production acceptance evidence.
 
 #### Native Lark and Feishu forms
 
-`CMAEG_LARK_FORMS_ENABLED=true`, together with the native-card gate, enables one
-neutral `Form` with 1–12 fields: text, number, date and single-choice. Named
-consumers also require the consumer-interaction gate. The flag defaults to false.
-Enabling it selects native forms only after structural preflight and existing
+The native-card gate enables one neutral `Form` with 1–12 fields: text, number,
+date and single-choice. Named consumers also require the consumer-interaction
+gate. Native forms are selected only after structural preflight and existing
 context eligibility checks succeed. Otherwise, valid replies retain their prior
 rendering and destination: Form-only replies use ordinary text, and forms mixed
 with eligible native Buttons/Choice retain those controls and `plain_text_form`.
@@ -1749,15 +1778,11 @@ receiving bot's independently obtained `bot_id` (`ou_` open_id), retain its chan
 key, and use raw-event verification. Never derive both the source bot pin and the
 candidate connection identity from the candidate's own bot-info response.
 
-`CMAEG_LARK_RESOURCE_WRITES_ENABLED` defaults to `true` as a [graduated gate](#graduated-rollout-gates). With it
-explicitly `false`, creating
-or changing a source containing this binding is refused at
-`/sources/<i>/lark_resources: lark_resource_writes_disabled`; retaining an exact
-existing source or removing the binding is allowed. Authenticated capability
-discovery advertises the optional `relay_authoring.lark_resource_writes_enabled`.
-Missing capability means new bindings are unavailable. Disabling writes does not
-revoke retained bindings; remove the binding or rotate its channel key to revoke
-previous resource locators. Inbound media still requires `CMAEG_MEDIA_ENABLED`.
+Creating or changing a source containing this binding requires the existing
+source and binding validation. Authenticated capability discovery advertises the
+optional `relay_authoring.lark_resource_writes_enabled`. Missing capability means
+new bindings are unavailable. Remove the binding or rotate its channel key to
+revoke previous resource locators. Inbound media still requires `CMAEG_MEDIA_ENABLED`.
 
 After signature/body-digest verification and normal message admission, the raw
 post's `header.app_id` must equal the configured `app_id`. CMA takes native
@@ -2051,15 +2076,23 @@ budget expires before this waiter is confirmed, the request returns 202 JSON and
 admission and provider work continue. It does not open an unowned stream that
 could remain empty when a concurrent duplicate is resolved.
 
-For an admitted ordinary stream in replica mode, the original ingress observes
-the primary target once per second while its waiter remains live. A confirmed
-terminal state or lost terminal delivery closes that waiter with a content-free
-`cmaeg.failed` / `sync_delivery_lost` control. Status reads, including access to a
-shared pool of 32 observers, have a two-second bound; failed observation closes
-only the connection with `sync_delivery_observation_unavailable` uncertainty.
-Neither control changes durable delivery evidence or retries the provider or
-answer. Queued and executing work has no new total stream deadline. Explicit
-media-continuation streams retain their existing separate lifetime contract.
+Fresh Custom streams admitted through durable routing or the profile
+compatibility path require replica delivery. Without it, ingress returns 503
+`provider_unavailable` with detail `routed_sync_delivery_unavailable` before new
+execution admission. The same requirement applies to an event that selects the
+synchronous stream without setting the durable Custom channel marker.
+
+For an admitted ordinary routed stream, the original ingress observes the
+primary target once per second while its waiter remains live. If the durable
+target expires before starting, the waiter receives `cmaeg.failed` with detail
+`event_expired_before_start`. Other terminal states without confirmed stream
+delivery close the waiter with `sync_delivery_lost`. Status reads, including
+access to a shared pool of 32 observers, have a two-second bound. A failed
+observation closes the connection with `sync_delivery_observation_unavailable`
+while durable work can continue. These controls preserve durable delivery
+evidence and do not retry provider work or answers. Queued and executing work
+has no new total stream deadline. Media-continuation streams retain their
+existing lifetime contract.
 
 Legacy Custom retries using `cma_codex` read the provider's original admitted event under the
 channel's current credential before starting work. Missing CloudEvent `time`
@@ -2329,11 +2362,7 @@ check that every present source has an applicable key (a custom source's
 effective key is a custom key, and chat sources cannot use `per_event`, both at
 `/partition/key`), but a key no longer needs a present source of its kind: a
 `thread` key with no chat source, and a `custom_key` with no custom source,
-stay inert until such a source is present. Like the extended source lists of
-§6, `custom_key` is in the reader phase: management refuses a write that
-carries it with 400 `invalid_request` and detail
-`/partition/custom_key: dynamic_sources_disabled`, unless today's rules already
-refuse the write, which then gets that error. The resulting conversation ID is **deterministic and stable for
+stay inert until such a source is present. The resulting conversation ID is **deterministic and stable for
 the channel; opaque to clients**. A partition change affects future mapping;
 clients MUST NOT manufacture IDs by copying an implementation's hash algorithm.
 
@@ -2350,6 +2379,47 @@ channel without routing) and `Content-Type: application/json`:
 | --- | --- | --- |
 | `createReplyTarget` | POST `/v1/events/{event_ref}/reply-target`, body `{}` | `{reply_target_ref,expires_at}`; expiry is Unix seconds, at most 24 hours after issuance |
 | `replyToTarget` | POST `/v1/reply-targets/{reply_target_ref}/messages`, required `Idempotency-Key` header, body `OutboundMessage` | The ordinary `{message_ref?,rendering,delivery}` receipt |
+| `replyAcceptedAnswerToTarget` | POST `/v1/reply-targets/{reply_target_ref}/accepted-answer`, body `{response_id,item_id,message}` | The ordinary delivery receipt for the accepted primary answer |
+| `readAcceptedAnswerReceipt` | POST `/v1/accepted-answer-receipts/lookup`, body `{channel_id,binding_id,event_id,response_id,item_id}` | `{answer,result}` with the exact lookup tuple and terminal delivery metadata |
+
+The `accepted_answer_delivery_receipts_v1` source feature enables the
+accepted-answer operations for durable routed replies to the original event
+destination. Mark the committed assistant message on its
+`response.output_item.done` frame with `item.cmaeg_delivery: "primary_v1"`.
+Keep its accepted response ID, item ID and message identical in the live
+stream, recovered output and delayed reply request. Deltas may precede the
+committed item. Emit the primary commitment only through the marked
+`response.output_item.done` frame, and submit late primary delivery only
+through `replyAcceptedAnswerToTarget`. Use the existing tools for working
+acknowledgements, actions, media and supplemental messages.
+
+The original routed target has one opaque primary-answer delivery ID.
+The first admission binds its accepted response, committed item and outbound
+message to that ID.
+An exact repeat reconciles the existing operation. A changed item or payload
+returns an idempotency conflict. A pending delayed submission returns
+`409 routed_reply_in_progress` with `Retry-After`. Retain the original sealed
+reply target and request body when retrying.
+
+The lookup rechecks the consumer bearer and current provider binding against
+the retained event. It returns `404 answer_receipt_absent` while the operation
+has no terminal receipt or the retained record is absent, `409
+answer_receipt_conflict` for a conflicting item in the same authorized
+operation, `410 answer_receipt_expired` when the retained record proves expiry,
+and `403 answer_receipt_revoked` after a binding or key change. An unavailable
+authoritative read returns `503 answer_receipt_unavailable`.
+
+The metadata remains available through the original retained response window.
+The result contains the opaque `delivery_id`, `settled_at` in Unix seconds,
+`dispatch`, `outcome` and `reason`. Complete platform acceptance yields
+`confirmed / platform_confirmed`. A definitive refusal yields
+`rejected / refused_before_dispatch` or `rejected / platform_refused`.
+A partially accepted message yields `unknown / partial_delivery`. Other
+unconfirmed effects yield `unknown / delivery_unconfirmed`. Dispatch evidence
+is `not_dispatched`, `attempted` or `indeterminate`. Use repeated lookup for
+metadata reconciliation after an acknowledgement is lost. Lookup carries no
+authority to send a message. Keep raw platform details, message content,
+delivery IDs and sealed references outside provider Health and logs.
 
 The sealed `cmaeg1.rt` capability derives only from the original authenticated
 event with verified retained activity. Native Discord, native WhatsApp private,
@@ -2622,7 +2692,8 @@ Send a side message with `POST /v1/events/{event_ref}/side-messages`, a body
 of `{"text":"I’m checking that now."}`, and one 1–128 visible ASCII byte
 `Idempotency-Key`. Use it for progress or other text that should leave the
 automatic answer and failure notice eligible for delivery. The Gateway keeps
-the original chat and thread and uses a separate delivery receipt. Retry with
+the original chat and thread, labels the outgoing text as progress, and uses a
+separate delivery receipt. Retry with
 the exact key and body. A changed body under the same key returns 409. A
 pending or unknown delivery retains that key without retrying the platform send.
 
@@ -2661,13 +2732,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each
@@ -3661,9 +3732,13 @@ Text means a MIME type under `text/`, or `application/json`, `application/xml`,
 
 ## 10. Delivery semantics
 
-An acknowledgement may be sent after `ack_after_ms` for a long turn; zero disables
-it. It is progress only and never suppresses the final answer. After an ack,
-inactivity may produce heartbeats (60s default), at most five. Committed message
+An acknowledgement may be sent after `ack_after_ms` for a long turn. For routed
+chat messages with source replies enabled, Gateway can acknowledge the first
+`conversation_not_ready` response immediately. Gateway attempts this early
+acknowledgement once per event, including across retries and restarts. Zero
+disables acknowledgements. An acknowledgement is progress only and the final
+answer continues through ordinary delivery. After an ack, inactivity may
+produce heartbeats (60s default), at most five. Committed message
 items are delivered when `auto_final` is true; completion text is a fallback only
 when no committed/tool answer exists. A confirmed or unknown tool reply suppresses
 later automatic answer delivery. A failure notice is attempted once unless a tool
@@ -3888,16 +3963,23 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 <!-- openapi-operations:start -->
 | Operation | operationId |
 | --- | --- |
+| `GET /v1/admin/effective-config` | `read` |
+| `HEAD /v1/admin/effective-config` | `head` |
 | `POST /v1/callbacks/{channel_id}` | `receiveRelayCallback` |
 | `GET /v1/channels` | `listChannels` |
 | `POST /v1/channels` | `createChannel` |
 | `GET /v1/channel-records/{record_id}` | `recoverChannel` |
+| `GET /v1/channel-records/cancel-create-capability` | `cancelCreateCapability` |
+| `POST /v1/channel-records/{record_id}/cancel-create` | `cancelChannelCreate` |
 | `GET /v1/channel-records/{record_id}/management` | `getChannelRecordManagement` |
 | `DELETE /v1/channel-records/{record_id}/management` | `retireLegacyChannelRecord` |
 | `DELETE /v1/channels/{channel_id}` | `deleteChannel` |
 | `GET /v1/channels/{channel_id}` | `getChannel` |
+| `GET /v1/channels/{channel_id}/configuration-view` | `getChannelConfigurationView` |
 | `GET /v1/channels/{channel_id}/partition` | `inspectChannelPartition` |
 | `POST /v1/channels/{channel_id}/partition/resets` | `resetChannelPartition` |
+| `POST /v1/channels/{channel_id}/profile-revisions/baseline` | `baselineChannelProfileRevisions` |
+| `PUT /v1/channels/{channel_id}/profile-revisions` | `publishChannelProfileRevision` |
 | `GET /v1/channels/{channel_id}/activity` | `getChannelActivity` |
 | `GET /v1/channels/{channel_id}/activity/history` | `getChannelActivityHistory` |
 | `GET /v1/channels/{channel_id}/activity/history/events/{event_id}/details` | `getChannelActivityHistoryDetails` |
@@ -3925,6 +4007,8 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `POST /v1/events/{event_ref}/context` | `verifyEventContext` |
 | `POST /v1/events/{event_ref}/reply-target` | `createReplyTarget` |
 | `POST /v1/reply-targets/{reply_target_ref}/messages` | `replyToTarget` |
+| `POST /v1/reply-targets/{reply_target_ref}/accepted-answer` | `replyAcceptedAnswerToTarget` |
+| `POST /v1/accepted-answer-receipts/lookup` | `readAcceptedAnswerReceipt` |
 | `POST /v1/events/{event_ref}/replies` | `replyToEvent` |
 | `GET /v1/events/{event_ref}/side-messages` | `getSideMessageCapability` |
 | `POST /v1/events/{event_ref}/side-messages` | `sendSideMessage` |
@@ -3963,13 +4047,9 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `GET /v1/github/tasks/{task_id}` | Read the durable admission task associated with a GitHub delivery. |
 <!-- openapi-operations:end -->
 
-GitHub storage initializes in the background only when `CMAEG_GITHUB_ENABLED` is
-true. The flag is a [graduated gate](#graduated-rollout-gates), defaults to true and is read at startup. Until initialization succeeds,
-integration operations return 503 and capabilities report `store_ready: false`;
-ordinary gateway readiness and other channel sources remain independent. Disabled
-support preserves records and performs no GitHub schema writes. New or changed
-GitHub sources remain subject to `github_writes_disabled`; retaining unchanged
-sources or removing them remains allowed.
+GitHub storage initializes in the background. Until initialization succeeds,
+integration operations return 503 and capabilities report `store_ready: false`.
+Ordinary gateway readiness and other channel sources remain independent.
 
 Startup prepares missing/version-1/version-2/version-3/version-4/version-5 storage with the existing database
 credential and commits the `github_integrations` version-6 marker last. It verifies
@@ -4313,18 +4393,10 @@ exclude `@_all`, and refuse ambiguous duplicate placeholder identities. Provider
 event delivery prerequisites remain required; the gateway cannot receive an
 update withheld by Telegram/Lark configuration.
 
-Rollout uses reader-before-writer deployment. Ship this reader to every replica
-and retained rollback target first. Upgrade the consuming application
-replicas to enforce automated guest execution and durable loop bounds before
-enabling its opt-in writer. Keep
-`CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED=false` explicitly during that phase; the
-flag is now a [graduated gate](#graduated-rollout-gates) and an unset value enables it. Once all readers are ready, enabling the flag advertises
-`source_features:["native_bot_mentions_v1"]` on the authenticated
-`GET /v1/channel-capabilities` endpoint and permits new opt-in writes. Consumers
-must discover that capability before sending the field. An absent capability or
-old gateway preserves its existing human-only connection and policy shape.
-Unchanged opted-in definitions and removal remain writable with the flag off.
-The flag gates writes, not execution of retained definitions.
+The authenticated `GET /v1/channel-capabilities` endpoint advertises
+`source_features:["native_bot_mentions_v1"]`. Consumers discover this capability
+before sending the field and enforce automated guest execution and durable loop
+bounds. Each Channel still explicitly opts in.
 
 Before rolling back to an image without this reader, disable opt-in writers,
 remove `bot_messages` opt-ins with the current reader (the existing extension
@@ -4782,11 +4854,10 @@ admission checks remain authoritative.
 `native_bot_mentions_writes_enabled`, and `thread_contract_writes_enabled`.
 The dedicated `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED` flag, a [graduated gate](#graduated-rollout-gates)
 that defaults to true, admits raw-event verification after every active reader and rollback target can
-read it, without enabling additional source topology or partition extensions.
+read it. Dynamic source, routing and native bot mention authoring are available independently.
 When disabled, existing exact sources, partition and credentials can be retained
 through unrelated writes; new or changed raw sources receive
-`relay_raw_verification_writes_disabled`. A disabled broader gate still refuses
-new dynamic source/partition shapes. The server remains authoritative if flags
+`relay_raw_verification_writes_disabled`. The server remains authoritative if flags
 change after discovery.
 
 Older gateways may omit `relay_authoring` or return 404 for discovery. Clients
@@ -5080,19 +5151,15 @@ requests, retained only in the encrypted channel blob, and omitted from public
 channel responses and diagnostics. An absent token field is omitted from old
 blobs and creation fingerprints. The source requires MESSAGE_CONTENT plus guild
 or direct-message intents; unsupported intent bits and malformed bot IDs or
-credentials are refused. `CMAEG_NATIVE_DISCORD_WRITES_ENABLED`, a [graduated gate](#graduated-rollout-gates)
-with default `true`, is independent of dynamic source writes. It gates introduction and changes to
-native source metadata or its credential; unchanged retained settings and removal
-remain possible while the flag is off. All serving and rollback readers must
-support the shape before enabling new writes.
+credentials are refused. Native source and credential writes still follow the
+channel's authorization, source validation and applicable routing authoring
+requirements.
 
 Owners may separately opt in to incoming reaction changes by adding
 `GUILD_MESSAGE_REACTIONS` (`1024`) and/or `DIRECT_MESSAGE_REACTIONS` (`8192`) to
 the corresponding enabled message scope. The default intent mask remains 37377.
-`CMAEG_DISCORD_REACTIONS_ENABLED` (a [graduated gate](#graduated-rollout-gates), default `true`) gates new or
-changed reaction settings,
-confirmed outbound receipts and new reaction intake; authenticated authoring
-discovery exposes optional `native_discord_reactions_enabled` in `/v1`.
+Authenticated authoring discovery exposes optional
+`native_discord_reactions_enabled` in `/v1`.
 Reaction add/remove/all/emoji-clear notifications use
 `cma.message.reaction.updated.v1` with delta semantics, verified actors where
 available and no invented native time. They retain original consumer/thread
@@ -5267,14 +5334,10 @@ remain compatible.
 
 ### Native Discord thread metadata and replies
 
-`CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED` is a [graduated gate](#graduated-rollout-gates) and
-defaults to `true`; explicit `false` stops new metadata writes. Once every
-serving and rollback reader understands the optional `native_channel` evidence
-in native inbox bodies and optional `reply.thread_id` inside sealed event
-references, operators may enable new metadata writes. The existing source and
-runtime activation gates remain independent. Disabling metadata writes preserves
-replay and reply authority already issued; reverting to an incompatible reader
-is unsafe while the new inbox bodies remain retained.
+Native Discord intake records verified thread metadata as optional
+`native_channel` evidence in inbox bodies and optional `reply.thread_id` in
+sealed event references. Source and runtime activation still govern intake.
+Serving and rollback readers must support these retained shapes.
 
 For each new admitted native message, the journal calls authenticated Discord
 `GET /channels/{channel_id}` at the fixed official API v10 origin. The already
@@ -5313,9 +5376,8 @@ is never an outbound destination. Single-part editable text/link replies retain
 their normal exact-channel edit authority. Updates cannot add routing fields.
 Old reply references serialize identically when thread evidence is absent.
 
-Native buttons and choice controls can use that same retained existing
-thread when native interaction issuance is enabled (and named consumer issuance
-is enabled when applicable). A fresh authenticated channel preflight must match
+Native buttons and choice controls can use that same retained existing thread.
+Named consumer issuance must be enabled when applicable. A fresh authenticated channel preflight must match
 the sealed event's exact thread before a card is persisted. The card retains an
 optional thread identity with channel ID, type, guild and parent. Each fresh
 component click verifies those exact facts through an authenticated channel read
@@ -5341,14 +5403,12 @@ https://discord.com/developers/docs/resources/channel#get-channel.
 
 ### Native Discord text edits
 
-`CMAEG_NATIVE_DISCORD_EDITS_ENABLED` is a [graduated gate](#graduated-rollout-gates) and defaults
-to true. Once every serving and rollback reader supports the additive sealed destination, enabling it advertises
-`capabilities.edit=true` on native Discord event contexts and issues an opaque
+Eligible native Discord event contexts advertise `capabilities.edit=true`.
+Confirmed delivery can issue an opaque
 `message_ref` for a confirmed single-part text/link reply. Public REST
 `updateMessage` and its MCP tool retain their existing request and response
 shapes. Native-media messages, multiple text parts, cards, controls, partial
-delivery and uncertain delivery never receive this authority. Disabling the
-flag stops new issuance; already issued references remain usable.
+delivery and uncertain delivery never receive this edit authority.
 
 The encrypted reference binds the exact native bot, channel and returned message
 ID, plus the current CMA channel record, owner, source policy and consumer's
@@ -5377,16 +5437,11 @@ The existing message capabilities, delete and reaction REST/MCP operations also
 accept newly issued native Discord message references. The optional sealed
 `discord_message.effects` window binds issuance and expiry for at most 24 hours;
 legacy edit-only references omit it without changing their serialized form.
-`CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED` is a [graduated gate](#graduated-rollout-gates), defaults to
-true and requires `CMAEG_NATIVE_DISCORD_EDITS_ENABLED` for text-reference
-issuance. Media-reference issuance instead requires
-`CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED`, also graduated and default-on. All serving and rollback
-readers must understand this field before writers are enabled. Disabling either
-issuance switch does not revoke previously authorized effects. Editing a message
-preserves its original effect window and cannot extend it.
+Serving and rollback readers must support the sealed effects window. Editing a
+message preserves its original effect window and cannot extend it.
 
-Confirmed single-part ordinary text/link replies and, behind the separate media
-gate, native uploads contained in one exact Discord message can issue this
+Confirmed single-part ordinary text/link replies and native uploads contained
+in one exact Discord message can issue this
 authority. Media references carry `discord_message.effects_only=true`; they
 cannot update content or attachments. Text destinations omit the field and keep
 their serialized identity. One upload message can contain up to four files,
@@ -5436,12 +5491,9 @@ thread, message boundary, page, or limit. The maximum is 20 messages strictly
 before the sealed event's original native message, returned in chronological
 order. This is current reference text, not historical replay or new agent input.
 
-Both `CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED=true` and the exact native
-Discord source's `thread_history:true` consent are required. The source field
-is omitted when false, preserving old records. New/changed opted-in sources
-require the gate; exact retained sources and removal are allowed subject to
-normal native source authoring. The source editor exposes this opt-in after
-capability confirmation. Turning the execution gate off refuses history reads.
+The exact native Discord source's `thread_history:true` consent is required.
+The source field is omitted when false, preserving old records. The source
+editor exposes this opt-in after capability confirmation.
 Authenticated authoring discovery reports optional
 `native_discord_thread_history_enabled`; event capability discovery advertises
 optional `capabilities.thread_history:true` only for eligible native messages.
@@ -5469,22 +5521,20 @@ There is no cache, automatic retry, pagination, join, unarchive or other write.
 Permission/refusal, unavailable metadata/anchor, malformed or out-of-bound rows,
 and provider rate limits remain explicit errors, not invented empty histories.
 
-Enablement for an owner's test source: first deploy compatible gateway, SDK and
-rollback readers; retain the default-off gate during rollout. Ensure native
-Discord intake and authenticated thread metadata are enabled. The bot must have
+For an owner's test source, configure native Discord intake. The bot must have
 access to the chosen thread, View Channel, Read Message History and Message
-Content permissions/intents, including any private-thread membership. Enable the
-history gate, then explicitly turn on **Read earlier thread messages** in that
-source. On an existing valid event from that thread, read ordinary context and
-confirm `capabilities.thread_history:true`; request the extra context explicitly.
+Content permissions/intents, including any private-thread membership. Turn on
+**Read earlier thread messages** in that source. On an existing valid event from
+that thread, read ordinary context and confirm `capabilities.thread_history:true`
+before requesting the extra context.
 This performs reads only and needs no automated external message send. Local
 HTTP/MCP fixtures prove the code contract; connected Discord acceptance remains
 a separately recorded test under the actual bot's permissions.
 
 ## Native Discord multi-select submission
 
-`CMAEG_DISCORD_MULTISELECT_ENABLED` separately gates native `choice` blocks with
-`multi: true`; ordinary native-control and named-consumer gates still apply.
+Native `choice` blocks with `multi: true` follow the usual native-control and
+named-consumer requirements.
 A submission selects one whole set, including an explicit empty set. Its
 `InteractionResult` uses the authored choice block ID as `block_id` and
 `action_id`; `values.selected` contains saved option IDs in card order. The
@@ -5492,16 +5542,14 @@ encrypted consumed-click record retains that canonical set under the same CAS
 as the callback identity. Missing, duplicate, noncanonical or cross-block
 indices cannot consume the card, and recovery cannot substitute a different set.
 Historical buttons and single-selects retain their existing serialized bytes
-and result shapes. Deploy compatible serving and rollback readers before enabling
-issuance; disabling it preserves retained callbacks. See the
-native Discord control contract (maintainer guidance).
+and result shapes. Serving and rollback readers must support retained
+callbacks. See the native Discord control contract (maintainer guidance).
 
 ### Native Discord interactive-card edits
 
-The existing `updateMessage` request accepts native interaction-card references
-when `CMAEG_DISCORD_CARD_EDITS_ENABLED` is enabled. Historical native card records
-and plain native text-edit references keep their existing shapes. The flag is a
-[graduated gate](#graduated-rollout-gates) and defaults to on. See native card edits (maintainer guidance) for exact bounds.
+The existing `updateMessage` request accepts native interaction-card references.
+Historical native card records and plain native text-edit references keep their
+existing shapes. See native card edits (maintainer guidance) for exact bounds.
 
 The reference selects one original bot message. Replacement controls retain the
 actor, source/provider/consumer authority, conversation, partition, verified
@@ -5520,9 +5568,8 @@ is refused, and an unfinished or ambiguous write is never resent. A previously
 consumed exact callback can still finish inbox recovery after replacement; new
 old-revision clicks are fenced.
 
-Turning the card-edit gate off stops new chains on original cards while retained
-successor edits and saved-operation reads/replays remain supported. Compatible
-readers and keys are required through original card expiry. The optional stored
+Retained successor edits and saved-operation reads and replays require
+compatible readers and keys through original card expiry. The optional stored
 edit state is absent from old records; text-only successors require the new
 reader. Public SDK and OpenAPI request/response schemas are unchanged. Local
 contract coverage does not claim live Discord acceptance.
@@ -5574,11 +5621,10 @@ unavailable, or does not list them.
 ### Retained native Discord card effects
 
 `messageEffectCapabilities`, `deleteMessage` and `setMessageReaction` also use
-retained native card references after `CMAEG_DISCORD_CARD_EFFECTS_ENABLED` permits
-first adoption. Public wire shapes remain unchanged. The private saved card
-retains capability through successor edits and gate-off, without extending its
-original expiry. Current owner/key/source/bot/provider/consumer authority must
-still match before receipt replay and immediately before new dispatch.
+retained native card references. The saved card retains capability through
+successor edits without extending its original expiry. Current
+owner/key/source/bot/provider/consumer authority must still match before receipt
+replay and immediately before new dispatch.
 
 Delete and reaction share an immutable card/revision receipt scope. Exact old
 requests replay after replacement/deletion; a new old-reference request is
@@ -5599,20 +5645,19 @@ the compatible-reader version while adopted authority remains live.
 
 ### Native Discord modal Form delivery
 
-The existing neutral `Form` may be collected by the native Discord transport when
-`CMAEG_DISCORD_FORMS_ENABLED` and native interactions are enabled. The bounded
-subset is one form with 1–5 Text, Choice, Number or Date fields. Text/Choice use
-native modal controls; Number/Date use strict validated text and report
+The native Discord transport can collect a neutral `Form` for an eligible
+native interaction. It supports one form with 1–5 Text, Choice, Number or Date
+fields. Text and Choice use native modal controls. Number and Date use strict
+validated text and report
 `discord_modal_number_date_validated_text` degradation. A type-3 launch opens a
 type-9 modal without consuming or invoking a provider. A valid type-5 submission
 persists the complete canonical `InteractionResult.values.fields` before a
 single type-6 ACK and executes only the original consumer/conversation. Invalid
 fields do not consume the form; the fixed ephemeral response requests a new
-launch. Existing text/mixed-control degradation remains unchanged for disabled
-or ineligible native forms, with no fallback after authority or write failures.
-Retained callbacks, edits and exact lost-inbox recovery remain supported when
-issuance is disabled. See native Discord forms (maintainer guidance)
-for limits, rollback rules, official reference pin and local/live evidence bounds.
+launch. Ineligible native forms retain existing text and mixed-control
+degradation, with no fallback after authority or write failures. See native
+Discord forms (maintainer guidance) for limits, rollback rules, official
+reference pin and local/live evidence bounds.
 
 ### Native separate-app Lark / Feishu ingress
 
@@ -5623,7 +5668,7 @@ original reply custody apply. Location names are limited to 1024 UTF-8 bytes;
 coordinates are finite strings within latitude ±90 and longitude ±180.
 See native source details (maintainer guidance).
 
-`POST /v1/native-lark/{channel_id}` accepts encrypted schema-2.0 callbacks from an explicitly configured separate native app. Bodies require `application/json` and a single-field `{"encrypt":"..."}` envelope, bounded by the configured limit and at most 256 KiB. AES-256-CBC/PKCS#7 decryption uses SHA-256 of the current Encrypt Key and the first 16 decoded bytes as IV. Only a decrypted `type:"url_verification"` challenge may bypass signature headers: it requires a constant-time match of the current Verification Token and a nonempty challenge string of at most 4096 bytes without control characters. Absent or invalid signature headers do not reject an authenticated challenge. Its exact `{"challenge":...}` response shares the 2.5-second handler deadline and grants no Activity admission or reply-target authority. Plaintext challenges are rejected. All non-challenge callbacks require the existing mandatory single-valued signature headers, exact encrypted-body signature and five-minute timestamp window before event interpretation; failures cause no admission or durable state change. Current channel/source/credential checks apply to both paths. The `native_lark` source pins region, app, tenant and bot identity; its encrypted app secret, Encrypt Key and Verification Token are independent of NyxID. Authoring and intake gates default off. Text, recall and human reaction deltas use durable original-plan routing and native text replies with confirmed target receipts. Incoming edits are not claimed. See native Lark / Feishu (maintainer guidance) for setup, authentication, source shape, acknowledgment behavior, retention and limitations. Existing NyxID webhook URLs must not be replaced.
+`POST /v1/native-lark/{channel_id}` accepts encrypted schema-2.0 callbacks from an explicitly configured separate native app. Bodies require `application/json` and a single-field `{"encrypt":"..."}` envelope, bounded by the configured limit and at most 256 KiB. AES-256-CBC/PKCS#7 decryption uses SHA-256 of the current Encrypt Key and the first 16 decoded bytes as IV. Only a decrypted `type:"url_verification"` challenge may bypass signature headers: it requires a constant-time match of the current Verification Token and a nonempty challenge string of at most 4096 bytes without control characters. Absent or invalid signature headers do not reject an authenticated challenge. Its exact `{"challenge":...}` response shares the 2.5-second handler deadline and grants no Activity admission or reply-target authority. Plaintext challenges are rejected. All non-challenge callbacks require the existing mandatory single-valued signature headers, exact encrypted-body signature and five-minute timestamp window before event interpretation; failures cause no admission or durable state change. Current channel/source/credential checks apply to both paths. The `native_lark` source pins region, app, tenant and bot identity; its encrypted app secret, Encrypt Key and Verification Token are independent of NyxID. Native source authoring requires its independent authoring gate, and durable intake requires routed admission and recovery. Text, recall and human reaction deltas use durable original-plan routing and native text replies with confirmed target receipts. Incoming edits are not claimed. See native Lark / Feishu (maintainer guidance) for setup, authentication, source shape, acknowledgment behavior, retention and limitations. Existing NyxID webhook URLs must not be replaced.
 
 Native Telegram opted-in retained-message notifications also preserve anonymous
 `actor_chat` reactions and aggregate `message_reaction_count` updates. Both use
@@ -5635,7 +5680,7 @@ remain mandatory. See `CMAEG_Native_Telegram_Message_Events.md`.
 
 ### Separate native Lark message effects
 
-The separately provisioned native Lark/Feishu app can issue exact confirmed-message text-edit, recall and own-reaction authority under `CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED`. `CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED` independently adds reaction-only `received_message` context for the original retained routed human message. Both are [graduated gate](#graduated-rollout-gates)s that default true. This authority is distinct from NyxID relay `lark_effect`; its current region, app, tenant, bot, source credentials, channel record, selected consumer/provider and routing must still match. A single native message from a confirmed reply can issue one reference; multipart replies do not issue a reference to only their first part. Single media messages grant recall/reaction authority without text editing. References expire within 24 hours of the original receipt or message; received references also respect the original event expiry.
+The separately provisioned native Lark/Feishu app can issue exact confirmed-message text-edit, recall and own-reaction authority. Received-message reactions add reaction-only `received_message` context for the original retained routed human message. This authority is distinct from NyxID relay `lark_effect`; its current region, app, tenant, bot, source credentials, channel record, selected consumer/provider and routing must still match. A single native message from a confirmed reply can issue one reference; multipart replies do not issue a reference to only their first part. Single media messages grant recall/reaction authority without text editing. References expire within 24 hours of the original receipt or message; received references also respect the original event expiry.
 
 Stable effect claims and an exact-message durable fence span all native mutations. An unknown write, uncertain receipt storage, or partially applied reaction replacement keeps the message fenced across restart and new request keys. `updateMessage` has no idempotency-key argument; an uncertain native update is likewise fenced from further mutation. The client verifies fresh native bot custody and exact message metadata, then current local authority before every write. It removes only a retained reaction ID proven to belong to the same app, repeating the checks between removal and creation. See native Lark message effects (maintainer guidance) for the supported subset and regional API contracts.
 
@@ -5644,7 +5689,7 @@ Stable effect claims and an exact-message durable fence span all native mutation
 The existing updateMessage endpoint/tool additionally accepts the exclusive `native_media_update` patch with optional replacement, caption and text members. Omission preserves and empty text clears; null refuses. A visible-ASCII 1–128-byte idempotency key is required for this patch. Telegram caption is visible media text; Discord caption is attachment description/alt text and text is visible message content. Only new explicit revisioned media authority can use it; historical effects-only references remain edit-ineligible. The contract, fixed expiry, shared mutation fences, provider response checks and pending multipart-reference gap are specified in native media edits (maintainer guidance). Both issuance flags default false.
 ### Separate-app native Lark controls and forms
 
-Native Lark/Feishu interactive replies use distinct encrypted card authority, native receipts and `cnl1`/`cnlf1` locators. `CMAEG_NATIVE_LARK_CONTROLS_ENABLED` and `CMAEG_NATIVE_LARK_FORMS_ENABLED` are [graduated gate](#graduated-rollout-gates)s that default true; the latter also requires controls. Verified native event context reports `buttons`/`cards: native_card` and optional `forms` capability. The original human, exact conversation and retained existing group thread, default/named consumer, provider/key/credential/routing custody, schema and original 24-hour lifetime remain immutable. A single confirmed receipt and bound card are required before a usable reference is issued.
+Native Lark/Feishu interactive replies use distinct encrypted card authority, native receipts and `cnl1`/`cnlf1` locators. Controls and forms require durable native admission and eligible interactive context. Verified native event context reports `buttons`/`cards: native_card` and optional `forms` capability. The original human, exact conversation and retained existing group thread, default/named consumer, provider/key/credential/routing custody, schema and original 24-hour lifetime remain immutable. A single confirmed receipt and bound card are required before a usable reference is issued.
 
 Only encrypted signed v2 `card.action.trigger` callbacks can consume these cards. Both `header.token` and `event.token` are redacted. The canonical click and recoverable admission are one durable card CAS, and local recovery runs without platform retries. HTTP `{}` acknowledgement follows durable routed admission. Dispatch reopens stored card custody. Card PATCH, delete, own-reaction changes and initial callback consumption use one exact-message fence. A consumed click blocks mutations until its durable admission marker is saved, and recovery of that exact click does not depend on any later external fence. Uncertain external writes cannot be retried through a new key or restarted process. Replacement keeps the original lifetime and activates only after durable success. See native control contract (maintainer guidance) for limits and callback configuration.
 
@@ -5702,15 +5747,13 @@ for the exact scope, permission checks, compatibility and recovery limits.
 
 ## Bounded native Discord thread lifecycle
 
-`CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED=true` and the native Discord
-source's `thread_lifecycle:true` consent enable the lifecycle tools below. This
-consent is independent of `thread_history`. Both settings are required when the
-operation executes, including retained thread references; the default is off.
-The Gateway must also have the separately migrated persistent thread-fence Mongo
-collection and runtime grants described in Operations (maintainer guidance).
-Absent or invalid optional storage suppresses lifecycle capability issuance and
-fails execution closed; the base deployment remains usable with lifecycle off.
-`relay_authoring.native_discord_thread_lifecycle_enabled` advertises the gate.
+The lifecycle tools require the native Discord source's
+`thread_lifecycle:true` consent, including when executing a retained thread
+reference. This consent is independent of `thread_history` and defaults to off.
+The Gateway also requires the migrated persistent thread-fence collection and
+runtime grants described in Operations (maintainer guidance). Absent or invalid
+storage suppresses lifecycle capability issuance and fails execution closed.
+`relay_authoring.native_discord_thread_lifecycle_enabled` reports availability.
 Eligible event context includes `capabilities.thread_lifecycle` only after the
 server restores the exact retained native inbox and original selected consumer.
 It describes scope and supported actions, not current Discord permissions.
@@ -5828,8 +5871,7 @@ Platform semantics were checked against the official Discord API documentation a
 `GET /v1/events/{event_ref}/history?cursor=...` and MCP `readEventHistory`
 read earlier visible messages from the exact conversation that admitted an original
 native human event. They require independent source `conversation_history: true`
-at admission and at read time, plus the
-`CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates). Existing
+at admission and at read time. Existing
 `thread_history` and `thread_lifecycle` consent never implies this access.
 Absent or false consent preserves the historical source serialization.
 
@@ -5880,8 +5922,7 @@ recovery, search, file bytes, arbitrary destinations and other platforms.
 
 The same `readEventHistory(event_ref, cursor?, include_media?)` operation supports original native
 Lark/Feishu human events with independent source `conversation_history: true` at
-admission and read time and the
-`CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates). Both exact chats and threads
+admission and read time. Both exact chats and threads
 are supported. Native scans use one descending provider page of at most 25 raw rows;
 only rows strictly earlier than the original millisecond timestamp are returned.
 The platform cannot seek within a thread, so empty pages with scanned/omitted counts
@@ -5893,14 +5934,12 @@ The existing page shape and Discord behavior remain unchanged. A native internal
 v2 legacy cursor and retained admission custody bind the original source, human, selected
 consumer/provider/key, partition and original expiry. Text/supported posts are
 projected; unsupported media/formats are counted omissions without invented
-attachment size or filename. The separate
-`CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates) permits explicit REST query/MCP argument
+attachment size or filename. The explicit REST query/MCP argument
 `include_media=true` to preserve supported post text around images/video and emit
 `omitted_content: ["media"]` without attachment facts, resource locators or extra
 requests. Retained posts do not increment whole-row omission counts. Omitted/false
 requests always retain legacy whole-row omission, so old strict clients do not
-receive the new enum even when the gate is enabled. True with a disabled gate
-returns 403; true on other platforms returns 400. Opted-in v3 cursors bind the mode,
+receive the new enum. True on other platforms returns 400. Opted-in v3 cursors bind the mode,
 which must be repeated on every continuation; a mismatch returns 400 before a
 platform read. Gateway serving and rollback readers must support v3 before activation.
 Rust opts in with `read_event_history_with_media(event_ref, cursor)`; TypeScript
@@ -5975,8 +6014,8 @@ such cards remain live.
 
 ### Native Lark image/control cards
 
-The independent `CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED` [graduated gate](#graduated-rollout-gates)
-authorizes one confirmed PNG/JPEG image plus buttons/choices in the existing
+Eligible native image/control cards support one confirmed PNG/JPEG image plus
+buttons/choices in the existing
 native JSON 2.0 card path. Discovery adds optional
 `native_media.controls.kinds: ["image"]`, `max_attachments: 1`,
 `caption_max_chars: 0` and `update: true`. Other ordinary media kinds are not
@@ -5984,18 +6023,18 @@ combined-control capabilities. Exact app/chat/thread/source and consumer custody
 is checked before upload and again before the one card send. The compact image
 key is retained inside the existing encrypted card authority; attachment bytes
 and source URLs are not retained there. Existing content/control edits preserve
-the image, original lifetime and callback recovery; image replacement/removal and
-forms remain unsupported. Uncertain operations never issue a usable reference or
+the image, original lifetime and callback recovery. Explicit image replacement
+accepts a complete bounded image set, advertised by `controls.replace_media`.
+Removing every image and adding forms remain unsupported. Uncertain operations never issue a usable reference or
 fallback message. See native image controls (maintainer guidance).
 
-The additional `CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED` [graduated gate](#graduated-rollout-gates)
-permits two to four PNG/JPEG images in that same card and advertises
+The same card supports two to four PNG/JPEG images and advertises
 `controls.max_attachments: 4`. Every image is validated before any upload, and
 only the complete confirmed ordered set enters one durable card. New records
 use optional `images`; single-image records retain their original `image` bytes
-and custody hashes. All serving/rollback readers must support the new field
-before issuance. Edits preserve the exact ordered set, with no replacement
-authority; gate-off retained edits, callbacks and recovery continue.
+and custody hashes. Edits preserve the exact ordered set unless explicitly
+using the image replacement capability. Retained edits, callbacks and recovery
+remain supported.
 
 ### Native Lark / Feishu thread starts
 
@@ -6032,7 +6071,7 @@ for reader-first rollout, bounds and explicit omissions.
 
 ### Received native Lark stickers
 
-An authenticated native sticker is a descriptive message plus an `other` attachment with `variant: sticker`, without a resource source or thumbnail. When `capabilities.reply_with_received_sticker` is true, `replyToEvent` accepts the exclusive message `{"reply_with_received_sticker":true}` to resend only that original event's retained sticker. No caller key, URL, upload, arbitrary recipient, initiated send, update or thread creation is authorized. The field is omitted on legacy messages, preserving their serialized hashes. See native Lark received stickers (maintainer guidance) for the official platform limits and default-off rollout.
+An authenticated native sticker is a descriptive message plus an `other` attachment with `variant: sticker`, without a resource source or thumbnail. When `capabilities.reply_with_received_sticker` is true, `replyToEvent` accepts the exclusive message `{"reply_with_received_sticker":true}` to resend only that original event's retained sticker. No caller key, URL, upload, arbitrary recipient, initiated send, update or thread creation is authorized. The field is omitted on legacy messages, preserving their serialized hashes. See native Lark received stickers (maintainer guidance) for the official platform limits.
 
 ### Native static structured replies
 

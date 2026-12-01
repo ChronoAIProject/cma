@@ -9,8 +9,22 @@ impl AgentFileService {
             adapter: self.adapter.clone(),
             task_experience: self.task_experience.clone(),
             read_timings: enabled,
+            runtime_policy: self.runtime_policy.clone(),
+            rename_enabled: self.rename_enabled,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
             environment_cache: self.environment_cache.clone(),
         })
+    }
+
+    pub fn with_runtime_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .runtime_policy = Some(policy);
+        self
     }
 
     pub async fn read(
@@ -23,7 +37,17 @@ impl AgentFileService {
         max_bytes: u64,
     ) -> Result<AgentFileReadReceipt, AgentFileError> {
         let operation = self.read_inner(caller, context, credential, agent_id, path, max_bytes);
-        if !self.read_timings {
+        use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
+        let timings = self
+            .runtime_policy
+            .as_ref()
+            .map_or(self.read_timings, |policy| {
+                policy
+                    .for_operation(std::time::Instant::now())
+                    .enabled(RuntimeSwitchKey::AgentFileReadTimings)
+                    == Some(true)
+            });
+        if !timings {
             return operation.await;
         }
         let diagnostic = DiagnosticContext::current();
@@ -82,6 +106,7 @@ impl AgentFileService {
                     sandbox_id: sandbox.id.to_string(),
                     runtime_generation: generation(sandbox)?,
                     boot_id,
+                    home_identity: None,
                     path: path.into(),
                     max_bytes,
                 })

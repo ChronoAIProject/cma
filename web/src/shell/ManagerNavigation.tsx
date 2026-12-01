@@ -68,6 +68,18 @@ export function ManagerNavigation(props: Parameters<typeof ViewerNavigation>[0])
   return <ViewerNavigation key={`${props.viewerId}:${props.authEpoch ?? 0}`} {...props} />;
 }
 
+function isNavigationViewRoute(route: AppRoute): boolean {
+  return (
+    route.kind === 'home' ||
+    route.kind === 'agent_manager' ||
+    route.kind === 'agent' ||
+    route.kind === 'agent_share' ||
+    route.kind === 'inventory' ||
+    route.kind === 'sandbox' ||
+    route.kind === 'workspace'
+  );
+}
+
 function ViewerNavigation({
   ref,
   authEpoch = 0,
@@ -149,6 +161,7 @@ function ViewerNavigation({
   const modeChanged = useRef(false);
   const refreshRequestedFor = useRef<string | undefined>(undefined);
   const status = statuses[view];
+  const routeInNavigationView = isNavigationViewRoute(route);
   function selectScope(next: string) {
     if (view === 'sandbox') setEnvironmentScope(next);
     onScope(next);
@@ -158,7 +171,10 @@ function ViewerNavigation({
       modeChanged.current = true;
       sidebar.toggle();
     }
-    if (view === next) return;
+    if (view === next) {
+      if (next === 'agent' && !routeInNavigationView) onNavigate({ kind: 'agent_manager' });
+      return;
+    }
     modeChanged.current = true;
     if (next === 'sandbox') {
       setTaskReturn({
@@ -174,7 +190,10 @@ function ViewerNavigation({
       if (scope !== nextEnvironmentScope) onScope(nextEnvironmentScope);
     } else {
       if (scope !== taskReturn.scope) onScope(taskReturn.scope);
-      if (route !== taskReturn.route) onRestoreTaskRoute(taskReturn.route);
+      const returnRoute: AppRoute = isNavigationViewRoute(taskReturn.route)
+        ? taskReturn.route
+        : { kind: 'agent_manager' };
+      if (route !== returnRoute) onRestoreTaskRoute(returnRoute);
     }
     setView(next);
   }
@@ -355,7 +374,7 @@ function ViewerNavigation({
     />
   );
   return (
-    <div ref={root} className="manager-navigation">
+    <div ref={root} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
         scope={
           client === undefined ? undefined : (
@@ -374,6 +393,7 @@ function ViewerNavigation({
         }
         scopeActive={client !== undefined && activeScope !== ''}
         view={view}
+        selectedView={routeInNavigationView ? view : null}
         onView={selectView}
         open={filtersOpen}
         onOpenChange={setFiltersOpen}

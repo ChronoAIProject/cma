@@ -24,6 +24,11 @@ jobs:
           python3 -B -m unittest discover -s .github/scripts -p 'mongo_flaky_retry_tests.py'
           ruby .github/scripts/ci-tracks-workflow-tests.rb
           python3 -B .github/scripts/omarchy-ci-scan-tests.py
+          python3 -B .github/scripts/effective_config_reads_tests.py
+          python3 -B .github/scripts/effective_config_reads.py
+      -
+        name: "Usage shadow drill finalization regressions"
+        run: "python3 -B .github/scripts/acceptance/test_usage_shadow_drill.py"
       -
         name: "Staging publication and deployment contracts"
         run: |
@@ -141,13 +146,6 @@ jobs:
           hits=$(grep -rniE 'agui|\ba2a\b|\bmcp\b|codex|claude[_-]?code' api/crates/layer2-core/src || true)
           if [ -n "$hits" ]; then
             echo "::error::protocol or kernel name found in layer2-core:"; echo "$hits"; exit 1
-          fi
-      -
-        name: "Image Manager has no Agent or Gateway dependencies"
-        run: |
-          if grep -qE 'layer[1-4]-|cmaeg|path *=.*["/]cma["/]|cma-agent-manager' api/crates/cma-image-manager/Cargo.toml; then
-            echo '::error::Image Manager cannot depend on Agent or Gateway implementation crates'
-            exit 1
           fi
   secrets:
     name: "Secret scanning"

@@ -321,7 +321,8 @@ async fn issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines() {
 
 #[tokio::test]
 async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
-    let (fixture, reopening, agent, _) = retained_reopen_tests::restored_reopen().await;
+    let (fixture, reopening, agent, retirement_clock) =
+        retained_reopen_tests::restored_reopen().await;
     let (reopening, now) = ready_on_wall_clock(&fixture, reopening).await;
     let (ownership, replicas) = cluster(2).await;
     let (owner, _) = acquire(&ownership, &replicas, &agent.id).await;
@@ -369,7 +370,9 @@ async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
             .status,
         AgentStatus::Paused
     );
-    retire_and_prove(&fixture, &reopening, &agent, now).await;
+    // The peer claim uses wall time. Resume the fixture clock for retirement
+    // so Stop cannot publish before the durable Open receipt.
+    retire_and_prove(&fixture, &reopening, &agent, retirement_clock.max(now)).await;
 }
 
 #[tokio::test]

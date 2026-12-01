@@ -1,4 +1,16 @@
 export const SIGN_OUT_NOTICE_KEY = 'cma.auth.sign-out';
+const CONFIRMED_SIGN_OUT_KEY = 'cma.auth.confirmed-sign-out';
+
+/** A confirmed sign-out on the standalone page must clear this tab on return. */
+export function consumeConfirmedSignOut(): boolean {
+  try {
+    if (sessionStorage.getItem(CONFIRMED_SIGN_OUT_KEY) !== '1') return false;
+    sessionStorage.removeItem(CONFIRMED_SIGN_OUT_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function isSignOutNotice(value: unknown): value is string {
   return (

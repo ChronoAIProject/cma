@@ -140,13 +140,15 @@
     },
     {
       "id": "auth-trusted-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_trusted",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -295,6 +297,7 @@
             "launch_triggers"
           ],
           "visitor": true,
+          "model_credits_management_url": "https://identity.example.test/billing",
           "display_name": "Contract Visitor",
           "email": "visitor@example.test"
         },
@@ -304,14 +307,16 @@
     },
     {
       "id": "auth-visitor-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_visitor",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_session=contract-browser",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -740,14 +745,16 @@
     },
     {
       "id": "auth-logout-store-unavailable",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_store_unavailable",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_session=contract-browser",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -1178,14 +1185,16 @@
     },
     {
       "id": "auth-silent-preference-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_anonymous",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_signed_in=1001.tPuWtswBg6ow3ijL_D8GUCvru5vfPBWFZJlojAkSTa4",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -1230,23 +1239,21 @@
     },
     {
       "id": "auth-cross-site-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_trusted",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
-          "sec-fetch-site": "cross-site"
+          "sec-fetch-site": "cross-site",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
-        "status": 303,
-        "setCookies": [
-          "cma_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
-        ],
+        "status": 403,
         "headers": {
-          "cache-control": "no-store",
-          "location": "/"
+          "cache-control": "no-store"
         },
         "body": null,
         "bodyKind": "empty"

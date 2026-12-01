@@ -1,16 +1,19 @@
 import { PendingRequestPanel } from './PendingRequestPanel';
-import { RetryNotice } from './RetryNotice';
+import { AgentDetailFailure } from './AgentDetailFailure';
 import type { Ref } from 'react';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Presence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
+import type { AgentResourceState } from './controllerTypes';
+import './AgentSurfaceStates.css';
 
 export function AgentConnectionSetup({
   agentId,
@@ -65,12 +68,16 @@ export function AgentSurfaceIssue({
   historyIncomplete,
   unconfirmed = false,
   onRetry,
+  retryScheduled = false,
+  restoreFocus = false,
   onDismiss,
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
+  readonly retryScheduled?: boolean;
+  readonly restoreFocus?: boolean;
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
@@ -83,10 +90,16 @@ export function AgentSurfaceIssue({
       ) : (
         <Alert
           tone="error"
+          tabIndex={restoreFocus ? -1 : undefined}
+          ref={restoreFocus ? focusWhenUnclaimed : undefined}
           actions={
             <>
               {onRetry ? (
-                <Button size="sm" onClick={onRetry}>
+                <Button
+                  size="sm"
+                  aria-disabled={retryScheduled || undefined}
+                  onClick={retryScheduled ? undefined : onRetry}
+                >
                   Retry connections
                 </Button>
               ) : null}
@@ -99,7 +112,7 @@ export function AgentSurfaceIssue({
             </>
           }
         >
-          {issue}
+          {retryScheduled ? 'Connection check scheduled after the cooldown.' : issue}
         </Alert>
       )}
     </Presence>
@@ -110,20 +123,25 @@ export function AgentCommandNotices({
   controller,
   unavailable,
   starting,
+  stopRetry,
 }: {
   readonly controller: AgentController;
   readonly unavailable: boolean;
   readonly starting: boolean;
+  readonly stopRetry?: AgentController['stopRetry'];
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
+  const showPendingControl =
+    controller.pendingControl && (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
   return (
     <>
-      {pendingMessage === undefined && !controller.pendingControl ? null : (
+      {pendingMessage === undefined && !showPendingControl ? null : (
         <PendingRequestPanel
           key={pendingMessage}
           controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
+          stopRecovery={pendingMessage === undefined && stopRetry?.phase === 'needs-recovery'}
         />
       )}
       {controller.controlNotice === undefined ? null : (
@@ -145,30 +163,24 @@ export function AgentOpening({ headingRef }: { readonly headingRef: Ref<HTMLHead
   );
 }
 
-/** The Agent surface when its Agent could not be read, with one way to retry. */
+/** Keep service details out of the failed bootstrap view. */
 export function AgentUnavailable({
-  message,
-  retryAt,
-  headingRef,
+  state,
   onRetry,
+  onBack,
 }: {
-  readonly message: string;
-  readonly retryAt?: number;
-  readonly headingRef: Ref<HTMLHeadingElement>;
+  readonly state: Extract<AgentResourceState, { status: 'error' }>;
   readonly onRetry: () => void;
+  readonly onBack: () => void;
 }) {
   return (
-    <section className="agent-surface agent-surface--error" role="alert">
-      <div>
-        <p className="eyebrow">Agent</p>
-        <h1 ref={headingRef} tabIndex={-1}>
-          {retryAt ? 'Opening Agent' : 'Agent unavailable'}
-        </h1>
-        <>{retryAt ? <RetryNotice at={retryAt} /> : <p>{message}</p>}</>
-        <Button variant="outline" onClick={onRetry} disabled={retryAt !== undefined}>
-          Try again
-        </Button>
-      </div>
-    </section>
+    <AgentDetailFailure
+      onRetry={onRetry}
+      onBack={onBack}
+      retryAt={state.retryAt}
+      message={
+        state.retryAt === undefined || state.workspaceUnavailable ? state.message : undefined
+      }
+    />
   );
 }

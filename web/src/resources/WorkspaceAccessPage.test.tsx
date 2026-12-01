@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import type { TreePermissions } from '../shell/Tree';
@@ -111,4 +111,80 @@ it('shows neither page when the access check is refused', async () => {
     screen.queryByRole('button', { name: 'New agent in this Workspace' }),
   ).not.toBeInTheDocument();
   expect(readWorkspace).not.toHaveBeenCalled();
+});
+
+it('keeps shared Workspace Agent access pending until enrichment resolves', async () => {
+  const pending: ((response: Response) => void)[] = [];
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/v1/resource-access/workspace/wsp_1')
+        return Response.json({
+          owner: { kind: 'person', is_current_person: false },
+          capabilities: ['view_details'],
+          revalidate_at: null,
+          policy_revision: 1,
+        });
+      if (path === '/api/v1/resource-access/agent/agt_shared_1')
+        return new Promise<Response>((resolve) => {
+          pending.push(resolve);
+        });
+      if (path === '/api/v1/workspaces/wsp_1')
+        return Response.json({
+          access: 'shared',
+          id: 'wsp_1',
+          sandbox_id: 'sbx_1',
+          name: 'Shared workspace',
+          status: 'ready',
+          created_at: '2026-09-01T00:00:00Z',
+          worktrees: [
+            {
+              access: 'shared',
+              id: 'wt_shared_1',
+              sandbox_id: 'sbx_1',
+              workspace_id: 'wsp_1',
+              name: 'Review branch',
+              status: 'ready',
+              agent_id: 'agt_shared_1',
+            },
+          ],
+          worktree_count: 1,
+          agent_count: 1,
+          agents: [
+            {
+              id: 'agt_shared_1',
+              sandbox_id: 'sbx_1',
+              workspace_id: 'wsp_1',
+              worktree_id: 'wt_shared_1',
+              status: 'ready',
+              title: 'Shared Workspace Agent',
+              updated_at: '2026-09-01T00:00:00Z',
+            },
+          ],
+        });
+      return Response.json({ code: 'not_found' }, { status: 404 });
+    },
+  });
+  show(client);
+  await screen.findByRole('link', { name: 'Shared Workspace Agent' });
+  await waitFor(() => expect(pending).toHaveLength(1));
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+  await act(async () =>
+    pending.splice(0).forEach((resolve) =>
+      resolve(
+        Response.json({
+          owner: { kind: 'person', is_current_person: false },
+          capabilities: ['view_details', 'interact'],
+          revalidate_at: null,
+          policy_revision: 1,
+        }),
+      ),
+    ),
+  );
+  expect(
+    await screen.findByText('Owner: Personal owner · Your access: Can interact'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Checking access…')).not.toBeInTheDocument();
 });

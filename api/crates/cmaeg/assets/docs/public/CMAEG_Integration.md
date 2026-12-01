@@ -98,8 +98,11 @@ capture interval, retention coverage, and no observed gaps. `legacy_partial`,
 coverage. An unreadable row advances the cursor without hiding the gap. Receipts
 already evicted by the recent view cannot be recovered. The history retention
 setting defaults to 7 rolling days; inspect `coverage.retained_from` rather than
-assuming a delayed weekly report is available. Export before the oldest receipt
-expires; the seven-day default cannot cover a combined two-week report.
+assuming a delayed weekly report is available. For a weekly schedule, configure
+enough history retention to cover the seven-day reporting range plus the time
+needed to start and finish the export. For example, eight days of retention
+allows up to one day for that delay. Check coverage on every page because
+receipts can reach the retention cutoff while the export is running.
 
 Each item has `history_event_id`, `activity`, detail coverage flags, and an optional
 `detail_cursor`. For a large summary, `activity` contains the small ingress receipt;
@@ -259,6 +262,7 @@ Profile revision to follow this guide.
 | Operation | Credential |
 | --- | --- |
 | Create/read/update/delete/recover/test a channel | Creator's NyxID bearer; `profile.metadata.owner.subject` must match the caller |
+| Read a channel's configuration view | Channel owner's creator bearer, with `X-CMAEG-Owner` for an authorized organization owner |
 | Submit a custom event | Configured HMAC signature, or an explicitly configured ingress key |
 | Receive a NyxID relay callback | NyxID's signed callback token and required relay headers |
 | Read context, reply, or typing | Channel's dedicated agent key **and** an unexpired `event_ref` |
@@ -271,6 +275,11 @@ NyxID proxy requests require their own outer NyxID authentication, so an HMAC
 signature alone cannot authenticate to the proxy. A human login bearer does not
 substitute for the channel's agent key on tools. References are opaque; preserve
 them verbatim and do not log them.
+
+Use `getChannelConfigurationView` in the SDK to inspect saved admission by
+source and see whether profile publication is available for future partition
+assignments. Treat unknown relay synchronization and unconfirmed ingress
+effectivity as states that require further evidence.
 
 ## Create a custom event channel
 

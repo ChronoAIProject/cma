@@ -217,7 +217,7 @@ async fn ambiguous_delivery_is_durable_and_blocks_a_repeat() {
             &ready.id,
             3,
             &mut assembly,
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             LATEST.into(),

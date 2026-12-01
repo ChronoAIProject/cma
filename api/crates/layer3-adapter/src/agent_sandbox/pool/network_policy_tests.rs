@@ -137,7 +137,10 @@ async fn explicit_template_policy_drift_refuses_before_any_write() {
         );
         let before = fixture.state.lock().unwrap().calls.len();
         assert!(fixture.client.resize(&binding, 1).await.is_err(), "{field}");
-        assert!(fixture.client.inventory().await.is_err(), "{field}");
+        assert!(
+            fixture.client.inventory().await.unwrap().is_empty(),
+            "{field}"
+        );
         assert!(fixture.state.lock().unwrap().calls[before..]
             .iter()
             .all(|(verb, _)| verb.starts_with("GET ")));

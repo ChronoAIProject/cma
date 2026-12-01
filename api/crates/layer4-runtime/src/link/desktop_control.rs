@@ -1,6 +1,9 @@
 use super::{runtime_failure, Supervisor};
+use crate::desktop_process::DesktopState;
 use axum::{extract::State, response::Response, Json};
-use layer3_adapter::desktop_ownership::wire::{DesktopChallengeRequest, DesktopConfirmation};
+use layer3_adapter::desktop_ownership::wire::{
+    DesktopChallengeRequest, DesktopConfirmation, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
+};
 use layer3_adapter::DesktopOwnership;
 use std::sync::Arc;
 
@@ -23,6 +26,34 @@ pub(super) async fn challenge(
     Json(request): Json<DesktopChallengeRequest>,
 ) -> Result<Json<layer3_adapter::DesktopOwnershipChallenge>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
+    // A new viewer would acquire its durable claim after this challenge.
+    // Refuse or defer before issuing a challenge whenever the display is not
+    // ready so retries cannot acquire an exclusive claim against a starting,
+    // failed, or unprovisioned desktop.
+    if request.previous.is_none() {
+        match supervisor.desktop_state() {
+            Some(DesktopState::Ready) => {}
+            Some(DesktopState::Starting | DesktopState::Restarting) => {
+                let mut response = super::desktop::unavailable(true);
+                response.headers_mut().insert(
+                    DESKTOP_STATE_HEADER,
+                    axum::http::HeaderValue::from_static(DESKTOP_STATE_STARTING),
+                );
+                return Err(response);
+            }
+            Some(DesktopState::Failed) => {
+                return Err(super::desktop::unavailable(false));
+            }
+            None => {
+                return Err(super::protocol_failure(
+                    axum::http::StatusCode::NOT_FOUND,
+                    "desktop_unavailable",
+                    "this Sandbox was not provisioned with a desktop machine",
+                    false,
+                ));
+            }
+        }
+    }
     supervisor
         .desktop_ownership
         .challenge(request)

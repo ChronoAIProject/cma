@@ -6,6 +6,13 @@ use crate::sandbox::store::InMemorySandboxStore;
 
 #[async_trait::async_trait]
 impl ResourceAccessStore for InMemorySandboxStore {
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        self.resource_access_snapshot(target).await
+    }
+
     async fn organization_sandboxes(
         &self,
         organization: &crate::SubjectId,

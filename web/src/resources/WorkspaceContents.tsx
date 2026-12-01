@@ -151,7 +151,12 @@ export function WorkspaceContents({
   const workspace = current.state.value.detail;
   const agents = (
     <>
-      <ul className="sandbox-page__agents">
+      {accessSummaries.pending ? (
+        <p className="sr-only" role="status">
+          Checking Agent access…
+        </p>
+      ) : null}
+      <ul className="sandbox-page__agents" aria-busy={accessSummaries.pending || undefined}>
         {workspace.agents.map((agent) => (
           <li key={agent.id}>
             <div className="sandbox-page__header">

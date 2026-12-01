@@ -255,6 +255,57 @@ it('allows Workspace deletion with live Agents and shows the durable cascade ste
   expect(restoreDeletion('another-owner')).toBeUndefined();
 });
 
+it('allows confirming Workspace deletion while its Sandbox is paused and blocks real lifecycle conflicts', async () => {
+  const actor = userEvent.setup();
+  const removeWorkspace = vi.fn(async () => undefined);
+  const view = render(
+    <DeletionDialog
+      viewerId="owner"
+      client={agentClient({
+        readSandbox: async () => sandboxFixture('paused'),
+        removeWorkspace,
+      })}
+      initial={{
+        action: { kind: 'remove_workspace', workspaceId: 'wsp_1' },
+        key: 'workspace-paused-delete',
+        accepted: false,
+      }}
+      restored={false}
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  await actor.click(await screen.findByRole('checkbox'));
+  const confirm = screen.getByRole('button', { name: 'Delete Workspace' });
+  expect(confirm).toBeEnabled();
+  await actor.click(confirm);
+  expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith('wsp_1', {
+    idempotencyKey: 'workspace-paused-delete',
+  });
+  view.unmount();
+  for (const [sandbox, reason] of [
+    [sandboxFixture('rotating'), 'Wait for the Sandbox runtime update to finish.'],
+    [
+      {
+        ...sandboxFixture('active'),
+        lifecycle: {
+          ...sandboxFixture('active').lifecycle!,
+          checkpoint: { phase: 'capture' as const, startedAt: '2026-09-06T00:05:00Z', epoch: 1 },
+        },
+      },
+      'Wait for the Sandbox to finish saving.',
+    ],
+  ] as const) {
+    const observation = await observeDeletion(
+      agentClient({ readSandbox: async () => sandbox }),
+      { kind: 'remove_workspace', workspaceId: 'wsp_1' },
+      new AbortController().signal,
+      false,
+    );
+    expect(observation.blocked).toBe(reason);
+  }
+});
+
 it('reports child cleanup stages from refreshed Workspace records', async () => {
   for (const [agentStatus, workspaceStatus, statuses] of [
     ['ready', 'removing', ['In progress', 'Waiting', 'Waiting', 'Waiting']],

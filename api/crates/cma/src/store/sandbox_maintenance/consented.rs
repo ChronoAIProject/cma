@@ -195,7 +195,8 @@ async fn apply(
         .await
         .map_err(|error| match error {
             access::Error::Domain(error) => Error::Access(error),
-            access::Error::Driver(error) => driver(error),
+            access::Error::Driver(error) | access::Error::Discovery(error) => driver(error),
+            access::Error::DiscoveryStopped => Error::Access(AgentAccessError::Unavailable),
         })?;
     let document = store
         .sandboxes
@@ -210,6 +211,8 @@ async fn apply(
             sandbox: current.clone(),
             event: None,
             outcome,
+            refusal: None,
+            next_legacy_proof: None,
         },
         access,
     };
@@ -325,7 +328,10 @@ async fn apply(
                 requested_at.clone(),
                 SandboxReviveCause::ExplicitRequest,
             );
-            command.managed_runtime_version = store.managed_agent_release_for(&current);
+            command.managed_runtime_version = store
+                .managed_resume_destination(&current, session)
+                .await
+                .map_err(domain)?;
             match apply_sandbox_lifecycle_command(current.clone(), &command).map_err(domain)? {
                 SandboxLifecycleCommandApplication::Commit {
                     expected_revision,
@@ -418,6 +424,8 @@ async fn apply(
             sandbox,
             event: Some(event),
             outcome: SandboxMaintenanceOutcome::Scheduled,
+            refusal: None,
+            next_legacy_proof: None,
         },
         access: record,
     })

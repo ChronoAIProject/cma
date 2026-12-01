@@ -86,6 +86,7 @@ export type MenuEntry = MenuItem | MenuSeparator | MenuLabel | MenuChoices;
 const MEASURING: CSSProperties = { visibility: 'hidden', left: 0, top: 0 };
 
 interface MenuProps {
+  readonly id?: string;
   readonly search?: {
     readonly label: string;
     readonly value: string;
@@ -128,6 +129,7 @@ interface MenuProps {
 }
 
 export function Menu({
+  id,
   open,
   presentation,
   anchor,
@@ -329,6 +331,7 @@ export function Menu({
   const list = !present ? null : (
     <div
       ref={listRef}
+      id={id}
       className={['menu', dense ? 'menu--dense' : '', 'menu--portal'].filter(Boolean).join(' ')}
       style={MEASURING}
       role="menu"

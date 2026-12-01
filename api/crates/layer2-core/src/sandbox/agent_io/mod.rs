@@ -6,6 +6,8 @@
 //! that understands their provenance and retained deferred attempts.
 
 mod admission;
+#[cfg(feature = "test-support")]
+pub use super::agent_runtime::reconnect_guard_for_test;
 mod admission_service;
 mod answer_context;
 pub use answer_context::{answer_context_for_log, require_answer_context, AnswerContext};
@@ -31,9 +33,11 @@ mod retained_input;
 pub use interruption::*;
 mod lane;
 mod ledger;
+mod ledger_store;
 mod queued_cancellation;
 mod queued_input;
 pub use queued_input::*;
+mod command_review;
 mod message_replay_binding;
 mod reconcile_pacing;
 mod replay_binding;
@@ -42,6 +46,7 @@ mod response_read;
 mod revival_authority;
 mod service;
 mod status;
+pub use command_review::{CommandReview, MAX_COMMAND_REVIEW_PAGE};
 mod targeted_control;
 pub(in crate::sandbox) mod trigger;
 mod work;
@@ -82,9 +87,10 @@ pub use preparation_diagnostics::{command_access_error_kind, observe_command_pre
 
 pub use lane::{command_ready_for_claim, CommandLane};
 pub use ledger::{
-    command_key_digest, validate_command_reservation, AdmittedAgentCommand, AgentCommandStore,
-    CommandLedgerError, CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
+    command_key_digest, validate_command_reservation, AdmittedAgentCommand, CommandLedgerError,
+    CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
 };
+pub use ledger_store::AgentCommandStore;
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
     QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,
@@ -92,7 +98,7 @@ pub use queued_cancellation::{
     QueuedCancellationTarget,
 };
 pub use reservation_policy::validate_command_reservation_policy;
-pub use response_read::AgentResponseReading;
+pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResponseReadError};
 pub use revival_authority::CommandRevivalAuthorization;
 pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{

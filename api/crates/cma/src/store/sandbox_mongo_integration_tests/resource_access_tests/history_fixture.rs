@@ -38,6 +38,31 @@ impl AgentCommandAdmissionAuthority for Authority {
     }
 }
 struct Resources;
+
+pub(super) struct ObservationAdmission;
+
+#[async_trait::async_trait]
+impl AgentCommandAdmissionAuthority for ObservationAdmission {
+    async fn command_admission_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        if !matches!(owner, AgentOwner::Person { subject } if subject == &context.caller.subject)
+            || credential.strip_prefix("observer:") != Some(context.caller.subject.as_str())
+        {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        Ok(AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal-owner".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        })
+    }
+}
+
 #[async_trait::async_trait]
 impl SandboxResourceReader for Resources {
     async fn sandbox_resources(

@@ -49,6 +49,18 @@ impl AgentRuntimeRegistry for Runtime {
 /// Real service/store/router composition, with fixed retained source identity.
 pub(crate) async fn fixture(bound: bool) -> Fixture {
     let f = super::super::tests::fixture().await;
+    seed_source(f, bound).await
+}
+
+pub(crate) async fn fixture_with_receipt() -> Fixture {
+    seed_source(
+        super::super::tests::fixture_with_control_receipt().await,
+        true,
+    )
+    .await
+}
+
+async fn seed_source(f: Fixture, bound: bool) -> Fixture {
     let agent = f
         .store
         .get_agent(&AgentId("agt_fixture".into()))

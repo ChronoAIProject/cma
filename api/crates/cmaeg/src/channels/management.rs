@@ -31,7 +31,11 @@ pub async fn create(
     mut request: ChannelCreateRequest,
 ) -> Result<CreatedChannel, ManagementError> {
     custom_attachments_allowed(state, &request.sources)?;
-    crate::connections::binding::expand_create(state, creator, &mut request).await?;
+    state
+        .records
+        .require_channel_create_authority()
+        .map_err(ManagementError::Record)?;
+    let claim = crate::connections::binding::expand_create(state, creator, &mut request).await?;
     validate_create_request(&request).map_err(ManagementError::Invalid)?;
     if request.profile.metadata.owner.subject != creator.subject {
         return Err(ManagementError::Invalid(ValidationError::new(
@@ -60,12 +64,14 @@ pub async fn create(
     }) {
         return Err(ManagementError::Invalid(ValidationError::new("/record_id", "native Lark, Discord or WhatsApp creation requires a stable canonical UUID v4 record_id for recoverable activation")));
     }
-    if state.records.channel_mutation_custody() && request.record_id.is_none() {
+    if (state.records.channel_mutation_custody() || state.records.channel_creates_fenced())
+        && request.record_id.is_none()
+    {
         request.record_id =
             Some(RecordId::new(Uuid::new_v4().to_string()).map_err(ManagementError::Invalid)?);
     }
     if let Some(record_id) = request.record_id.clone() {
-        return super::creation::create(state, creator, request, record_id).await;
+        return super::creation::create(state, creator, request, record_id, claim.as_ref()).await;
     }
     let provider = request.provider.slug.clone();
     let record_id = RecordId::new(Uuid::new_v4().to_string()).map_err(ManagementError::Invalid)?;
@@ -193,11 +199,42 @@ pub async fn update(
     state: &ManagementState,
     creator: &Creator,
     channel_id: &ChannelId,
-    mut request: ChannelUpdateRequest,
+    request: ChannelUpdateRequest,
 ) -> Result<LoadedChannel, ManagementError> {
+    update_with_receipt(state, creator, channel_id, request, None)
+        .await
+        .map(|(loaded, _)| loaded)
+}
+
+pub(crate) type UpdateProjection<'a> =
+    dyn Fn(&ChannelDefinition, u64) -> Result<serde_json::Value, ManagementError> + Sync + 'a;
+
+pub(crate) async fn update_with_receipt(
+    state: &ManagementState,
+    creator: &Creator,
+    channel_id: &ChannelId,
+    mut request: ChannelUpdateRequest,
+    replay: Option<(&super::update_replay::Replay, &UpdateProjection<'_>)>,
+) -> Result<(LoadedChannel, Option<serde_json::Value>), ManagementError> {
     let pointer = open_pointer(state, channel_id)?;
     let _guard = state.mutation_guard(pointer.record_id.as_str()).await;
     let current = load(state, creator, channel_id).await?;
+    if let Some((replay, _)) = replay {
+        super::creation::require_ready(&current.definition)?;
+        if let Some(result) = replay.find(
+            &current.definition,
+            request.expected_version,
+            current.record.version,
+        )? {
+            tracing::debug!("replayed a committed channel update");
+            return Ok((current, Some(result)));
+        }
+    }
+    // Turning the writer off still permits recovery of an admitted keyed update.
+    let replay = replay.filter(|_| {
+        state.channel_update_receipts_enabled
+            || super::update_replay::Replay::retained_intent(&current.definition)
+    });
     crate::connections::binding::expand_update(state, creator, &current.definition, &mut request)
         .await?;
     validate_update_request(&request).map_err(ManagementError::Invalid)?;
@@ -247,7 +284,10 @@ pub async fn update(
     }
     state.resolver.invalidate(channel_id.as_str());
     definition.mutation = None;
-    let fingerprint = super::mutation::fingerprint(&definition);
+    let fingerprint = replay.map_or_else(
+        || super::mutation::fingerprint(&definition),
+        |(replay, _)| replay.fingerprint(),
+    );
     super::native_telegram::initialize(state, Some(&current.definition), &mut definition)?;
     super::github_sources::validate(state, Some(&current.definition), &definition).await?;
     super::custom_execution::validate_providers(&state.providers, &definition)?;
@@ -270,9 +310,12 @@ pub async fn update(
     crate::native_lark::management::initialize(state, Some(&current.definition), &mut definition)?;
     crate::native_lark::management::verify(state, Some(&current.definition), &definition).await?;
     crate::whatsapp::management::verify(state, Some(&current.definition), &definition).await?;
-    // Validate the complete definition and its storage bound before the provider sees a mutation.
-    seal_definition(&state.master_keys, &definition)?;
-    let mut reservation = super::mutation::Reservation::acquire(
+    // The keyed path preflights the final record and reservation envelope
+    // together, using the same retained receipts in both snapshots.
+    if replay.is_none() {
+        seal_definition(&state.master_keys, &definition)?;
+    }
+    let (mut reservation, projected) = super::mutation::Reservation::acquire_prepared(
         &state.records,
         &state.master_keys,
         &current.definition,
@@ -282,6 +325,13 @@ pub async fn update(
             expected_version: request.expected_version,
             fingerprint,
             desired: &definition,
+        },
+        |retained, desired| {
+            replay
+                .map(|(replay, render)| {
+                    replay.prepare(&state.master_keys, retained, desired, render)
+                })
+                .transpose()
         },
     )
     .await?;
@@ -320,6 +370,15 @@ pub async fn update(
             .confirmed(&state.records, &state.master_keys, definition.clone())
             .await?;
     }
+    let result = match (replay, projected) {
+        (Some((replay, _)), Some(projected)) => {
+            let version = reservation.version.checked_add(1).ok_or_else(|| {
+                ManagementError::Internal("channel version cannot advance".into())
+            })?;
+            Some(replay.complete(&mut definition, projected, version)?)
+        }
+        _ => None,
+    };
     let (blob, version) = reservation
         .publish(&state.records, &state.master_keys, &definition)
         .await?;
@@ -327,12 +386,15 @@ pub async fn update(
         .index
         .changed(&definition.record_id, &creator.subject, version);
     state.resolver.invalidate(channel_id.as_str());
-    Ok(LoadedChannel {
-        channel_id: channel_id.clone(),
-        pointer: current.pointer,
-        definition,
-        record: RecordValue { blob, version },
-    })
+    Ok((
+        LoadedChannel {
+            channel_id: channel_id.clone(),
+            pointer: current.pointer,
+            definition,
+            record: RecordValue { blob, version },
+        },
+        result,
+    ))
 }
 
 pub(super) fn open_pointer(

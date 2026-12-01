@@ -57,16 +57,23 @@ pub async fn capabilities(State(service): State<ConnectionService>, _creator: Cr
         Json(CapabilityView {
             agent_tools: Some(crate::mcp::catalog::view(&service.tools)),
             source_features: {
-                let mut features = if service.management.native_bot_mentions_writes_enabled {
-                    vec!["native_bot_mentions_v1".into()]
-                } else {
-                    Vec::new()
-                };
+                let mut features = vec![
+                    "channel_configuration_view_v1".into(),
+                    "native_bot_mentions_v1".into(),
+                ];
                 if service.management.github.get().is_some() {
                     features.push("github_native_receipts_v1".into());
                 }
                 if let Some(capability) = service.management.providers.turn_trace_capability() {
                     features.push(capability.into());
+                }
+                if service
+                    .tools
+                    .routed_replies
+                    .as_ref()
+                    .is_some_and(|routed| routed.accepted_answer_receipts_enabled())
+                {
+                    features.push("accepted_answer_delivery_receipts_v1".into());
                 }
                 features
             },

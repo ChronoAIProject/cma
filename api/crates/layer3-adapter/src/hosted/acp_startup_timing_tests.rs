@@ -107,6 +107,31 @@ async fn actual_handshakes_attribute_all_session_branches_without_extra_calls() 
         );
         use sha2::{Digest, Sha256};
         let expected_digest = format!("{:x}", Sha256::digest(b"agent-1"));
+        let initialize: Vec<_> = capture
+            .records()
+            .into_iter()
+            .filter(|row| row.fields.get("event").map(String::as_str) == Some("acp_startup"))
+            .collect();
+        assert_eq!(initialize.len(), 2);
+        assert_eq!(initialize[0].fields["phase"], "initialize_request_sent");
+        assert_eq!(initialize[1].fields["phase"], "initialize_reply_received");
+        assert_eq!(
+            initialize[0].fields["attempt_id"],
+            initialize[1].fields["attempt_id"]
+        );
+        assert_eq!(
+            initialize[1].fields["outcome"],
+            if matches!(branch, Branch::Rejoin | Branch::Prepared) {
+                "error"
+            } else {
+                "ok"
+            }
+        );
+        assert!(initialize[1].fields["elapsed_ms"].parse::<u64>().is_ok());
+        for row in &initialize {
+            assert_eq!(row.fields["agent_sha256"], expected_digest);
+            assert!(!row.contextual && !row.has_parent);
+        }
         for row in &records {
             assert_eq!(row.fields["branch"], branch.label());
             assert_eq!(row.fields["outcome"], "ok");
@@ -124,7 +149,7 @@ async fn actual_handshakes_attribute_all_session_branches_without_extra_calls() 
             assert!(enclosing.fields["elapsed_ms"].parse::<u64>().unwrap() >= 25);
             assert!(!enclosing.contextual && !enclosing.has_parent);
         }
-        let text = format!("{records:?}");
+        let text = format!("{records:?} {initialize:?}");
         for private in ["private-session", "private-workspace", "agent-1", "Bearer"] {
             assert!(
                 !text.contains(private),

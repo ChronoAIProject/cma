@@ -60,6 +60,7 @@ fn ids(rows: &[layer2_core::sandbox::store::AgentChannelUsageSnapshot]) -> Vec<&
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn provenance_inventory_reopens_and_advances_empty_filtered_pages_without_mutation() {
     let (client, database, store, _, workspace, _) = fixture("inventory_pages").await;
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&database)).await;
     for index in 0..202 {
         let mut request = admission(&workspace, &format!("inventory_{index:03}"));
         request.agent_id = AgentId(format!("agt_inventory_{index:03}"));

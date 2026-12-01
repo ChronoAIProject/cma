@@ -3,6 +3,9 @@ import {
   ProtocolError,
   TransportError,
   agentLifecycleFailure,
+  retryAfterMilliseconds,
+  repositoryAccessRefusal,
+  repositoryScopeRepair,
   type AgentLifecycleFailure,
   type Cma,
 } from '@cma/client';
@@ -34,6 +37,7 @@ import { exportRawHistory } from './rest/history';
 import { readReplyPreview } from './rest/replyPreview';
 import { readOriginalRequest } from './rest/originalRequest';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
+import { readWorkspaceDetail } from './rest/workspaceRead';
 
 /** The write succeeded; a failed detail read must not release its command key. */
 export class CreatedResourceReadError extends Error {
@@ -82,6 +86,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
   return {
     usageViews: createUsageClient(sdk),
     legalConsent: sdk.legalConsent,
+    accountDeletion: { status: (options) => sdk.accountDeletion.status(options) },
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
     browser: sdk.agentBrowser,
@@ -167,6 +172,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             connection_target?: unknown;
             limit?: unknown;
             live?: unknown;
+            quota_usage?: unknown;
           };
           if (typeof value.detail === 'string') detail = value.detail;
           if (typeof value.code === 'string') {
@@ -190,7 +196,14 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         } catch {
           /* Keep the status-based message. */
         }
-        throw new AgentLifecycleCreateError(detail, response.status, code, connection, failure);
+        throw new AgentLifecycleCreateError(
+          detail,
+          response.status,
+          code,
+          connection,
+          failure,
+          retryAfterMilliseconds(response),
+        );
       }
       const value = (await response.json()) as { id?: unknown; status?: unknown };
       if (typeof value.id !== 'string' || value.id.length === 0)
@@ -246,13 +259,15 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             typeof value.connection !== 'object' ||
             !Array.isArray(value.connection.services) ||
             !value.connection.services.every((service) => typeof service === 'string') ||
-            (value.connection.repository_access !== undefined &&
-              value.connection.repository_access !== 'verification_unavailable') ||
             !isConnectionTarget(value.connection.target))) ||
         (value.status === 'waiting_for_connection' && value.connection === undefined) ||
         (value.status === 'succeeded' && (typeof value.agent_id !== 'string' || !value.agent_id))
       )
         throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
+      if (value.connection?.repository_access !== undefined)
+        repositoryAccessRefusal(value.connection.repository_access);
+      if (value.connection?.repository_scope_repair !== undefined)
+        repositoryScopeRepair(value.connection.repository_scope_repair);
       if (value.failure !== undefined) agentLifecycleFailure(value.failure);
       return value;
     },
@@ -264,7 +279,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       return { items: page.items.map(sandboxSummary), next: page.next };
     },
     readSandbox: async (id, options) => sandboxDetail(await sdk.sandboxes.read(id, options)),
-    readWorkspace: async (id, options) => workspaceDetail(await sdk.workspaces.read(id, options)),
+    readWorkspace: (id, options) => readWorkspaceDetail(sdk, id, options),
     readAgent: async (id, options) => agentDetail(await sdk.agents.read(id, options)),
     readAgentResources: (id, options) => sdk.agents.resources(id, options),
     readAgentSource: (id, options) => sdk.agents.sourceAccessible(id, options),
@@ -297,6 +312,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         signal: options?.signal,
         ...(options?.cache === undefined ? {} : { cache: options.cache }),
         toolOutput: true,
+        toolExitCodes: true,
       });
       return {
         items: page.items.map((event) => ({
@@ -324,6 +340,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           agentMessages: turn.agent_messages,
           messages: turn.messages.map((message) => ({
             sequence: message.sequence,
+            ...(message.command_id === undefined ? {} : { commandId: message.command_id }),
             role: message.role,
             content: message.content,
             appendedAt: message.appended_at,

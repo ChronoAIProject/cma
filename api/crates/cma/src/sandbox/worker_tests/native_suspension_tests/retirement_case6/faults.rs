@@ -1,6 +1,8 @@
 use super::*;
 use layer2_core::sandbox::store::AgentWorkerStore;
 
+mod credential_hold;
+
 async fn failed_close() -> (Fixture, Sandbox, Vec<Agent>, SystemTime, Owners, Receiver) {
     let (f, active, children, mut now) = active_siblings().await;
     let owners = Owners::new().await;
@@ -77,6 +79,22 @@ pub(super) async fn retirement_case6_retained_claim_survives_proof_failure_then_
         let clock = Arc::new(Mutex::new(now + Duration::from_secs(1)));
         let worker = finalizing_parent_worker(&f, clock.clone());
         worker.run_one(&active.id, now).await.unwrap();
+        if !lost_delete {
+            // An acknowledged provider delete can leave Pods or PVCs present
+            // longer than the ordinary retry budget. Dispatch custody must keep
+            // the same StopAgents work due until exact finality is available.
+            use layer2_core::sandbox::work_retry::WORK_RETRY_BUDGET;
+            for _ in 0..=WORK_RETRY_BUDGET {
+                now += Duration::from_secs(6);
+                *clock.lock().unwrap() = now + Duration::from_secs(1);
+                worker.run_one(&active.id, now).await.unwrap();
+            }
+            let pending = f.harness.stored(&active.id).await;
+            assert!(pending.work.attempts > WORK_RETRY_BUDGET);
+            assert!(pending
+                .work
+                .is_due(&rfc3339_at(now + Duration::from_secs(6))));
+        }
         let pending = f.harness.stored(&active.id).await;
         assert_eq!(pending.status, SandboxStatus::Retiring);
         assert_eq!(pending.runtime, active.runtime);
@@ -348,7 +366,10 @@ pub(super) async fn disabled_admission_preserves_legacy_absent_runtime_retiremen
         .is_none());
 }
 
-pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disabled() {
+pub(super) async fn recovered_dispatch_resumes_graceful_stop(
+    capture_enabled: bool,
+    credential_hold: bool,
+) {
     use crate::store::native_retirement_action::{RetirementPhase, RetirementRecords};
     let (f, active, children, mut now, owners, receiver) = failed_close().await;
     let clock = Arc::new(Mutex::new(now + Duration::from_secs(7)));
@@ -383,7 +404,13 @@ pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disa
     receiver.recover_after.store(0, Ordering::SeqCst);
     *f.backend.close_transport.lock().unwrap() = None;
     *f.backend.gc_credentials.lock().unwrap() = Some(f.harness.credentials.clone());
-    let successor = parent_worker_with_retirement_admission(&f, clock.clone(), false);
+    let capture = Arc::new(super::records::UnavailableCapture::default());
+    let successor = parent_worker_with_capture(
+        &f,
+        clock.clone(),
+        capture_enabled,
+        capture_enabled.then(|| capture.clone() as Arc<_>),
+    );
     let child = child_worker(&f, None, "recovered-child");
     now += Duration::from_secs(1200);
     *clock.lock().unwrap() = now + Duration::from_secs(1);
@@ -399,7 +426,7 @@ pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disa
             .action(&active.id)
             .await
             .unwrap(),
-        Some(action)
+        Some(action.clone())
     );
 
     for _ in 0..6 {
@@ -422,6 +449,9 @@ pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disa
         .calls
         .snapshot()
         .contains(&"retire-alternative".into()));
+    if credential_hold {
+        now = credential_hold::resume(&f, &active, now, &clock, &successor, action).await;
+    }
     for _ in 0..10 {
         now += Duration::from_secs(6);
         *clock.lock().unwrap() = now + Duration::from_secs(1);
@@ -433,6 +463,8 @@ pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disa
     let retired = f.harness.stored(&active.id).await;
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert!(retired.runtime.is_none());
+    assert!(retired.credential.current.is_none());
+    assert!(retired.lifecycle.home.as_ref().unwrap().released);
     assert!(f
         .backend
         .retirement_records
@@ -447,6 +479,14 @@ pub(super) async fn recovered_dispatch_resumes_graceful_stop_with_admission_disa
             .filter(|call| call.as_str() == "retire-alternative")
             .count(),
         1
+    );
+    assert_eq!(capture.0.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.as_str() == "retire-suspended")
+            .count(),
+        usize::from(credential_hold)
     );
     receiver.server.abort();
     owners.cleanup().await;

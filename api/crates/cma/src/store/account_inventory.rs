@@ -1,9 +1,10 @@
 use layer1_public::rest::PersonalAgentInventory;
 use layer2_core::resource_access::{
-    ResourceAccessSnapshot, ResourceAccessStoreError, ResourceOwner, ResourceTarget,
+    ResourceAccessService, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceOwner,
+    ResourceTarget,
 };
 use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentListQuery, AgentReadError};
+use layer2_core::sandbox::{AgentInventoryItem, AgentListQuery, AgentReadError};
 use layer2_core::{AgentId, Caller, Capability, CoreError, LaunchId, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -16,10 +17,14 @@ use crate::store::{
     agent_reads::query_owned_agents,
     durability::majority_collection,
     resource_access::{
+        personal_inventory::orphan_fence,
         snapshot_lineage::{read_from, LineageCollections},
         ReadError,
     },
-    sandbox_mongo::{AGENTS, AGENT_COMMANDS, RESOURCE_POLICIES, SANDBOXES, WORKSPACES, WORKTREES},
+    sandbox_mongo::{
+        AGENTS, AGENT_COMMANDS, RESOURCE_POLICIES, RESOURCE_SHARES, SANDBOXES, WORKSPACES,
+        WORKTREES,
+    },
     snapshot_collection,
     trigger_definitions::{decode_launch_aggregate, LAUNCHES},
 };
@@ -168,7 +173,7 @@ impl PersonalAgentInventory for MongoAccountStores {
         caller: &Caller,
         query: &AgentListQuery,
         page: &PageRequest,
-    ) -> Result<Page<Agent>, AgentReadError> {
+    ) -> Result<Page<AgentInventoryItem>, AgentReadError> {
         caller
             .require(Capability::UseOwnSandboxes)
             .map_err(|_| AgentReadError::Forbidden)?;
@@ -188,16 +193,40 @@ impl PersonalAgentInventory for MongoAccountStores {
                         agent_id: agent.id.clone(),
                     },
                 )
-                .await
-                .map_err(|error| match error {
-                    ResourceAccessStoreError::Corrupt => {
+                .await;
+            let snapshot = match snapshot {
+                Ok(snapshot) => snapshot,
+                Err(ResourceAccessStoreError::Corrupt) => {
+                    let facts = orphan_fence(
+                        self.database.client(),
+                        LineageCollections {
+                            agents: &agents,
+                            worktrees: &self.database.collection(WORKTREES),
+                            workspaces: &self.database.collection(WORKSPACES),
+                            sandboxes: &self.database.collection(SANDBOXES),
+                            resource_policies: &self.database.collection(RESOURCE_POLICIES),
+                        },
+                        RESOURCE_SHARES,
+                        &result.items,
+                    )
+                    .await
+                    .map_err(|error| AgentReadError::Access(error.into()))?;
+                    let missing = ResourceAccessService::validate_personal_agent_orphans(
+                        caller, query, page, &result, facts,
+                    )
+                    .map_err(AgentReadError::Access)?
+                    .ok_or_else(|| {
                         AgentReadError::Corrupt("agent inventory lineage is invalid".into())
-                    }
-                    ResourceAccessStoreError::Unavailable => {
-                        AgentReadError::Unavailable("agent inventory is unavailable".into())
-                    }
-                    _ => AgentReadError::NotFound,
-                })?;
+                    })?;
+                    return Ok(AgentInventoryItem::page(result, &missing));
+                }
+                Err(ResourceAccessStoreError::Unavailable) => {
+                    return Err(AgentReadError::Unavailable(
+                        "agent inventory is unavailable".into(),
+                    ));
+                }
+                Err(_) => return Err(AgentReadError::NotFound),
+            };
             if agent.owner != caller.subject
                 || !snapshot.lineage.agent.is_some_and(|current| {
                     current.created_at == agent.created_at
@@ -211,6 +240,6 @@ impl PersonalAgentInventory for MongoAccountStores {
                 ));
             }
         }
-        Ok(result)
+        Ok(AgentInventoryItem::page(result, &Default::default()))
     }
 }

@@ -1,0 +1,293 @@
+//! Exact service authentication for Gateway authority checks and runtime policy reads.
+use super::{bearer, identity, permissions::PermissionEvidence, AuthMode, AuthState};
+use axum::{
+    extract::Request,
+    http::{header, Method, StatusCode},
+    middleware::Next,
+    response::Response,
+};
+use base64::Engine as _;
+use layer1_public::rest::admin::runtime_switches::{
+    VerifiedRuntimeSwitchReader, PROJECTION_PATH, READ_PERMISSION,
+};
+use layer1_public::rest::worker_credentials::{
+    failure, VerifiedGatewayService, WORKER_CLASSIFIER_PATH,
+};
+use layer2_core::{Capability, SubjectId};
+use serde_json::Value;
+use std::time::Duration;
+
+pub fn matches_path(path: &str) -> bool {
+    matches!(
+        path,
+        WORKER_CLASSIFIER_PATH | cma_service_auth::request_audit::PATH | PROJECTION_PATH
+    )
+}
+
+#[derive(Clone)]
+pub struct VerifiedAuditWriter(pub(crate) SubjectId);
+
+impl VerifiedAuditWriter {
+    pub fn subject(&self) -> &SubjectId {
+        &self.0
+    }
+}
+
+pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -> Response {
+    use crate::request_observation::{Consumer, Resolution};
+    let mut observation = Resolution::start(&request, "worker");
+    let projection = request.uri().path() == PROJECTION_PATH;
+    let method = if projection {
+        Method::GET
+    } else {
+        Method::POST
+    };
+    if request.method() != method
+        || request.uri().query().is_some()
+        || request.headers().contains_key(header::COOKIE)
+        || request
+            .headers()
+            .contains_key(super::resource_request::HEADER)
+        || request.headers().contains_key(super::nyxid_proxy::HEADER)
+    {
+        return observation.rejected(rejected(projection));
+    }
+    let Some(token) = bearer::bearer_token(request.headers()) else {
+        return observation.rejected(rejected(projection));
+    };
+    let Some(subject) = service_subject(&token) else {
+        return observation.rejected(rejected(projection));
+    };
+    let audit = request.uri().path() == cma_service_auth::request_audit::PATH;
+    let verified = async {
+        if projection {
+            verify_projection(auth, &token, &subject).await
+        } else {
+            verify(auth, &token, &subject, audit).await
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(2), verified).await {
+        Ok(Ok(Some(subject))) => {
+            if let Some(response) = auth
+                .account_gate(
+                    request.method().as_str(),
+                    request.uri().path(),
+                    &subject,
+                    false,
+                )
+                .await
+            {
+                return observation.rejected(response);
+            }
+            observation.finish("resolved", Consumer::Internal);
+            drop(observation);
+            request
+                .extensions_mut()
+                .insert(layer1_public::AuthenticatedSubject(subject.clone()));
+            if projection {
+                request
+                    .extensions_mut()
+                    .insert(VerifiedRuntimeSwitchReader::new());
+            } else if audit {
+                request
+                    .extensions_mut()
+                    .insert(VerifiedAuditWriter(subject));
+            } else {
+                request
+                    .extensions_mut()
+                    .insert(VerifiedGatewayService::new(subject));
+            }
+            next.run(request).await
+        }
+        Ok(Ok(None)) => observation.rejected(failure(
+            StatusCode::FORBIDDEN,
+            if projection {
+                "runtime_switch_forbidden"
+            } else {
+                "worker_classifier_forbidden"
+            },
+            "Current Gateway machine service authority is required.",
+        )),
+        _ => {
+            observation.finish("unavailable", Consumer::Unknown);
+            failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                if projection {
+                    "runtime_switch_unavailable"
+                } else {
+                    "worker_classifier_unavailable"
+                },
+                "Gateway machine service authority is temporarily unavailable.",
+            )
+        }
+    }
+}
+
+fn rejected(projection: bool) -> Response {
+    failure(
+        StatusCode::UNAUTHORIZED,
+        if projection {
+            "runtime_switch_auth_required"
+        } else {
+            "worker_classifier_auth_required"
+        },
+        "Gateway machine service authentication is required.",
+    )
+}
+
+async fn verify(
+    auth: &AuthState,
+    token: &str,
+    subject: &str,
+    audit: bool,
+) -> Result<Option<SubjectId>, ()> {
+    let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
+        return Ok(None);
+    };
+    if audit
+        && !names
+            .iter()
+            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION)
+    {
+        return Ok(None);
+    }
+    let grants = crate::permissions::capabilities_from_permissions(names);
+    Ok((grants.allows(Capability::ManageProviderBindings)
+        && grants.allows(Capability::ManageGatewayRecords))
+    .then_some(subject))
+}
+
+pub(super) struct RuntimeSwitchReaderBinding {
+    pub(super) subject: SubjectId,
+    pub(super) audience: String,
+}
+
+impl AuthState {
+    /// Restrict runtime policy reads to the explicitly assigned Gateway service.
+    pub fn with_runtime_switch_reader(
+        mut self: std::sync::Arc<Self>,
+        subject: SubjectId,
+        audience: String,
+    ) -> std::sync::Arc<Self> {
+        std::sync::Arc::get_mut(&mut self)
+            .expect("configure the runtime switch reader before sharing auth")
+            .runtime_switch_reader = Some(RuntimeSwitchReaderBinding { subject, audience });
+        self
+    }
+}
+
+async fn verify_projection(
+    auth: &AuthState,
+    token: &str,
+    subject: &str,
+) -> Result<Option<SubjectId>, ()> {
+    let Some(binding) = &auth.runtime_switch_reader else {
+        return Ok(None);
+    };
+    if binding.subject.as_str() != subject
+        || !service_claims(token).is_some_and(|claims| audience_matches(&claims, &binding.audience))
+    {
+        return Ok(None);
+    }
+    let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
+        return Ok(None);
+    };
+    Ok(names
+        .iter()
+        .any(|name| name == READ_PERMISSION)
+        .then_some(subject))
+}
+
+fn audience_matches(claims: &Value, expected: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    match claims.get("aud") {
+        Some(Value::String(aud)) => aud == expected,
+        Some(Value::Array(aud)) => {
+            !aud.is_empty()
+                && aud.iter().all(Value::is_string)
+                && aud.iter().any(|value| value.as_str() == Some(expected))
+        }
+        _ => false,
+    }
+}
+
+async fn verified_permissions(
+    auth: &AuthState,
+    token: &str,
+    subject: &str,
+) -> Result<Option<(SubjectId, Vec<String>)>, ()> {
+    if !matches!(auth.mode, AuthMode::Provider { .. }) {
+        return Err(());
+    }
+    let metadata = auth.metadata().await.map_err(|_| ())?;
+    // Userinfo alone cannot establish that the exact service JWT was verified.
+    if metadata.introspection_endpoint.is_none() {
+        return Err(());
+    }
+    let verified = match identity::verify_subject(auth, &metadata, token).await {
+        Ok(value) => value,
+        Err(super::verification_error::ProviderVerificationError::Rejected(_)) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    if verified.subject != SubjectId::new(subject) || verified.api_expires_at.is_none() {
+        return Ok(None);
+    }
+    let PermissionEvidence::Active(names) = verified.permissions else {
+        return Ok(None);
+    };
+    Ok(Some((verified.subject, names)))
+}
+
+/// This only refuses unsuitable shapes. The exact original bearer must then
+/// pass current provider userinfo AND introspection, binding its signed subject,
+/// access-token type, expiry and permissions before the marker is installed.
+fn service_claims(token: &str) -> Option<Value> {
+    if token.len() > 16 * 1024 || !bearer::permits_ambient_auth(token) {
+        return None;
+    }
+    let parts: Vec<_> = token.split('.').collect();
+    if parts.len() != 3 || parts.iter().any(|part| part.is_empty()) {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(parts[1])
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    Some(claims)
+}
+
+fn service_subject(token: &str) -> Option<String> {
+    let claims = service_claims(token)?;
+    if claims.get("sa").and_then(Value::as_bool) != Some(true)
+        || claims.get("token_type").and_then(Value::as_str) != Some("access")
+        || claims
+            .get("delegated")
+            .is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+        || [
+            "act",
+            "cnf",
+            "resources",
+            "resource",
+            "api_key_id",
+            "allowed_service_ids",
+            "allowed_node_ids",
+            "allow_all_services",
+            "allow_all_nodes",
+            "assistant_forward",
+        ]
+        .iter()
+        .any(|field| claims.get(*field).is_some_and(|value| !value.is_null()))
+    {
+        return None;
+    }
+    claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .filter(|subject| !subject.is_empty() && subject.len() <= 256 && subject.trim() == *subject)
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod runtime_switch_tests;

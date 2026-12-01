@@ -29,26 +29,64 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> DisplayIo for T {}
 
 pub(crate) type Display = tokio_tungstenite::WebSocketStream<Box<dyn DisplayIo>>;
 
-pub(crate) async fn connect(generation: &DesktopGeneration, display: &str) -> Result<Display, ()> {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DisplayOpenFailure {
+    #[cfg(target_os = "linux")]
+    ListenerIdentity,
+    ListenerConnect,
+    WebSocketHandshake,
+    Deadline,
+}
+
+impl DisplayOpenFailure {
+    pub(crate) fn stage(self) -> &'static str {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::ListenerIdentity => "rfb_listener_identity",
+            Self::ListenerConnect => "display_listener_connect",
+            Self::WebSocketHandshake => "local_websocket_handshake",
+            Self::Deadline => "display_connect",
+        }
+    }
+}
+
+pub(crate) async fn connect(
+    generation: &DesktopGeneration,
+    display: &str,
+) -> Result<Display, DisplayOpenFailure> {
+    #[cfg(target_os = "linux")]
+    use DisplayOpenFailure::ListenerIdentity;
+    use DisplayOpenFailure::{Deadline, ListenerConnect, WebSocketHandshake};
+
     tokio::time::timeout(Duration::from_secs(5), async {
         #[cfg(target_os = "linux")]
         if let Some(binding) = &generation.listener {
-            binding.backend.check_current().map_err(|_| ())?;
-            let socket = binding.proxy.connect().await.map_err(|_| ())?;
-            let upstream = handshake(socket, generation.token(), DISPLAY_URL).await?;
-            binding.backend.check_current().map_err(|_| ())?;
+            binding
+                .backend
+                .check_current()
+                .map_err(|_| ListenerIdentity)?;
+            let socket = binding.proxy.connect().await.map_err(|_| ListenerConnect)?;
+            let upstream = handshake(socket, generation.token(), DISPLAY_URL)
+                .await
+                .map_err(|_| WebSocketHandshake)?;
+            binding
+                .backend
+                .check_current()
+                .map_err(|_| ListenerIdentity)?;
             return Ok(upstream);
         }
-        let uri: axum::http::Uri = display.parse().map_err(|_| ())?;
-        let authority = uri.authority().ok_or(())?;
+        let uri: axum::http::Uri = display.parse().map_err(|_| ListenerConnect)?;
+        let authority = uri.authority().ok_or(ListenerConnect)?;
         let socket = tokio::net::TcpStream::connect(authority.as_str())
             .await
-            .map_err(|_| ())?;
-        socket.set_nodelay(true).map_err(|_| ())?;
-        handshake(socket, generation.token(), display).await
+            .map_err(|_| ListenerConnect)?;
+        socket.set_nodelay(true).map_err(|_| ListenerConnect)?;
+        handshake(socket, generation.token(), display)
+            .await
+            .map_err(|_| WebSocketHandshake)
     })
     .await
-    .map_err(|_| ())?
+    .map_err(|_| Deadline)?
 }
 
 async fn handshake(
@@ -82,8 +120,10 @@ pub(super) async fn authenticate(
     leader: i32,
     token_map: &File,
     backend: &mut Option<Arc<OwnedListener>>,
+    stage: &mut &'static str,
 ) -> Result<DisplayBinding, ()> {
     tokio::time::timeout(Duration::from_secs(5), async {
+        *stage = "rfb_listener_identity";
         if backend.is_none() {
             let path = directory.join("rfb.sock");
             let (bound, _) = OwnedListener::discover(&path, leader)
@@ -96,15 +136,20 @@ pub(super) async fn authenticate(
         }
         let backend = backend.as_ref().expect("pinned backend").clone();
         backend.check_current().map_err(|_| ())?;
+        *stage = "listener_authority";
         let published = directory.join("token-ready");
         if !published.is_file() {
             std::fs::File::create(published).map_err(|_| ())?;
         }
+        *stage = "display_listener_connect";
         let (proxy, socket) = OwnedListener::discover(&directory.join("display.sock"), leader)
             .await
             .map_err(|_| ())?;
+        *stage = "local_websocket_handshake";
         let mut stream = handshake(socket, token, DISPLAY_URL).await?;
+        *stage = "rfb_greeting";
         display_greeting(&mut stream).await?;
+        *stage = "rfb_listener_identity";
         backend.check_current().map_err(|_| ())?;
         Ok(DisplayBinding { proxy, backend })
     })

@@ -259,10 +259,21 @@ async fn disabled_behavior_and_enabled_foreign_or_malformed_frames_preserve_effe
         ));
         assert!(effects.try_recv().is_err());
         assert_eq!(pool.available_permits(), CAPACITY);
+        assert_eq!(
+            opened
+                .bridge
+                .output
+                .as_ref()
+                .unwrap()
+                .lock()
+                .await
+                .last_received,
+            Some(3)
+        );
         let malformed = br#"{"method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"unknown","_meta":{"cma":{"runtimeMetadata":{"description":"ignored"}}}}}}"#;
         opened
             .bridge
-            .receive_output(&retained(5, malformed), &capture)
+            .receive_output(&retained(4, malformed), &capture)
             .await
             .unwrap();
         assert!(matches!(

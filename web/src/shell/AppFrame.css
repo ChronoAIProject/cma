@@ -27,12 +27,29 @@
 /*
  * A drag writes widths at pointer cadence. Easing them would leave the column
  * trailing the handle, which reads as lag rather than as smoothness. A frame
- * still resolving its first measured width has no earlier layout to ease from:
- * animating its placeholder slid every control under the pointer on arrival.
+ * resolving a new measured width — on first mount or after a viewport resize —
+ * must snap immediately rather than easing fixed tracks across the narrower
+ * viewport and clipping the centre.
  */
 .frame[data-dragging],
 .frame[data-measuring] {
   transition: none;
+}
+
+.frame__skip-link:focus {
+  inset-block-start: 12px;
+  inset-inline-start: 12px;
+  z-index: 11;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 10px 16px;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-button-floating-fill);
+  border-radius: 8px;
 }
 
 .frame__sidebar {
@@ -148,7 +165,7 @@
   border-left: none;
 }
 
-.frame[data-details-overlay]:not([data-sidebar-overlay]) .frame__details {
+.frame[data-details-overlay]:not([data-sidebar-overlay], [data-details-expanded]) .frame__details {
   position: absolute;
   grid-column: 1 / -1;
   top: 0;
@@ -166,6 +183,16 @@
 
 .frame[data-phone][data-details-overlay]:not([data-sidebar-overlay]) .frame__details {
   width: 100%;
+}
+
+.frame[data-details-expanded] .frame__details {
+  position: absolute;
+  grid-column: 1 / -1;
+  inset: 0;
+  z-index: 10;
+  width: auto;
+  visibility: visible;
+  border: 0;
 }
 
 .frame[data-details-inline] .frame__sidebar {

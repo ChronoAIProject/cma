@@ -1,11 +1,15 @@
 pub use super::dispatcher_authority::Authority;
 pub(super) use super::dispatcher_authority::{current_target, validate_current};
-use super::{journal::valid_response, model::*, BindingPreparation, Journal};
+use super::{
+    journal::valid_response, model::*, retained_recovery::RetainedRecovery, BindingPreparation,
+    Journal,
+};
 use crate::{
     channels::resolver::ResolvedChannel,
     ingress::routing_store::{
         AdmissionError, AdmittedPlan, EventIdentity, PlanStore, StoredTarget,
     },
+    telemetry::external_outcome::{Observation, Scope, Stage},
 };
 use std::sync::Arc;
 
@@ -13,6 +17,10 @@ pub use super::execution_port::{ExecutionPort, StartResult};
 
 #[path = "dispatcher_preparation.rs"]
 mod preparation;
+#[path = "dispatcher_provider_start.rs"]
+mod provider_start;
+#[path = "readiness_acknowledgement.rs"]
+mod readiness_acknowledgement;
 #[cfg(test)]
 pub(super) use preparation::preparation_failure_code;
 
@@ -35,6 +43,7 @@ pub struct Dispatcher {
     journal: Journal,
     authority: Arc<dyn Authority>,
     port: Arc<dyn ExecutionPort>,
+    acknowledgement: Option<readiness_acknowledgement::Acknowledgement>,
 }
 impl Dispatcher {
     pub fn new(
@@ -49,6 +58,7 @@ impl Dispatcher {
             journal,
             authority,
             port,
+            acknowledgement: None,
         }
     }
     pub fn journal(&self) -> &Journal {
@@ -63,6 +73,17 @@ impl Dispatcher {
         target_id: &str,
         worker: &str,
     ) -> Result<DispatchOutcome, ExecutionError> {
+        self.dispatch_with_recovery(identity, target_id, worker, None)
+            .await
+    }
+
+    pub(super) async fn dispatch_with_recovery(
+        &self,
+        identity: &EventIdentity,
+        target_id: &str,
+        worker: &str,
+        recovery: Option<&RetainedRecovery>,
+    ) -> Result<DispatchOutcome, ExecutionError> {
         let plan = self
             .plans
             .load(identity)
@@ -74,6 +95,11 @@ impl Dispatcher {
             .iter()
             .find(|target| target.id == target_id)
             .ok_or(ExecutionError::Invalid)?;
+        if let Some(recovery) = recovery {
+            if let Some(outcome) = self.retained_outcome(&plan, target, recovery).await? {
+                return Ok(outcome);
+            }
+        }
         let mut lease = self.journal.claim(&plan, target, worker).await?;
         let result = match self.run(&plan, target, &mut lease).await {
             Err(ExecutionError::Expired) => match self.journal.expire_pending(&mut lease).await {
@@ -96,12 +122,11 @@ impl Dispatcher {
             }),
             Ok(RunResult::Done(outcome)) => {
                 if let DispatchOutcome::Terminal(Phase::Refused { code }) = &outcome {
-                    self.journal
-                        .observe(
-                            &plan.identity,
-                            crate::activity::Change::refused(target.launch.consumer.as_str(), code),
-                        )
-                        .await;
+                    // The recovery executor reports expiry from the journal
+                    // after relinquishing ownership.
+                    if recovery.is_none() || code != super::expiry::EXPIRED_BEFORE_START {
+                        self.observe_refusal(&plan, target, code).await;
+                    }
                 }
                 self.journal.release(&mut lease).await?;
                 Ok(outcome)
@@ -115,7 +140,21 @@ impl Dispatcher {
             }
         }
     }
-    async fn current(
+    pub(super) async fn observe_refusal(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        code: &str,
+    ) {
+        self.journal
+            .observe(
+                &plan.identity,
+                crate::activity::Change::refused(target.launch.consumer.as_str(), code),
+            )
+            .await;
+    }
+
+    pub(super) async fn current(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
@@ -133,37 +172,43 @@ impl Dispatcher {
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut Lease,
+        acknowledgement_at: Option<tokio::time::Instant>,
     ) -> Result<Option<u64>, ExecutionError> {
         const BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
         if lease.state.binding_preparation.is_none() {
             let current = self.current(plan, target).await?;
             self.journal.renew(lease).await?;
             self.journal.guard(lease).await?;
-            let observed = tokio::time::timeout(BUDGET, async {
-                use super::generation_provenance::GenerationProvenance;
-                match self
-                    .journal
-                    .inherited_binding_generation(&self.plans, plan, target)
-                    .await?
-                {
-                    GenerationProvenance::Fresh => {
-                        self.port.inspect_binding(plan, target, &current).await
+            let inspect = async {
+                tokio::time::timeout(BUDGET, async {
+                    use super::generation_provenance::GenerationProvenance;
+                    match self
+                        .journal
+                        .inherited_binding_generation(&self.plans, plan, target)
+                        .await?
+                    {
+                        GenerationProvenance::Fresh => {
+                            self.port.inspect_binding(plan, target, &current).await
+                        }
+                        GenerationProvenance::Inherited {
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        } => Ok(BindingPreparation::Inherited {
+                            version: 1,
+                            binding_id: target.launch.provider.binding_id.to_string(),
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        }),
                     }
-                    GenerationProvenance::Inherited {
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    } => Ok(BindingPreparation::Inherited {
-                        version: 1,
-                        binding_id: target.launch.provider.binding_id.to_string(),
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    }),
-                }
-            })
-            .await
-            .map_err(|_| ExecutionError::Unavailable)??;
+                })
+                .await
+                .map_err(|_| ExecutionError::Unavailable)?
+            };
+            let observed = self
+                .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, inspect)
+                .await?;
             self.journal
                 .pin_binding_preparation(lease, plan, target, observed)
                 .await?;
@@ -179,10 +224,14 @@ impl Dispatcher {
             if lease.state.event_expires_at <= (self.journal.clock)() {
                 return Err(ExecutionError::Expired);
             }
-            let receipt =
+            let reserve = async {
                 tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent))
                     .await
-                    .map_err(|_| ExecutionError::Unavailable)??;
+                    .map_err(|_| ExecutionError::Unavailable)?
+            };
+            let receipt = self
+                .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, reserve)
+                .await?;
             self.journal
                 .record_binding_preparation(lease, plan, target, receipt)
                 .await?;
@@ -207,6 +256,12 @@ impl Dispatcher {
             )));
         }
         let support = self.port.support(&target.launch.provider);
+        let outcome_scope = Scope {
+            stage: Stage::ProviderStart,
+            operation: &target.id,
+            target: &target.id,
+            admitted_at: plan.admitted_at,
+        };
         if let Phase::Accepted {
             response_id,
             durable_cursor,
@@ -218,10 +273,13 @@ impl Dispatcher {
             if !support.response_replay {
                 return Err(ExecutionError::Unsupported);
             }
+            let body = self.journal.body(lease).await?;
+            self.journal
+                .observe_external(&outcome_scope, Observation::Accepted, None);
             return Ok(RunResult::Replay {
                 response_id: response_id.clone(),
                 durable_cursor: *durable_cursor,
-                body: Box::new(self.journal.body(lease).await?),
+                body: Box::new(body),
             });
         }
         if lease.state.event_expires_at <= (self.journal.clock)() {
@@ -231,17 +289,24 @@ impl Dispatcher {
             return Err(ExecutionError::Unsupported);
         }
         let current = self.current(plan, target).await?;
-        if matches!(lease.state.phase, Phase::Starting | Phase::Unknown)
-            && !support.exact_body_idempotency
-        {
+        let recovering = matches!(lease.state.phase, Phase::Starting | Phase::Unknown);
+        if recovering && !support.exact_body_idempotency {
             self.journal.transition(lease, Phase::Unknown).await?;
+            self.journal
+                .observe_external(&outcome_scope, Observation::NoIdempotency, None);
             return Ok(RunResult::Done(DispatchOutcome::Unknown));
         }
         // Pending has no prepared body or durable start marker. A Prepared
         // target may already have posted from another owner and been refused.
         let first_attempt = lease.state.phase == Phase::Pending;
+        let acknowledgement_at = matches!(lease.state.phase, Phase::Pending | Phase::Prepared)
+            .then(|| self.preparation_acknowledgement_at(plan, target, &current))
+            .flatten();
         if first_attempt {
-            if let Err(error) = self.prepare_pending(plan, target, lease, current).await {
+            if let Err(error) = self
+                .prepare_pending(plan, target, lease, current.clone(), acknowledgement_at)
+                .await
+            {
                 self.observe_preparation_failure(plan, target, &error).await;
                 return Err(error);
             }
@@ -251,7 +316,22 @@ impl Dispatcher {
         // Media/conversation preparation has its own bound. Renew the still
         // owned lease so it cannot consume the subsequent acceptance budget.
         self.journal.renew(lease).await?;
-        if let Err(error) = self.port.prepare_continuations(plan, target, &body).await {
+        let continuations = self.port.prepare_continuations(plan, target, &body);
+        let acknowledgement_at = acknowledgement_at.filter(|_| {
+            body.delivery.destination.is_origin()
+                && readiness_acknowledgement::allows_acknowledgement(&body.delivery.policy)
+        });
+        if let Err(error) = self
+            .wait_for_preparation(
+                plan,
+                target,
+                lease,
+                &current,
+                acknowledgement_at,
+                continuations,
+            )
+            .await
+        {
             self.observe_preparation_failure(plan, target, &error).await;
             return Err(error);
         }
@@ -294,94 +374,64 @@ impl Dispatcher {
         let timing = attempt.clone().map(|a| {
             crate::telemetry::timing::IngressTiming::with_provider_start("routed", Some(a))
         });
+        let mut submitted = false;
+        let on_submit = (recovering && self.journal.external_outcomes.is_some()).then(|| {
+            Box::new(|| {
+                submitted = true;
+                self.journal
+                    .observe_external(&outcome_scope, Observation::ReplayingRequest, None);
+            }) as Box<dyn FnOnce() + Send>
+        });
         let started = scope
             .run(
                 "provider_acceptance",
-                self.port
-                    .start_observed(&body, &target.launch.provider, credential, timing),
+                self.port.start_observed(
+                    &body,
+                    &target.launch.provider,
+                    credential,
+                    timing,
+                    on_submit,
+                ),
             )
-            .await?;
-        *lease = scope.execution();
-        match started {
-            StartResult::Accepted { response_id } if valid_response(&response_id) => {
-                if let Some(attempt) = &attempt {
-                    attempt.accepted();
-                }
-                self.journal
-                    .transition(
-                        lease,
-                        Phase::Accepted {
-                            response_id: response_id.clone(),
-                            durable_cursor: None,
-                        },
-                    )
-                    .await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Accepted,
-                            Some(response_id.clone()),
-                        ),
-                    )
-                    .await;
-                if support.response_replay {
-                    Ok(RunResult::Replay {
-                        body: Box::new(body),
-                        response_id,
-                        durable_cursor: None,
-                    })
-                } else {
-                    Err(ExecutionError::Unsupported)
-                }
-            }
-            StartResult::NotAccepted => {
-                self.journal.transition(lease, Phase::Prepared).await?;
-                Ok(RunResult::Done(DispatchOutcome::Retry))
-            }
-            StartResult::NotAcceptedWithCode { code } => {
-                self.journal.record_non_admission(lease, &code).await?;
-                let mut change = crate::activity::Change::state(
-                    target.launch.consumer.as_str(),
-                    crate::activity::ConsumerState::Queued,
-                    None,
-                );
-                change.last_non_admission_code = Some(code);
-                self.journal.observe(&plan.identity, change).await;
-                self.journal.transition(lease, Phase::Prepared).await?;
-                Ok(RunResult::Done(DispatchOutcome::Retry))
-            }
-            StartResult::Rejected { code } if !code.is_empty() && code.len() <= 128 => {
-                let phase = Phase::Refused { code };
-                self.journal.transition(lease, phase.clone()).await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Refused,
-                            None,
-                        ),
-                    )
-                    .await;
-                Ok(RunResult::Done(DispatchOutcome::Terminal(phase)))
-            }
-            _ => {
-                self.journal.transition(lease, Phase::Unknown).await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Unknown,
-                            None,
-                        ),
-                    )
-                    .await;
-                Ok(RunResult::Done(DispatchOutcome::Unknown))
-            }
+            .await;
+        let provider_returned = started.is_ok();
+        let accepted = matches!(
+            &started,
+            Ok(StartResult::Accepted { response_id }) if valid_response(response_id)
+        );
+        if let (true, Some(attempt)) = (accepted, &attempt) {
+            attempt.accepted();
         }
+        let result = match started {
+            Ok(started) => {
+                *lease = scope.execution();
+                self.finish_provider_start(plan, target, lease, body, current, started)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if recovering {
+            if submitted {
+                self.observe_provider_recovery(&outcome_scope, &result, provider_returned);
+            }
+        } else if accepted
+            && matches!(
+                result,
+                Err(ExecutionError::Unavailable | ExecutionError::Uncertain)
+            )
+        {
+            self.journal
+                .observe_external(&outcome_scope, Observation::WriteUnconfirmed, None);
+        } else if matches!(result, Ok(RunResult::Done(DispatchOutcome::Unknown))) {
+            let observation = if support.exact_body_idempotency {
+                Observation::ProviderUncertain
+            } else {
+                Observation::NoIdempotency
+            };
+            self.journal
+                .observe_external(&outcome_scope, observation, None);
+        }
+        result
     }
 }
 enum RunResult {

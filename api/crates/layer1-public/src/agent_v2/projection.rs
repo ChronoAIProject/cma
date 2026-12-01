@@ -6,6 +6,7 @@ pub(super) const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(super) struct Preferences {
     pub message_bindings: bool,
     pub tool_output: bool,
+    pub tool_exit_codes: bool,
     pub retained_output: bool,
     pub external_approval: bool,
 }
@@ -15,6 +16,7 @@ impl Preferences {
         Self {
             message_bindings: message_bindings(headers),
             tool_output: tool_output(headers),
+            tool_exit_codes: tool_exit_codes(headers),
             retained_output: retained_output(headers),
             external_approval: preference(headers, super::external_approval::PREFERENCE),
         }
@@ -60,11 +62,20 @@ pub(super) fn items(
     identity: &str,
     tool_output: bool,
     retained_output: bool,
+    tool_exit_codes: bool,
 ) -> Result<Vec<EventItem>, Error> {
     let mut bytes = 2048;
     let mut result = Vec::new();
     for entry in &window.entries {
         let mut kind = entry.kind.clone();
+        if !tool_exit_codes
+            && matches!(
+                kind,
+                Some(layer2_core::sandbox::agent_io::AgentEventKind::ToolExitCodeReported { .. })
+            )
+        {
+            kind = None;
+        }
         if !tool_output {
             if matches!(
                 kind,
@@ -116,6 +127,10 @@ pub(super) fn live_timestamps(headers: &axum::http::HeaderMap) -> bool {
 
 pub(super) fn tool_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-tool-output")
+}
+
+pub(crate) fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
+    preference(headers, "cma-tool-exit-codes")
 }
 
 pub(super) fn retained_output(headers: &axum::http::HeaderMap) -> bool {

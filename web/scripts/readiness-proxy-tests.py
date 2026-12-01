@@ -10,6 +10,7 @@ import http.client
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -24,6 +25,11 @@ STORE_DOWN = {
 WORKERS_DOWN = {
     "status": "not-ready", "reason": "workers", "dependency": {"reason": None}
 }
+STREAM_OPEN = b"event: open\ndata: started\n\n"
+STREAM_END = b"event: completed\ndata: finished\n\n"
+STREAM_BODY = STREAM_OPEN + b"data: " + b"x" * 4096 + b"\n\n" + STREAM_END
+ASSET_PATH = "/assets/entry-Dra1n.js"
+ASSET_BODY = b"export const retained = true;\n"
 
 
 def docker(*args):
@@ -63,6 +69,16 @@ class WebReadiness(unittest.TestCase):
             config,
         )
         config = config.replace("/usr/share/nginx/html", "/tmp/readiness-static")
+        # Exercise the same Web routes with a refused primary and a reachable backup.
+        _, _, web_server = config.partition("\nserver {")
+        config += """
+upstream unavailable_agent_manager {
+    server 127.0.0.1:18082 max_fails=0;
+    server 127.0.0.1:18080 backup;
+}
+server {""" + web_server.replace("listen 8080;", "listen 8081;").replace(
+            "http://127.0.0.1:18080", "http://unavailable_agent_manager"
+        )
         # Credentials would make the fake backend fail, proving anonymous use.
         config += """
 server {
@@ -88,6 +104,29 @@ server {
         }
         return 202 '{"reached":"agent-manager"}';
     }
+    location = /auth/service-authorization/callback {
+        add_header Cache-Control 'private, no-store' always;
+        add_header Referrer-Policy no-referrer always;
+        if ($arg_state = invalid) { return 400 '{"code":"invalid_request"}'; }
+        if ($arg_state = unknown) { return 409 '{"code":"authorization_changed"}'; }
+        return 200 '{"code":"cancelled"}';
+    }
+    location = /auth/session {
+        return 401 '{"code":"authentication_required"}';
+    }
+    location = /api/v1/sandboxes {
+        add_header X-Fixture-Origin agent-manager always;
+        if ($arg_status = 502) { return 502 '{"code":"origin_bad_gateway"}'; }
+        if ($arg_status = 503) { return 503 '{"code":"origin_unavailable"}'; }
+        if ($arg_status = 504) { return 504 '{"code":"origin_timeout"}'; }
+        return 200 '{"items":[]}';
+    }
+"""
+        config += """    location = /api/drain-stream {
+        default_type text/event-stream;
+        limit_rate 1024;
+        alias /tmp/readiness-static/drain-stream;
+    }
 """
         # Any API body the web proxy forwards reaches the fake Agent Manager.
         config += """    location /api/ {
@@ -100,24 +139,40 @@ server {
         config += "server { listen 18081; return 404; }\n"
         (directory / "default.conf").write_text(config)
         (directory / "index.html").write_text("<!doctype html><title>SPA fixture</title>")
+        (directory / "drain-stream").write_bytes(STREAM_BODY)
+        (directory / "entry-Dra1n.js").write_bytes(ASSET_BODY)
+        for name in ("web-clear-drain.sh", "web-prestop.sh"):
+            script = directory / name
+            shutil.copyfile(ROOT / "web/scripts" / name, script)
+            script.chmod(0o755)
         image = re.search(r"^FROM (nginxinc/\S+) AS runtime$", (ROOT / "web/Dockerfile").read_text(), re.M)[1]
         cls.container = docker(
-            "run", "--detach", "--rm", "--publish", "127.0.0.1::8080",
+            "run", "--detach", "--publish", "127.0.0.1::8080",
+            "--publish", "127.0.0.1::8081",
             "--volume", f"{directory}/default.conf:/etc/nginx/conf.d/default.conf:ro",
             "--volume", f"{directory}/index.html:/tmp/readiness-static/index.html:ro",
+            "--volume", f"{directory}/drain-stream:/tmp/readiness-static/drain-stream:ro",
+            "--volume", f"{directory}/entry-Dra1n.js:/tmp/readiness-static{ASSET_PATH}:ro",
+            "--volume", f"{directory}/web-clear-drain.sh:/docker-entrypoint.d/40-clear-web-drain.sh:ro",
+            "--volume", f"{directory}/web-prestop.sh:/usr/local/bin/cma-web-prestop:ro",
             image,
         )
         cls.addClassCleanup(docker, "rm", "--force", cls.container)
         cls.port = int(docker("port", cls.container, "8080/tcp").rsplit(":", 1)[1])
+        cls.wait_for_status("/", 200)
+
+    @classmethod
+    def wait_for_status(cls, path, status):
         deadline = time.monotonic() + 15
-        while True:
+        while time.monotonic() < deadline:
             try:
-                cls.get("/")
-                break
+                response = cls.get(path)
+                if response[0] == status:
+                    return response
             except (OSError, http.client.HTTPException):
-                if time.monotonic() >= deadline:
-                    raise AssertionError(docker("logs", cls.container))
-                time.sleep(0.1)
+                pass
+            time.sleep(0.1)
+        raise AssertionError(docker("logs", cls.container))
 
     @classmethod
     def get(cls, path):
@@ -129,8 +184,8 @@ server {
                            headers={"Content-Type": "application/json"})
 
     @classmethod
-    def request(cls, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+    def request(cls, method, path, body=None, headers=None, port=None):
+        connection = http.client.HTTPConnection("127.0.0.1", port or cls.port, timeout=10)
         try:
             connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
@@ -147,6 +202,35 @@ server {
         self.assertNotIn("location", response[1])
         self.assertEqual(response[2], json.dumps(READY).encode())
 
+    def test_web_prestop_withdraws_readiness_while_proxy_stream_completes(self):
+        status, headers, body = self.get("/web-readyz")
+        self.assertEqual((status, headers["cache-control"], body), (200, "no-store", b"ready\n"))
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        hook = None
+        try:
+            connection.request("GET", "/api/agent-manager/drain-stream")
+            stream = connection.getresponse()
+            self.assertEqual(stream.status, 200)
+            self.assertEqual(stream.read(len(STREAM_OPEN)), STREAM_OPEN)
+            hook = subprocess.Popen(["docker", "exec", self.container, "/usr/local/bin/cma-web-prestop"])
+            _, headers, body = self.wait_for_status("/web-readyz", 503)
+            self.assertEqual((headers["cache-control"], body), ("no-store", b"draining\n"))
+            status, headers, body = self.get(ASSET_PATH)
+            self.assertEqual((status, body), (200, ASSET_BODY))
+            self.assertIn("immutable", headers["cache-control"])
+            self.assertEqual(self.get("/")[0], 200)
+            self.assertTrue(ready(self.get("/ready")))
+            self.assertEqual(stream.read(), STREAM_BODY[len(STREAM_OPEN):])
+            self.assertIsNone(hook.poll(), "preStop returned before the stream completed")
+        finally:
+            connection.close()
+            docker("restart", "--timeout", "5", self.container)
+            if hook is not None:
+                hook.wait(timeout=10)
+            type(self).port = int(docker("port", self.container, "8080/tcp").rsplit(":", 1)[1])
+        _, headers, body = self.wait_for_status("/web-readyz", 200)
+        self.assertEqual((headers["cache-control"], body), ("no-store", b"ready\n"))
+
     def test_not_ready_preserves_503_and_body(self):
         for state, body in [("store", STORE_DOWN), ("workers", WORKERS_DOWN)]:
             with self.subTest(state=state):
@@ -158,6 +242,33 @@ server {
                 self.assertEqual(response[2], json.dumps(body).encode())
                 self.assertFalse(ready(response))
 
+    def test_agent_manager_refusal_returns_503_without_trying_backup(self):
+        port = int(docker("port", self.container, "8081/tcp").rsplit(":", 1)[1])
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for method, path in [("GET", "/sandboxes"), ("POST", "/agents"),
+                                 ("DELETE", "/sandboxes/sandbox-a")]:
+                with self.subTest(prefix=prefix, method=method):
+                    started = time.monotonic()
+                    status, headers, body = self.request(method, prefix + path, port=port)
+                    self.assertLess(time.monotonic() - started, 2)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(headers["content-type"], "application/problem+json")
+                    self.assertEqual(headers["cache-control"], "no-store")
+                    self.assertEqual(headers["x-content-type-options"], "nosniff")
+                    self.assertEqual(headers["referrer-policy"], ["strict-origin-when-cross-origin"])
+                    self.assertEqual(json.loads(body)["code"], "agent_manager_unavailable")
+
+    def test_agent_manager_origin_errors_pass_through(self):
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for status, code in [(502, "origin_bad_gateway"), (503, "origin_unavailable"),
+                                 (504, "origin_timeout")]:
+                with self.subTest(prefix=prefix, status=status):
+                    actual, headers, body = self.get(f"{prefix}/sandboxes?status={status}")
+                    self.assertEqual(actual, status)
+                    self.assertEqual(headers["x-fixture-origin"], "agent-manager")
+                    self.assertEqual(body, json.dumps({"code": code}, separators=(",", ":")).encode())
+            self.assertEqual(self.get(prefix + "/sandboxes")[0], 200)
+
     def test_spa_fallback_cannot_satisfy_readiness(self):
         for path in ["/", "/ready/", "/ready/nested", "/ready-other"]:
             with self.subTest(path=path):
@@ -165,6 +276,25 @@ server {
                 self.assertEqual(response[0], 200)
                 self.assertIn(b"SPA fixture", response[2])
                 self.assertFalse(ready(response))
+
+    def test_service_authorization_callback_has_only_no_referrer(self):
+        for state, status, code in [
+            ("known", 200, "cancelled"),
+            ("invalid", 400, "invalid_request"),
+            ("unknown", 409, "authorization_changed"),
+        ]:
+            with self.subTest(state=state):
+                actual_status, headers, body = self.get(
+                    f"/auth/service-authorization/callback?state={state}&error=access_denied"
+                )
+                self.assertEqual(actual_status, status)
+                self.assertEqual(json.loads(body), {"code": code})
+                self.assertEqual(headers["referrer-policy"], ["no-referrer"])
+                self.assertEqual(headers["cache-control"], "private, no-store")
+
+        status, headers, _ = self.get("/auth/session")
+        self.assertEqual(status, 401)
+        self.assertEqual(headers["referrer-policy"], ["strict-origin-when-cross-origin"])
 
     def test_legal_document_and_artifact_bodies_reach_the_agent_manager(self):
         # 1 MiB of Markdown or decoded artifact bytes is legal; JSON and base64

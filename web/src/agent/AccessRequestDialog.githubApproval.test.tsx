@@ -75,8 +75,22 @@ it('requires the owner to choose a repo-capable connection and replays the exact
             {
               id: 'profile-only',
               label: 'Profile access',
-              granted_scopes: ['read:user'],
+              granted_scopes: ['public_repo', 'read:user'],
+              account: { login: 'repository-owner', observed_scopes: ['public_repo', 'read:user'] },
               manage_url: 'https://nyx.example/keys/profile-only',
+            },
+            {
+              id: 'unverified-repository-access',
+              label: 'Unverified repository access',
+              granted_scopes: ['repo'],
+              manage_url: 'https://nyx.example/keys/unverified-repository-access',
+            },
+            {
+              id: 'stale-repository-access',
+              label: 'Stale repository access',
+              granted_scopes: ['repo'],
+              account: { login: 'stale-owner', observed_scopes: ['read:user'] },
+              manage_url: 'https://nyx.example/keys/stale-repository-access',
             },
             {
               id: 'repository-access',
@@ -93,19 +107,42 @@ it('requires the owner to choose a repo-capable connection and replays the exact
   const first = show();
   expect(await screen.findByText(/Shared workspace/)).toBeVisible();
   expect(screen.getByText('agent-two')).toBeVisible();
-  expect(screen.getByText('Currently selected connection: profile-only')).toBeVisible();
-  expect(await screen.findByText('GitHub account @repository-owner')).toBeVisible();
-  expect(screen.getByText('Live scopes — repo, read:user')).toBeVisible();
+  expect(await screen.findByText(/Current applied connection · Profile access/)).toBeVisible();
+  expect(await screen.findAllByText('GitHub account @repository-owner')).toHaveLength(2);
+  expect(screen.getByText('Observed scopes: repo, read:user')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-  expect(screen.queryByRole('button', { name: /Select Profile access/ })).not.toBeInTheDocument();
-  await userEvent.click(await screen.findByRole('button', { name: /Select Repository access/ }));
+  expect(screen.getByRole('radio', { name: /^Profile access/ })).toBeDisabled();
+  expect(screen.getByText('Live repository permissions could not be verified.')).toBeVisible();
+  expect(screen.getByRole('radio', { name: /Unverified repository access/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh GitHub connections' }));
+  expect(await screen.findAllByText('GitHub account @repository-owner')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: /Stale repository access/ })).toBeDisabled();
+  const choice = await screen.findByRole('radio', { name: /^Repository access/ });
+  expect(choice).not.toBeChecked();
+  expect(screen.getByText(/Some connections share a GitHub account/)).toBeVisible();
+  await userEvent.click(choice);
+  expect(screen.getByText('Selected for approval')).toBeVisible();
+  expect(screen.getByText(/Current applied connection · Profile access/)).toBeVisible();
+  expect(decide).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh GitHub connections' }));
+  expect(await screen.findByRole('radio', { name: /^Repository access/ })).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  expect(decide).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('radio', { name: /^Repository access/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
   expect(await screen.findByText('Lost selected approval response')).toBeVisible();
   first.unmount();
   show();
   const retry = await screen.findByRole('button', { name: 'Retry access decision' });
-  expect(await screen.findByRole('button', { name: /Select Repository access/ })).toBeDisabled();
+  expect(await screen.findByRole('radio', { name: /^Repository access/ })).toBeDisabled();
+  expect(
+    screen.getByText(/Waiting to confirm the access decision · Repository access/),
+  ).toBeVisible();
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'applying' }]);
   await userEvent.click(retry);
+  expect(await screen.findByText(/Approved, waiting to apply · Repository access/)).toBeVisible();
+  expect(screen.getByText('The current GitHub connection could not be confirmed.')).toBeVisible();
   await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[0]?.[6]).toEqual({
     sandbox_id: scope.sandbox_id,
@@ -116,6 +153,54 @@ it('requires the owner to choose a repo-capable connection and replays the exact
   expect(decide.mock.calls[1]?.[3]).toBe(decide.mock.calls[0]?.[3]);
   expect(decide.mock.calls[1]?.[6]).toEqual(decide.mock.calls[0]?.[6]);
 });
+
+it.each([{ scopes: [] }, { scopes: ['read:user'] }])(
+  'refreshes observed permissions after an owner grants repository access (%j)',
+  async ({ scopes: initialScopes }) => {
+    vi.mocked(accessRequests.list).mockResolvedValue([
+      {
+        ...request,
+        github_approval: {
+          sandbox_id: 'sandbox-one',
+          sandbox_name: 'Shared workspace',
+          other_agents: [],
+          current_user_service_id: 'repository-access',
+          scope_revision: 3,
+          credential_generation: 7,
+        },
+      },
+    ]);
+    let observedScopes = initialScopes;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          owner: 'owner',
+          github: {
+            manage_url: 'https://nyx.example/keys',
+            connections: [
+              {
+                id: 'repository-access',
+                label: 'Repository access',
+                granted_scopes: ['repo'],
+                manage_url: 'https://nyx.example/keys/repository-access',
+                account: { login: 'repository-owner', observed_scopes: observedScopes },
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    show();
+    expect(await screen.findByText('GitHub account @repository-owner')).toBeVisible();
+    expect(screen.getByRole('radio', { name: /Repository access/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    observedScopes = ['repo'];
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh GitHub connections' }));
+    await userEvent.click(await screen.findByRole('radio', { name: /Repository access/ }));
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  },
+);
 
 it('requires fresh consent after a definitely refused stale generation, including after reload', async () => {
   const context = {
@@ -160,6 +245,7 @@ it('requires fresh consent after a definitely refused stale generation, includin
               id: 'repository-access',
               label: 'Repository access',
               granted_scopes: ['repo'],
+              account: { login: 'repository-owner', observed_scopes: ['repo'] },
               manage_url: 'https://nyx.example/keys/repository-access',
             },
           ],
@@ -168,7 +254,7 @@ it('requires fresh consent after a definitely refused stale generation, includin
     }),
   );
   const first = show();
-  await userEvent.click(await screen.findByRole('button', { name: /Select Repository access/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: /Repository access/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
   expect(
     await screen.findByText('GitHub access changed before approval. Choose again.'),
@@ -181,7 +267,7 @@ it('requires fresh consent after a definitely refused stale generation, includin
   expect(await screen.findByRole('button', { name: 'Approve' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
   expect(writes).toHaveLength(1);
-  await userEvent.click(await screen.findByRole('button', { name: /Select Repository access/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: /Repository access/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[0]?.choice).toMatchObject({ scope_revision: 3, credential_generation: 7 });
@@ -229,6 +315,7 @@ it('preserves an exact retry for generic conflict until durable request state is
               id: 'repository-access',
               label: 'Repository access',
               granted_scopes: ['repo'],
+              account: { login: 'repository-owner', observed_scopes: ['repo'] },
               manage_url: 'https://nyx.example/keys/repository-access',
             },
           ],
@@ -237,14 +324,20 @@ it('preserves an exact retry for generic conflict until durable request state is
     }),
   );
   show();
-  await userEvent.click(await screen.findByRole('button', { name: /Select Repository access/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: /Repository access/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
   await screen.findByText('The request already changed.');
   expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: /Select Repository access/ })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: /Repository access/ })).toBeDisabled();
   expect(sessionStorage.length).toBe(1);
   await userEvent.click(screen.getByRole('button', { name: 'Retry access decision' }));
   await screen.findByText(/Verifying the updated Agent key/, {}, { timeout: 5000 });
+  expect(
+    screen.queryByText(/Approved, waiting to apply · Repository access/),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/Waiting to confirm the access decision · Repository access/),
+  ).toBeVisible();
   expect(writes).toHaveLength(2);
   expect(writes[1]).toBe(writes[0]);
   expect(screen.queryByRole('button', { name: 'Retry access decision' })).not.toBeInTheDocument();

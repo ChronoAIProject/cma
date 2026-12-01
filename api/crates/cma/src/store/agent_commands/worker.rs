@@ -11,6 +11,7 @@ use super::ApplyError;
 use crate::store::agent_log_segments::{
     command_worker, terminal, transaction_scope::TransactionScope,
 };
+use crate::telemetry::command_reconcile::{self, Outcome, SettlementConfirmation};
 
 pub(in crate::store) enum Change {
     Reconcile(layer2_core::ids::AgentCommandId),
@@ -51,41 +52,11 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         use layer2_core::sandbox::agent_io::AgentCommandStore;
-        use mongodb::bson::doc;
-        let mut command = self
+        let command = self
             .get_command(id)
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
-        if matches!(
-            command.receipt.envelope.actor,
-            layer2_core::sandbox::agent_io::AgentActor::Trigger { .. }
-        ) {
-            return super::super::trigger_first_messages::reject_unclaimed(
-                self,
-                &command,
-                expected_revision,
-                code,
-                now,
-            )
-            .await;
-        }
-        command.reject_unclaimed(expected_revision, code, now)?;
-        let mut fields = super::records::document(&command)?;
-        fields.remove("_id");
-        let revision = super::super::sandbox_mongo::signed(expected_revision, "command revision")
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        let result = self
-            .agent_commands
-            .update_one(
-                doc! { "_id": id.as_str(), "revision": revision },
-                doc! { "$set": fields },
-            )
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        if result.matched_count != 1 {
-            return Err(CommandLedgerError::StaleClaim);
-        }
-        Ok(())
+        super::unclaimed::run(self, &command, expected_revision, code, now).await
     }
 
     async fn command_work_page(
@@ -96,7 +67,11 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         use mongodb::bson::doc;
         layer2_core::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
-        let mut filter = doc! { "status": { "$in": ["queued", "in_progress", "waiting_action"] } };
+        let mut filter = doc! {
+            "status": { "$in": ["queued", "in_progress", "waiting_action"] },
+            "_id": { "$type": "string" },
+            "$expr": { "$not": [super::reconcile_park::active()] },
+        };
         if self
             .empty_discovery
             .empty(
@@ -112,7 +87,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             });
         }
         if let Some(cursor) = &page.cursor {
-            filter.insert("_id", doc! { "$gt": cursor });
+            filter.insert("_id", doc! { "$type": "string", "$gt": cursor });
         }
         let mut cursor = self
             .agent_commands
@@ -126,27 +101,61 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut items = Vec::new();
+        let mut examined = 0;
+        let mut last = page.cursor.clone();
+        let mut next = None;
         while let Some(document) = cursor
             .try_next()
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?
         {
-            items.push(super::records::read(&document)?);
+            if examined == page.limit {
+                next = last;
+                break;
+            }
+            examined += 1;
+            let id = document
+                .get_str("_id")
+                .map_err(|_| CommandLedgerError::Corrupt)?;
+            last = Some(id.to_owned());
+            match super::records::read(&document) {
+                Ok(command) => items.push(command),
+                Err(CommandLedgerError::Corrupt) => {
+                    super::reconcile_park::malformed(self, &document).await?
+                }
+                Err(error) => return Err(error),
+            }
         }
-        self.empty_discovery.observed(
-            super::super::empty_discovery::Kind::Commands,
-            items.is_empty(),
-        );
-        layer2_core::sandbox::agent_io::finish_command_work_page(items, page)
+        self.empty_discovery
+            .observed(super::super::empty_discovery::Kind::Commands, examined == 0);
+        let mut result = layer2_core::sandbox::agent_io::finish_command_work_page(items, page)?;
+        result.next = next;
+        Ok(result)
     }
 
     async fn reconcile_command(
         &self,
         id: &layer2_core::ids::AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        let (command, outcome) = transaction_observed(self, Change::Reconcile(id.clone())).await?;
+        let ((command, outcome), transaction_attempt) =
+            transaction_observed(self, Change::Reconcile(id.clone())).await?;
         if let Some(outcome) = outcome {
             outcome.record();
+            match (outcome, command.as_ref()) {
+                (Outcome::Settled, Some(command)) => {
+                    command_reconcile::settled(
+                        id,
+                        transaction_attempt,
+                        command.status,
+                        SettlementConfirmation::CommitAcknowledged,
+                    );
+                }
+                (Outcome::Blocked(block), command) => block.log(
+                    id.as_str(),
+                    command.map(|row| row.receipt.envelope.agent_id.as_str()),
+                ),
+                _ => {}
+            }
         }
         command.ok_or(CommandLedgerError::NotFound)
     }
@@ -249,19 +258,17 @@ async fn transaction(
 ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
     transaction_observed(store, change)
         .await
-        .map(|(command, _)| command)
+        .map(|((command, _), _)| command)
 }
 
-pub(in crate::store) type TransactionResult = (
-    Option<AdmittedAgentCommand>,
-    Option<crate::telemetry::command_reconcile::Outcome>,
-);
+pub(in crate::store) type TransactionResult = (Option<AdmittedAgentCommand>, Option<Outcome>);
 
 async fn transaction_observed(
     store: &MongoSandboxStore,
     change: Change,
-) -> Result<TransactionResult, CommandLedgerError> {
-    for _ in 0..TRANSACTION_ATTEMPTS {
+) -> Result<(TransactionResult, usize), CommandLedgerError> {
+    let reconciling = matches!(&change, Change::Reconcile(_));
+    for attempt in 1..=TRANSACTION_ATTEMPTS {
         let mut session = store
             .client
             .start_session()
@@ -270,10 +277,18 @@ async fn transaction_observed(
         let mut scope = TransactionScope::start(&mut session)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
+        if reconciling {
+            command_reconcile::transaction_started(attempt);
+        }
         let applied = Box::pin(command_worker::worker(store, &change, &mut scope)).await;
         let session = scope.release();
         let (result, receipt) = match applied {
             Ok(result) => result,
+            Err(ApplyError::Domain(CommandLedgerError::Conflict)) if reconciling => {
+                let _ = session.abort_guarded().await;
+                tokio::task::yield_now().await;
+                continue;
+            }
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 return Err(error);
@@ -288,11 +303,33 @@ async fn transaction_observed(
             }
         };
         match commit_transaction(session).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => return Ok((result, attempt)),
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) => {
+                if let (Some(command), Some(Outcome::Blocked(block))) = &result {
+                    if super::reconcile_park::confirmed(
+                        store,
+                        command.receipt.envelope.command_id.as_str(),
+                        *block,
+                        session.operation_time(),
+                    )
+                    .await?
+                    {
+                        return Ok((result, attempt));
+                    }
+                    return Err(CommandLedgerError::Unavailable);
+                }
                 if terminal::reconcile(store, receipt.as_ref(), session.operation_time()).await? {
-                    return Ok(result);
+                    return Ok((result, attempt));
+                }
+                if let (Some(command), Some(Outcome::Settled)) = &result {
+                    Box::pin(super::reconcile_readback::observe(
+                        store,
+                        command,
+                        attempt,
+                        session.operation_time(),
+                    ))
+                    .await;
                 }
                 return Err(CommandLedgerError::Unavailable);
             }

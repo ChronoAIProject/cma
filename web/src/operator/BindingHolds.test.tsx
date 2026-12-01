@@ -14,7 +14,7 @@ it('groups the same Sandbox without adding distinct reporter attempts or exposin
   const client = operatorClient();
   client.admin.bindingHolds.mockResolvedValue(heldBindings());
   render(<BindingHolds client={client} />);
-  expect(await screen.findByText('1 observed Sandboxes')).toBeVisible();
+  expect(await screen.findByText('1 Sandbox with deferred bindings')).toBeVisible();
   expect(screen.getAllByRole('heading', { name: 'Sandbox sbx_observed' })).toHaveLength(1);
   expect(screen.getByText('Alex Chen')).toBeVisible();
   expect(screen.getByText('Name unavailable')).toBeVisible();
@@ -23,7 +23,9 @@ it('groups the same Sandbox without adding distinct reporter attempts or exposin
   expect(screen.getByText('Retrying at observation time')).toBeVisible();
   expect(screen.getByText('Not recorded')).toBeVisible();
   expect(screen.getByText(/1 sampled reporters were unavailable/)).toBeVisible();
-  expect(screen.getByText(/does not establish deployment-wide health/)).toBeVisible();
+  expect(
+    screen.getByText(/counts only Sandboxes whose runtime binding has been deferred/),
+  ).toBeVisible();
   expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
 });
@@ -37,7 +39,7 @@ it('reports an empty partial observation without declaring a recovered or health
     unavailable_reporters: 3,
   });
   render(<BindingHolds client={client} />);
-  expect(await screen.findByText('0 observed Sandboxes')).toBeVisible();
+  expect(await screen.findByText('0 Sandboxes with deferred bindings')).toBeVisible();
   expect(screen.getByText('No held bindings were observed in the returned samples.')).toBeVisible();
   expect(screen.getByText(/Incomplete observation/)).toBeVisible();
   expect(screen.queryByText(/all.*healthy|recovered successfully/i)).not.toBeInTheDocument();
@@ -87,7 +89,7 @@ it('drops previous rows during refresh and clears them after a rejected read wit
   const client = operatorClient();
   client.admin.bindingHolds.mockResolvedValueOnce(heldBindings());
   render(<BindingHolds client={client} />);
-  await screen.findByText('1 observed Sandboxes');
+  await screen.findByText('1 Sandbox with deferred bindings');
   let reject!: (cause: unknown) => void;
   client.admin.bindingHolds.mockImplementationOnce(
     () =>
@@ -103,7 +105,7 @@ it('drops previous rows during refresh and clears them after a rejected read wit
     'Runtime binding observations are unavailable.',
   );
   expect(screen.queryByText('private raw service failure')).not.toBeInTheDocument();
-  expect(screen.queryByText('0 observed Sandboxes')).not.toBeInTheDocument();
+  expect(screen.queryByText('0 Sandboxes with deferred bindings')).not.toBeInTheDocument();
 });
 
 it('preserves Retry-After without polling or allowing an early explicit refresh', async () => {
@@ -182,11 +184,11 @@ it.each([
       />,
     );
     expect(signal.aborted).toBe(true);
-    await screen.findByText('0 observed Sandboxes');
+    await screen.findByText('0 Sandboxes with deferred bindings');
     await act(async () => resolve(heldBindings()));
     const panel = screen.getByRole('region', { name: 'Deferred runtime bindings' });
     expect(within(panel).queryByText('Alex Chen')).not.toBeInTheDocument();
-    expect(within(panel).queryByText('1 observed Sandboxes')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('1 Sandbox with deferred bindings')).not.toBeInTheDocument();
   },
 );
 
@@ -211,10 +213,10 @@ it('clears protected rows when the client changes and rejects the previous clien
   const signal = previous.admin.bindingHolds.mock.calls[0]![0]!.signal!;
   rerender(<BindingHolds client={next} />);
   expect(signal.aborted).toBe(true);
-  await screen.findByText('0 observed Sandboxes');
+  await screen.findByText('0 Sandboxes with deferred bindings');
   await act(async () => resolve(heldBindings()));
   expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument();
-  expect(screen.queryByText('1 observed Sandboxes')).not.toBeInTheDocument();
+  expect(screen.queryByText('1 Sandbox with deferred bindings')).not.toBeInTheDocument();
 });
 
 it.each(['capability', 'advertisement', 'route'])(
@@ -253,3 +255,85 @@ it.each(['capability', 'advertisement', 'route'])(
     ).not.toBeInTheDocument();
   },
 );
+
+it('retains focus on Refresh binding observations and announces loading and completion in a persistent polite live region (#4930)', async () => {
+  const client = operatorClient();
+  const initial = heldBindings();
+  const updated: BindingHoldOverview = {
+    ...initial,
+    observed_at: '2026-11-30T14:30:00Z',
+    observed_sandboxes: 0,
+    reports: [],
+    unavailable_reporters: 0,
+  };
+  let finishRefresh!: (value: BindingHoldOverview) => void;
+  client.admin.bindingHolds.mockResolvedValueOnce(initial).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+  );
+
+  render(<BindingHolds client={client} />);
+  await screen.findByText('1 Sandbox with deferred bindings');
+
+  const liveRegion = screen.getByRole('status');
+  expect(liveRegion).toHaveAttribute('aria-live', 'polite');
+  expect(liveRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(liveRegion).toHaveTextContent('');
+
+  const refreshButton = screen.getByRole('button', { name: 'Refresh binding observations' });
+  refreshButton.focus();
+  expect(refreshButton).toHaveFocus();
+
+  fireEvent.click(refreshButton);
+  expect(refreshButton).toBeDisabled();
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent('Refreshing binding observations…');
+
+  await act(async () => finishRefresh(updated));
+
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent(
+    /Binding observations updated: 0 held \(0 of 3 reporters, read at .+\)\./,
+  );
+  expect(refreshButton).toBeEnabled();
+  expect(refreshButton).toHaveFocus();
+});
+
+it('announces refresh failure without hijacking focus if the user moved elsewhere during binding refresh (#4930)', async () => {
+  const client = operatorClient();
+  let rejectRefresh!: (reason: unknown) => void;
+  client.admin.bindingHolds.mockResolvedValueOnce(heldBindings()).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectRefresh = reject;
+      }),
+  );
+
+  render(
+    <>
+      <BindingHolds client={client} />
+      <button type="button">Other control</button>
+    </>,
+  );
+  await screen.findByText('1 Sandbox with deferred bindings');
+
+  const liveRegion = screen.getByRole('status');
+  const refreshButton = screen.getByRole('button', { name: 'Refresh binding observations' });
+  const otherButton = screen.getByRole('button', { name: 'Other control' });
+  refreshButton.focus();
+  fireEvent.click(refreshButton);
+  expect(liveRegion).toHaveTextContent('Refreshing binding observations…');
+
+  otherButton.focus();
+  expect(otherButton).toHaveFocus();
+
+  await act(async () => rejectRefresh(new ApiError(503, 'upstream unavailable')));
+
+  expect(liveRegion).toHaveTextContent('Binding observations refresh failed.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Runtime binding observations are unavailable.',
+  );
+  expect(otherButton).toHaveFocus();
+});

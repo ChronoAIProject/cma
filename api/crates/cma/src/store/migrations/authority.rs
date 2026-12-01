@@ -27,9 +27,12 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             step,
             Step::Activity
                 | Step::AgentLogSegments
+                | Step::StartupFloorIndexes
                 | Step::MeasuredCustody
+                | Step::UsageProjections
                 | Step::MeasuredBatches
                 | Step::MeasuredIndex
+                | Step::PlatformRuntimeSwitches
                 | Step::AgentLogActiveProofs
         ) {
             vec!["listIndexes", "createIndex", "createCollection"]
@@ -44,8 +47,10 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::BindingIndexes
             | Step::SandboxUsageCapture
             | Step::MeasuredCustody
+            | Step::UsageProjections
             | Step::MeasuredBatches
             | Step::MeasuredIndex
+            | Step::PlatformRuntimeSwitches
             | Step::AgentLogActiveProofs
     ) {
         grants

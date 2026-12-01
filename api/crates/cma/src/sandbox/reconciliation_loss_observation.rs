@@ -41,6 +41,7 @@ impl SandboxReconciler {
         &self,
         sandbox: &Sandbox,
         observed_at: SystemTime,
+        startup: bool,
     ) -> Result<bool, SandboxStoreError> {
         let mut observation = loss_observation::LossObservation::new(&sandbox.id);
         // The caller captured this boundary before its final absence proof.
@@ -48,21 +49,28 @@ impl SandboxReconciler {
         // Pending/absent observation authorize recovery over newer Agent work.
         let interruption_cause =
             interruption::observe(self.adapter.as_ref(), sandbox, observed_at).await;
+        let request = SandboxRuntimeLossRequest {
+            sandbox_id: sandbox.id.clone(),
+            expected_revision: sandbox.revision,
+            expected_runtime: sandbox.runtime.clone(),
+            native_retirement_finality: false,
+            retain_runtime: sandbox.lifecycle.home.is_some()
+                && sandbox
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:")),
+            interruption_cause,
+            observed_at: rfc3339_at(observed_at),
+        };
         let outcome = measure(
             Stage::Transaction,
-            self.store.recover_runtime_loss(SandboxRuntimeLossRequest {
-                sandbox_id: sandbox.id.clone(),
-                expected_revision: sandbox.revision,
-                expected_runtime: sandbox.runtime.clone(),
-                native_retirement_finality: false,
-                retain_runtime: sandbox.lifecycle.home.is_some()
-                    && sandbox
-                        .runtime
-                        .as_ref()
-                        .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:")),
-                interruption_cause,
-                observed_at: rfc3339_at(observed_at),
-            }),
+            async {
+                if startup {
+                    self.store.recover_startup_runtime_loss(request).await
+                } else {
+                    self.store.recover_runtime_loss(request).await
+                }
+            },
             diagnostics::loss_outcome,
         )
         .await;

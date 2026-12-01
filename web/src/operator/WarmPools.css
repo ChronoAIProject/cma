@@ -1,7 +1,7 @@
 .warm-pools {
   display: grid;
   gap: 24px;
-  max-width: 1000px;
+  max-width: 1120px;
   margin-inline: auto;
 }
 .warm-pool-header {
@@ -29,8 +29,12 @@
   display: grid;
   gap: 16px;
 }
-.warm-pool-create form {
+.warm-pool-create form,
+.warm-pool-create > .warm-pool-list {
   margin-top: 16px;
+}
+.warm-pool-list > p {
+  margin: 0;
 }
 .warm-pool-image {
   display: grid;
@@ -47,7 +51,7 @@
 .warm-pool-size {
   display: block;
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
 }
 .warm-pool-reference {
   display: block;
@@ -57,6 +61,30 @@
   font-size: 12px;
   cursor: pointer;
 }
+.warm-pool-diagnostics {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.warm-pool-diagnostics dt {
+  color: var(--dsw-alias-label-secondary);
+}
+.warm-pool-diagnostics dd {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.warm-pool-diagnostics code {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.warm-pool-diagnostics time {
+  font-variant-numeric: tabular-nums;
+}
 /* A quiet label, not a control or a status: the pill reads as pressable here. */
 .warm-pool-tag {
   display: inline-block;
@@ -65,19 +93,75 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 20px;
-  white-space: nowrap;
+  white-space: normal;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 6px;
 }
 /* The draft target and its command share one line inside the cell. */
 .warm-pool-target {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   white-space: nowrap;
 }
 .warm-pool-target .input {
-  width: 88px;
+  width: 64px;
+  height: 32px;
+  padding: 0 8px;
+}
+.warm-pool-action-status {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.warm-pool-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.warm-pool-watermark-recovery {
+  display: grid;
+  gap: 8px;
+}
+.warm-pool-watermark-choices {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.warm-pool-watermark-choices legend {
+  padding-inline: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+.warm-pool-watermark-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.warm-pool-table table th {
+  height: auto;
+  min-height: 40px;
+  padding: 6px 8px;
+  white-space: normal;
+  line-height: 1.2;
+}
+.warm-pool-table table td:not([colspan]) {
+  padding-inline: 8px;
+}
+.warm-pool-table table th:first-child,
+.warm-pool-table table td:not([colspan]):first-child {
+  padding-inline-start: 12px;
+}
+.warm-pool-table table th:last-child,
+.warm-pool-table table td:not([colspan]):last-child {
+  padding-inline-end: 12px;
 }
 .warm-pool-note {
   display: grid;
@@ -85,5 +169,15 @@
   color: var(--dsw-alias-label-secondary);
 }
 .warm-pool-note p {
+  margin: 0;
+}
+
+.warm-pool-runtime {
+  padding: 16px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+}
+
+.warm-pool-runtime h3 {
   margin: 0;
 }

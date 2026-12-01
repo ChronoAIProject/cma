@@ -99,6 +99,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
   const control = vi.fn(async (responseId: string, init?: RequestInit) =>
     json(controlReceipt(responseId, JSON.parse(String(init?.body))), 202),
   );
+  const controlLookup = vi.fn<(responseId: string, init?: RequestInit) => Promise<Response>>(
+    async () => json({ state: 'unknown' }),
+  );
   const interrupt = vi.fn(async (responseId: string, init?: RequestInit) =>
     json(interruptionReceipt(responseId, JSON.parse(String(init?.body))), 202),
   );
@@ -141,6 +144,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
     const queued = /^\/api\/v2\/agents\/agt_1\/responses\/([^/]+)\/queued-cancellation$/.exec(url);
     if (queued)
       return init?.method === 'POST' ? cancelQueued(queued[1]!, init) : observeQueued(queued[1]!);
+    const controlReceiptPath =
+      /^\/api\/v2\/agents\/agt_1\/responses\/([^/]+)\/controls\/lookup$/.exec(url);
+    if (controlReceiptPath) return controlLookup(controlReceiptPath[1]!, init);
     const target = /^\/api\/v2\/agents\/agt_1\/responses\/([^/]+)\/controls$/.exec(url);
     if (target) return init?.method === 'POST' ? control(target[1]!, init) : observe(target[1]!);
     if (url.startsWith('/api/v2/agents/agt_1/events/snapshot')) return snapshot(url);
@@ -193,6 +199,7 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
     cancelQueued,
     observe,
     control,
+    controlLookup,
     interrupt,
     command,
     eligibility,

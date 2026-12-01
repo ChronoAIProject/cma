@@ -1,8 +1,11 @@
 use super::*;
-use crate::{desktop_ownership::DesktopOwnedRuntime, Result};
+use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
+    fn stale_turn_producer(&self, handle: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
+        self.hosted.stale_turn_producer(handle)
+    }
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
     }
@@ -39,6 +42,13 @@ impl SandboxAdapter for CodexAdapter {
         request: &crate::AgentFileWriteRequest,
     ) -> Result<crate::AgentFileWriteReceipt> {
         self.write_agent_file_protected(handle, request).await
+    }
+    async fn rename_agent_file(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::AgentFileRenameRequest,
+    ) -> Result<crate::AgentFileRenameReceipt> {
+        self.rename_agent_file_protected(handle, request).await
     }
     async fn delete_agent_file(
         &self,
@@ -103,7 +113,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<()> {
         self.hosted.set_runtime_deadline(request, until).await
     }
-
     async fn provision(&self, spec: &SandboxSpec) -> Result<RuntimeHandle> {
         self.hosted.provision(spec).await
     }
@@ -133,15 +142,12 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<RuntimeHandle> {
         self.hosted.upgrade_runtime(request, next).await
     }
-
     async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
         self.hosted.runtime_status(handle).await
     }
-
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
         self.hosted.provision_runtime(request).await
     }
-
     async fn provision_runtime_receipted(
         &self,
         request: &RuntimeProvisionRequest,
@@ -151,7 +157,6 @@ impl SandboxAdapter for CodexAdapter {
             .provision_runtime_receipted(request, operation_id)
             .await
     }
-
     async fn finalize_runtime(
         &self,
         original: &crate::RuntimeProvisionReceipt,
@@ -190,7 +195,6 @@ impl SandboxAdapter for CodexAdapter {
     async fn reclaim_runtime(&self, observation: &RuntimeObservation) -> Result<()> {
         self.hosted.reclaim_runtime(observation).await
     }
-
     async fn run_install(
         &self,
         handle: &RuntimeHandle,
@@ -198,7 +202,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<InstallReceipt> {
         self.hosted.run_install(handle, request).await
     }
-
     async fn bootstrap_restore(
         &self,
         handle: &RuntimeHandle,

@@ -23,6 +23,7 @@ impl MongoSandboxStore {
                     "billing_delivered": false,
                     "billing_retry_at": { "$lte": now }, "billing_lease_until": { "$lte": now },
                     "$expr": {"$and":[
+                        current_document_schema(),
                         {"$lte":["$billing_lease_until",server_seconds()]},
                         {"$lte":["$billing_retry_at",server_seconds()]},
                     ]},
@@ -60,15 +61,12 @@ impl MongoSandboxStore {
         payload: &serde_json::Value,
         now: i64,
     ) -> Result<(), SandboxStoreError> {
+        let mut filter = active_claim(delivery, now);
+        filter.insert("billing_payload", doc! { "$exists": false });
         let updated = self
             .sandbox_usage_events
             .update_one(
-                doc! {
-                    "_id": delivery.event.transaction_id(), "billing_claim": &delivery.claim,
-                    "billing_payload": { "$exists": false }, "billing_delivered": false,
-                    "billing_lease_until": { "$gt": now },
-                    "$expr": {"$gt":["$billing_lease_until",server_seconds()]},
-                },
+                filter,
                 doc! { "$set": { "billing_payload": payload.to_string() } },
             )
             .await
@@ -111,12 +109,7 @@ impl MongoSandboxStore {
         }
         let updated = self
             .sandbox_usage_events
-            .update_one(
-                doc! {"_id":delivery.event.transaction_id(),"billing_claim":&delivery.claim,
-                "billing_delivered":false,"billing_lease_until":{"$gt":now},
-                "$expr":{"$gt":["$billing_lease_until",server_seconds()]}},
-                vec![doc! {"$set":fields}],
-            )
+            .update_one(active_claim(delivery, now), vec![doc! {"$set":fields}])
             .await
             .map_err(unavailable)?;
         if updated.matched_count != 1 {
@@ -145,14 +138,7 @@ impl MongoSandboxStore {
         fields.insert("billing_error", outcome);
         let updated = self
             .sandbox_usage_events
-            .update_one(
-                doc! {
-                    "_id": delivery.event.transaction_id(), "billing_claim": &delivery.claim,
-                    "billing_delivered": false, "billing_lease_until": { "$gt": now },
-                    "$expr": {"$gt":["$billing_lease_until",server_seconds()]},
-                },
-                vec![doc! { "$set": fields }],
-            )
+            .update_one(active_claim(delivery, now), vec![doc! { "$set": fields }])
             .await
             .map_err(unavailable)?;
         if updated.matched_count != 1 {
@@ -160,6 +146,28 @@ impl MongoSandboxStore {
         }
         Ok(())
     }
+}
+
+fn active_claim(delivery: &Delivery, now: i64) -> Document {
+    // A claim may survive a rolling upgrade. Confirm its current envelope
+    // before changing the lease or persisting any provider delivery state.
+    doc! {
+        "_id": delivery.event.transaction_id(), "billing_claim": &delivery.claim,
+        "billing_delivered": false, "billing_lease_until": { "$gt": now },
+        "$expr": { "$and": [
+            current_document_schema(),
+            { "$gt": ["$billing_lease_until", server_seconds()] },
+        ] },
+    }
+}
+
+pub(super) fn current_document_schema() -> Document {
+    // Mongo query equality can match arrays containing the requested version.
+    // Match the scalar Int32/Int64 versions accepted by the Rust decoder.
+    doc! { "$and": [
+        { "$in": [{ "$type": "$document_schema_version" }, ["int", "long"]] },
+        { "$eq": ["$document_schema_version", DOCUMENT_SCHEMA_VERSION] },
+    ] }
 }
 
 // Preserve the indexed caller-time predicates, but never let a skewed or
@@ -170,4 +178,116 @@ fn server_seconds() -> mongodb::bson::Document {
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::agent_log_segments::mongo_tests::fixtures;
+    use layer2_core::{
+        sandbox_usage::{Allocation, UsageEventKind},
+        SandboxId, SubjectId,
+    };
+    use mongodb::bson::{Bson, RawDocumentBuf};
+    use mongodb::Collection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn event(id: &str, ended_at: u64) -> UsageEvent {
+        let allocation = Allocation {
+            running: true,
+            cpu_millis: 1000,
+            memory_mib: 1024,
+            disk_gib: 1,
+        };
+        UsageEvent {
+            sandbox_id: SandboxId(id.into()),
+            owner: SubjectId("usage-owner".into()),
+            revision: 2,
+            source_seq: 2,
+            kind: UsageEventKind::Checkpoint,
+            started_at: ended_at - 10,
+            ended_at,
+            quantity: allocation.usage(10).unwrap(),
+            next_allocation: allocation.clone(),
+            allocation,
+            status: "active".into(),
+        }
+    }
+
+    async fn raw_row(events: &Collection<Document>, id: &str) -> RawDocumentBuf {
+        events
+            .clone_with_type::<RawDocumentBuf>()
+            .find_one(doc! { "_id": id })
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn usage_delivery_preserves_unsupported_rows_and_serves_a_due_sibling() {
+        let (client, name) = fixtures::database("usage_claim").await;
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let events = &store.sandbox_usage_events;
+        let mut unsupported = Vec::new();
+        for (id, version) in [
+            ("future", Some(Bson::Int64(2))),
+            ("array", Some(Bson::Array(vec![Bson::Int64(1)]))),
+            ("float", Some(Bson::Double(1.0))),
+            ("missing", None),
+        ] {
+            let event = event(id, 20);
+            let id = event.transaction_id();
+            let mut document = event_document(&event).unwrap();
+            match version {
+                Some(version) => {
+                    document.insert("document_schema_version", version);
+                }
+                None => {
+                    document.remove("document_schema_version");
+                }
+            }
+            events.insert_one(document).await.unwrap();
+            unsupported.push((id.clone(), raw_row(events, &id).await));
+        }
+
+        let supported = event("supported", 30);
+        let mut document = event_document(&supported).unwrap();
+        document.insert("document_schema_version", 1_i32);
+        events.insert_one(document).await.unwrap();
+        let now = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap();
+        let delivery = store.claim_usage_delivery(now).await.unwrap().unwrap();
+        assert_eq!(delivery.event, supported);
+        assert!(store.claim_usage_delivery(now).await.unwrap().is_none());
+        for (id, before) in &unsupported {
+            assert_eq!(raw_row(events, id).await.as_bytes(), before.as_bytes());
+        }
+
+        let id = supported.transaction_id();
+        events
+            .update_one(
+                doc! { "_id": &id },
+                doc! { "$set": { "document_schema_version": 2_i64 } },
+            )
+            .await
+            .unwrap();
+        let before = raw_row(events, &id).await;
+        let payload = serde_json::json!({ "fixture": true });
+        for result in [
+            store.freeze_usage_delivery(&delivery, &payload, now).await,
+            store.renew_usage_delivery(&delivery, now).await,
+            store.begin_usage_delivery(&delivery, now).await,
+            store.finish_usage_delivery(&delivery, now, None).await,
+        ] {
+            assert!(matches!(result, Err(SandboxStoreError::Conflict)));
+        }
+        assert_eq!(raw_row(events, &id).await.as_bytes(), before.as_bytes());
+        client.database(&name).drop().await.unwrap();
+    }
 }

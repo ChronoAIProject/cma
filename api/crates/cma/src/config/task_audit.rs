@@ -57,38 +57,32 @@ impl Selection {
             }
             Ok(selection)
         };
-        parse().map_err(|()| "CHRONO_TASK_AUDIT_SELECTION requires canonical UTC from/to and overdue_seconds in 60..=604800, or null to disable".into())
+        parse().map_err(|()| "CHRONO_TASK_AUDIT_SELECTION requires JSON null or canonical UTC from/to and overdue_seconds in 60..=604800".into())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn missing_configuration_uses_the_same_fixed_cohort_after_restart() {
-        let first = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
-        let restarted = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
-        assert_eq!(first.from, "2026-11-24T16:00:00Z");
-        assert_eq!(first.to, None);
-        assert_eq!(first.overdue_seconds, 3600);
-        let from = layer2_core::seconds_from_rfc3339(&first.from).unwrap();
-        assert_eq!(first.bounds(from - 1), Err("not_started"));
-        assert_eq!(first.bounds(from + 60).unwrap(), (from, from + 60));
-        assert_eq!(
-            restarted.bounds(from + 86_400).unwrap(),
-            (from, from + 86_400)
-        );
-    }
 
     #[test]
-    fn explicit_null_disables_sampling_and_lookup_errors_are_not_defaulted() {
+    fn unset_defaults_to_fixed_release_cutoff_and_null_disables() {
+        let default = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
+        assert_eq!(default.from, "2026-11-24T16:00:00Z");
+        assert_eq!(default.to, None);
+        assert_eq!(default.overdue_seconds, 3600);
+        let from = layer2_core::seconds_from_rfc3339(&default.from).unwrap();
+        assert_eq!(default.bounds(from - 1), Err("not_started"));
+        assert_eq!(default.bounds(from + 10), Ok((from, from + 10)));
+        let restarted = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
+        assert_eq!(restarted.bounds(from + 86400), Ok((from, from + 86400)));
         assert!(Selection::from_lookup(&mut |_| Ok(Some("null".into())))
             .unwrap()
             .is_none());
+        assert!(Selection::from_lookup(&mut |_| Ok(Some(" \nnull ".into())))
+            .unwrap()
+            .is_none());
         assert!(Selection::from_lookup(&mut |_| Err("lookup failed".into())).is_err());
-        for invalid in ["", "true", "{}", "[]", "{", &" ".repeat(513)] {
-            assert!(Selection::from_lookup(&mut |_| Ok(Some(invalid.into()))).is_err());
-        }
     }
 
     #[test]
@@ -106,6 +100,14 @@ mod tests {
             (from, from + 86_400)
         );
         for bad in [
+            String::new(),
+            "{}".into(),
+            "\"null\"".into(),
+            "false".into(),
+            "true".into(),
+            "[]".into(),
+            "{".into(),
+            " ".repeat(513),
             value.replace("00:00:00Z", "00:00:00+00:00"),
             value.replace("3600", "0"),
             value.replace("2026-01-02", "2025-01-02"),

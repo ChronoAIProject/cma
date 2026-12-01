@@ -1,19 +1,33 @@
-use super::stream::{Following, Frame};
+use super::{
+    cursor,
+    error::Error,
+    stream::{Following, Frame},
+};
 use axum::response::sse::Event;
-use layer2_core::sandbox::{AgentLiveDelivery, AgentLiveFragmentKind};
+use layer2_core::sandbox::{
+    agent_event_read_diagnostics as read_diagnostics, AgentLiveDelivery, AgentLiveEvent,
+    AgentLiveFragmentKind, AgentLiveInterruption,
+};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 impl Following {
     pub(super) fn queue_gap(&mut self, frames: Option<u64>, reason: &str) {
+        self.pending.push_back(self.gap_frame(frames, reason));
+    }
+
+    pub(super) fn gap_frame(&self, frames: Option<u64>, reason: &str) -> Frame {
         let body = json!({"agent_id": self.header.id, "incarnation": self.identity,
             "turn_sequence": self.header.active_turn, "frames": frames, "reason": reason});
-        self.pending.push_back(Frame {
+        Frame {
             event: Event::default()
                 .event("cma.agent.live_gap")
                 .data(body.to_string()),
             live: true,
             fragment: None,
-        });
+            terminal: None,
+        }
     }
 
     pub(super) fn current_live_fragment(&self, fragment: &AgentLiveDelivery) -> bool {
@@ -24,18 +38,25 @@ impl Following {
                 || fragment.after_seq >= self.committed_message)
     }
 
-    pub(super) fn queue_live(&mut self) {
+    pub(super) fn queue_live(&mut self, mut had_live_input: bool) {
+        use tokio::sync::broadcast::error::TryRecvError;
+
+        let owner = self
+            .watching
+            .as_ref()
+            .and_then(|lane| lane.attached_owner());
         let mut fragments: Vec<AgentLiveDelivery> = Vec::new();
         for _ in 0..128 {
             let received = match self.held.take() {
-                Some(fragment) => Ok(fragment),
+                Some(fragment) => Ok(AgentLiveEvent::Fragment(fragment)),
                 None => match &mut self.watching {
-                    Some(watching) => watching.try_recv(),
+                    Some(watching) => watching.try_recv_event(),
                     None => break,
                 },
             };
             match received {
-                Ok(fragment) if self.current_live_fragment(&fragment) => {
+                Ok(AgentLiveEvent::Fragment(fragment)) if self.current_live_fragment(&fragment) => {
+                    had_live_input = true;
                     if fragment.after_seq > self.header.head {
                         self.held = Some(fragment);
                         break;
@@ -47,7 +68,8 @@ impl Following {
                     }
                     fragments.push(fragment);
                 }
-                Ok(fragment) => {
+                Ok(AgentLiveEvent::Fragment(fragment)) => {
+                    had_live_input = true;
                     if self.state.event_wake
                         && fragment.agent_id == self.header.id
                         && Some(fragment.turn_sequence) == self.header.active_turn
@@ -57,14 +79,129 @@ impl Following {
                         self.queue_gap(Some(1), "lagged");
                     }
                 }
-                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(frames)) => {
+                Ok(AgentLiveEvent::Interrupted(interruption)) => {
+                    self.queue_fragments(&mut fragments);
+                    if had_live_input {
+                        self.queue_gap(Some(1), "lagged");
+                    } else {
+                        self.interruption = Some(interruption);
+                    }
+                    break;
+                }
+                Err(TryRecvError::Lagged(frames)) => {
+                    had_live_input = true;
                     self.queue_fragments(&mut fragments);
                     self.queue_gap(Some(frames), "lagged");
                 }
-                Err(_) => break,
+                Err(TryRecvError::Empty) => {
+                    if let Some(owner) = owner {
+                        // Keep the first drained baseline for this owner. A
+                        // peer retirement can still be in flight while durable
+                        // catch-up reads a later, already idle head.
+                        let bound = self
+                            .watching
+                            .as_ref()
+                            .and_then(|lane| lane.attached_owner());
+                        let new_owner = self
+                            .drained_attachment
+                            .as_ref()
+                            .is_none_or(|(previous, _)| *previous != owner);
+                        if new_owner && bound.as_ref() == Some(&owner) {
+                            self.drained_attachment = Some((owner, self.header.clone()));
+                        }
+                    }
+                    break;
+                }
+                Err(TryRecvError::Closed) => break,
             }
         }
         self.queue_fragments(&mut fragments);
+    }
+
+    pub(super) async fn reattach(
+        &mut self,
+        interruption: AgentLiveInterruption,
+        trace_id: Option<Uuid>,
+    ) {
+        let (outcome, failure) = if tokio::time::Instant::now() >= interruption.deadline {
+            ("proof_deadline", None)
+        } else if self.after == self.header.head
+            && self.header.runtime_generation.is_some()
+            && self.header.active_turn.is_none()
+            && self
+                .drained_attachment
+                .as_ref()
+                .is_some_and(|(owner, header)| {
+                    *owner == interruption.owner && *header == self.header
+                })
+            && self.held.is_none()
+            && self.deferred_live.is_empty()
+            && self.discarded_fragments == 0
+        {
+            let baseline = &self.header;
+            let proof = async {
+                let Some(lane) = &mut self.watching else {
+                    return Ok(None);
+                };
+                let Some(successor) = lane.successor(&interruption).await else {
+                    return Ok(None);
+                };
+                // The successor is already subscribed before the authorized read.
+                let current = self
+                    .state
+                    .reads
+                    .event_stream_header(&self.authorization)
+                    .await?;
+                if cursor::incarnation(&current) != self.identity {
+                    return Err(Error::Incarnation);
+                }
+                if current == *baseline && successor.confirm().await && lane.is_empty() {
+                    Ok(Some(successor.owner().clone()))
+                } else {
+                    Ok(None)
+                }
+            };
+            match tokio::time::timeout_at(
+                interruption.deadline,
+                read_diagnostics::observe("reattach_header", proof),
+            )
+            .await
+            {
+                Ok((Ok(Some(owner)), _)) if tokio::time::Instant::now() < interruption.deadline => {
+                    self.drained_attachment = Some((owner, self.header.clone()));
+                    return;
+                }
+                Ok((Err(Error::Incarnation | Error::Missing), _)) => {
+                    self.ended = true;
+                    return;
+                }
+                Ok((Err(_), failure)) => ("proof_read_failed", failure),
+                Err(_) | Ok((Ok(Some(_)), _)) => ("proof_deadline", None),
+                Ok((Ok(None), _)) if tokio::time::Instant::now() >= interruption.deadline => {
+                    ("proof_deadline", None)
+                }
+                Ok((Ok(None), _)) => ("successor_unproved", None),
+            }
+        } else {
+            ("ineligible", None)
+        };
+
+        if let Some(trace_id) = trace_id {
+            tracing::debug!(target: read_diagnostics::TARGET, parent: None,
+                stream_trace_id = %trace_id,
+                agent_sha256 = %format_args!("{:x}", Sha256::digest(self.header.id.as_str())),
+                after_sequence = self.after,
+                outcome,
+                phase = failure.map(|failure| failure.phase),
+                cause = failure.map(|failure| failure.cause),
+                "Agent event stream reattachment fell back to catch-up"
+            );
+        }
+
+        // Keep the cursor and any queued durable prefix. The normal catch-up
+        // and release checks run before this gap can reach the caller.
+        self.discarded_fragments += 1;
+        self.needs_catchup = true;
     }
 
     fn queue_fragments(&mut self, fragments: &mut Vec<AgentLiveDelivery>) {
@@ -87,6 +224,7 @@ impl Following {
                     .data(body.to_string()),
                 live: true,
                 fragment: Some(fragment),
+                terminal: None,
             });
         }
     }

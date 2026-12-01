@@ -23,11 +23,14 @@ impl MongoSandboxStore {
         &self,
         request: &HomeVolumeRequest,
     ) -> Result<bool, SandboxStoreError> {
-        let Some(record) = self
-            .native_prepared_record(&SandboxId(request.sandbox_id.clone()))
-            .await?
-        else {
-            return Ok(false);
+        let id = SandboxId(request.sandbox_id.clone());
+        let record = match self.native_prepared_record(&id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok(false),
+            Err(error) if self.hold_corrupt_reservation(&self.native_prepared, &id, &error) => {
+                return Ok(true)
+            }
+            Err(error) => return Err(error),
         };
         Ok(record.payload.state.owns_runtime()
             && record
@@ -42,8 +45,13 @@ impl MongoSandboxStore {
         generation: u64,
         runtime_id: &str,
     ) -> Result<bool, SandboxStoreError> {
-        let Some(record) = self.native_prepared_record(id).await? else {
-            return Ok(false);
+        let record = match self.native_prepared_record(id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok(false),
+            Err(error) if self.hold_corrupt_reservation(&self.native_prepared, id, &error) => {
+                return Ok(true)
+            }
+            Err(error) => return Err(error),
         };
         Ok(record.payload.state.owns_runtime()
             && generation == 1

@@ -16,18 +16,22 @@ export function UsageReportProgress({
   busy,
   pending,
   retrying,
+  retryRequested = false,
   startedAt,
   nextCheckAt,
   active,
+  live = true,
 }: {
   readonly range: Range;
   readonly previewRange?: Range;
   readonly busy: boolean;
   readonly pending: boolean;
   readonly retrying: boolean;
+  readonly retryRequested?: boolean;
   readonly startedAt: number;
   readonly nextCheckAt: number;
   readonly active: boolean;
+  readonly live?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -41,14 +45,17 @@ export function UsageReportProgress({
   return (
     <Alert
       tone="info"
+      live={live}
       title={
         previewRange
           ? `Showing ${usageRangeLabel[previewRange]}`
           : retrying
             ? 'Retrying usage automatically…'
-            : pending
-              ? 'Preparing usage report…'
-              : 'Loading usage report…'
+            : retryRequested
+              ? 'Retrying usage…'
+              : pending
+                ? 'Preparing usage report…'
+                : 'Loading usage report…'
       }
     >
       {previewRange && (

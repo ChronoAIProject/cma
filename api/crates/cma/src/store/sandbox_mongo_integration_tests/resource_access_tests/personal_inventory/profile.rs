@@ -111,11 +111,19 @@ pub(super) async fn server_report(f: &fixture::Fixture) -> meter::Stats {
     while cursor.advance().await.unwrap() {
         let row: Document = cursor.deserialize_current().unwrap();
         let command = row.get_document("command").expect("profiled command");
-        *counts
-            .commands
-            .entry(command_key(&row).unwrap())
-            .or_default() += 1;
-        counts.failed += usize::from(row.contains_key("errCode") || row.contains_key("exception"));
+        let key = command_key(&row).unwrap();
+        if row.contains_key("errCode") || row.contains_key("exception") {
+            counts.failed += 1;
+            let code = row
+                .get_i64("errCode")
+                .or_else(|_| row.get_i32("errCode").map(i64::from))
+                .ok();
+            eprintln!(
+                "LIST_SERVER_FAILURE app={} command={key} code={code:?}",
+                f.app_name
+            );
+        }
+        *counts.commands.entry(key).or_default() += 1;
         let op = row.get_str("op").unwrap_or("none");
         let name = command
             .get_str("comment")

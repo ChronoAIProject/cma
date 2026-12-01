@@ -51,6 +51,7 @@ export function TextField({
   pattern,
   minLength,
   maxLength,
+  type = 'text',
 }: {
   path?: string;
   label: string;
@@ -63,6 +64,7 @@ export function TextField({
   pattern?: string;
   minLength?: number;
   maxLength?: number;
+  type?: 'text' | 'url';
 } & (
   { readOnly: true; onChange?: never } | { readOnly?: false; onChange: (value: string) => void }
 )) {
@@ -107,7 +109,7 @@ export function TextField({
           pattern={pattern}
           minLength={minLength}
           maxLength={maxLength}
-          type={secret ? 'password' : 'text'}
+          type={secret ? 'password' : type}
           autoComplete={secret ? 'new-password' : 'off'}
           required={required}
         />
@@ -188,25 +190,57 @@ export function Choice({
   value,
   options,
   onChange,
+  hint,
+  validationMessage,
+  describedBy,
+  invalid,
 }: {
   path?: string;
   label: string;
   value: unknown;
   options: readonly (string | { value: string; label: string; unavailable?: string })[];
   onChange: (v: string) => void;
+  hint?: string;
+  validationMessage?: string;
+  describedBy?: string;
+  invalid?: boolean;
 }) {
   const validationPath = useValidationPath(path);
   const id = useId();
+  const serverError = useServerFieldError(validationPath);
+  const message = validationMessage ?? serverError;
   const entries = options.map((v) =>
     typeof v === 'string' ? { value: v, label: v.replaceAll('_', ' ') } : v,
   );
   const current = text(value);
   if (current && !entries.some((v) => v.value === current))
     entries.push({ value: current, label: current });
+  const ariaDescribedBy =
+    [hint ? `${id}-hint` : '', message ? `${id}-error` : '', describedBy ?? '']
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <div className="channel-value-field" data-validation-path={validationPath}>
       <label htmlFor={id}>{label}</label>
-      <Picker id={id} label={label} value={current} options={entries} onChange={onChange} />
+      <Picker
+        id={id}
+        label={label}
+        value={current}
+        options={entries}
+        onChange={onChange}
+        invalid={Boolean(message) || invalid}
+        describedBy={ariaDescribedBy}
+      />
+      {message ? (
+        <p id={`${id}-error`} className="channel-field-error">
+          {message}
+        </p>
+      ) : null}
+      {hint ? (
+        <p id={`${id}-hint`} className="channel-field-hint">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -217,6 +251,8 @@ export function Toggle({
   onChange,
   disabled,
   hint,
+  invalid,
+  describedBy,
 }: {
   path?: string;
   label: string;
@@ -224,6 +260,8 @@ export function Toggle({
   onChange: (v: boolean) => void;
   disabled?: boolean;
   hint?: string;
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   const validationPath = useValidationPath(path);
   return (
@@ -232,6 +270,8 @@ export function Toggle({
         type="checkbox"
         checked={value === true}
         disabled={disabled}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span>
@@ -249,6 +289,8 @@ export function StringList({
   max = 64,
   requiredItems = false,
   validationMessage,
+  itemValidationMessage,
+  itemMaxLength,
 }: {
   path?: string;
   label: string;
@@ -257,6 +299,8 @@ export function StringList({
   max?: number;
   requiredItems?: boolean;
   validationMessage?: string;
+  itemValidationMessage?: (item: string, index: number) => string | undefined;
+  itemMaxLength?: number;
 }) {
   const errorId = useId();
   const serverError = useServerFieldError(useValidationPath(path));
@@ -275,6 +319,8 @@ export function StringList({
             required={requiredItems}
             label={`${label} ${index + 1}`}
             value={item}
+            maxLength={itemMaxLength}
+            validationMessage={itemValidationMessage?.(item, index)}
             onChange={(next) => onChange(value.map((v, i) => (i === index ? next : v)))}
           />
           <Button
@@ -286,7 +332,7 @@ export function StringList({
         </div>
       ))}
       <Button
-        aria-describedby={validationMessage ? errorId : undefined}
+        aria-describedby={error ? errorId : undefined}
         disabled={value.length >= max}
         onClick={() => onChange([...value, ''])}
       >

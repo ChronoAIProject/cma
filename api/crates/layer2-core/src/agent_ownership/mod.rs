@@ -12,11 +12,13 @@ pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlemen
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
 mod cleanup_pacing;
+pub use cleanup_pacing::BackgroundHandoffError;
 mod coordinator;
 mod observations;
 mod receiver_binding;
 pub mod receiver_diagnostics;
 mod transport;
+pub use coordinator::ForeignReconciliationOwners;
 pub use coordinator::{bounded, OwnershipCoordinator};
 #[cfg(feature = "qualification-hooks")]
 pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
@@ -70,6 +72,12 @@ pub struct OwnershipToken {
 pub struct OwnershipLease {
     pub token: OwnershipToken,
     pub expires_at_ms: i64,
+}
+
+/// A read-only lease observation with lifetime measured by the store clock.
+pub struct ReconciliationOwner {
+    pub token: OwnershipToken,
+    pub remaining_ms: u64,
 }
 
 /// A partial match is usable for fallback only after a definite transaction abort.
@@ -128,8 +136,24 @@ pub trait OwnershipStore: Send + Sync {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError>;
+    /// Use the caller's cutoff for admission, the serving write and its readback.
+    async fn heartbeat_until(
+        &self,
+        instance_id: &str,
+        _until: tokio::time::Instant,
+    ) -> Result<Membership, OwnershipError> {
+        self.heartbeat(instance_id, false).await
+    }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     async fn owner(&self, agent_id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError>;
+    /// A page of observations may defer background work. Missing observations
+    /// always fall back to ordinary acquisition.
+    async fn reconciliation_owners(
+        &self,
+        _ids: &[&AgentId],
+    ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
+        Ok(Vec::new())
+    }
     /// Permanent custody, including expired and released epochs. Absence of a
     /// live owner never authorizes returning an opted-in Agent to legacy mode.
     async fn has_owner_history(&self, agent_id: &AgentId) -> Result<bool, OwnershipError>;
@@ -169,6 +193,35 @@ pub trait OwnershipStore: Send + Sync {
     /// Call only after revoking local and receiving-runtime authority.
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;
+    /// Check the exact owner and its serving member and return the shorter
+    /// remaining lifetime using the store clock. This read never renews either.
+    async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
+        let membership = self.membership().await?;
+        membership.require_compatible()?;
+        let member = membership
+            .members
+            .iter()
+            .find(|member| {
+                member.instance_id == token.instance_id
+                    && !member.draining
+                    && member.protocol == PROTOCOL_VERSION
+                    && member.is_live(membership.now_ms)
+            })
+            .ok_or(OwnershipError::Stale)?;
+        let lease = self
+            .owner(&token.agent_id)
+            .await?
+            .filter(|lease| lease.token == *token)
+            .ok_or(OwnershipError::Stale)?;
+        lease
+            .expires_at_ms
+            .min(member.expires_at_ms)
+            .checked_sub(membership.now_ms)
+            .and_then(|remaining| u64::try_from(remaining).ok())
+            .filter(|remaining| *remaining > 0)
+            .ok_or(OwnershipError::Stale)
+    }
+
     /// Atomically retain the first diagnostic for this exact, live owner token.
     /// This must not renew/release authority or change Agent work or retry state.
     async fn record_receiver_failure(

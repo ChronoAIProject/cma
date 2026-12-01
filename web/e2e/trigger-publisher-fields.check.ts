@@ -1,0 +1,144 @@
+import { expect, test } from '@playwright/test';
+import { publisherFixture } from './public-journeys.fixture';
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Trigger publisher fields and review at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      const drafts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/triggers')
+          drafts.push(request.postDataJSON());
+      });
+      await page.goto('/triggers/manage');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const model = page.getByRole('textbox', { name: 'Model', exact: true });
+      const modelError = 'Enter a model or leave it at the deployment default.';
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      const back = page.getByRole('button', { name: 'Back', exact: true });
+      await expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
+      await model.fill('  ');
+      await next.press('Enter');
+      await expect(model).toBeFocused();
+      await expect(model).toHaveAttribute('aria-invalid', 'true');
+      await expect(model).toHaveAccessibleDescription(modelError);
+      await expect(page.getByRole('alert').filter({ hasText: modelError })).toBeVisible();
+      await model.clear();
+      await expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
+      await expect(model).not.toHaveAttribute('aria-invalid', 'true');
+      await page
+        .getByLabel('GitHub repository (optional)')
+        .fill('https://github.com/example/repository');
+      await page.getByLabel('GitHub repository ref').fill('b'.repeat(40));
+
+      const reasoning = page.getByRole('button', { name: 'Reasoning effort', exact: true });
+      const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
+      await expect(permissions).toHaveText('Guarded');
+      await reasoning.press('Enter');
+      const choices = page
+        .getByRole('menu', { name: 'Reasoning effort' })
+        .getByRole('menuitemradio');
+      await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
+      await choices.last().press('Enter');
+      await expect(reasoning).toBeFocused();
+      await expect(reasoning).toHaveText('Very high');
+
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'When someone clicks again' })).toBeFocused();
+      await next.press('Enter');
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Project notes');
+      const add = page.getByRole('button', { name: 'Add quick message' });
+      const fields = ['Name', 'Description', 'Message text'] as const;
+      const row = (index: number) =>
+        page.getByRole('group', { name: `Quick message ${index}`, exact: true });
+      for (const [index, message] of ['First', 'Second', 'Third'].entries()) {
+        await add.press('Enter');
+        for (const field of fields) {
+          await row(index + 1)
+            .getByLabel(field, { exact: true })
+            .fill(`${message} ${field}`);
+        }
+      }
+      const remove = (index: number) =>
+        page
+          .getByRole('button', { name: `Remove quick message ${index}`, exact: true })
+          .press('Enter');
+      await remove(2);
+      await expect(row(2).getByLabel('Name', { exact: true })).toBeFocused();
+      for (const field of fields) {
+        await expect(row(1).getByLabel(field, { exact: true })).toHaveValue(`First ${field}`);
+        await expect(row(2).getByLabel(field, { exact: true })).toHaveValue(`Third ${field}`);
+      }
+      await remove(2);
+      await expect(row(1).getByLabel('Name', { exact: true })).toBeFocused();
+      await remove(1);
+      await expect(add).toBeFocused();
+      await next.press('Enter');
+      await next.press('Enter');
+      const reviewValue = (label: string) =>
+        page
+          .locator('dl div')
+          .filter({ has: page.locator('dt').getByText(label, { exact: true }) })
+          .locator('dd');
+      await expect(reviewValue('Reasoning effort')).toHaveText('Very high');
+      await expect(reviewValue('Permission level')).toHaveText('Guarded');
+
+      for (let index = 0; index < 4; index += 1) await back.press('Enter');
+      await expect(reasoning).toHaveText('Very high');
+      await expect(permissions).toHaveText('Guarded');
+      await permissions.press('Enter');
+      await page.getByRole('menuitemradio', { name: 'Autonomous', exact: true }).press('Enter');
+      await expect(permissions).toBeFocused();
+      await expect(permissions).toHaveText('Autonomous');
+      for (let index = 0; index < 4; index += 1) await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Publish', exact: true })).toBeFocused();
+      await expect(reviewValue('Permission level')).toHaveText('Autonomous');
+      await expect(reviewValue('Reasoning effort')).toHaveText('Very high');
+      await expect(reviewValue('Model')).toHaveText('Deployment default');
+
+      const publish = page.getByRole('button', { name: 'Publish revision 1', exact: true });
+      await expect(publish).toBeDisabled();
+      await page
+        .getByRole('checkbox', { name: 'Publish revision 1 of Project notes' })
+        .press('Space');
+      let releaseDraft!: () => void;
+      const draftGate = new Promise<void>((resolve) => {
+        releaseDraft = resolve;
+      });
+      await page.route('**/api/v1/triggers', async (route) => {
+        if (route.request().method() === 'POST') await draftGate;
+        await route.fallback();
+      });
+      try {
+        await publish.press('Enter');
+        await expect(publish).toBeDisabled();
+        await expect(page.getByRole('heading', { name: 'Publish', exact: true })).toBeFocused();
+      } finally {
+        releaseDraft();
+      }
+      await expect(
+        page.getByRole('heading', { name: 'Embed revision 1', exact: true }),
+      ).toBeFocused();
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatchObject({
+        content: {
+          target: {
+            inline: { agent: { reasoning_effort: 'x_high', permission_mode: 'autonomous' } },
+          },
+        },
+      });
+      expect(drafts[0]).not.toHaveProperty('content.target.inline.agent.model');
+      expect(harness.commands.filter((command) => command.path.endsWith('/publish'))).toHaveLength(
+        1,
+      );
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}

@@ -1,3 +1,5 @@
+import { ApiError } from '@cma/client';
+import { limitMessage } from '../vocabulary/limits';
 import { profileFailure, type ProfileFailure } from '../profiles/failure';
 import {
   CredentialAccountError,
@@ -6,6 +8,7 @@ import {
 } from '../auth/credentialSetup';
 
 export interface CreationFailure extends ProfileFailure {
+  readonly code: string;
   readonly credentialSetupRequired: boolean;
 }
 
@@ -41,12 +44,14 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
     typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
       ? error.code
       : '';
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
   const recoveryMessage =
     unresolved && !failure.uncertain
       ? 'This retry was refused. The original creation is still unresolved. Retry uses the same request.'
       : undefined;
   return {
     ...failure,
+    code,
     uncertain: unresolved || failure.uncertain,
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,
@@ -56,7 +61,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
         ? error.message
         : needsSandboxCredentialSetup(error)
           ? credentialSetupMessage
-          : messages[code]) ??
+          : (limit ?? messages[code])) ??
       (failure.uncertain
         ? failure.message
         : 'Creation was refused. Review the selected profile and location before trying again.'),

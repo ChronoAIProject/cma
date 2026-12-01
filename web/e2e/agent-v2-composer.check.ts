@@ -8,30 +8,29 @@ for (const theme of ['light', 'dark']) {
   }, info) => {
     const fixture = new LocalAgentV2();
     fixture.queued.enabled = true;
-    fixture.append(
-      { type: 'turn_started', turn_sequence: 1 },
-      {
-        response_id: 'resp_active',
-        command_id: 'cmd_active',
-        turn_sequence: 1,
-      },
-    );
     try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const queue = page.getByRole('button', { name: 'Queue message', exact: true });
       const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+      const stopScope = page.getByText('Running Sandbox commands may continue.', { exact: true });
+      await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await expect(field).toHaveValue('');
+      fixture.append(
+        { type: 'turn_started', turn_sequence: 1 },
+        { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+      );
       await expect(queue).toHaveCount(0);
       await expect(stop).toBeEnabled();
-      await field.fill('Continue with this after the active response');
-      await page.evaluate(
-        (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-        theme === 'dark',
-      );
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        await field.fill('');
+      const darkBody = page.locator('body[data-ds-dark-theme]');
+      await expect(darkBody).toHaveCount(theme === 'dark' ? 1 : 0);
+      for (const width of [390, 1600, 320]) {
+        await page.setViewportSize({ width, height: width === 1600 ? 1000 : 844 });
         await expect(stop).toBeEnabled();
         // Finish the frame's resize measurement and column transition before
         // comparing the controls at this viewport width.
@@ -42,11 +41,45 @@ for (const theme of ['light', 'dark']) {
           });
           await Promise.all(frame.getAnimations().map((animation) => animation.finished));
         });
+        await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
+        await page.screenshot({
+          path: info.outputPath(`follow-up-placeholder-${theme}-${width}.png`),
+          animations: 'disabled',
+        });
+        const { visible, required } = await field.evaluate((node: HTMLTextAreaElement) => {
+          // Measure native wrapping with the placeholder as textarea content.
+          const measure = node.cloneNode() as HTMLTextAreaElement;
+          measure.removeAttribute('id');
+          measure.value = node.placeholder;
+          Object.assign(measure.style, {
+            position: 'absolute',
+            visibility: 'hidden',
+            width: getComputedStyle(node).width,
+            height: '0',
+            minHeight: '0',
+            overflow: 'hidden',
+          });
+          node.after(measure);
+          const required = measure.scrollHeight;
+          measure.remove();
+          return { visible: node.clientHeight, required };
+        });
+        expect
+          .soft(visible, `Follow-up placeholder at ${width}px in ${theme}`)
+          .toBeGreaterThanOrEqual(required);
         const stopBox = await stop.boundingBox();
+        await expect(stopScope).toBeInViewport();
+        const scopeBox = await stopScope.boundingBox();
+        expect(scopeBox!.width).toBeGreaterThan(1);
+        expect(scopeBox!.x).toBeGreaterThanOrEqual(0);
+        expect(scopeBox!.x + scopeBox!.width).toBeLessThanOrEqual(width);
+        expect(scopeBox!.y + scopeBox!.height).toBeLessThanOrEqual(stopBox!.y);
         await field.fill('Continue with this after the active response');
+        await expect(field).toHaveValue('Continue with this after the active response');
         await expect(queue).toBeEnabled();
         expect(await queue.boundingBox()).toEqual(stopBox);
         await expect(stop).toHaveCount(0);
+        await expect(stopScope).toHaveCount(0);
         await expect
           .poll(() =>
             queue.evaluate((element) => {
@@ -64,8 +97,12 @@ for (const theme of ['light', 'dark']) {
           path: info.outputPath(`queued-composer-${theme}-${width}.png`),
           animations: 'disabled',
         });
+        await field.fill('');
       }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await field.fill('Continue with this after the active response');
       await expect(queue).toBeEnabled();
+      expect(fixture.writes).toHaveLength(0);
       await field.press('Enter');
       await expect(field).toHaveValue('');
       await expect(
@@ -77,9 +114,7 @@ for (const theme of ['light', 'dark']) {
         input: 'Continue with this after the active response',
         stream: true,
       });
-      await expect(
-        page.getByRole('status').filter({ hasText: /^Waiting for a response$/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
       await expect(stop).toBeEnabled();
       fixture.append({
         type: 'tool_started',
@@ -421,7 +456,9 @@ test('LOCAL unbound response never advertises Stop; focus outside the composer c
     const field = page.getByRole('textbox', { name: 'Message', exact: true });
     await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeDisabled();
     await expect(
-      page.getByText('Stop is unavailable for this response.', { exact: true }),
+      page.getByText('Stop is unavailable because this turn has no bound response.', {
+        exact: true,
+      }),
     ).toBeVisible();
     await field.press('Escape');
     await expect(page.getByText('Esc to stop', { exact: true })).toHaveCount(0);

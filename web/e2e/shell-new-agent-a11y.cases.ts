@@ -1,0 +1,140 @@
+import { expect, test, type Page } from '@playwright/test';
+import { LocalStartup } from './agent-startup-fixtures';
+import { rail, routePolicy, settleShell } from './shell-layout.fixture';
+
+interface AXValue {
+  readonly type: string;
+  readonly value?: unknown;
+}
+
+interface AXProperty {
+  readonly name: string;
+  readonly value: AXValue;
+}
+
+interface AXNode {
+  readonly nodeId: string;
+  readonly ignored?: boolean;
+  readonly role?: AXValue;
+  readonly name?: AXValue;
+  readonly properties?: readonly AXProperty[];
+  readonly childIds?: readonly string[];
+}
+
+export async function assertNewAgentCommandSemantics(page: Page, chromium = true) {
+  const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+  const newAgent = sidebar.getByRole('button', { name: 'New agent', exact: true });
+  await expect(newAgent).toBeVisible();
+  await expect(newAgent).toHaveAttribute('type', 'button');
+  await expect(newAgent).not.toHaveAttribute('aria-current');
+  await expect(newAgent).toHaveClass(/\bsidebar__new--active\b/);
+  await expect(sidebar.locator('button[aria-current]')).toHaveCount(0);
+
+  const domState = await newAgent.evaluate((node) => ({
+    tagName: node.tagName,
+    type: node.getAttribute('type'),
+    ariaCurrent: node.getAttribute('aria-current'),
+    hasAriaCurrent: node.hasAttribute('aria-current'),
+    background: getComputedStyle(node).backgroundColor,
+  }));
+  expect(domState.tagName).toBe('BUTTON');
+  expect(domState.type).toBe('button');
+  expect(domState.ariaCurrent).toBeNull();
+  expect(domState.hasAriaCurrent).toBe(false);
+  expect(domState.background).not.toBe('rgba(0, 0, 0, 0)');
+
+  if (!chromium) return;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+      readonly nodes: readonly AXNode[];
+    };
+    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+    const navLandmark = nodes.find(
+      (node) =>
+        !node.ignored &&
+        node.role?.value === 'complementary' &&
+        node.name?.value === 'Application navigation',
+    );
+    expect(navLandmark).toBeDefined();
+
+    const descendants: AXNode[] = [];
+    const stack = [...(navLandmark?.childIds ?? [])];
+    while (stack.length > 0) {
+      const next = byId.get(stack.pop()!);
+      if (!next) continue;
+      descendants.push(next);
+      if (next.childIds) stack.push(...next.childIds);
+    }
+
+    const newAgentNodes = descendants.filter(
+      (node) => !node.ignored && node.role?.value === 'button' && node.name?.value === 'New agent',
+    );
+    expect(newAgentNodes).toHaveLength(1);
+    const currentProperty = newAgentNodes[0]!.properties?.find((prop) => prop.name === 'current');
+    expect(currentProperty).toBeUndefined();
+
+    const buttonsWithCurrent = descendants.filter(
+      (node) =>
+        !node.ignored &&
+        node.role?.value === 'button' &&
+        node.properties?.some((prop) => prop.name === 'current'),
+    );
+    expect(buttonsWithCurrent).toEqual([]);
+  } finally {
+    await cdp.detach();
+  }
+}
+
+export function registerNewAgentAccessibilityCases() {
+  for (const [label, width, height] of [
+    ['desktop 2560px', 2560, 1318],
+    ['desktop 1280px', 1280, 900],
+    ['mobile 375px', 375, 812],
+  ] as const) {
+    test(`LOCAL New agent is a command without aria-current on /agent-manager at ${label}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      await routePolicy(page);
+      await page.goto('/agent-manager');
+      await expect(
+        page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
+      ).toBeVisible();
+
+      if (width < 640) {
+        await settleShell(page, width, 0);
+        await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+        await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeVisible();
+        await assertNewAgentCommandSemantics(page);
+        await page
+          .getByRole('complementary', { name: 'Application navigation' })
+          .getByRole('button', { name: 'New agent', exact: true })
+          .click();
+        await assertNewAgentCommandSemantics(page);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeHidden();
+      } else {
+        await settleShell(page, width, 264);
+        await assertNewAgentCommandSemantics(page);
+        await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
+        await settleShell(page, width, rail(width));
+        await assertNewAgentCommandSemantics(page);
+        await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+        await settleShell(page, width, 264);
+        await page
+          .getByRole('complementary', { name: 'Application navigation' })
+          .getByRole('button', { name: 'New agent', exact: true })
+          .click();
+        await assertNewAgentCommandSemantics(page);
+      }
+
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+    });
+  }
+}

@@ -1,6 +1,43 @@
-import { Button } from '../../ui/Button';
+import { ConsumerTargetsField } from './ConsumerTargetsField';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
-import { object, optional, records, strings, without, type Fields } from './model';
+import { RoutingRulesSection } from './RoutingRulesSection';
+import {
+  object,
+  optional,
+  records,
+  strings,
+  without,
+  type EditorSection,
+  type Fields,
+} from './model';
+import {
+  channelConsumers,
+  defaultTargetsValidation,
+  effectiveMaxTargets,
+} from './routingValidation';
+
+export const consumerNamePattern = '[a-z][a-z0-9_-]{1,31}';
+const consumerNameRegex = new RegExp(`^${consumerNamePattern}$`);
+export const consumerNameErrorMessage =
+  'Use 2 to 32 characters: start with a lowercase letter, followed by lowercase letters, digits, _ or -.';
+
+export function consumerNameError(value: unknown): string | undefined {
+  return typeof value === 'string' && consumerNameRegex.test(value)
+    ? undefined
+    : consumerNameErrorMessage;
+}
+
+export function selectedConsumer(
+  routing: Fields,
+  section: EditorSection,
+): { consumer?: Fields; path?: string } {
+  if (section.kind !== 'consumer') return {};
+  if (section.id === 'default')
+    return { consumer: object(routing.default_consumer), path: '/routing/default_consumer' };
+  const consumers = records(routing.consumers);
+  const index = consumers.findIndex((v) => v.id === section.id);
+  return index >= 0 ? { consumer: consumers[index], path: `/routing/consumers/${index}` } : {};
+}
 
 const routingLimits = {
   max_targets: 8,
@@ -59,9 +96,11 @@ export function routingRequest(value: Fields): Fields {
 export function ConsumerPolicyFields({
   value,
   onChange,
+  path,
 }: {
   value: Fields;
   onChange: (v: Fields) => void;
+  path?: string;
 }) {
   const reply = object(value.reply),
     publish = object(value.publish);
@@ -72,9 +111,14 @@ export function ConsumerPolicyFields({
       description="Control how this agent is addressed, which senders it accepts, and how it replies."
     >
       <TextField
+        path={path ? `${path}/name` : undefined}
         label="Consumer name"
         value={value.name}
         onChange={(v) => set('name', v)}
+        minLength={2}
+        maxLength={32}
+        pattern={consumerNamePattern}
+        validationMessage={consumerNameError(value.name)}
         required
       />
       <TextField
@@ -144,27 +188,29 @@ export function RoutingFields({
 }) {
   const addressing = object(value.addressing),
     events = object(value.agent_events),
-    rules = records(value.rules),
     destination = object(value.default_reply);
+  const consumers = channelConsumers(value);
+  const maxTargets = effectiveMaxTargets(value);
+  const defaultTargets = defaultTargetsValidation(value);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
-  const updateRule = (index: number, next: Fields) =>
-    set(
-      'rules',
-      rules.map((v, i) => (i === index ? next : v)),
-    );
   return (
     <>
       <Section
         title="Event routing"
         description="Choose the default recipients and how a sender can address a particular agent."
       >
-        <StringList
+        <ConsumerTargetsField
+          path="/routing/default_targets"
           label="Default consumer IDs"
-          value={strings(value.default_targets)}
+          value={value.default_targets}
+          consumers={consumers}
+          maxTargets={maxTargets}
+          validation={defaultTargets}
+          requireReady
           onChange={(v) => set('default_targets', v)}
-          max={8}
         />
         <NumberField
+          path="/routing/max_targets"
           label="Maximum consumers per event"
           value={value.max_targets ?? 4}
           onChange={(v) => set('max_targets', v)}
@@ -194,85 +240,7 @@ export function RoutingFields({
           />
         ))}
       </Section>
-      <Section title="Routing rules">
-        <p className="channel-field-hint">
-          Rules run in order. The first match chooses the consumers. Empty match fields allow any
-          value.
-        </p>
-        {rules.map((rule, index) => {
-          const when = object(rule.when);
-          return (
-            <Section key={index} title={`Rule ${index + 1}`}>
-              <TextField
-                label={`Rule ${index + 1} ID`}
-                value={rule.id}
-                onChange={(id) => updateRule(index, { ...rule, id })}
-                required
-              />
-              {(
-                [
-                  ['sources', 'Source IDs'],
-                  ['kinds', 'Activity kinds'],
-                  ['chats', 'Chat IDs'],
-                  ['senders', 'Sender IDs'],
-                  ['event_types', 'Event types'],
-                  ['event_sources', 'Event origins'],
-                ] as const
-              ).map(([key, label]) => (
-                <StringList
-                  key={key}
-                  label={`Rule ${index + 1} ${label}`}
-                  value={strings(when[key])}
-                  onChange={(v) => updateRule(index, { ...rule, when: { ...when, [key]: v } })}
-                />
-              ))}
-              <StringList
-                label={`Rule ${index + 1} target IDs`}
-                value={strings(rule.targets)}
-                onChange={(targets) => updateRule(index, { ...rule, targets })}
-                max={8}
-              />
-              <div className="service-actions">
-                <Button
-                  disabled={index === 0}
-                  onClick={() => {
-                    const next = [...rules];
-                    [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
-                    set('rules', next);
-                  }}
-                >
-                  Move rule {index + 1} up
-                </Button>
-                <Button
-                  onClick={() =>
-                    set(
-                      'rules',
-                      rules.filter((_, i) => i !== index),
-                    )
-                  }
-                >
-                  Remove rule {index + 1}
-                </Button>
-              </div>
-            </Section>
-          );
-        })}
-        <Button
-          disabled={rules.length >= 32}
-          onClick={() =>
-            set('rules', [
-              ...rules,
-              {
-                id: `rule_${crypto.randomUUID().replaceAll('-', '')}`,
-                when: {},
-                targets: ['default'],
-              },
-            ])
-          }
-        >
-          Add routing rule
-        </Button>
-      </Section>
+      <RoutingRulesSection value={value} onChange={onChange} />
       <Section
         title="Default reply destination"
         description="Used when a consumer chooses the channel default instead of replying to the original conversation."

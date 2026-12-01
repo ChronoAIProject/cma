@@ -145,7 +145,7 @@ async fn publish_ready(segmented: bool) {
             &armed.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            metadata("/home/cma/successor"),
+            &metadata("/home/cma/successor"),
             at.clone(),
         )
         .await
@@ -281,7 +281,7 @@ async fn assert_predecessor_output_refused(
                     &starting.id,
                     1,
                     &mut AgentMessageAssembly::default(),
-                    update,
+                    &update,
                     at.into(),
                 )
                 .await,

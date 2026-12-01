@@ -5,6 +5,54 @@ import { DocumentError, type DocumentView } from '../api/documents';
 import { client, editorCallbacks, id, page, view } from './DocumentPage.testFixture';
 import { documentDraft, retainDocumentDraft } from './drafts';
 
+it.each([403, 404])('shows access guidance when a document read returns %s', async (status) => {
+  const api = client({
+    read: vi.fn().mockRejectedValue(new DocumentError('Synthetic service diagnostic', status)),
+  });
+  page(api);
+
+  const alert = await screen.findByRole('alert');
+  expect(screen.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+  expect(alert).toHaveTextContent('Check the link or ask the sender for access.');
+  expect(alert).not.toHaveTextContent('Synthetic service diagnostic');
+  expect(screen.getByRole('button', { name: 'Back to artifacts' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Comments' })).not.toBeInTheDocument();
+  expect(api.source).not.toHaveBeenCalled();
+  expect(api.comments).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }));
+  await screen.findByRole('alert');
+  expect(screen.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+  expect(api.read).toHaveBeenCalledTimes(2);
+});
+
+it('opens the document and enables comments after a temporary source failure', async () => {
+  const api = client({
+    source: vi
+      .fn()
+      .mockRejectedValueOnce(new DocumentError('Synthetic service diagnostic', 503))
+      .mockResolvedValueOnce({ id, revision: 1, markdown: '# Original' }),
+  });
+  page(api);
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Try again in a moment.');
+  expect(alert).not.toHaveTextContent('Synthetic service diagnostic');
+  expect(screen.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Comments' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }));
+  expect(screen.getByRole('heading', { name: 'Opening document' })).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(await screen.findByRole('textbox', { name: 'Document content' })).toHaveValue(
+    '# Original',
+  );
+  expect(screen.queryByRole('heading', { name: 'Document unavailable' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Comments' }));
+  expect(await screen.findByRole('region', { name: 'Document comments' })).toBeVisible();
+  expect(api.source).toHaveBeenCalledTimes(2);
+});
+
 it('preserves the same unsaved editor and source baseline through preview without a write or reload', async () => {
   const update = vi
     .fn()

@@ -19,8 +19,11 @@ mod activity_pages;
 mod activity_retention;
 mod auto_pause_compatibility;
 mod released_authority;
+mod retained_sandbox_quarantine;
+mod routing_source_fence;
 mod session_versions;
 mod startup_ddl;
+mod startup_version_reads;
 mod visitor_defaults;
 
 async fn database() -> (Client, String) {
@@ -42,23 +45,15 @@ async fn insert(client: &Client, database: &str, collection: &str, document: Doc
         .unwrap();
 }
 
-async fn clear(client: &Client, database: &str, collection: &str) {
-    client
-        .database(database)
-        .collection::<Document>(collection)
-        .delete_many(doc! {})
-        .await
-        .unwrap();
-}
-
 fn auth_key() -> AuthEncryptionKey {
     AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap()
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB"]
-async fn retained_stores_initialize_and_refuse_unsupported_schema_versions() {
+async fn retained_stores_initialize_and_audit_refuses_unsupported_schema_versions() {
     let (client, name) = database().await;
+    let db = client.database(&name);
 
     MongoAuthStore::open(&client, &name, "test", &auth_key())
         .await
@@ -101,18 +96,16 @@ async fn retained_stores_initialize_and_refuse_unsupported_schema_versions() {
         )
         .await;
         assert!(matches!(
-            MongoAuthStore::open(&client, &name, "test", &auth_key()).await,
+            super::schema::refuse_unknown_versions(&db, &[collection]).await,
             Err(StoreError::Malformed(_))
         ));
-        clear(&client, &name, collection).await;
     }
 
     insert(&client, &name, ACTIVITY, doc! { "_id": "missing" }).await;
     assert!(matches!(
-        MongoActivityStore::open(&client, &name, Duration::from_secs(86_400)).await,
+        super::schema::refuse_unknown_versions(&db, &[ACTIVITY]).await,
         Err(StoreError::Malformed(_))
     ));
-    clear(&client, &name, ACTIVITY).await;
 
     insert(
         &client,
@@ -122,7 +115,7 @@ async fn retained_stores_initialize_and_refuse_unsupported_schema_versions() {
     )
     .await;
     assert!(matches!(
-        MongoUserDirectoryStore::open(&client, &name).await,
+        super::schema::refuse_unknown_versions(&db, &[USERS]).await,
         Err(StoreError::Malformed(_))
     ));
 
@@ -134,7 +127,7 @@ async fn retained_stores_initialize_and_refuse_unsupported_schema_versions() {
     )
     .await;
     assert!(matches!(
-        MongoOperationStore::open(&client, &name).await,
+        super::schema::refuse_unknown_versions(&db, &[OPERATIONS]).await,
         Err(StoreError::Malformed(_))
     ));
 
@@ -146,7 +139,7 @@ async fn retained_stores_initialize_and_refuse_unsupported_schema_versions() {
     )
     .await;
     assert!(matches!(
-        MongoPlatformSettingsStore::open(&client, &name).await,
+        super::schema::refuse_unknown_versions(&db, &[SETTINGS]).await,
         Err(StoreError::Malformed(_))
     ));
 
@@ -328,7 +321,7 @@ async fn archived_legacy_collections_preserve_custody_and_allow_full_new_store_b
         .await
         .unwrap();
     assert!(matches!(
-        MongoAuthStore::open(&client, &name, "schema-archive-test", &auth_key()).await,
+        super::schema::refuse_unknown_versions(&database, AUTH_COLLECTIONS).await,
         Err(StoreError::Malformed(_))
     ));
 

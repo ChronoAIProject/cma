@@ -1,63 +1,32 @@
 import { Picker } from '../ui/Picker';
-import * as React from 'react';
+import type { Ref, SetStateAction } from 'react';
 import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { Input } from '../ui/Input';
-import {
-  imageVisibilityLabel,
-  listAgentImages,
-  resolveAgentImage,
-  type AgentImageChoice,
-} from '../create/imageCatalog';
 import { inlineResultSentence } from './model';
-import { useImageManagerAvailability } from '../services/ImageManagerRetirement';
+import {
+  inlineEffortChoices,
+  inlinePermissionChoices,
+  unknownEffortLabel,
+  unknownPermissionLabel,
+} from './inlineTargetLabels';
 
 export function InlineTargetStep({
   value,
   errors,
+  modelInput,
   disabled,
   onChange,
-  onImageResolving,
 }: {
   readonly value: TriggerContent;
   readonly errors: Readonly<Record<string, string>>;
+  readonly modelInput: Ref<HTMLInputElement>;
   readonly disabled: boolean;
-  readonly onChange: (value: React.SetStateAction<TriggerContent>) => void;
-  readonly onImageResolving: (resolving: boolean) => void;
+  readonly onChange: (value: SetStateAction<TriggerContent>) => void;
 }) {
   const target = value.target.inline as TriggerInlineTarget;
-  const imageManager = useImageManagerAvailability();
-  const [images, setImages] = React.useState<readonly AgentImageChoice[]>([]);
-  const [imageFailure, setImageFailure] = React.useState<string>();
-  const [imageResolving, setImageResolving] = React.useState(false);
-  React.useEffect(() => {
-    onImageResolving(imageResolving);
-    return () => onImageResolving(false);
-  }, [imageResolving, onImageResolving]);
-  const imageRequest = React.useRef(0);
-  const imageController = React.useRef<AbortController | undefined>(undefined);
-  React.useEffect(() => {
-    if (imageManager !== 'legacy') return;
-    const controller = new AbortController();
-    void listAgentImages(controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) {
-          setImages(next.filter((image) => image.retired !== true));
-          setImageFailure(undefined);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setImageFailure(
-            'Image Manager is unavailable. Use the system default image or try again later.',
-          );
-      });
-    return () => {
-      controller.abort();
-      imageController.current?.abort();
-    };
-  }, [imageManager]);
-  const updateTarget = (next: React.SetStateAction<TriggerInlineTarget>) =>
+  const modelError = errors['target.inline.agent.model'];
+  const updateTarget = (next: SetStateAction<TriggerInlineTarget>) =>
     onChange((current) => ({
       ...current,
       target: {
@@ -65,8 +34,6 @@ export function InlineTargetStep({
         inline: typeof next === 'function' ? next(current.target.inline!) : next,
       },
     }));
-  // Merge into the latest target: an image resolution may have committed since
-  // this render, and an edit must never restore the unresolved image.
   const updateAgent = (patch: Partial<TriggerInlineTarget['agent']>) =>
     updateTarget((current) => ({ ...current, agent: { ...current.agent, ...patch } }));
   const workspace = target.workspace ?? {};
@@ -78,75 +45,34 @@ export function InlineTargetStep({
     }));
   return (
     <>
-      {imageManager !== 'retired' ? (
-        <div className="trigger-field">
-          <label htmlFor="trigger-inline-image">Image</label>
-          <Picker
-            id="trigger-inline-image"
-            value={target.image?.id ?? ''}
-            disabled={disabled || imageResolving || imageManager === 'loading'}
-            onChange={(choice) => {
-              const id = choice;
-              const request = ++imageRequest.current;
-              if (id === '') {
-                setImageFailure(undefined);
-                updateTarget((current) => ({ ...current, image: undefined }));
-                return;
-              }
-              updateTarget((current) => ({ ...current, image: { id } }));
-              setImageResolving(true);
-              setImageFailure(undefined);
-              imageController.current?.abort();
-              const controller = new AbortController();
-              imageController.current = controller;
-              void resolveAgentImage(id, controller.signal)
-                .then((resolved) => {
-                  if (request !== imageRequest.current || controller.signal.aborted) return;
-                  updateTarget((current) => ({ ...current, image: resolved }));
-                })
-                .catch(() => {
-                  if (request !== imageRequest.current || controller.signal.aborted) return;
-                  setImageFailure('The selected image has no successful immutable version.');
-                })
-                .finally(() => {
-                  if (request === imageRequest.current) setImageResolving(false);
-                });
-            }}
-            label="Image"
-            options={[
-              { value: '', label: 'System default image' },
-              ...images.map((image) => ({
-                value: image.id,
-                label: `${image.name} (${imageVisibilityLabel(image.visibility)})`,
-              })),
-            ]}
-          />
-          <Presence>
-            <div>
-              {imageResolving ? (
-                <p className="trigger-caption">Resolving immutable image version…</p>
-              ) : null}
-              {imageFailure === undefined ? null : (
-                <p className="trigger-caption">{imageFailure}</p>
-              )}
-              {errors['target.inline.image'] === undefined ? null : (
-                <p className="trigger-error" role="alert">
-                  {errors['target.inline.image']}
-                </p>
-              )}
-            </div>
-          </Presence>
-        </div>
-      ) : null}
+      {errors['target.inline.image'] === undefined ? null : (
+        <p className="trigger-error" role="alert">
+          {errors['target.inline.image']}
+        </p>
+      )}
       <div className="trigger-field">
         <label htmlFor="trigger-inline-model">Model</label>
         <Input
           id="trigger-inline-model"
+          ref={modelInput}
           value={target.agent.model ?? ''}
           disabled={disabled}
           placeholder="Deployment default"
+          aria-invalid={modelError !== undefined}
+          aria-describedby={
+            modelError === undefined ? 'trigger-inline-model-hint' : 'trigger-inline-model-error'
+          }
           onChange={(event) => updateAgent({ model: event.target.value || undefined })}
         />
+        {modelError === undefined ? (
+          <p id="trigger-inline-model-hint" className="trigger-caption">
+            Leave blank to use the deployment default.
+          </p>
+        ) : (
+          <p id="trigger-inline-model-error" className="trigger-error" role="alert">
+            {modelError}
+          </p>
+        )}
       </div>
       <div className="trigger-field">
         <label htmlFor="trigger-inline-reasoning">Reasoning effort</label>
@@ -154,16 +80,10 @@ export function InlineTargetStep({
           id="trigger-inline-reasoning"
           value={target.agent.reasoning_effort}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              reasoning_effort: choice as typeof target.agent.reasoning_effort,
-            })
-          }
+          onChange={(reasoning_effort) => updateAgent({ reasoning_effort })}
           label="Reasoning effort"
-          options={(['minimal', 'low', 'medium', 'high', 'x_high'] as const).map((effort) => ({
-            value: effort,
-            label: effort,
-          }))}
+          options={inlineEffortChoices}
+          unknownValueLabel={unknownEffortLabel}
         />
       </div>
       <div className="trigger-field">
@@ -172,16 +92,10 @@ export function InlineTargetStep({
           id="trigger-inline-permission"
           value={target.agent.permission_mode}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              permission_mode: choice as typeof target.agent.permission_mode,
-            })
-          }
+          onChange={(permission_mode) => updateAgent({ permission_mode })}
           label="Permission level"
-          options={[
-            { value: 'guarded', label: 'Guarded' },
-            { value: 'autonomous', label: 'Autonomous' },
-          ]}
+          options={inlinePermissionChoices}
+          unknownValueLabel={unknownPermissionLabel}
         />
       </div>
       <div className="trigger-field">

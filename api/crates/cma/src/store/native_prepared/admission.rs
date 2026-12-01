@@ -33,6 +33,9 @@ pub(in crate::store) async fn claim_ready(
         .environment_variables
         .iter()
         .any(|e| e.name == "CMA_MACHINE_INCLUDED" && e.value == "1");
+    if store.default_pool_holds.lane(machine) {
+        return Ok(ClaimOutcome::Miss("miss_default_pool_held"));
+    }
     let target_id = if machine { "machine-target" } else { "target" };
     let Some(target) = store
         .native_prepared
@@ -66,13 +69,26 @@ pub(in crate::store) async fn claim_ready(
     // A target written by a process with an earlier home renderer names homes
     // whose replay the runtime would refuse. Provision normally until this
     // process's preparation worker replaces that target.
-    if !desired.renders_current_home() {
+    if !desired.renders_current_home_for(store.prepared_guidance) {
         return Ok(ClaimOutcome::Miss("miss_prepared_home_rendering"));
     }
     let database = store.client.database(&store.sandboxes.namespace().db);
     let Some(operation)=database.collection::<crate::store::agent_lifecycle_operations::LifecycleRecord>(crate::store::agent_lifecycle_operations::COLLECTION)
         .find_one(doc!{"_id":operation_id,"owner":sandbox.owner.as_str(),"status":{"$in":["queued","running"]}})
         .session(&mut *session).await.map_err(AdmissionError::Driver)? else{return Ok(ClaimOutcome::Miss("miss_operation_unavailable"))};
+    let admitted_agent_image = (!machine)
+        .then(|| {
+            operation.input.resolved_image.as_deref().or_else(|| {
+                operation
+                    .repository_access_pin
+                    .as_ref()
+                    .map(|pin| pin.runtime_image.as_str())
+            })
+        })
+        .flatten();
+    if admitted_agent_image.is_some_and(|image| image != desired.warm.runtime_version.as_str()) {
+        return Ok(ClaimOutcome::Miss("miss_released_runtime_mismatch"));
+    }
     if !operation.input.behavior.uses_repository_profile()
         || operation.input.request.machine_included != machine
         || (machine
@@ -130,9 +146,9 @@ pub(in crate::store) async fn claim_ready(
         .session(&mut *session)
         .await
         .map_err(AdmissionError::Driver)?;
-    // A machine lifecycle receipt already admitted its exact image. A plain
-    // prepared transfer makes the first durable image choice here.
-    if !machine && operation.input.resolved_image.is_none() {
+    // A machine or repository-qualified lifecycle receipt already admitted its
+    // exact image. A plain prepared transfer makes the first durable choice here.
+    if !machine && admitted_agent_image.is_none() {
         store
             .fence_released_admission(
                 &release,
@@ -142,10 +158,8 @@ pub(in crate::store) async fn claim_ready(
             .await
             .map_err(domain)?;
     }
-    let authorized_version = operation
-        .input
-        .resolved_image
-        .as_deref()
+    let authorized_version = admitted_agent_image
+        .or(operation.input.resolved_image.as_deref())
         .or(released)
         .unwrap_or(desired.warm.runtime_version.as_str());
     let ownership = Ownership {

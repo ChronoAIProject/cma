@@ -28,6 +28,21 @@
   min-width: 0;
 }
 
+[data-active-conversation] .agent-composer,
+[data-active-conversation] .agent-composer__form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+[data-active-conversation] .agent-composer__box {
+  min-block-size: 0;
+}
+
+[data-active-conversation] .agent-composer__controls {
+  flex-shrink: 0;
+}
+
 /*
  * The floating-card ground: white in light, layer 2 in dark — the composer
  * reads as a raised surface on both, as the menu card does.
@@ -88,6 +103,7 @@
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   grid-template-areas:
+    'stop-scope stop-scope stop-scope stop-scope'
     'attach steering settings send'
     'settings-panel settings-panel settings-panel settings-panel'
     'status status status status';
@@ -224,6 +240,7 @@
   .agent-composer__controls {
     grid-template-areas:
       'settings settings settings settings'
+      'stop-scope stop-scope stop-scope stop-scope'
       'attach steering . send'
       'settings-panel settings-panel settings-panel settings-panel'
       'status status status status';
@@ -253,8 +270,18 @@
   }
 }
 
-.agent-composer__stop-hint {
+.agent-composer__stop-hint,
+.agent-composer__stop-scope {
   color: var(--dsw-alias-workspace-secondary);
   font-size: 12px;
+}
+
+.agent-composer__stop-hint {
   white-space: nowrap;
+}
+
+.agent-composer__stop-scope {
+  grid-area: stop-scope;
+  justify-self: end;
+  padding-block-end: 4px;
 }

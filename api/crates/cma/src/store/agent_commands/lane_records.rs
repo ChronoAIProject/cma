@@ -3,6 +3,11 @@ use mongodb::bson::{doc, Bson, Document};
 
 use super::super::sandbox_mongo::{record_bson, require_version, signed, DOCUMENT_SCHEMA_VERSION};
 
+pub(super) fn invalid_counters(document: &Document) -> bool {
+    document.get_i64("last_order").is_ok_and(|order| order < 1)
+        || document.get_i64("next_fence").is_ok_and(|fence| fence < 1)
+}
+
 pub(in crate::store) fn read(
     document: &Document,
     agent_id: &str,

@@ -124,3 +124,81 @@ async fn native_prepared_two_clients_share_target_and_fence_expired_renewal() {
     assert_eq!(records(&first).await.len(), 1);
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn native_prepared_ready_lease_fences_admission_during_retry_and_after_expiry() {
+    let (client, name, store) = database().await;
+    let plan = plan();
+    store
+        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .await
+        .unwrap();
+    let record = publish_ready(&store).await;
+    let original = health_lease(&store, &record).await;
+    let request = admission(&store, &plan, "owner", "ready-retry").await;
+
+    // Observe the live lease during the five-second retry delay, with the old proof intact.
+    let during_delay = "2026-09-05T00:00:04Z";
+    assert_eq!(
+        claim_outcome(&store, &request, during_delay).await,
+        ClaimOutcome::Busy
+    );
+    assert_eq!(records(&store).await, vec![record.clone()]);
+
+    // Model an abandoned worker after its 60-second lease, with no intermediate proof refresh.
+    store
+        .native_prepared
+        .update_one(
+            doc! {"_id":record.payload.id.as_str()},
+            doc! {"$set":{"lease_until":LATER}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        claim_outcome(&store, &request, LATER).await,
+        ClaimOutcome::Miss("miss_stale_ready_proof")
+    );
+    let successor = store
+        .claim_native_prepared_work(LATER, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor.record, original.record);
+    assert!(matches!(
+        store
+            .finish_native_prepared_work(&original, original.record.clone(), LATER, LATER)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    store
+        .finish_native_prepared_work(&successor, successor.record.clone(), LATER, LATER)
+        .await
+        .unwrap();
+    let admitted = created(admit_at(&store, request, LATER).await.unwrap());
+    assert_eq!(admitted.id, record.payload.id);
+    assert!(admitted.runtime.is_some());
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn claim_outcome(
+    store: &MongoSandboxStore,
+    request: &SandboxAdmission,
+    at: &str,
+) -> ClaimOutcome {
+    let mut session = store.client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    let outcome = super::super::super::admission::claim_ready(
+        store,
+        &mut request.sandbox.clone(),
+        at,
+        &mut session,
+    )
+    .await
+    .map_err(|_| ())
+    .unwrap();
+    session.abort_transaction().await.unwrap();
+    outcome
+}

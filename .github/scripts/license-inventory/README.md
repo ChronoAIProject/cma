@@ -5,7 +5,7 @@ npm installs, package scripts or application builds. Use the repository's exact
 Rust toolchain from `api/rust-toolchain.toml` and Node.js 22 or newer. No new
 scanner dependency is required. The collector calls
 `cargo metadata --locked --all-features --format-version 1` without a target
-filter and reads **all five** tracked npm lockfiles, including dev, optional,
+filter and reads all tracked npm lockfiles, including dev, optional,
 bundled and platform-specific package locations.
 
 From the repository root, with Cargo on the current process's PATH:

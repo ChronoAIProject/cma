@@ -5,15 +5,48 @@ impl HostedAdapter {
         &self,
         handle: &RuntimeHandle,
         proof: &crate::wire::AgentProcessCloseProof,
+    ) -> crate::Result<bool> {
+        self.known_state(handle).await?;
+        let request = RequestFrame::ProveAgentProcessClosed(proof.clone());
+        let operation = request.operation();
+        match self.backend.exchange(handle, request).await? {
+            ResponseFrame::ProveAgentProcessClosed(observed) if &observed == proof => Ok(true),
+            ResponseFrame::Failure(failure) if failure.operation == operation => {
+                if !failure.retryable && failure.code == "agent_process_close_unproved" {
+                    Ok(false)
+                } else {
+                    Err(failure_error(failure))
+                }
+            }
+            _ => Err(AdapterError::Rejected(
+                "runtime returned a mismatched Agent Close proof".into(),
+            )),
+        }
+    }
+
+    pub(crate) async fn close_confirmed_agent_open(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
     ) -> crate::Result<()> {
         self.known_state(handle).await?;
         match self
-            .exchange(handle, RequestFrame::ProveAgentProcessClosed(proof.clone()))
+            .exchange(
+                handle,
+                RequestFrame::CloseConfirmedAgentOpen(request.clone()),
+            )
             .await?
         {
-            ResponseFrame::ProveAgentProcessClosed(observed) if &observed == proof => Ok(()),
+            ResponseFrame::CloseConfirmedAgentOpen(receipt)
+                if receipt.authority_fence == request.authority_fence
+                    && receipt.receipt.operation_id == request.request.close.operation_id
+                    && receipt.receipt.request_sha256 == request.request.close.request_sha256
+                    && receipt.receipt.agent_id == request.request.close.agent_id =>
+            {
+                Ok(())
+            }
             _ => Err(AdapterError::Rejected(
-                "runtime returned a mismatched Agent Close proof".into(),
+                "runtime returned a mismatched confirmed Agent Close receipt".into(),
             )),
         }
     }
@@ -46,6 +79,7 @@ impl HostedAdapter {
             if failure.operation != operation {
                 return Err(AdapterError::unexpected_reply(operation_name(operation)));
             }
+            crate::workspace_prepare_observation::wire(&failure);
             return Err(failure_error(failure));
         }
         if response_operation(&response) != operation {

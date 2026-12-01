@@ -77,12 +77,12 @@ pub(super) fn bind(cursor: &mut Cursor, operations: &[(&Entry, bool)]) {
 pub(super) fn prepare(
     cursor: &mut Cursor,
     subjects: BTreeSet<String>,
-    options: Options,
+    options: Options<'_>,
     operations: &[(&Entry, bool)],
 ) {
     let digest = layer2_core::document_artifacts::digest(
         format!(
-            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}",
+            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
             options.allocation_rollups_enabled,
             options.agent_shared_observation,
             options.transaction_drain_minimum_secs,
@@ -91,6 +91,11 @@ pub(super) fn prepare(
                 ":retain-legal-consents"
             } else {
                 ""
+            },
+            if options.sandbox_claims {
+                format!(":sandbox-claims:{:?}", options.sandbox_claim_operations)
+            } else {
+                String::new()
             },
         )
         .as_bytes(),

@@ -16,6 +16,12 @@ pub(crate) enum FrozenSubmission {
     Rejected(String),
     Unknown,
 }
+pub(crate) struct FrozenSubmissionTelemetry<'a> {
+    pub nyxid_trace: bool,
+    pub timing: Option<crate::telemetry::timing::IngressTiming>,
+    pub on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
+}
+
 impl ProviderClient {
     pub(crate) async fn submit_frozen(
         &self,
@@ -24,9 +30,13 @@ impl ProviderClient {
         idempotency: &IdempotencyKey,
         metadata: &BTreeMap<String, String>,
         credential: &Secret,
-        telemetry: (bool, Option<crate::telemetry::timing::IngressTiming>),
+        telemetry: FrozenSubmissionTelemetry<'_>,
     ) -> FrozenSubmission {
-        let (nyxid_trace, timing) = telemetry;
+        let FrozenSubmissionTelemetry {
+            nyxid_trace,
+            timing,
+            on_submit,
+        } = telemetry;
         if self.record_worker_key(credential).await.is_err() {
             return FrozenSubmission::NotAccepted;
         }
@@ -57,6 +67,9 @@ impl ProviderClient {
             if let Some(trace) = &mut trace {
                 trace.begin_source();
             }
+            if let Some(on_submit) = on_submit {
+                on_submit();
+            }
             let observed = match handle
                 .responses
                 .send_with_trace(
@@ -85,8 +98,11 @@ impl ProviderClient {
                     FrozenSubmission::Unknown
                 };
             }
-            if matches!(observed.response.status().as_u16(), 403 | 422 | 503) {
-                return sender_context_refusal(observed.response).await;
+            if matches!(
+                observed.response.status().as_u16(),
+                403 | 409 | 410 | 422 | 503
+            ) {
+                return documented_cma_refusal(observed.response).await;
             }
             if observed.response.status() == reqwest::StatusCode::BAD_REQUEST {
                 return bad_request(observed.response).await;
@@ -198,7 +214,7 @@ async fn bad_request(response: reqwest::Response) -> FrozenSubmission {
 }
 
 /// Only the documented CMA pre-admission dialect proves that a turn did not start.
-async fn sender_context_refusal(response: reqwest::Response) -> FrozenSubmission {
+async fn documented_cma_refusal(response: reqwest::Response) -> FrozenSubmission {
     let status = response.status().as_u16();
     if response.headers().contains_key("x-cma-response-id")
         || response
@@ -227,13 +243,20 @@ async fn sender_context_refusal(response: reqwest::Response) -> FrozenSubmission
     {
         return FrozenSubmission::Unknown;
     }
-    match (status, value["error"]["code"].as_str()) {
+    let problem = &value["error"];
+    match (status, problem["code"].as_str()) {
         (403, Some("verified_sender_context_invalid"))
         | (422, Some("verified_sender_context_unsupported")) => {
             FrozenSubmission::Rejected(value["error"]["code"].as_str().unwrap().into())
         }
         (503, Some("verified_sender_context_unavailable")) => {
             FrozenSubmission::NotAcceptedWithCode("verified_sender_context_unavailable".into())
+        }
+        (409, Some(code @ "partition_agent_unavailable"))
+        | (410, Some(code @ "partition_agent_missing"))
+            if problem["param"] == "conversation" && problem["message"].is_string() =>
+        {
+            FrozenSubmission::Rejected(code.into())
         }
         _ => FrozenSubmission::Unknown,
     }
@@ -264,4 +287,38 @@ async fn conversation_not_ready(response: reqwest::Response) -> bool {
     value.as_object().is_some_and(|object| object.len() == 1)
         && value["error"]["type"] == "invalid_request_error"
         && value["error"]["code"] == "conversation_not_ready"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn preflight_rejection_does_not_mark_a_provider_submission() {
+        let registry = super::super::ProviderRegistry::parse(
+            r#"[{"slug":"cma_codex","base_url":"http://127.0.0.1:1","kind":"responses_http","max_inflight":1,"paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/responses"}}]"#,
+        )
+        .unwrap();
+        let deadline = Duration::from_secs(1);
+        let client = ProviderClient::new(registry, deadline, deadline, 1).unwrap();
+        let result = client
+            .submit_frozen(
+                &ProviderSlug::new("cma_codex").unwrap(),
+                Vec::new(),
+                &IdempotencyKey::new("fixture-attempt").unwrap(),
+                &BTreeMap::new(),
+                &Secret::new("fixture-credential"),
+                FrozenSubmissionTelemetry {
+                    nyxid_trace: false,
+                    timing: None,
+                    on_submit: Some(Box::new(|| {
+                        panic!("provider preflight prevented submission")
+                    })),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, FrozenSubmission::Rejected(code) if code == "provider_recovery_required")
+        );
+    }
 }

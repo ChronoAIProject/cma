@@ -8,6 +8,7 @@ import { ToolCallRow } from './ToolCallRows';
 import { PlanCard } from './PlanCard';
 import { ApprovalCard } from './ApprovalCard';
 import { UserMessage } from './UserMessage';
+import { presentUserMessage } from './attachments';
 import { visibleUserMessage } from './externalEventMessage';
 import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
 import { MessageFooter } from './MessageFooter';
@@ -15,15 +16,22 @@ import type { MessageFeedbackControls } from './useMessageFeedback';
 import type { Entry } from './timeline';
 import { AnswerDeliverables } from './AnswerDeliverables';
 import { answerProse } from './answerDeliveries';
-import type { ConversationState } from './model';
+import type { ConversationState, RecoveryNotice } from './model';
 import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
+import { useModelCreditsManagementUrl } from '../auth/context';
+import { failureMessage } from './failureMessage';
+import { safeHttpUrl } from './mediaSources';
+
+export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
 function StreamEntryView({
+  footerMode = 'copy',
   retained = false,
   entry,
   approvalBusy,
+  hideApprovalCharacter,
   approvalReadOnly = false,
   onApproval,
   activeRunId,
@@ -39,9 +47,11 @@ function StreamEntryView({
   feedback,
   continued = false,
 }: {
+  readonly footerMode?: ReplyFooterMode;
   readonly retained?: boolean;
   readonly entry: Entry;
   readonly approvalBusy: boolean;
+  readonly hideApprovalCharacter?: boolean;
   readonly approvalReadOnly?: boolean;
   readonly onApproval: (id: string, decision: ApprovalDecision) => void;
   /** Only the active turn can still be running a call. */
@@ -61,21 +71,22 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
+    const userMessage =
+      message.role === 'user'
+        ? presentUserMessage(
+            message.retainedPartial ? message.content : visibleUserMessage(message.content),
+          )
+        : undefined;
     const canDeliver =
-      message.role === 'assistant' &&
+      footerMode === 'final' &&
       message.finalAnswer === true &&
       !message.liveOnly &&
       message.status !== 'streaming' &&
       /^event:[1-9]\d*$/.test(message.id);
     const delivery =
-      message.role === 'assistant' && !message.retainedPartial
+      message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
         ? answerProse(message.content, message.status === 'streaming')
-        : {
-            content: message.retainedPartial
-              ? message.content
-              : visibleUserMessage(message.content),
-            references: 0,
-          };
+        : { content: message.content, references: 0 };
     const identity = messageIdentity(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
@@ -91,12 +102,18 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {message.role === 'user' ? (
-            <UserMessage content={delivery.content} />
+          {message.livePrefixUnverified ? (
+            <p className="message__delivery" role="status">
+              Partial reply · The beginning may be missing.
+            </p>
+          ) : null}
+          {userMessage !== undefined ? (
+            <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
+              prefixUnverified={message.livePrefixUnverified}
             />
           )}
           {canDeliver && delivery.references ? (
@@ -125,19 +142,21 @@ function StreamEntryView({
               </Button>
             </div>
           ) : null}
-          <MessageFooter
-            id={message.id}
-            showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
-            canVote={message.role === 'assistant' && message.finalAnswer === true}
-            at={message.at}
-            content={delivery.content}
-            committed={
-              !message.liveOnly &&
-              message.status !== 'streaming' &&
-              /^event:[1-9]\d*$/.test(message.id)
-            }
-            feedback={feedback}
-          />
+          {footerMode === 'hidden' ? null : (
+            <MessageFooter
+              id={message.id}
+              showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
+              canVote={footerMode === 'final'}
+              at={message.at}
+              content={userMessage?.copyText ?? delivery.content}
+              committed={
+                !message.liveOnly &&
+                message.status !== 'streaming' &&
+                /^event:[1-9]\d*$/.test(message.id)
+              }
+              feedback={feedback}
+            />
+          )}
         </div>
       </article>
     );
@@ -174,39 +193,13 @@ function StreamEntryView({
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
-    const url =
-      notice.url !== undefined && /^https?:\/\//i.test(notice.url) ? notice.url : undefined;
-    return (
-      <div className="message-stream__recovery" role="status">
-        <IconWarningOutline16 aria-hidden="true" />
-        <div>
-          <strong>{notice.title}</strong>
-          <p>{notice.detail}</p>
-          {notice.nextStep === undefined ? null : <p>{notice.nextStep}</p>}
-          {recoveryAction}
-          {notice.technicalDetails === undefined ? null : (
-            <details className="agent-event">
-              <summary>Technical details</summary>
-              <p>Category: {notice.technicalDetails.category}</p>
-              {notice.technicalDetails.httpStatus === undefined ? null : (
-                <p>HTTP status: {notice.technicalDetails.httpStatus}</p>
-              )}
-            </details>
-          )}
-          {notice.code === undefined ? null : <code>{notice.code}</code>}
-          {url === undefined ? null : (
-            <a href={url} target="_blank" rel="noreferrer">
-              Continue sign in <IconRightUpOutline16 />
-            </a>
-          )}
-        </div>
-      </div>
-    );
+    return <RecoveryDetails notice={notice} action={recoveryAction} />;
   }
   return (
     <ApprovalCard
       approval={entry.item}
       busy={approvalBusy}
+      hideCharacter={hideApprovalCharacter}
       readOnly={approvalReadOnly}
       onApproval={onApproval}
       active={approvalActive}
@@ -215,12 +208,56 @@ function StreamEntryView({
   );
 }
 
+function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: ReactNode }) {
+  const creditsUrl = useModelCreditsManagementUrl();
+  const creditRefusal = notice.technicalDetails?.category === 'insufficient_credits';
+  const recovery = creditRefusal
+    ? { ...notice, ...failureMessage('insufficient_credits', creditsUrl) }
+    : notice;
+  const url = creditRefusal ? creditsManagementPage(recovery.url) : safeHttpUrl(recovery.url);
+  return (
+    <div className="message-stream__recovery" role="status">
+      <IconWarningOutline16 aria-hidden="true" />
+      <div>
+        <strong>{recovery.title}</strong>
+        <p>{recovery.detail}</p>
+        {recovery.nextStep === undefined ? null : <p>{recovery.nextStep}</p>}
+        {action}
+        {recovery.technicalDetails === undefined ? null : (
+          <details className="agent-event">
+            <summary>Technical details</summary>
+            <p>Category: {recovery.technicalDetails.category}</p>
+            {recovery.technicalDetails.httpStatus === undefined ? null : (
+              <p>HTTP status: {recovery.technicalDetails.httpStatus}</p>
+            )}
+          </details>
+        )}
+        {recovery.code === undefined ? null : <code>{recovery.code}</code>}
+        {url === undefined ? null : (
+          <a href={url} target="_blank" rel="noreferrer noopener">
+            {creditRefusal ? 'Check credits in NyxID (opens in a new tab)' : 'Continue sign in'}{' '}
+            <IconRightUpOutline16 />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function creditsManagementPage(value: string | undefined): string | undefined {
+  const safeUrl = safeHttpUrl(value);
+  if (safeUrl === undefined) return undefined;
+  const url = new URL(safeUrl);
+  return url.protocol === 'https:' && url.href === `${url.origin}/billing` ? url.href : undefined;
+}
+
 export const StreamEntry = memo(StreamEntryView, (previous, next) => {
   if (previous.retained !== next.retained) return false;
   if (previous.entry.kind !== next.entry.kind || previous.entry.item !== next.entry.item)
     return false;
   if (next.entry.kind === 'message')
     return (
+      previous.footerMode === next.footerMode &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&
       previous.feedback === next.feedback &&
@@ -239,6 +276,7 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
     );
   if (next.entry.kind === 'approval')
     return (
+      previous.hideApprovalCharacter === next.hideApprovalCharacter &&
       previous.approvalBusy === next.approvalBusy &&
       previous.approvalReadOnly === next.approvalReadOnly &&
       previous.approvalActive === next.approvalActive &&

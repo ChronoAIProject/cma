@@ -1,7 +1,7 @@
 //! Read-only captured source. Unsupported contexts refuse before any write.
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState,
+    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
 };
 use mongodb::{
     bson::{doc, Binary, Document, Timestamp},
@@ -251,6 +251,44 @@ pub(in crate::store) async fn stale_turn_segment_bytes(
         // The writer would reopen a sealed tail to locate its latest entry.
         return Err(SandboxStoreError::Conflict.into());
     }
+    if store.active_log_proofs {
+        let revision = row.get_i64("revision").map_err(|_| super::corrupt())?;
+        let proofs = super::collections::collection(store, super::active_proof::COLLECTION);
+        if let Some(sized) = scope
+            .find_projected(
+                &proofs,
+                doc! {
+                    "_id": &head.agent_id,
+                    "head.incarnation": &head.incarnation,
+                    "head.revision": head.revision,
+                    "agent_revision": revision,
+                },
+                doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
+            )
+            .await
+            .map_err(TransactionLogError::Driver)?
+        {
+            let proof_bytes =
+                i64::from(sized.get_i32("proof_bytes").map_err(|_| super::corrupt())?);
+            if proof_bytes > remaining {
+                return Ok(proof_bytes);
+            }
+            let latest = scope
+                .find_projected(
+                    &store.agent_log,
+                    doc! {"_id": crate::store::agent_log_codec::log_id(id, head.last_seq as u64)},
+                    doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
+                )
+                .await
+                .map_err(TransactionLogError::Driver)?
+                .ok_or_else(super::corrupt)?;
+            return Ok(i64::from(
+                latest
+                    .get_i32("proof_bytes")
+                    .map_err(|_| super::corrupt())?,
+            ));
+        }
+    }
     if head.active_bytes > remaining {
         return Ok(head.active_bytes);
     }
@@ -308,18 +346,25 @@ impl CapturedLog {
     }
 }
 
+pub(in crate::store) enum PreviewSource {
+    Legacy(AgentReplyPreview),
+    Segmented(Box<CapturedLog>),
+}
+
 pub(in crate::store) async fn preview(
     store: &MongoSandboxStore,
     current: &Agent,
     session: &mut ClientSession,
     budget: &mut preview_budget::PreviewBudget,
-) -> Result<Option<CapturedLog>, TransactionLogError> {
+) -> Result<PreviewSource, TransactionLogError> {
     let (row, at) = snapshot::agent_budgeted(store, current, session, Some(budget)).await?;
     if crate::store::agents::read_agent(&row)? != *current {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     if super::read_format(&row)?.is_none() {
-        return Ok(None);
+        return legacy::preview(store, current, &row, session, budget)
+            .await
+            .map(PreviewSource::Legacy);
     }
     let context = SourceContext::Snapshot {
         session_id: session.id().clone(),
@@ -336,7 +381,7 @@ pub(in crate::store) async fn preview(
         segmented::ReadBudget::Preview(budget),
     )
     .await
-    .map(Some)
+    .map(|log| PreviewSource::Segmented(Box::new(log)))
 }
 
 pub(in crate::store) async fn preview_points(

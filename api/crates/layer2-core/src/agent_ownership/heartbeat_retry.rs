@@ -2,6 +2,9 @@ use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use std::time::Duration;
 use tokio::time::Instant;
 
+// Reserve time for both the MongoDB command and its response margin.
+const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
+
 pub(super) struct RetryState {
     generation: u64,
     pub episode: Option<Episode>,
@@ -60,7 +63,7 @@ impl Episode {
             2 => 500,
             _ => 1_000,
         });
-        let final_window = self.confirmed_until - Duration::from_millis(250);
+        let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
         (now + spacing).min(final_window).max(now)
     }
 }
@@ -138,6 +141,24 @@ mod tests {
         let maximum = 3 + ((until - started).as_millis() - 750).div_ceil(1_000) as usize;
         assert!(starts.len() <= maximum);
         assert!(retry.begin(until).unwrap().attempt_until(until).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn backoff_preserves_the_final_write_window() {
+        for (remaining_ms, wait_ms) in [(650, 150), (400, 0)] {
+            let mut retry = RetryState::new();
+            let now = Instant::now();
+            let until = now + Duration::from_millis(remaining_ms);
+            let episode = retry.begin(until).unwrap();
+            let prior_attempt = now - Duration::from_millis(STORE_DEADLINE_MS);
+            assert_eq!(episode.attempt_until(prior_attempt), Some(now));
+
+            let final_attempt = episode.unavailable(now);
+            assert_eq!(final_attempt, now + Duration::from_millis(wait_ms));
+            assert_eq!(episode.attempt_until(final_attempt), Some(until));
+            assert_eq!(episode.unavailable(final_attempt), until);
+            assert_eq!(episode.attempt_until(final_attempt), None);
+        }
     }
 
     #[tokio::test(start_paused = true)]

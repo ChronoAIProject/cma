@@ -1,3 +1,4 @@
+use super::super::{review, stream};
 use super::*;
 use crate::rest::agent_retained_output::{RetainedOutputPageView, RetainedOutputQuery};
 
@@ -20,15 +21,34 @@ pub(in crate::responses::v2) async fn read(
             "Use the returned retained-output cursor.",
         );
     };
-    let (authority, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
+    let id = AgentResponseId(id);
+    let (authority, status) = match authorize(&state, &auth, &id, None).await {
         Ok(value) => value,
         Err(value) => return *value,
     };
-    let page = match status.turn_sequence {
-        Some(turn) => {
+    if query.cursor.as_deref().is_some_and(|cursor| {
+        !cursor.split_once(':').is_some_and(|(id, offset)| {
+            id.strip_prefix("retained_").is_some_and(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) && offset.parse::<usize>().is_ok()
+        })
+    }) {
+        return error::field(
+            "cursor",
+            "invalid_retained_output_cursor",
+            "Use the returned retained-output cursor.",
+        );
+    }
+    let binding =
+        match review::check_with_preflight(&state, &authority, &status.receipt, false).await {
+            Ok(binding) => binding,
+            Err(failure) => return stream::http_error(failure),
+        };
+    let page = match binding.as_ref() {
+        Some(binding) => {
             state
                 .reads
-                .retained_output_for_stream(&authority, Some(turn), query.cursor.as_deref())
+                .bound_retained_output_for_stream(&authority, binding, query.cursor.as_deref())
                 .await
         }
         None => state
@@ -44,7 +64,12 @@ pub(in crate::responses::v2) async fn read(
             }),
     };
     match page {
-        Ok(page) => crate::rest::agent_retained_output::response(page),
+        Ok(page) => {
+            if let Err(failure) = review::check(&state, &authority, &status.receipt).await {
+                return stream::http_error(failure);
+            }
+            crate::rest::agent_retained_output::response(page)
+        }
         Err(layer2_core::sandbox::AgentReadError::InvalidPage) => error::field(
             "cursor",
             "invalid_retained_output_cursor",

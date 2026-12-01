@@ -11,7 +11,7 @@ use axum::{
 use layer2_core::{
     sandbox::{
         store::{Page, PageRequest},
-        Agent, AgentListQuery, AgentReadError, AgentStatus,
+        AgentInventoryItem, AgentListQuery, AgentReadError, AgentStatus,
     },
     Caller, SandboxId, SubjectId, WorkspaceId,
 };
@@ -79,7 +79,7 @@ pub trait PersonalAgentInventory: Send + Sync {
         caller: &Caller,
         query: &AgentListQuery,
         page: &PageRequest,
-    ) -> Result<Page<Agent>, AgentReadError>;
+    ) -> Result<Page<AgentInventoryItem>, AgentReadError>;
 }
 
 pub fn personal_agent_inventory_router(inventory: Arc<dyn PersonalAgentInventory>) -> Router {
@@ -109,14 +109,16 @@ async fn list_personal(
     Ok(personal_agent_page(stored))
 }
 
-pub(super) fn personal_agent_page(stored: Page<Agent>) -> Response {
+pub(super) fn personal_agent_page(stored: Page<AgentInventoryItem>) -> Response {
     tracing::debug_span!(target: "cma.agent_inventory", "serialize").in_scope(|| {
         Json(AccessibleAgentPageView {
             items: stored
                 .items
                 .into_iter()
-                .map(|agent| {
-                    AccessibleAgentListItemView::Personal(Box::new(AgentListItemView::from(agent)))
+                .map(|row| {
+                    AccessibleAgentListItemView::Personal(Box::new(
+                        AgentListItemView::from_inventory(row),
+                    ))
                 })
                 .collect(),
             next: stored.next,

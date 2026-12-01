@@ -1,0 +1,12 @@
+{
+  "name": "cma-multi-am-feature-regression",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "ws": "8.18.3"
+  },
+  "scripts": {
+    "test": "node --test contract.test.mjs features/*.test.mjs"
+  }
+}

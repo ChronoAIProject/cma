@@ -23,11 +23,13 @@ pub use capacity::{
 pub use claim_guard::NativeClaimGuardReason;
 mod readiness_observation;
 mod retirement;
+pub use claim_guard::with_initial_native_home_readiness_recheck;
 pub use readiness_observation::NativeReadinessObservation;
 mod receiver_incarnation;
 pub(crate) use receiver_incarnation::ReceiverIncarnation;
 mod native_runtime_proof;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
+pub(crate) use pool::NativeHomeRevision;
 mod network_policy;
 mod nonexecuting;
 mod observation;
@@ -35,6 +37,7 @@ mod pods;
 mod pool;
 mod pool_runtime;
 pub(crate) mod provision_timing;
+mod resume_placement;
 pub(crate) mod resume_timing;
 mod runtime_recovery;
 mod runtime_stream;
@@ -60,6 +63,13 @@ pub(crate) use model::{handle, parse_handle};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{
+    verify_native_pool_dispatch_result, ColdPoolAuditEvidence, ColdPoolAuditProof, ColdPoolHold,
+    ColdPoolMutation, ColdPoolMutationGuard, ColdPoolOperation, ColdPoolResponse,
+    NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode, NativePoolAuditRequest,
+    NativePoolConfiguration, NativePoolControl, NativePoolDispatchMarker, NativePoolDrain,
+    NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget, DISPATCH_MARKER_ANNOTATION,
+};
+pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
     NativePoolStatus,
 };
@@ -69,16 +79,27 @@ pub use pool::{
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
-pub use pool::{NativePoolConfiguration, NativePoolControl, NativePoolDrain, NativePoolTarget};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
+pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
+pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
 pub(crate) const OWNER_LABEL: &str = "cma/control-plane";
 const RUNTIME_LABEL: &str = "cma/runtime-name";
 const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
+pub(crate) enum WaitReadyOutcome {
+    Ready(PodBinding),
+    WaitingBlocked {
+        reason: &'static str,
+        boot: Option<String>,
+        termination: Option<crate::runtime_startup::StartupTermination>,
+    },
+}
+
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
     pods: Api<Pod>,
@@ -87,17 +108,27 @@ pub struct AgentSandboxClient {
     scope: HomeVolumeScope,
     native_home_scope: HomeVolumeScope,
     legacy_home_scope: HomeVolumeScope,
+    staging_startup_failure: Option<crate::runtime_bootstrap::StagingStartupFailure>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
     runtime_requests: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 impl AgentSandboxClient {
+    pub fn with_staging_startup_failure(
+        mut self,
+        fault: Option<crate::runtime_bootstrap::StagingStartupFailure>,
+    ) -> Self {
+        self.staging_startup_failure = fault;
+        self
+    }
+
     pub(crate) fn shares_runtime_authority(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.pools, &other.pools)
             && std::sync::Arc::ptr_eq(&self.runtime_capacity, &other.runtime_capacity)
             && self.config == other.config
             && self.native_home_scope == other.native_home_scope
+            && self.staging_startup_failure == other.staging_startup_failure
     }
 
     pub async fn infer(config: AgentSandboxConfig) -> Result<Self> {
@@ -140,6 +171,9 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            resume_attachments: config
+                .native_resume_placement_enabled
+                .then(|| resume_placement::AttachmentReader::new(client.clone())),
             pools: std::sync::Arc::new(AgentSandboxPools::new(client.clone(), config.clone())),
             sandboxes: Api::namespaced_with(client.clone(), &config.namespace, &resource),
             pods: Api::namespaced(client.clone(), &config.namespace),
@@ -149,6 +183,7 @@ impl AgentSandboxClient {
                 &[authority, &config.namespace, &config.deployment],
             )?,
             native_home_scope,
+            staging_startup_failure: None,
             scope,
             config,
             #[cfg(test)]
@@ -163,6 +198,14 @@ impl AgentSandboxClient {
 
     pub fn warm_pools(&self) -> &AgentSandboxPools {
         &self.pools
+    }
+
+    pub fn with_native_pool_admission(
+        mut self,
+        admission: std::sync::Arc<dyn NativePoolAdmissionFence>,
+    ) -> Self {
+        std::sync::Arc::make_mut(&mut self.pools).set_admission(admission);
+        self
     }
 
     fn selector(&self) -> String {
@@ -190,6 +233,9 @@ impl AgentSandboxClient {
         };
         self.owned(&object)?;
         if object.uid().as_deref() != Some(uid) {
+            crate::hosted::NativeHttpObservation::record_origin(
+                crate::owner_protocol::ReceiverSettlementFailure::AuthorityLost,
+            );
             return Err(rejected("Sandbox name now belongs to a different UID"));
         }
         Ok(Some(object))
@@ -226,6 +272,57 @@ impl AgentSandboxClient {
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
         model::pod_binding(&object, &pod)
+    }
+
+    pub(super) async fn poll_ready_binding(
+        &self,
+        runtime: &RuntimeHandle,
+    ) -> Result<Option<WaitReadyOutcome>> {
+        let (name, _) = parse_handle(runtime)?;
+        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
+        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let Some(object) = object? else {
+            return Ok(None);
+        };
+        if object.metadata.deletion_timestamp.is_some() {
+            return Ok(None);
+        }
+        let page = if object.name_any() == name {
+            page
+        } else {
+            self.pods
+                .list(
+                    &ListParams::default()
+                        .labels(&pods::selector(&object.name_any()))
+                        .limit(3),
+                )
+                .await
+        };
+        let owned_pod = page
+            .map_err(api_error)
+            .and_then(|page| self.owned_pod_from_page(&object, page));
+        if let Ok(pod) = &owned_pod {
+            if let Some(reason) = claim_guard::terminal_waiting_reason(pod) {
+                return Ok(Some(WaitReadyOutcome::WaitingBlocked {
+                    reason,
+                    boot: pod.uid().filter(|uid| !uid.is_empty()),
+                    termination: startup_termination::termination(pod),
+                }));
+            }
+        }
+        if !model::ready(&object) {
+            return Ok(None);
+        }
+        let pod = match owned_pod {
+            Ok(pod) => pod,
+            Err(AdapterError::Unavailable(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        match model::pod_binding(&object, &pod) {
+            Ok(binding) => Ok(Some(WaitReadyOutcome::Ready(binding))),
+            Err(AdapterError::Unavailable(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
@@ -312,6 +409,7 @@ fn unavailable(detail: &str) -> AdapterError {
     AdapterError::Unavailable(detail.into())
 }
 fn api_error(error: kube::Error) -> AdapterError {
+    observe_receiver_dependency(&error);
     match error {
         kube::Error::Api(response) if response.code == 409 && response.reason == "Conflict" => {
             // Let the durable worker re-read and verify the same UID-bound resources.
@@ -328,6 +426,12 @@ fn api_error(error: kube::Error) -> AdapterError {
         }
         _ => unavailable("Kubernetes Sandbox operation failed"),
     }
+}
+
+fn observe_receiver_dependency(error: &kube::Error) {
+    crate::hosted::NativeHttpObservation::record_origin(
+        crate::owner_protocol::settlement::kube_failure(error),
+    );
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@ use super::*;
 use contract::{Algorithm, RequestFingerprint, UnknownReason};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 
+#[path = "mongo_lifecycle_diagnostics_tests.rs"]
+mod mongo_lifecycle_diagnostics_tests;
 #[path = "mongo_lifecycle_route_tests.rs"]
 mod mongo_lifecycle_route_tests;
 #[path = "mongo_lookup_tests.rs"]
@@ -22,6 +24,7 @@ async fn fixture() -> (CreationOutcomes, CreationOutcomes, i64) {
         first_day: today - 3,
         legacy_custody: true,
         terminal_settlement: true,
+        validation_settlement: false,
     };
     let id = format!("coverage:{}:{}", config.deployment, config.epoch);
     database.collection::<Document>(COLLECTION).insert_one(doc! {
@@ -587,5 +590,44 @@ async fn expired_covered_submission_publishes_stable_terminal_evidence() {
         store.begin(&identity).await.unwrap(),
         Begin::Existing { .. }
     ));
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_keeps_malformed_coverage_read_only() {
+    let (store, _, today) = fixture().await;
+    let id = format!(
+        "coverage:{}:{}",
+        store.config.deployment, store.config.epoch
+    );
+    let key = doc! {"_id":id};
+    store
+        .records
+        .update_one(
+            key.clone(),
+            doc! {"$set":{"first_day":today-1, "admissions":"invalid"}},
+        )
+        .await
+        .unwrap();
+    let original = store.records.find_one(key.clone()).await.unwrap().unwrap();
+    assert!(
+        CreationOutcomes::open(store.database.clone(), store.config.clone())
+            .await
+            .is_err()
+    );
+    let reopened =
+        CreationOutcomes::open_with_containment(store.database.clone(), store.config.clone(), true)
+            .await
+            .unwrap();
+    assert!(reopened.coverage_held);
+    reopened.close_elapsed_days().await.unwrap();
+    let mut session = store.database.client().start_session().await.unwrap();
+    assert!(reopened
+        .admit_day(today, &mut session)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.records.find_one(key).await.unwrap(), Some(original));
     store.database.drop().await.unwrap();
 }

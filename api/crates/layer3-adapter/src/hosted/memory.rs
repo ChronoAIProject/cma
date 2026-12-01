@@ -228,6 +228,7 @@ impl HostedBackend for InMemoryHostedBackend {
             RequestFrame::ListAgentFiles(_)
             | RequestFrame::ReadAgentFile(_)
             | RequestFrame::WriteAgentFile(_)
+            | RequestFrame::RenameAgentFile(_)
             | RequestFrame::DeleteAgentFile(_) => {
                 return refused(operation, "filesystem_unsupported")
             }
@@ -287,6 +288,9 @@ impl HostedBackend for InMemoryHostedBackend {
             RequestFrame::CloseAgent(request) => {
                 require_credential(runtime, operation)?;
                 process::close_agent(runtime, request)
+            }
+            RequestFrame::CloseConfirmedAgentOpen(_) => {
+                refused(operation, "agent_confirmed_open_close_unsupported")
             }
             RequestFrame::FenceAgentRestart(_) => {
                 return refused(operation, "agent_restart_fence_unsupported");

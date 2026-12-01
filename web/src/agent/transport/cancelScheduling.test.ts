@@ -8,8 +8,8 @@ beforeEach(() => sessionStorage.clear());
 const target = { responseId: 'resp_1', commandId: 'cmd_1', turnSequence: 1 };
 const command = { type: 'cancel' } as const;
 
-async function opened() {
-  const h = harness();
+async function opened(retry = false) {
+  const h = harness(sessionStorage, retry ? { enabled: true, delay: () => 0 } : undefined);
   const session = (await h.client.agentTransport!.open('agt_1'))!;
   h.currentUser.mockClear();
   return { ...h, session };
@@ -60,6 +60,28 @@ it('recovers an uncertain Cancel with its exact original intent while a backgrou
   expect(new Headers(recovered![1]!.headers).get('idempotency-key')).toBe('original');
   release('alice');
   await background;
+});
+
+it('uses receipt lookup before an automatic retry of an uncertain Cancel', async () => {
+  const h = await opened(true);
+  h.control.mockImplementationOnce(async (responseId, request) => {
+    const receipt = controlReceipt(responseId, JSON.parse(String(request?.body)));
+    h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control: receipt }));
+    throw new TypeError('lost acknowledgement');
+  });
+
+  const accepted = await submitV2Control(
+    h.session,
+    target,
+    command,
+    'original',
+    new AbortController().signal,
+  );
+
+  expect(accepted.control.receipt.command_id).toBe('cmd_control');
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');
 });
 
 it.each([1, 2, 3])(

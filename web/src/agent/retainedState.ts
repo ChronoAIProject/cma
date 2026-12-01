@@ -3,6 +3,7 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { readCooldown, rememberReadCooldown } from './readCooldown';
 import { agentReadRetryAt } from './controllerError';
+import { noteTerminalUiCommit, retainTerminalProjections } from './transport/terminalTiming';
 
 /** Bounded, memory-only views belong to one mounted account and API client. */
 class AgentViews {
@@ -54,11 +55,15 @@ export function useRetainedAgentState(
   useLayoutEffect(() => {
     active.current = { views, agent };
     current.current = state;
+    if (state.status === 'ready') noteTerminalUiCommit(state.conversation);
   }, [views, agent, state]);
   const setState = useCallback(
     (update: SetStateAction<AgentResourceState>) => {
       if (active.current.views !== views || active.current.agent !== agent) return;
-      const next = typeof update === 'function' ? update(current.current) : update;
+      const previous = current.current;
+      const next = typeof update === 'function' ? update(previous) : update;
+      if (previous.status === 'ready' && next.status === 'ready')
+        retainTerminalProjections(previous.conversation, next.conversation);
       current.current = next;
       views.put(agent, next);
       render({ views, agent, value: next });

@@ -96,10 +96,35 @@ pub(super) async fn outcome_event(
         TurnOutcome::ToolStarted { .. } | TurnOutcome::ToolFinished { .. } => {}
     }
 }
+const MAX_HEARTBEATS: u8 = 5;
+
 pub(super) fn finish(state: &mut EventState) {
     state.terminal = true;
     state.terminal_at = Some(Instant::now());
     state.ack_due = None;
+}
+/// Next deadline at which `timer_step` has work for `state`, or `None` when
+/// the event needs no future timer wakeups.
+pub(super) fn next_timer_at(state: &EventState, config: &DeliveryConfig) -> Option<Instant> {
+    if state.terminal_at.is_some() {
+        return None;
+    }
+    let ack = (!state.first_send_done).then_some(state.ack_due).flatten();
+    let heartbeat = (state.ack_sent
+        && !state.tool_replied
+        && !state.answer_attempted
+        && state.heartbeats < MAX_HEARTBEATS)
+        .then(|| {
+            state
+                .last_output_at
+                .max(state.last_progress_at)
+                .checked_add(config.heartbeat)
+        })
+        .flatten();
+    match (ack, heartbeat) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 /// One event's timers: its due ack, or its next heartbeat. Returns `true`
 /// when it sent, which ends the current tick's pass over every event.
@@ -129,7 +154,7 @@ pub(super) async fn timer_step(
     if state.ack_sent
         && !state.tool_replied
         && !state.answer_attempted
-        && state.heartbeats < 5
+        && state.heartbeats < MAX_HEARTBEATS
         && state.last_output_at.max(state.last_progress_at).elapsed() >= config.heartbeat
     {
         state.heartbeats += 1;
@@ -189,8 +214,22 @@ pub(super) async fn reply(
     };
     let (result, effects) = sender.reply(&context, &state.event, message).await;
     state.first_send_done |= effects.first_send_done;
+    if state.first_send_done {
+        state.ack_due = None;
+    }
     sender
-        .observe(&state.event, step, &result.delivery, answer_response_id)
+        .observe_at(
+            &state.event,
+            step,
+            &result.delivery,
+            crate::turns::observer::Destination::Origin,
+            None,
+            super::activity_observation::Observation {
+                answer_response_id,
+                confirmed_part_ids: effects.confirmed_part_ids,
+                ..Default::default()
+            },
+        )
         .await;
     result
 }

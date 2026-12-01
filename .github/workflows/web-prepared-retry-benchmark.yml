@@ -1,0 +1,47 @@
+name: Web prepared-image retry benchmark
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/scripts/staging_cd_web_prepare_availability.py
+      - .github/scripts/staging_cd_web_prepared_benchmark.py
+      - .github/workflows/web-prepared-retry-benchmark.yml
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PREPARE_FIXTURE: ghcr.io/chronoaiproject/cma-web@sha256:f1ad3f43afbc703bcf66ef13a6a20fab95c5d78cd2e96b03fdfbecf9f43f9bfc
+      CANDIDATE_FIXTURE: ghcr.io/chronoaiproject/cma-web@sha256:c17376c4536557248519af2abceef63648c9f32cfabb4b0888841702e841f946
+      CATALOG_SHA256: 1235bcec30015f6324e7521593ed1061179dfde091967c23a6995397f99987b5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Measure the immutable 1,623-asset catalog
+        run: |
+          fixture="$RUNNER_TEMP/web-prepared-fixture"
+          mkdir -p "$fixture/assets" "$fixture/incumbent" "$fixture/candidate"
+          prepared=$(docker create "$PREPARE_FIXTURE")
+          trap 'docker rm "$prepared" >/dev/null' EXIT
+          candidate=$(docker create "$CANDIDATE_FIXTURE")
+          trap 'docker rm "$prepared" "$candidate" >/dev/null' EXIT
+          docker cp "$prepared:/usr/share/nginx/html/assets/." "$fixture/assets"
+          docker cp "$prepared:/usr/share/nginx/current/assets/." "$fixture/incumbent"
+          docker cp "$candidate:/usr/share/nginx/current/assets/." "$fixture/candidate"
+          python3 -B .github/scripts/staging_cd_web_prepared_benchmark.py \
+            --assets "$fixture/assets" --incumbent-current "$fixture/incumbent" \
+            --candidate-current "$fixture/candidate" --catalog-sha256 "$CATALOG_SHA256" \
+            --output "$fixture/result.json"
+      - name: Retain aggregate measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-prepared-retry-${{ github.run_id }}
+          path: ${{ runner.temp }}/web-prepared-fixture/result.json
+          if-no-files-found: error
+          retention-days: 7

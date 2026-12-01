@@ -14,7 +14,13 @@ impl AgentReadService {
                 return Err(AgentReadError::NotFound);
             }
             let held = self
-                .authorized(context, credential, id, ResourceCapability::ViewHistory)
+                .authorized_detail_projection(
+                    context,
+                    credential,
+                    id,
+                    ResourceCapability::ViewHistory,
+                    crate::RuntimeCapability::Conversation,
+                )
                 .await?;
             let agent = held
                 .snapshot
@@ -26,7 +32,11 @@ impl AgentReadService {
             (agent, Some(held))
         } else {
             let (lineage, held) = self
-                .owner_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
+                .owner_detail_projection_authority(
+                    caller,
+                    id,
+                    crate::RuntimeCapability::Conversation,
+                )
                 .await?;
             (lineage.agent, held)
         };

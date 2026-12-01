@@ -89,7 +89,10 @@ impl Sources {
         name = "record_decode",
         skip_all
     )]
-    pub fn page(self) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+    pub fn page(
+        self,
+        mut orphaned: Option<&mut Vec<layer2_core::sandbox::store::AgentProvenanceOmission>>,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         let Sources {
             agents,
             trees: source_trees,
@@ -133,6 +136,24 @@ impl Sources {
                 agent.workspace_id.as_str(),
                 |d| read_workspace(d).map_err(|_| ResourceAccessStoreError::Corrupt),
             )?;
+            let key = agent.sandbox_id.as_str();
+            if let Some(orphaned) = orphaned.as_deref_mut() {
+                if !source_sandboxes.contains_key(key) {
+                    if source_policies.contains_key(key)
+                        || sandbox_shares.contains_key(key)
+                        || agent_shares.contains_key(&(key.to_owned(), agent.id.to_string()))
+                    {
+                        return Err(ResourceAccessStoreError::Corrupt);
+                    }
+                    ResourceLineage::validate_agent_parent_records(&agent, &workspace, &tree)?;
+                    orphaned.push(layer2_core::sandbox::store::AgentProvenanceOmission {
+                        agent,
+                        workspace,
+                        worktree: tree,
+                    });
+                    continue;
+                }
+            }
             let sandbox = cached(
                 &mut sandboxes,
                 &source_sandboxes,

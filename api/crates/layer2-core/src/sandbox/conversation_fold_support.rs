@@ -217,9 +217,9 @@ pub(super) fn approval_detail(options: &[layer3_adapter::PermissionOption]) -> O
     (!names.is_empty()).then(|| bounded(names, 4 * 1024))
 }
 
-pub(super) fn plain_text(content: &ContentBlock) -> Option<String> {
+pub(super) fn plain_text(content: &ContentBlock) -> Option<&str> {
     match content {
-        ContentBlock::Text(text) => Some(text.text.clone()),
+        ContentBlock::Text(text) => Some(&text.text),
         _ => None,
     }
 }

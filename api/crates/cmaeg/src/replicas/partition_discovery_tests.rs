@@ -20,6 +20,7 @@ async fn cached_frontier_after_atomic_completion_is_not_corruption() {
     *node.partitions.snapshot.lock().await = Snapshot {
         lanes: Default::default(),
         at: Instant::now(),
+        epoch: node.partitions.snapshot_epoch.load(Ordering::Acquire),
         heads,
     };
     let frontier = Frontier {
@@ -62,6 +63,7 @@ async fn cached_frontier_after_atomic_completion_is_not_corruption() {
     *node.partitions.snapshot.lock().await = Snapshot {
         lanes: Default::default(),
         at: Instant::now(),
+        epoch: node.partitions.snapshot_epoch.load(Ordering::Acquire),
         heads: BTreeMap::from([(id, current)]),
     };
     let page = frontier.page(None).await.unwrap();

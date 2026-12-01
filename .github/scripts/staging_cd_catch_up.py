@@ -45,6 +45,7 @@ import time
 
 import ci_retry
 from staging_cd_common import Refusal, matches, require
+from staging_cd_compatibility import GROUP
 from staging_cd_github import GitHub, GitHubNotFound
 from staging_cd_promotion import UNAVAILABLE, job_proof, proven_components, push_scope, read_snapshot
 from staging_cd_receipts import parse_annotation
@@ -178,7 +179,7 @@ def owner_settled(run):
     return run is None or run.get("status") == "completed"
 
 
-def left_behind(api, refs, head_run, jobs, read_controller):
+def left_behind(api, refs, head_run, jobs, read_controller, *, am_promotion_hold=False):
     """Each lane that is not current and why, or the reason to wait instead.
 
     Versions only grow, so a lane's newest version is its latest attempt. One
@@ -206,6 +207,9 @@ def left_behind(api, refs, head_run, jobs, read_controller):
         if finals:
             top = max(finals, key=version_tuple)
             latest[component] = final_receipt(api, component, top, finals[top])
+        # Keep held finals available to verify prior multi-component deployments.
+        if am_promotion_hold and component in GROUP:
+            continue
         if newest in finals:
             if component in TARGETS:
                 finals_due[component] = newest
@@ -315,7 +319,7 @@ def settle_deadline(runs, now):
     return deadline if latest <= now else None
 
 
-def decide(api, read_refs, read_controller, *, now=None):
+def decide(api, read_refs, read_controller, *, now=None, am_promotion_hold=False):
     listing = api.request("actions/workflows/staging-cd.yml/runs?branch=develop&per_page=100")
     require(isinstance(listing, dict) and isinstance(listing.get("workflow_runs"), list)
             and all(isinstance(run, dict) for run in listing["workflow_runs"]), "Staging runs could not be read")
@@ -351,7 +355,7 @@ def decide(api, read_refs, read_controller, *, now=None):
         if deadline is None or deadline > current:
             return Decision(stage + "-waiting", None, [], deadline)
         return Decision(stage + "-rerun", run, [])
-    wait, lanes = left_behind(api, refs, run, jobs, read_controller)
+    wait, lanes = left_behind(api, refs, run, jobs, read_controller, am_promotion_hold=am_promotion_hold)
     if wait:
         return Decision(wait, None, [])
     late = [lane for lane in lanes if lane.reason in BEHIND]
@@ -432,8 +436,10 @@ def main():
         try:
             authorized(env)
             api = GitHub(env.get("GH_TOKEN"), deadline=time.monotonic() + SECONDS)
-            reason, run, lanes, settle_until = decide(api, advertised, controller_reader(env))
-            outcome.update(reason=reason, lanes=lanes)
+            am_promotion_hold = env.get("CMA_STAGING_AM_PROMOTION_HOLD", "").lower() == "true"
+            reason, run, lanes, settle_until = decide(api, advertised, controller_reader(env),
+                                                      am_promotion_hold=am_promotion_hold)
+            outcome.update(reason=reason, lanes=lanes, am_promotion_hold=am_promotion_hold)
             if settle_until is not None and env.get("GITHUB_OUTPUT"):
                 with Path(env["GITHUB_OUTPUT"]).open("a") as output:
                     print(f"settle_until={settle_until}", file=output)
@@ -456,6 +462,8 @@ def main():
         print("FAIL catch-up " + outcome.get("failure", "unexpected error"))
         return status
     reason, lanes = outcome["reason"], outcome["lanes"]
+    if outcome["am_promotion_hold"]:
+        print("CATCH-UP promotion-held lanes=" + ",".join(sorted(GROUP)))
     late = [lane.component for lane in lanes if lane.reason in BEHIND]
     for lane in lanes:
         print(f"CATCH-UP lane={lane.component} reason={lane.reason} version={lane.version}")

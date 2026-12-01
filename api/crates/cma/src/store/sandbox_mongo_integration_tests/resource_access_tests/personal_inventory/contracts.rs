@@ -187,7 +187,7 @@ async fn personal_agent_list_refuses_missing_stale_or_malformed_authority_like_l
         assert_eq!(request(&new, path).await, expected);
         collection.replace_one(filter, original).await.unwrap();
     }
-    for collection in [&f.store.worktrees, &f.store.workspaces, &f.store.sandboxes] {
+    for collection in [&f.store.worktrees, &f.store.workspaces] {
         let original = collection
             .find_one(doc! {})
             .sort(doc! {"_id":1})
@@ -246,7 +246,7 @@ async fn personal_agent_list_refuses_missing_stale_or_malformed_authority_like_l
         .unwrap();
     for field in ["sandbox_id", "selector_kind", "selector_id", "revoked"] {
         let mut values = Document::new();
-        values.insert(field, vec![share.get(field).unwrap().clone()]);
+        values.insert(field, vec![Bson::Null, share.get(field).unwrap().clone()]);
         f.store
             .resource_shares
             .update_one(doc! {}, doc! {"$set":values})

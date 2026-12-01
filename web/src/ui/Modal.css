@@ -204,6 +204,8 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  scrollbar-gutter: stable;
+  padding-inline-end: calc(24px - var(--cma-scrollbar-width));
 }
 @media (max-width: 767px) {
   .modal:has(> .usage-dialog) {
@@ -220,6 +222,18 @@
   .usage-dialog .modal__content {
     flex: 1;
   }
+}
+
+.modal:has(> .image-viewer-dialog) {
+  padding: 12px;
+}
+
+.modal__card.image-viewer-dialog {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 12px;
 }
 
 /* The task repository specialization keeps the shared modal lifecycle. */

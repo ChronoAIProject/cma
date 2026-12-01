@@ -11,12 +11,14 @@ use utoipa::OpenApi;
         warm_pools::list,
         warm_pools::configure,
         warm_pools::resize,
+        warm_pools::reconcile,
     ),
     components(schemas(
         warm_pools::WarmPoolList,
         warm_pools::WarmPoolView,
         warm_pools::ConfigureWarmPoolBody,
         warm_pools::ResizeWarmPoolBody,
+        warm_pools::ReconcileWarmPoolBody,
     ))
 )]
 pub(super) struct AdminRuntimeApi;

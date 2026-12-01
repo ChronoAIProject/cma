@@ -1,8 +1,9 @@
+import { fixtureProfile } from './model.fixtures';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
-import { channelDraft, channelRequest, defaultProfile, object } from './model';
+import { channelDraft, channelRequest, newChannelDraft, object } from './model';
 import { routingRequest } from './RoutingFields';
 const reply = (v: unknown) => new Response(JSON.stringify(v));
 afterEach(() => vi.unstubAllGlobals());
@@ -54,7 +55,7 @@ function fixture(): Channel {
       creation: { ready: true },
       profile_digest: 'digest',
       secrets: { agent_key_hash: 'hash' },
-      profile: { ...defaultProfile('owner'), future_profile: { retained: true } },
+      profile: { ...fixtureProfile('owner'), future_profile: { retained: true } },
       provider: {
         slug: 'cma',
         binding_id: 'binding_original',
@@ -87,7 +88,7 @@ function fixture(): Channel {
             id: 'reviewer',
             name: 'reviewer',
             label: 'Review',
-            profile: defaultProfile('owner'),
+            profile: fixtureProfile('owner'),
             profile_digest: 'digest',
             provider: { slug: 'cma', binding_id: 'binding_reviewer' },
             agent_key_hash: 'public_hash',
@@ -109,7 +110,7 @@ function fixture(): Channel {
   };
 }
 it('uses the registered CMA provider consistently for a new channel without changing retained providers', () => {
-  const fresh = channelDraft(undefined, 'owner');
+  const fresh = newChannelDraft('owner');
   expect(fresh).toMatchObject({
     provider: { slug: 'cma_codex' },
     profile: { metadata: { provider: 'cma_codex', owner: { subject: 'owner' } } },
@@ -117,7 +118,7 @@ it('uses the registered CMA provider consistently for a new channel without chan
   const retained = fixture();
   retained.definition.profile = {
     ...object(retained.definition.profile),
-    metadata: { ...object(defaultProfile('owner').metadata), provider: 'cma' },
+    metadata: { ...object(fixtureProfile('owner').metadata), provider: 'cma' },
   };
   const draft = channelDraft(retained);
   expect(draft).toMatchObject({
@@ -126,7 +127,7 @@ it('uses the registered CMA provider consistently for a new channel without chan
   });
 });
 it('includes an environment by default only when creating a profile-managed CMA channel', () => {
-  const draft = channelDraft(undefined, 'owner');
+  const draft = newChannelDraft('owner');
   const credentials = { agent_key: 'fixture-provider' };
   const profile = object(draft.profile);
   const provider = object(draft.provider);

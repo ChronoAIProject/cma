@@ -9,6 +9,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'desktop-conversation.check.ts',
+    'desktop-fullscreen.check.ts',
     'desktop-local-time.check.ts',
     'desktop-reconnect.check.ts',
     'deletion-progress.check.ts',
@@ -17,6 +18,8 @@ export default defineConfig({
     'agent-setup-exit.check.ts',
     'computer-guidance.check.ts',
     'task-help.check.ts',
+    'command-search-selection.check.ts',
+    'gateway-docs-fragment.check.ts',
   ],
   workers: 1,
   retries: 0,

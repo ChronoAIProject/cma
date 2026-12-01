@@ -1,45 +1,15 @@
 use super::*;
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
-};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle};
 
-pub(super) struct PoolBackend<P = Provider>(pub(super) P);
+#[path = "resize_tests/planner.rs"]
+mod planner;
+#[path = "resize_tests/targets.rs"]
+mod targets;
+pub(in crate::warm_pools) use planner::PoolBackend;
+pub(super) use planner::{Planner, RetirementCall};
+pub(super) use targets::Targets;
 
-#[async_trait]
-impl<P: NativePoolControl + 'static> HostedBackend for PoolBackend<P> {
-    fn native_pools(&self) -> Option<&dyn NativePoolControl> {
-        Some(&self.0)
-    }
-    async fn provision(&self, _: ProviderSandboxRequest) -> layer3_adapter::Result<RuntimeHandle> {
-        unreachable!("resizing a pool cannot provision an owned runtime")
-    }
-    async fn exchange(
-        &self,
-        _: &RuntimeHandle,
-        _: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        unreachable!("resizing a pool cannot contact an owned runtime")
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!("resizing a pool cannot open an Agent")
-    }
-    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        unreachable!("resizing a pool cannot tear down an owned runtime")
-    }
-}
-
-fn service(
+pub(super) fn service(
     original: PoolTarget,
     current: NativePoolConfiguration,
 ) -> (Arc<NativeWarmPools>, Arc<Memory>) {
@@ -185,6 +155,11 @@ async fn machine_pool_survives_reconciliation_beside_a_different_agent_image() {
         format!("registry.example/agent@sha256:{}", "b".repeat(64)),
         Some((agent, 2)),
     );
+    assert!(!service_mut.current_plan(&original).unwrap());
+    service_mut.default_capacity = layer3_adapter::SandboxCapacity {
+        cpu_millis: original.plan.spec.cpu_millis,
+        memory_mib: original.plan.spec.memory_mib,
+    };
     assert!(service.current_plan(&original).unwrap());
     service
         .resize(
@@ -264,272 +239,6 @@ async fn enabled_target_fencing_never_falls_back_to_an_unversioned_provider() {
     assert!(!calls.iter().any(|call| call.starts_with("resize:")));
     assert!(calls.iter().any(|call| call == "finish:false"));
     assert!(store.target.lock().unwrap().error.is_some());
-}
-
-/// Several durable targets with the Mongo store's id, plan and fence rules.
-type FindGate = (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<bool>,
-);
-
-#[derive(Default)]
-pub(super) struct Targets {
-    pub(super) rows: Mutex<Vec<PoolTarget>>,
-    pub(super) claims: Mutex<Vec<String>>,
-    pub(super) find_error: AtomicBool,
-    pub(super) claim_error: AtomicBool,
-    pub(super) list_error_after: std::sync::atomic::AtomicUsize,
-    pub(super) retirement_claim_error: AtomicBool,
-    pub(super) find_gate: Mutex<Option<FindGate>>,
-    clock: std::sync::atomic::AtomicI64,
-}
-
-impl Targets {
-    pub(super) fn machine(&self, image: &str) -> Vec<PoolTarget> {
-        let rows = self.rows.lock().unwrap();
-        rows.iter()
-            .filter(|row| row.machine && row.plan.spec.image.uri == image)
-            .cloned()
-            .collect()
-    }
-
-    /// Retirement zeroes the count and keeps the tombstone.
-    pub(super) fn retire(&self, id: &str) {
-        let mut rows = self.rows.lock().unwrap();
-        let row = rows.iter_mut().find(|row| row.id == id).unwrap();
-        row.retiring = true;
-        row.retired = true;
-        row.target_replicas = 0;
-        row.revision += 1;
-    }
-}
-
-#[async_trait]
-impl PoolTargetStore for Targets {
-    async fn activate(&self, _: &str) -> Result<(), WarmPoolError> {
-        Ok(())
-    }
-    async fn list(&self) -> Result<Vec<PoolTarget>, WarmPoolError> {
-        if self
-            .list_error_after
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
-                remaining.checked_sub(1)
-            })
-            == Ok(1)
-        {
-            return Err(WarmPoolError::Unavailable);
-        }
-        tokio::task::yield_now().await;
-        let rows = self.rows.lock().unwrap();
-        Ok(rows.iter().filter(|row| !row.retired).cloned().collect())
-    }
-    async fn find(&self, id: &str) -> Result<Option<PoolTarget>, WarmPoolError> {
-        let gate = self.find_gate.lock().unwrap().take();
-        if let Some((entered, release)) = gate {
-            entered.send(()).unwrap();
-            if !matches!(release.await, Ok(true)) {
-                return Err(WarmPoolError::Unavailable);
-            }
-        }
-        let mut rows = self.rows.lock().unwrap();
-        if let (true, Some(row)) = (
-            self.find_error.swap(false, Ordering::SeqCst),
-            rows.iter_mut().find(|row| row.id == id),
-        ) {
-            row.error = Some("unavailable".into());
-        }
-        Ok(rows.iter().find(|row| row.id == id).cloned())
-    }
-    async fn insert(&self, target: PoolTarget) -> Result<PoolTarget, WarmPoolError> {
-        tokio::task::yield_now().await;
-        let mut rows = self.rows.lock().unwrap();
-        if let Some(existing) = rows.iter().find(|row| row.id == target.id) {
-            return Ok(existing.clone());
-        }
-        if rows
-            .iter()
-            .any(|row| row.plan.config_sha256 == target.plan.config_sha256)
-        {
-            return Err(WarmPoolError::Conflict);
-        }
-        rows.push(target.clone());
-        Ok(target)
-    }
-    async fn resize(
-        &self,
-        id: &str,
-        body: &ResizeWarmPoolBody,
-        operator_choice: bool,
-    ) -> Result<PoolTarget, WarmPoolError> {
-        let at = self.clock.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut rows = self.rows.lock().unwrap();
-        let row = rows
-            .iter_mut()
-            .find(|row| row.id == id)
-            .ok_or(WarmPoolError::NotFound)?;
-        if row.revision as u64 != body.expected_revision
-            || row.retiring
-            || row.retired
-            || (operator_choice && !row.machine)
-        {
-            return Err(WarmPoolError::Conflict);
-        }
-        row.target_replicas = body.target_replicas;
-        row.revision += 1;
-        if operator_choice {
-            row.operator_replicas = Some(OperatorReplicas {
-                replicas: body.target_replicas,
-                at: mongodb::bson::DateTime::from_millis(at),
-            });
-        }
-        Ok(row.clone())
-    }
-    async fn latest_machine_operator_replicas(
-        &self,
-    ) -> Result<Option<OperatorReplicas>, WarmPoolError> {
-        let rows = self.rows.lock().unwrap();
-        Ok(rows
-            .iter()
-            .filter(|row| row.machine)
-            .filter_map(|row| row.operator_replicas)
-            .max_by_key(|choice| choice.at))
-    }
-    async fn claim(&self) -> Result<Option<PoolTarget>, WarmPoolError> {
-        Ok(None)
-    }
-    async fn claim_target(&self, id: &str) -> Result<Option<PoolTarget>, WarmPoolError> {
-        self.claims.lock().unwrap().push(id.into());
-        if self.claim_error.swap(false, Ordering::SeqCst) {
-            return Err(WarmPoolError::Unavailable);
-        }
-        Ok(None)
-    }
-    async fn claim_retirement(&self, _: &str) -> Result<Option<PoolTarget>, WarmPoolError> {
-        if self.retirement_claim_error.swap(false, Ordering::SeqCst) {
-            return Err(WarmPoolError::Unavailable);
-        }
-        Ok(None)
-    }
-    async fn bind(&self, _: &PoolTarget, _: &NativePoolBinding) -> Result<(), WarmPoolError> {
-        unreachable!("seeding never binds provider capacity")
-    }
-    async fn finish(&self, _: &PoolTarget, _: bool) -> Result<(), WarmPoolError> {
-        unreachable!("seeding never reconciles provider capacity")
-    }
-}
-
-/// Plans any image; its inventory reports only the pools it was given.
-#[derive(Clone, Default)]
-pub(super) struct Planner {
-    pub(super) inventory: Arc<Mutex<Vec<NativePoolStatus>>>,
-    pub(super) retiring: Arc<AtomicBool>,
-    pub(super) inventory_error: Arc<AtomicBool>,
-    pub(super) admission_observations: Arc<std::sync::atomic::AtomicUsize>,
-    pub(super) inventory_drift: Arc<AtomicBool>,
-    pub(super) bound_drift: Arc<AtomicBool>,
-    pub(super) superseded_target: Arc<AtomicBool>,
-}
-
-impl Planner {
-    pub(super) fn binding(plan: &NativePoolConfiguration) -> NativePoolBinding {
-        NativePoolBinding {
-            spec: plan.spec.clone(),
-            pod_policy: plan.pod_policy.clone(),
-            name: format!("pool-{}", &plan.config_sha256[..8]),
-            uid: format!("uid-{}", &plan.config_sha256[..8]),
-            template_name: "template".into(),
-            template_uid: "template-uid".into(),
-            config_sha256: plan.config_sha256.clone(),
-        }
-    }
-}
-
-#[async_trait]
-impl NativePoolControl for Planner {
-    fn plan(&self, spec: &NativePoolSpec) -> layer3_adapter::Result<NativePoolConfiguration> {
-        let identity = serde_json::to_vec(spec).expect("spec serializes");
-        Ok(NativePoolConfiguration {
-            spec: spec.clone(),
-            pod_policy: target().plan.pod_policy,
-            namespace: "sandboxes".into(),
-            deployment: "test".into(),
-            config_sha256: format!("{:x}", Sha256::digest(identity)),
-        })
-    }
-    async fn configure_planned(
-        &self,
-        _: &NativePoolConfiguration,
-        _: u32,
-    ) -> layer3_adapter::Result<NativePoolStatus> {
-        unreachable!("seeding and startup never configure an unawaited pool")
-    }
-    async fn inventory(&self) -> layer3_adapter::Result<Vec<NativePoolStatus>> {
-        if self.inventory_error.swap(false, Ordering::SeqCst) {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "synthetic read failure".into(),
-            ));
-        }
-        if self.inventory_drift.load(Ordering::SeqCst) {
-            return Err(layer3_adapter::AdapterError::NativePoolConfigurationDrift);
-        }
-        Ok(self.inventory.lock().unwrap().clone())
-    }
-    async fn observe_admitting_pool(
-        &self,
-        binding: &NativePoolBinding,
-        _: &layer3_adapter::agent_sandbox::NativePoolTarget,
-        fenced: bool,
-    ) -> layer3_adapter::Result<NativePoolStatus> {
-        self.admission_observations.fetch_add(1, Ordering::SeqCst);
-        if fenced && self.superseded_target.load(Ordering::SeqCst) {
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "superseded target".into(),
-            ));
-        }
-        if self.retiring.load(Ordering::SeqCst) {
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "retiring pool".into(),
-            ));
-        }
-        if self.bound_drift.load(Ordering::SeqCst) {
-            return Err(layer3_adapter::AdapterError::NativePoolConfigurationDrift);
-        }
-        self.inventory
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|status| &status.binding == binding)
-            .cloned()
-            .ok_or_else(|| layer3_adapter::AdapterError::Rejected("missing binding".into()))
-    }
-    async fn resize(
-        &self,
-        _: &NativePoolBinding,
-        _: u32,
-    ) -> layer3_adapter::Result<NativePoolStatus> {
-        unreachable!("seeding and startup never resize an unawaited pool")
-    }
-    async fn claim(&self, _: &NativePoolClaimRequest) -> layer3_adapter::Result<NativePoolClaim> {
-        unreachable!()
-    }
-    async fn observe_claim(&self, _: &NativePoolClaim) -> layer3_adapter::Result<NativePoolClaim> {
-        unreachable!()
-    }
-    async fn adopt_home(
-        &self,
-        _: &NativePoolClaim,
-    ) -> layer3_adapter::Result<layer3_adapter::HomeVolumeAttachment> {
-        unreachable!()
-    }
-    async fn plan_cleanup(
-        &self,
-        _: &NativePoolCleanup,
-    ) -> layer3_adapter::Result<NativePoolCleanup> {
-        unreachable!()
-    }
-    async fn cleanup(&self, _: &NativePoolCleanup) -> layer3_adapter::Result<()> {
-        unreachable!()
-    }
 }
 
 pub(super) fn pinned(name: &str, digit: char) -> String {

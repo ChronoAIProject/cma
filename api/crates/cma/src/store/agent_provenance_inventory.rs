@@ -3,14 +3,18 @@ use std::time::Duration;
 
 use layer2_core::resource_access::{ResourceAccessStoreError, ResourceOwner};
 use layer2_core::sandbox::store::{
-    AgentChannelUsageSnapshot, AgentProvenanceInventoryStore, PageRequest, SandboxStoreError,
+    AgentChannelUsageSnapshot, AgentProvenanceInventoryStore, AgentProvenanceOmission, PageRequest,
+    PersonalAgentProvenanceScan, SandboxStoreError,
 };
 use layer2_core::sandbox::AgentListQuery;
 use mongodb::{bson::doc, ClientSession};
 
 use super::{
     agents::read_agent,
-    resource_access::{read_agent_inventory, read_shared_agent_inventory, ReadError},
+    resource_access::{
+        personal_inventory::provenance, read_agent_inventory, read_shared_agent_inventory,
+        ReadError,
+    },
     sandbox_mongo::{
         is_transient, record_bson, start_transaction, MongoSandboxStore, RESOURCE_POLICIES,
         TRANSACTION_ATTEMPTS,
@@ -30,7 +34,11 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
         PageRequest::new(page.limit, page.cursor.clone())?;
         if self.resource_list_batch_reads {
             if let ResourceOwner::Person { subject } = scope {
-                return personal_batch::read(self, subject, query, page).await;
+                let result = personal_batch::read(self, subject, query, page).await?;
+                if !result.omitted.is_empty() {
+                    return Err(SandboxStoreError::Corrupt("Agent Sandbox is absent".into()));
+                }
+                return Ok(result.complete);
             }
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
@@ -54,6 +62,52 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
             }
         }
         Err(unavailable())
+    }
+
+    async fn scan_personal_agent_provenance_inventory(
+        &self,
+        owner: &layer2_core::SubjectId,
+        query: &AgentListQuery,
+        page: &PageRequest,
+    ) -> Result<PersonalAgentProvenanceScan, SandboxStoreError> {
+        PageRequest::new(page.limit, page.cursor.clone())?;
+        if self.resource_list_batch_reads {
+            return personal_batch::read(self, owner, query, page).await;
+        }
+        for _ in 0..TRANSACTION_ATTEMPTS {
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|_| unavailable())?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| unavailable())?;
+            let result = scan_personal(self, owner, query, page, &mut session).await;
+            let _ = session.abort_guarded().await;
+            match result {
+                Ok(scan) => return Ok(scan),
+                Err(ReadError::Driver(error)) if is_transient(&error) => continue,
+                Err(
+                    ReadError::Driver(_) | ReadError::Domain(ResourceAccessStoreError::Unavailable),
+                ) => return Err(unavailable()),
+                Err(ReadError::Domain(ResourceAccessStoreError::Conflict)) => {
+                    return Err(SandboxStoreError::Conflict)
+                }
+                Err(ReadError::Domain(error)) => {
+                    return Err(SandboxStoreError::Corrupt(error.to_string()))
+                }
+            }
+        }
+        Err(unavailable())
+    }
+
+    async fn revalidate_personal_agent_provenance_omissions(
+        &self,
+        omitted: &[AgentProvenanceOmission],
+        scan_limit: u16,
+    ) -> Result<(), ResourceAccessStoreError> {
+        provenance::revalidate(self, omitted, scan_limit).await
     }
     async fn scan_shared_agent_provenance_inventory(
         &self,
@@ -109,6 +163,58 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
     }
 }
 
+async fn scan_personal(
+    store: &MongoSandboxStore,
+    owner: &layer2_core::SubjectId,
+    query: &AgentListQuery,
+    page: &PageRequest,
+    session: &mut ClientSession,
+) -> Result<PersonalAgentProvenanceScan, ReadError> {
+    let mut result = PersonalAgentProvenanceScan::default();
+    let selected = select_personal(store, owner, query, page, session).await?;
+    for agent in selected {
+        match read_snapshot(store, &agent.id, session).await {
+            Ok(row) => {
+                if row.provenance.resource.lineage.agent.as_ref() != Some(&agent) {
+                    return Err(ResourceAccessStoreError::Conflict.into());
+                }
+                result.complete.push(row);
+            }
+            Err(ReadError::Domain(ResourceAccessStoreError::Corrupt)) => {
+                result
+                    .omitted
+                    .push(provenance::transaction_omission(store, agent, session).await?);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    read_statuses(store, &mut result.complete, session).await?;
+    Ok(result)
+}
+
+async fn select_personal(
+    store: &MongoSandboxStore,
+    owner: &layer2_core::SubjectId,
+    query: &AgentListQuery,
+    page: &PageRequest,
+    session: &mut ClientSession,
+) -> Result<Vec<layer2_core::sandbox::Agent>, ReadError> {
+    let mut cursor = store
+        .agents
+        .aggregate(personal_selection(owner, query, page)?)
+        .max_time(Duration::from_secs(10))
+        .session(&mut *session)
+        .await?;
+    let mut agents = Vec::new();
+    while cursor.advance(&mut *session).await? {
+        agents.push(
+            read_agent(&cursor.deserialize_current()?)
+                .map_err(|_| ResourceAccessStoreError::Corrupt)?,
+        );
+    }
+    Ok(agents)
+}
+
 async fn scan(
     store: &MongoSandboxStore,
     scope: &ResourceOwner,
@@ -130,18 +236,12 @@ async fn scan(
             }
         }
         ResourceOwner::Person { subject } => {
-            let pipeline = personal_selection(subject, query, page)?;
-            let mut cursor = store
-                .agents
-                .aggregate(pipeline)
-                .max_time(Duration::from_secs(10))
-                .session(&mut *session)
-                .await?;
-            while cursor.advance(&mut *session).await? {
-                let agent = read_agent(&cursor.deserialize_current()?)
-                    .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-                ids.push(agent.id);
-            }
+            ids.extend(
+                select_personal(store, subject, query, page, session)
+                    .await?
+                    .into_iter()
+                    .map(|agent| agent.id),
+            );
         }
     }
     let mut rows = Vec::with_capacity(ids.len());

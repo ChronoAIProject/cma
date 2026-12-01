@@ -10,27 +10,10 @@ fn definition() -> ChannelDefinition {
     serde_json::from_value(raw).unwrap()
 }
 #[test]
-fn lark_effects_require_their_own_gate_and_allow_exact_carry_or_removal() {
+fn lark_effects_admit_valid_bindings_and_allow_changes_or_removal() {
     let opted = definition();
     opted.validate().unwrap();
-    assert!(check(
-        None,
-        &opted,
-        WriteFlags {
-            lark_resources: true,
-            ..Default::default()
-        }
-    )
-    .is_err());
-    check(
-        None,
-        &opted,
-        WriteFlags {
-            lark_message_effects: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    check(None, &opted, WriteFlags::default()).unwrap();
     let mut changed = opted.clone();
     changed.name = "renamed".into();
     check(Some(&opted), &changed, WriteFlags::default()).unwrap();
@@ -41,7 +24,8 @@ fn lark_effects_require_their_own_gate_and_allow_exact_carry_or_removal() {
     {
         binding.reaction = true;
     }
-    assert!(check(Some(&opted), &changed, WriteFlags::default()).is_err());
+    changed.validate().unwrap();
+    check(Some(&opted), &changed, WriteFlags::default()).unwrap();
     if let cmaeg_core::channel::Source::NyxidRelay {
         lark_message_effects,
         ..

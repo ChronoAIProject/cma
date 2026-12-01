@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
@@ -25,6 +25,54 @@ const ALL_ACTIONS = {
   deleteAgent: true,
   exportHistory: true,
 };
+
+it.each([
+  [true, false, 'Pausing'],
+  [false, false, 'Ready'],
+  [true, true, 'Ready'],
+] as const)(
+  'uses only a fresh, matching parent operation in the heading',
+  (matches, stale, label) => {
+    const sandbox = sandboxFixture();
+    render(
+      <AgentSurface
+        agentId={AGENT_DETAIL.id}
+        viewerId="owner"
+        controller={controller(
+          {
+            status: 'ready',
+            detail: AGENT_DETAIL,
+            workspace: workspaceFixture(),
+            conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+          },
+          undefined,
+          {
+            progressObservation: {
+              sandbox: {
+                ...sandbox,
+                id: matches ? AGENT_DETAIL.sandbox.id : 'sbx_other',
+                owner: 'owner',
+                lifecycle: {
+                  ...sandbox.lifecycle!,
+                  operation: {
+                    purpose: 'pause',
+                    phase: 'checkpoint',
+                    startedAt: sandbox.createdAt,
+                  },
+                },
+              },
+              stale,
+            },
+          },
+        )}
+        detailsOpen={false}
+        onDetailsOpenChange={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(within(screen.getByRole('banner')).getByText(label, { exact: true })).toBeVisible();
+  },
+);
 
 it.each([false, true])(
   'offers owner restart only when the server advertises it (%s)',
@@ -204,21 +252,23 @@ it('omits management actions and parent links for a shared reader with account p
   expect(screen.queryByRole('menuitem', { name: /^Stop agent/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: /^Delete task/ })).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+    screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
   ).not.toBeInTheDocument();
   expect(onAgentAction).not.toHaveBeenCalled();
 });
 
 it.each<{
   status: SandboxStatus;
-  agent: 'stopped' | 'failed';
+  agent: 'paused' | 'stopped' | 'failed';
   stale?: boolean;
   busy?: boolean;
   resuming?: boolean;
   reason?: string;
   link?: boolean;
 }>([
+  { status: 'paused', agent: 'paused', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', link: true, reason: 'Resume the Sandbox' },
+  { status: 'pausing', agent: 'paused', reason: 'finish pausing' },
   { status: 'paused', agent: 'failed', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', stale: true, reason: 'Sandbox status is unavailable' },
   { status: 'paused', agent: 'stopped', busy: true, reason: 'Another action' },
@@ -277,7 +327,7 @@ it.each<{
     const remove = screen.getByRole('menuitem', { name: /^Delete task/ });
     expect(remove).toHaveAttribute('aria-disabled', String(reason !== undefined));
     if (reason) expect(remove).toHaveTextContent(reason);
-    const resume = screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     if (link) {
       expect(remove).toHaveTextContent('and its Worktree');
       expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');

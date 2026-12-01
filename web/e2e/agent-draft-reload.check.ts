@@ -228,19 +228,20 @@ test('LOCAL uploaded references survive reload while unfinished files require re
     await page.goto('/agents/agt_contract');
     await field(page).fill(original);
     const picker = page.getByLabel('Choose attachments', { exact: true });
+    const attachments = page.getByRole('list', { name: 'Attachments' });
     await expect(picker).toBeEnabled();
     await picker.setInputFiles({
       name: 'notes.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('abc'),
     });
-    await expect(page.getByRole('list', { name: 'Attachments' })).toContainText('Ready');
+    await expect(attachments).toContainText('Ready');
     const before = JSON.parse((await saved(page))!);
     await settled();
     await page.reload();
     await expect(field(page)).toHaveValue(original);
-    await expect(page.getByText('notes.txt', { exact: true })).toBeVisible();
-    await expect(page.getByText('Ready', { exact: true })).toBeVisible();
+    await expect(attachments.getByText('notes.txt', { exact: true })).toBeVisible();
+    await expect(attachments.getByText('Ready', { exact: true })).toBeVisible();
     expect(JSON.parse((await saved(page))!).attachments).toEqual(before.attachments);
     expect(uploads).toBe(1);
     await expect(picker).toBeEnabled();
@@ -268,6 +269,95 @@ test('LOCAL uploaded references survive reload while unfinished files require re
     await fixture.close(page);
   }
 });
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL reselects an interrupted attachment in its original slot at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalAgentV2();
+      const names = ['first.txt', 'interrupted.txt', 'last.txt'];
+      const paths = names.map(
+        (name, index) => `/home/attachments/agt_contract/att_${String(index).repeat(64)}/${name}`,
+      );
+      const file = (name: string) => ({
+        name,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('abc'),
+      });
+      const interrupted = names[1]!;
+      const uploads: { name: string; key: string | undefined }[] = [];
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        await fixture.route(page, baseURL!);
+        const settled = settledReads(page);
+        await page.route('**/api/v1/agents/agt_contract/attachments?*', (route) => {
+          const request = route.request();
+          const name = new URL(request.url()).searchParams.get('name')!;
+          const index = names.indexOf(name);
+          expect(index).toBeGreaterThanOrEqual(0);
+          const firstAttempt = !uploads.some((upload) => upload.name === name);
+          uploads.push({ name, key: request.headers()['idempotency-key'] });
+          // Leave the first request for this file pending until the browser reloads.
+          if (name === interrupted && firstAttempt) return;
+          return route.fulfill({
+            status: 201,
+            json: {
+              id: `att_${String(index).repeat(64)}`,
+              agent_id: 'agt_contract',
+              name,
+              path: paths[index],
+              size_bytes: 3,
+              media_type: 'text/plain',
+              sha256: 'b'.repeat(64),
+            },
+          });
+        });
+        await page.goto('/agents/agt_contract');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await field(page).fill(original);
+        const picker = page.getByLabel('Choose attachments', { exact: true });
+        const rows = page.getByRole('list', { name: 'Attachments' }).getByRole('listitem');
+        await picker.setInputFiles(names.map(file));
+        await expect(rows.getByRole('status')).toHaveText(['Ready', 'Uploading…', 'Ready']);
+        await expect.poll(() => uploads.length).toBe(3);
+        await page.reload();
+        await expect(field(page)).toHaveValue(original);
+        await expect(rows.nth(1)).toContainText('Reselect this file or remove it before sending.');
+        await expect(send(page)).toBeDisabled();
+        expect(uploads).toHaveLength(3);
+        expect(fixture.writes).toEqual([]);
+
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+        await (await chooser).setFiles(file(interrupted));
+        await expect(rows.getByRole('status')).toHaveText(['Ready', 'Ready', 'Ready']);
+        for (const [index, name] of names.entries()) {
+          await expect(rows.nth(index).getByText(name, { exact: true })).toBeVisible();
+        }
+        const replacement = uploads.filter(({ name }) => name === interrupted);
+        expect(uploads).toHaveLength(4);
+        expect(replacement[0]!.key).toBeTruthy();
+        expect(replacement[1]!.key).toBe(replacement[0]!.key);
+        await expect(field(page)).toHaveValue(original);
+        await expect(send(page)).toBeEnabled();
+        await send(page).click();
+        await expect.poll(() => fixture.writes.length).toBe(1);
+        const input = fixture.writes[0]!.body.input;
+        expect(input).toContain(original.trim());
+        for (const path of paths) expect(input).toContain(path);
+        await expect.poll(() => saved(page)).toBeNull();
+        await settled();
+        clean(fixture);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+}
 
 for (const edit of [false, true]) {
   test(`LOCAL uncertain submission survives reload and recovers the same command; newer draft=${edit}`, async ({

@@ -52,13 +52,29 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             .sandboxes
             .values()
             .filter(|sandbox| {
-                sandbox.owner == admission.sandbox.owner && sandbox.retired_at.is_none()
+                sandbox.owner == admission.sandbox.owner
+                    && sandbox.retired_at.is_none()
+                    && !sandbox.retirement_released_owner_slot()
             })
             .count();
         if live >= usize::from(admission.live_limit) {
+            let mut usage = crate::sandbox::SandboxQuotaUsage::default();
+            for sandbox in state.sandboxes.values().filter(|sandbox| {
+                sandbox.owner == admission.sandbox.owner && sandbox.retired_at.is_none()
+            }) {
+                match sandbox.status {
+                    SandboxStatus::Active => usage.active += 1,
+                    SandboxStatus::Retiring if sandbox.retirement_released_owner_slot() => {
+                        usage.retiring_released += 1;
+                    }
+                    SandboxStatus::Retiring => usage.retiring_charged += 1,
+                    _ => {}
+                }
+            }
             return Err(SandboxStoreError::LimitReached {
                 limit: admission.live_limit,
                 live: u16::try_from(live).unwrap_or(u16::MAX),
+                usage,
             });
         }
         let mut sandbox = admission.sandbox;
@@ -97,6 +113,40 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
 
 #[async_trait]
 impl SandboxWorkerStore for InMemorySandboxStore {
+    async fn admitted_runtime_release(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
+        Ok(self
+            .lock()
+            .admitted_runtime_releases
+            .get(&sandbox.id)
+            .cloned())
+    }
+
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        let state = self.lock();
+        if !crate::sandbox::store::sandbox_content_matches(
+            state.sandboxes.get(&sandbox.id),
+            sandbox,
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let operation = sandbox
+            .lifecycle
+            .operation
+            .as_ref()
+            .map(|operation| &operation.authority().operation_id);
+        Ok(state
+            .runtime_loss_images
+            .get(&sandbox.id)
+            .filter(|(key, _)| operation == Some(key))
+            .map(|(_, image)| image.clone()))
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -135,9 +185,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             return Ok(None);
         }
         let mut claimed = current.clone();
+        let expires_at = claimed.work.claim_expiry(false, &now, lease_expires_at)?;
         claimed
             .work
-            .claim(holder.to_string(), &now, lease_expires_at)
+            .claim(holder.to_string(), &now, expires_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         claimed.revision = claimed
             .revision
@@ -217,7 +268,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             || state
                 .agents
                 .values()
-                .any(|agent| &agent.sandbox_id == id && agent.conversation.turn_timeout.is_some())
+                .any(|agent| &agent.sandbox_id == id && agent.blocks_retired_sandbox_purge())
             || sandbox.revision != expected_revision
             || sandbox.status != SandboxStatus::Retired
             || !sandbox.credential.revoke_debt.is_empty()
@@ -235,6 +286,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .map(|agent| agent.id.clone())
             .collect();
         state.sandboxes.remove(id);
+        state.runtime_loss_images.remove(id);
         state
             .sandbox_admissions
             .retain(|_, (sandbox_id, _, _)| sandbox_id != id);

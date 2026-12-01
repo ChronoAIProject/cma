@@ -48,6 +48,7 @@ pub mod selection;
 mod socket_close;
 mod source_discovery;
 mod source_fence;
+mod source_retry;
 mod source_worker;
 pub(crate) mod status;
 pub(crate) mod thread_authority;

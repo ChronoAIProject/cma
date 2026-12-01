@@ -10,6 +10,7 @@ use layer2_core::{
     sandbox::{AgentWorkReceipt, Sandbox, SandboxWorkLease},
     SandboxId,
 };
+use layer3_adapter::reopen_diagnostics::{self, Trace};
 use tokio::time::Instant;
 
 const REOPEN_LIMIT: Duration = Duration::from_secs(layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS);
@@ -45,9 +46,15 @@ impl Relay {
         id: &AgentId,
         verify_refusal: bool,
     ) -> layer3_adapter::Result<AgentWorkReceipt> {
-        self.reopen_call(sandbox, id, verify_refusal)
+        let trace = reopen_diagnostics::current()
+            .unwrap_or_else(|| Trace::new(uuid::Uuid::new_v4(), "publisher"));
+        let phase = trace.phase("owner_relay");
+        let result = self
+            .reopen_call(sandbox, id, verify_refusal, &trace)
             .await
-            .map_err(|error| error.into_adapter("Agent owner lifecycle reopen unavailable"))
+            .map_err(|error| error.into_adapter("Agent owner lifecycle reopen unavailable"));
+        phase.finish(reopen_diagnostics::outcome(&result));
+        result
     }
 
     async fn reopen_call(
@@ -55,22 +62,36 @@ impl Relay {
         sandbox: &Sandbox,
         id: &AgentId,
         verify_refusal: bool,
+        trace: &Trace,
     ) -> Result<AgentWorkReceipt, CallFailure> {
         let deadline = Instant::now() + REOPEN_LIMIT;
         let _permit = self
             .acquire(capacity::Class::Control)
             .map_err(|_| CallFailure::RelayCapacity)?;
-        let destination = self.control_destination(id).await?;
+        let phase = trace.phase("owner_destination");
+        let destination = self.control_destination(id).await;
+        phase.finish(if destination.is_ok() {
+            "ok"
+        } else {
+            "unavailable"
+        });
+        let destination = destination?;
         let call = ReopenCall {
             sandbox_id: sandbox.id.clone(),
             revision: sandbox.revision,
             lease: sandbox.work.lease.clone().ok_or(())?,
         };
-        let reply = if destination.member.instance_id == self.coordinator.instance_id {
+        let local = destination.member.instance_id == self.coordinator.instance_id;
+        tracing::info!(attempt_id = %trace.attempt(), agent_id = %id,
+            local, owner_epoch = destination.token.epoch, "Retained runtime reopen routed");
+        let reply = if local {
             let worker = self.reopen.get().ok_or(())?;
+            let owner_trace = Trace::new(trace.attempt(), "owner");
             tokio::time::timeout_at(
                 deadline,
-                destination.authority.run(worker.reopen_at_owner(id, &call)),
+                destination
+                    .authority
+                    .run(owner_trace.run(worker.reopen_at_owner(id, &call))),
             )
             .await
             .map_err(|_| ())?
@@ -86,6 +107,10 @@ impl Relay {
                 .parse()
                 .map_err(|_| ())?;
             let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                "x-request-id",
+                trace.attempt().to_string().parse().map_err(|_| ())?,
+            );
             headers.insert(
                 axum::http::header::CONTENT_TYPE,
                 axum::http::HeaderValue::from_static("application/json"),
@@ -176,6 +201,7 @@ async fn verify_refused_owner<T>(
 pub(super) async fn serve(
     State(relay): State<Arc<Relay>>,
     Extension(_peer): Extension<http::VerifiedPeer>,
+    trace: Option<Extension<Trace>>,
     Json(call): Json<ReopenCall>,
 ) -> Response {
     let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
@@ -184,11 +210,16 @@ pub(super) async fn serve(
     let Some(worker) = relay.reopen.get() else {
         return http::unavailable();
     };
-    match tokio::time::timeout(
-        REOPEN_LIMIT,
-        worker.reopen_at_owner(&authority.token.agent_id, &call),
-    )
-    .await
+    let trace = trace.map_or_else(
+        || Trace::new(uuid::Uuid::new_v4(), "owner"),
+        |Extension(trace)| trace,
+    );
+    match trace
+        .run(tokio::time::timeout(
+            REOPEN_LIMIT,
+            worker.reopen_at_owner(&authority.token.agent_id, &call),
+        ))
+        .await
     {
         Ok(Ok(receipt)) => Json(Reply {
             owner: authority.token.clone(),
@@ -227,10 +258,33 @@ fn failure_response(error: layer3_adapter::AdapterError) -> Response {
 /// The refusals the lifecycle treats as terminal validation.
 fn terminal(error: &layer3_adapter::AdapterError) -> bool {
     use layer3_adapter::AdapterError::*;
-    matches!(
-        error,
-        Rejected(_) | Unsupported(_) | OperationIdentityConflict(_) | SkillUpgradeRefused(_)
-    )
+    // Keep the wire decision explicit when the adapter adds a failure class.
+    match error {
+        Rejected(_)
+        | Unsupported(_)
+        | OperationIdentityConflict(_)
+        | SkillUpgradeRefused(_)
+        | AdmittedSandboxSpecDrift
+        | NativePoolBindingUidMismatch
+        | NativePoolTargetWatermarkDrift
+        | NativePoolTargetSuperseded
+        | NativePoolDrainUnrecordedClaim
+        | NativePoolDrainAttachedMember
+        | NativePoolConfigurationDrift
+        | DesktopStarting
+        | DesktopFailed => true,
+        PromptNotWritten(_)
+        | InputAuthorityUnavailable(_)
+        | Unavailable(_)
+        | NativeClaimNotReady(_)
+        | NativePoolDefinitionAbsent { .. }
+        | AccessRevoked
+        | RuntimeLedgerHold(_)
+        | RuntimeStartupHold(_)
+        | AtCapacity(_)
+        | RuntimeCapacity(_)
+        | RuntimeContractMismatch(_) => false,
+    }
 }
 
 fn rejected_response(code: &'static str) -> Response {

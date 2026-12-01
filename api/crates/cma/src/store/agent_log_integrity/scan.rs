@@ -3,11 +3,16 @@ use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
     cooperative_budget::Policy,
-    execution_sections::{Clock, MonotonicClock},
+    execution_sections::Clock,
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use futures_util::TryStreamExt;
 use mongodb::options::ReadConcern;
 use std::future::IntoFuture;
+
+#[path = "scan_options.rs"]
+mod options;
+pub(in crate::store) use options::ScanOptions;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum IntegrityFailurePolicy {
@@ -142,8 +147,7 @@ where
     } else {
         find
     };
-    let row = find
-        .session(&mut *session)
+    let row = measure_evidence_read(EvidenceRead::Agent, find.session(&mut *session))
         .await
         .map_err(TransactionLogError::Driver)?;
     let agent = row
@@ -237,7 +241,7 @@ pub(in crate::store) async fn scan_collection<F, C: Clock>(
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
-    scan_rows(
+    let scan = scan_rows(
         caller,
         collection,
         agent_id,
@@ -248,8 +252,8 @@ where
             known_corrupt: false,
         },
         visit,
-    )
-    .await
+    );
+    measure_evidence_read(EvidenceRead::LegacyScan, scan).await
 }
 
 pub(super) async fn scan_corruption(
@@ -260,7 +264,7 @@ pub(super) async fn scan_corruption(
     session: &mut mongodb::ClientSession,
     options: ScanOptions,
 ) -> Result<LogSummary, TransactionLogError> {
-    scan_rows(
+    let scan = scan_rows(
         caller,
         collection,
         agent_id,
@@ -271,48 +275,10 @@ pub(super) async fn scan_corruption(
             known_corrupt: true,
         },
         |_| Ok(()),
-    )
-    .await
+    );
+    measure_evidence_read(EvidenceRead::LegacyScan, scan).await
 }
 
-pub(in crate::store) struct ScanOptions<C = MonotonicClock> {
-    snapshot: bool,
-    cooperation: Policy,
-    raw_batches: bool,
-    clock: C,
-}
-impl Default for ScanOptions {
-    fn default() -> Self {
-        Self::new(false, Policy::default())
-    }
-}
-impl ScanOptions {
-    pub(in crate::store) fn new(snapshot: bool, cooperation: Policy) -> Self {
-        Self {
-            snapshot,
-            cooperation,
-            raw_batches: cooperation.enabled,
-            clock: MonotonicClock,
-        }
-    }
-    #[cfg(test)]
-    pub(in crate::store) fn with_clock<C: Clock>(self, clock: C) -> ScanOptions<C> {
-        ScanOptions {
-            snapshot: self.snapshot,
-            cooperation: self.cooperation,
-            raw_batches: self.raw_batches,
-            clock,
-        }
-    }
-}
-impl<C> ScanOptions<C> {
-    // Retain the old cooperative delivery as a paired benchmark control.
-    #[cfg(test)]
-    pub(in crate::store) fn with_raw_batches(mut self, enabled: bool) -> Self {
-        self.raw_batches = enabled;
-        self
-    }
-}
 struct ScanMode<C> {
     options: ScanOptions<C>,
     known_corrupt: bool,
@@ -341,11 +307,12 @@ where
         mode.options.cooperation,
         mode.options.clock,
     );
-    if last_seq > PHYSICAL_AGENT_LOG_ENTRIES {
+    let (max_entries, max_bytes) = mode.options.limits;
+    if last_seq > max_entries {
         tracing::warn!(
             limit_kind = "physical_entries",
             existing_entries = last_seq,
-            max_entries = PHYSICAL_AGENT_LOG_ENTRIES,
+            max_entries,
             "Agent log capacity rejected"
         );
         return Err(capacity_error().into());
@@ -355,7 +322,7 @@ where
     let find = raw_log
         .find(mongodb::bson::doc! { "agent_id": agent_id.as_str() })
         .sort(mongodb::bson::doc! { "seq": 1 })
-        .limit(i64::try_from(PHYSICAL_AGENT_LOG_ENTRIES + 1).unwrap_or(i64::MAX));
+        .limit(i64::try_from(max_entries + 1).unwrap_or(i64::MAX));
     let find = if mode.options.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
@@ -384,14 +351,14 @@ where
         }
         encoded_bytes = encoded_bytes
             .checked_add(document_bytes)
-            .filter(|total| *total <= PHYSICAL_AGENT_LOG_BYTES)
+            .filter(|total| *total <= max_bytes)
             .ok_or_else(|| {
                 tracing::warn!(
                     limit_kind = "physical_bytes",
                     scanned_entries = entry_count,
                     scanned_bytes = encoded_bytes,
                     document_bytes,
-                    max_bytes = PHYSICAL_AGENT_LOG_BYTES,
+                    max_bytes,
                     "Agent log capacity rejected"
                 );
                 capacity_error()

@@ -55,8 +55,8 @@ async fn candidate(
             runtime: RuntimeHandle::new(&binding.runtime_id),
             pod: RetirementPod {
                 uid: "original-pod".into(),
-                container_id: "original-container".into(),
-                restart_count: 0,
+                container_id: Some("original-container".into()),
+                restart_count: Some(0),
             },
             owner: TransportOwner {
                 protocol: OWNER_PROTOCOL_VERSION,
@@ -88,6 +88,188 @@ fn new_child(parent: &Sandbox) -> Agent {
     let mut child = ready_agent(parent, "agt_attached_after_enumeration");
     child.conversation.last_seq = 0;
     child
+}
+
+async fn seed_close_retry(store: &MongoSandboxStore, child: &Agent, ready_at: &str) -> Agent {
+    let update = store
+        .agents
+        .update_one(
+            doc! { "_id": child.id.as_str(), "revision": i64::try_from(child.revision).unwrap() },
+            doc! {
+                "$inc": {
+                    "revision": 1_i64, "record.revision": 1_i64, "record.work.attempts": 1_i64,
+                },
+                "$set": {
+                    "work_ready_at": ready_at, "record.work.ready_at": ready_at,
+                    "work_lease_holder": mongodb::bson::Bson::Null,
+                    "work_lease_fence": mongodb::bson::Bson::Null,
+                    "work_lease_expires_at": mongodb::bson::Bson::Null,
+                },
+                "$unset": { "record.work.lease": "" },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+    store.get_agent(&child.id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
+    for segmented in [false, true] {
+        let (client, name, store) = database().await;
+        let (parent, children, action) = candidate(&store, segmented).await;
+        let now = SystemTime::now();
+        let at = layer2_core::rfc3339_at(now);
+        let due = layer2_core::rfc3339_at(now + Duration::from_secs(90));
+        let failed = AgentLogKind::WorkStepFailed {
+            step: AgentWorkStep::CloseProcess,
+            failure: TypedFailure {
+                class: crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE.into(),
+                detail: "synthetic status exchange unavailable".into(),
+            },
+        };
+        if segmented {
+            use crate::store::agent_log_segments::publication::request_digest;
+            use layer2_core::sandbox::store::AgentLogPublicationIdentity;
+            let identity = AgentLogPublicationIdentity {
+                key: "synthetic-close-attempt".into(),
+                appended_at: at.clone(),
+                fingerprint: request_digest(&failed).unwrap().bytes.try_into().unwrap(),
+            };
+            store
+                .append_agent_log_keyed(&children[0].id, &identity, failed)
+                .await
+                .unwrap();
+        } else {
+            store
+                .append_agent_log(&children[0].id, at.clone(), failed)
+                .await
+                .unwrap();
+        }
+        let child = store.get_agent(&children[0].id).await.unwrap().unwrap();
+        let backed_off = seed_close_retry(&store, &child, &due).await;
+        let row = store
+            .agents
+            .find_one(doc! { "_id": backed_off.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get_i64("document_schema_version").unwrap(),
+            if segmented { 2 } else { 1 }
+        );
+
+        store.admit(&parent, &action).await.unwrap();
+        let mut stale_parent = parent.clone();
+        stale_parent.revision += 1;
+        assert_eq!(
+            store
+                .resume_close_retry(&stale_parent, Some(&action), Some(&backed_off), &at)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            store.action(&parent.id).await.unwrap(),
+            Some(action.clone())
+        );
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(backed_off.clone())
+        );
+
+        store
+            .resume_close_retry(&parent, Some(&action), Some(&backed_off), &at)
+            .await
+            .unwrap();
+        assert!(store.action(&parent.id).await.unwrap().is_none());
+        let mut expected = backed_off.clone();
+        expected.revision += 1;
+        expected.work.ready_at = at.clone();
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(expected.clone())
+        );
+        let row = store
+            .agents
+            .find_one(doc! { "_id": backed_off.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_str("work_ready_at").unwrap(), at);
+        assert_eq!(
+            row.get_document("record")
+                .unwrap()
+                .get_document("work")
+                .unwrap()
+                .get_str("ready_at")
+                .unwrap(),
+            at
+        );
+        let later_retry = layer2_core::rfc3339_at(now + Duration::from_secs(120));
+        let requeued = seed_close_retry(&store, &expected, &later_retry).await;
+        store
+            .resume_close_retry(&parent, None, Some(&backed_off), &at)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(requeued)
+        );
+        assert_eq!(
+            store.get_agent(&children[1].id).await.unwrap(),
+            Some(children[1].clone())
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn maintenance_preserves_the_native_retirement_receiver_observation() {
+    let (client, name, store) = database().await;
+    let (parent, _, _) = candidate(&store, false).await;
+    let (original, _) = store.observation(&parent.id).await.unwrap().unwrap();
+    let mut replacement = original.clone();
+    replacement.receiver.pod.restart_count =
+        Some(replacement.receiver.pod.restart_count.unwrap() + 1);
+    let replica = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let parents = replica
+        .database(&name)
+        .collection::<mongodb::bson::Document>("sandboxes");
+    let filter = doc! { "_id": parent.id.as_str() };
+    for hold in [
+        doc! { "phase": "requested" }.into(),
+        mongodb::bson::Bson::Null,
+    ] {
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "ledger_maintenance": hold } },
+            )
+            .write_concern(mongodb::options::WriteConcern::majority())
+            .await
+            .unwrap();
+        let held = parents.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            store.note(&parent, &replacement).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(parents.find_one(filter.clone()).await.unwrap(), Some(held));
+    }
+    parents
+        .update_one(filter, doc! { "$unset": { "ledger_maintenance": "" } })
+        .await
+        .unwrap();
+    store.note(&parent, &replacement).await.unwrap();
+    assert_eq!(
+        store.observation(&parent.id).await.unwrap().unwrap().0,
+        replacement
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]

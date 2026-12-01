@@ -1,4 +1,5 @@
 //! Public document projections; durable policy and mutations belong to Layer 2.
+mod quota;
 mod reads;
 mod shapes;
 #[cfg(test)]
@@ -20,9 +21,12 @@ use std::sync::Arc;
 pub fn documents_router(service: Arc<DocumentService>) -> Router {
     Router::new()
         .route("/api/v1/documents", get(reads::list).post(writes::create))
+        .route("/api/v1/documents/quota", get(quota::get))
         .route(
             "/api/v1/documents/{id}",
-            get(reads::read).patch(writes::update),
+            get(reads::read)
+                .patch(writes::update)
+                .delete(writes::delete),
         )
         .route("/api/v1/documents/{id}/source", get(reads::source))
         .route("/api/v1/documents/{id}/revisions", get(reads::revisions))
@@ -130,25 +134,32 @@ impl IntoResponse for DocumentProblem {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "recipient_directory_unavailable",
             ),
-            DocumentError::Invalid => (StatusCode::BAD_REQUEST, "invalid_document_request"),
+            DocumentError::Invalid | DocumentError::SourceTooLarge => {
+                (StatusCode::BAD_REQUEST, "invalid_document_request")
+            }
             DocumentError::NotFound => (StatusCode::NOT_FOUND, "document_not_found"),
             DocumentError::Conflict => (StatusCode::CONFLICT, "document_revision_conflict"),
             DocumentError::IdempotencyConflict => (StatusCode::CONFLICT, "idempotency_key_reused"),
-            DocumentError::Capacity => (StatusCode::TOO_MANY_REQUESTS, "document_capacity"),
+            DocumentError::Capacity | DocumentError::QuotaExceeded(_) => {
+                (StatusCode::TOO_MANY_REQUESTS, "document_capacity")
+            }
             DocumentError::Unavailable | DocumentError::Corrupt => {
                 (StatusCode::SERVICE_UNAVAILABLE, "document_unavailable")
             }
         };
-        super::problem_response(
-            status,
-            super::problem_document(status, code, &self.0.to_string(), code),
-        )
+        let mut body = super::problem_document(status, code, &self.0.to_string(), code);
+        let reasons = quota::limit_reasons(self.0);
+        if !reasons.is_empty() {
+            body["limit_reasons"] = serde_json::json!(reasons);
+        }
+        super::problem_response(status, body)
     }
 }
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
+        quota::get,
         reads::list,
         reads::read,
         reads::source,
@@ -159,6 +170,7 @@ impl IntoResponse for DocumentProblem {
         reads::comments,
         writes::create,
         writes::update,
+        writes::delete,
         writes::grant,
         writes::revoke,
         writes::create_link,
@@ -167,6 +179,8 @@ impl IntoResponse for DocumentProblem {
         writes::remove_comment
     ),
     components(schemas(
+        quota::DocumentQuotaView,
+        quota::DocumentLimitProblem,
         DocumentView,
         DocumentPage,
         DocumentSource,
@@ -178,6 +192,7 @@ impl IntoResponse for DocumentProblem {
         DocumentShareRecipient,
         DocumentLink,
         DocumentMutation,
+        DocumentDeletionReceipt,
         CreateDocumentRequest,
         UpdateDocumentRequest,
         GrantDocumentRequest,

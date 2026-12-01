@@ -73,7 +73,9 @@ export async function browser(page: Page, replay = false) {
     scope: 'agent_runtime',
     writable: false,
   });
-  await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
+  const environmentUrl =
+    /\/api\/v1\/agents\/agt_contract\/environment(?:\?computer_recovery=true)?$/;
+  await page.route(environmentUrl, (route) =>
     route.fulfill({
       json: {
         agent_id: 'agt_contract',

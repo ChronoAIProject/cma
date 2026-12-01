@@ -106,10 +106,9 @@ impl AgentSandboxClient {
             object.remove("shutdownTime");
             object.remove("shutdownPolicy");
         }
+        super::resume_placement::verify_affinity(actual, desired, &mut admitted)?;
         if !super::pool::contains_spec(&actual.data["spec"], &admitted) {
-            return Err(rejected(
-                "Sandbox spec differs from its admitted configuration",
-            ));
+            return Err(crate::AdapterError::AdmittedSandboxSpecDrift);
         }
         Ok(())
     }
@@ -156,12 +155,25 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<super::PodBinding> {
+        match self.wait_ready_outcome(runtime, timeout).await? {
+            super::WaitReadyOutcome::Ready(binding) => Ok(binding),
+            super::WaitReadyOutcome::WaitingBlocked { reason, .. } => Err(unavailable(&format!(
+                "Sandbox runtime container is stuck in {reason}"
+            ))),
+        }
+    }
+
+    pub(crate) async fn wait_ready_outcome(
+        &self,
+        runtime: &RuntimeHandle,
+        timeout: Duration,
+    ) -> Result<super::WaitReadyOutcome> {
         tokio::time::timeout(timeout, async {
             let started = tokio::time::Instant::now();
             loop {
-                match self.pod_binding(runtime).await {
-                    Ok(binding) => return Ok(binding),
-                    Err(crate::AdapterError::Unavailable(_)) => {
+                match self.poll_ready_binding(runtime).await {
+                    Ok(Some(outcome)) => return Ok(outcome),
+                    Ok(None) | Err(crate::AdapterError::Unavailable(_)) => {
                         tokio::time::sleep(super::observation::refresh_delay(started.elapsed()))
                             .await
                     }

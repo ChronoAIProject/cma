@@ -158,26 +158,22 @@ async fn cookie_request_chain_commands_and_local_wait_measurements() {
                 StatusCode::OK
             );
             for path in ["/api/v2/ui/task-experience", "/auth/session"] {
-                // #2001 rechecks login after provider/custody IO on every route.
+                // Both reader modes recheck login and credential custody together after
+                // provider verification. The reader switch only changes the initial read.
                 // This fixture has no platform-settings service, so /auth/session
                 // adds no handler Mongo read to either identity chain.
                 let (expected, expected_reads) = if joined {
                     (
-                        vec!["aggregate", "find", "find"],
-                        vec![
-                            ("join", "identity"),
-                            ("subject", "identity"),
-                            ("login", "identity"),
-                        ],
+                        vec!["aggregate", "aggregate"],
+                        vec![("join", "identity"), ("join", "identity")],
                     )
                 } else {
                     (
-                        vec!["find", "find", "find", "find"],
+                        vec!["find", "find", "aggregate"],
                         vec![
                             ("login", "identity"),
                             ("subject", "identity"),
-                            ("subject", "identity"),
-                            ("login", "identity"),
+                            ("join", "identity"),
                         ],
                     )
                 };

@@ -4,7 +4,7 @@ import { MetricChart } from './MetricChart';
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageRead } from './useReport';
 import type { Group, Metric, MetricsClient } from './model';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 
 export function MetricCharts({
   api,
@@ -43,7 +43,7 @@ export function MetricCharts({
       : undefined;
   const charts = useUsageRead(load, active && initial === undefined, api);
   useEffect(() => {
-    if (charts.error?.denied || charts.error?.expired) onFailure(charts.error);
+    if (charts.error && invalidatesUsageReport(charts.error)) onFailure(charts.error);
   }, [charts.error, onFailure]);
   return (
     <section aria-label="Measured resource charts">

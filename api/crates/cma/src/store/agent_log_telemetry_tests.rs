@@ -156,19 +156,22 @@ async fn final_emission_includes_scans_completed_or_cancelled_during_worker_drai
             let signal = shutdown.subscribe();
             let shared = counters();
             let (started, ready) = tokio::sync::oneshot::channel();
-            shutdown.push(tokio::spawn(TEST_COUNTERS.scope(shared, async move {
-                let mut scan = Scan::new(ScanCaller::Checkpoint);
-                scan.document(137);
-                started.send(()).unwrap();
-                crate::shutdown::signalled(signal).await;
-                timer.await.unwrap();
-                if completes {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    scan.complete();
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            })));
+            shutdown.push(
+                "fixture",
+                tokio::spawn(TEST_COUNTERS.scope(shared, async move {
+                    let mut scan = Scan::new(ScanCaller::Checkpoint);
+                    scan.document(137);
+                    started.send(()).unwrap();
+                    crate::shutdown::signalled(signal).await;
+                    timer.await.unwrap();
+                    if completes {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        scan.complete();
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                })),
+            );
             ready.await.unwrap();
             let aborted = shutdown.drain().with_subscriber(subscriber).await;
             assert_eq!(aborted, usize::from(!completes));

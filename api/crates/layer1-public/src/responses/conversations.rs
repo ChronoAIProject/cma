@@ -52,10 +52,10 @@ pub(super) async fn create(
         sandbox_id: metadata.remove("sandbox").map(SandboxId),
     };
     // Own creation once it begins, even when the requesting connection closes.
-    match tokio::spawn(
+    match tokio::spawn(crate::request_custody::hold(
         layer2_core::diagnostic_context::DiagnosticContext::current()
             .scope(async move { state.context.create(&caller, overrides).await }),
-    )
+    ))
     .await
     {
         Ok(Ok(agent)) => Json(project(&agent)).into_response(),

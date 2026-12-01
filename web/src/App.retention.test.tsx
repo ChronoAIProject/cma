@@ -63,11 +63,15 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => {
     fireEvent.click(gateway);
   });
-  const workspace = within(screen.getByRole('region', { name: 'Channel workspace' }));
+  const gatewayMain = screen.getByRole('main');
+  const workspace = within(within(gatewayMain).getByRole('region', { name: 'Channel workspace' }));
   fireEvent.click(workspace.getByRole('button', { name: 'New channel' }));
   const editor = screen.getByLabelText('Channel name');
   const form = within(editor.closest('form')!);
   fireEvent.change(editor, { target: { value: 'Retained channel' } });
+  fireEvent.change(form.getByLabelText('Model', { exact: true }), {
+    target: { value: 'gpt-6.2-sol' },
+  });
   fireEvent.change(form.getByLabelText('Provider agent key'), {
     target: { value: 'test-only-credential' },
   });
@@ -82,10 +86,13 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   expect(writes).toHaveLength(1);
   fireEvent.click(portalOption('Agent Manager'));
   expect(window.location.pathname).toBe('/agents/agt_1');
+  expect(gatewayMain).toBeInTheDocument();
+  expect(screen.queryAllByRole('main')).not.toContain(gatewayMain);
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Retain this Agent draft');
   await act(async () => rejectWrite(new TypeError('Gateway response interrupted')));
   fireEvent.click(portalOption('Event Gateway'));
+  expect(screen.getByRole('main')).toBe(gatewayMain);
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toHaveValue('Retained channel');
   const retry = screen.getByRole('button', { name: 'Retry same request' });

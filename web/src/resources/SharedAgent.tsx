@@ -24,6 +24,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
+import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
@@ -32,6 +33,7 @@ import '../agent/Agent.css';
 import './AgentShareLinks.css';
 
 interface Props {
+  readonly authEpoch?: number;
   readonly viewerId?: string;
   readonly computerObservation?: AgentComputerObservation;
   readonly client: ResourceViewsClient;
@@ -353,6 +355,12 @@ export function SharedAgent({
       <AgentHeader
         title={title}
         status={status}
+        readOnly={
+          ready !== undefined &&
+          !can('interact') &&
+          !can('operate_agent') &&
+          !can('resolve_approval')
+        }
         // A shared reader is authorized for this Agent, not for its parents,
         // so the breadcrumb names only the place it was opened from.
         breadcrumb={[
@@ -425,6 +433,13 @@ export function SharedAgent({
             unknownUserName="Participant"
             emptyMessage="No messages yet."
             conversation={conversation}
+            turnAvailability={
+              !['ready', 'working', 'waiting_approval'].includes(status) || historyError
+                ? 'covered'
+                : observedLoaded
+                  ? 'available'
+                  : 'unconfirmed'
+            }
             approvalBusy={busy}
             approvalReadOnly={!can('resolve_approval')}
             arrivalsEnabled={ready !== undefined}
@@ -443,7 +458,7 @@ export function SharedAgent({
                   viewerId={viewerId}
                   active
                   runtimeReady={agentInitialized(status, detail.ready_at)}
-                  busy={busy || status !== 'ready'}
+                  applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
                   authorizeUpdate={authorizeSettings}
                 />
               ) : undefined

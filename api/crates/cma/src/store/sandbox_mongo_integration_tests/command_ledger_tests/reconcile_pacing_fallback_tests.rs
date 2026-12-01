@@ -2,7 +2,8 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn malformed_or_absent_agent_heads_fall_back_to_authoritative_errors() {
+async fn malformed_or_absent_agent_heads_record_bounded_deferral() {
+    use crate::store::agent_commands::reconcile_park::FIELD;
     let (client, name) = database("reconcile_invalid_head").await;
     let (store, agent, command, execution) = working(&client, &name, 1_000, false).await;
     let original = store
@@ -18,12 +19,28 @@ async fn malformed_or_absent_agent_heads_fall_back_to_authoritative_errors() {
         Duration::from_secs(1),
     )
     .unwrap();
-    for mutation in [
-        doc! { "$unset": { "record.conversation.last_seq": "" } },
-        doc! { "$set": { "record.conversation.last_seq": "invalid" } },
-        doc! { "$set": { "record.conversation.runtime_generation": -1_i64 } },
-        doc! { "$set": { "record.conversation.active_turn": "invalid" } },
-        doc! { "$set": { "document_schema_version": 9_999_i64 } },
+    let id = &command.receipt.envelope.command_id;
+    for (mutation, reason) in [
+        (
+            doc! { "$unset": { "record.conversation.last_seq": "" } },
+            "agent_read",
+        ),
+        (
+            doc! { "$set": { "record.conversation.last_seq": "invalid" } },
+            "agent_read",
+        ),
+        (
+            doc! { "$set": { "record.conversation.runtime_generation": -1_i64 } },
+            "agent_read",
+        ),
+        (
+            doc! { "$set": { "record.conversation.active_turn": "invalid" } },
+            "agent_read",
+        ),
+        (
+            doc! { "$set": { "document_schema_version": 9_999_i64 } },
+            "unsupported_agent",
+        ),
     ] {
         store
             .agents
@@ -41,25 +58,32 @@ async fn malformed_or_absent_agent_heads_fall_back_to_authoritative_errors() {
             .unwrap();
         assert_eq!(discovery.page.items.len(), 1);
         assert!(!discovery.page.items[0].reconcile_current);
-        assert_eq!(
-            worker
-                .run_scheduled(&command.receipt.envelope.command_id)
-                .await,
-            Err(CommandLedgerError::Corrupt)
-        );
-        assert_eq!(
-            store
-                .get_command(&command.receipt.envelope.command_id)
-                .await
-                .unwrap()
-                .unwrap(),
-            command
-        );
+        worker.run_scheduled(id).await.unwrap();
+        assert_eq!(store.get_command(id).await.unwrap().unwrap(), command);
+        let row = store
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = row.get_document(FIELD).unwrap();
+        assert_eq!(marker.get_str("reason").ok(), Some(reason));
+        assert_eq!(marker.get_bool("parked").ok(), Some(false));
+        assert!(worker
+            .discover(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty());
         store
             .agents
             .replace_one(doc! {"_id": agent.id.as_str()}, original.clone())
             .await
             .unwrap();
+        store.agent_commands.update_one(
+            doc! {"_id": id.as_str()},
+            doc! {"$set": {format!("{FIELD}.retry_after"): mongodb::bson::DateTime::from_millis(0)}},
+        ).await.unwrap();
     }
     store
         .agents
@@ -76,11 +100,16 @@ async fn malformed_or_absent_agent_heads_fall_back_to_authoritative_errors() {
         .await
         .unwrap();
     assert!(!discovery.page.items[0].reconcile_current);
+    worker.run_scheduled(id).await.unwrap();
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        worker
-            .run_scheduled(&command.receipt.envelope.command_id)
-            .await,
-        Err(CommandLedgerError::NotFound)
+        row.get_document(FIELD).unwrap().get_str("reason").ok(),
+        Some("missing_agent")
     );
     client.database(&name).drop().await.unwrap();
 }

@@ -1,14 +1,40 @@
 //! Authorization boundary for the retained activity log.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::{
-    ActivityQuery, ActivityRecord, ActivitySummary, Caller, Capability, CoreError, Page, StoreError,
+    ActivityId, ActivityOutcome, ActivityPage, ActivityQuery, ActivityRecord, ActivityRetention,
+    ActivitySummary, Caller, Capability, CoreError, Page, StoreError,
 };
 
 #[async_trait::async_trait]
 pub trait ActivityStore: Send + Sync {
+    /// Configured policy only. This does not assert effective TTL or completeness.
+    fn retention_policy(&self) -> Option<Duration> {
+        None
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError>;
+    async fn attempt(&self, _id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
+        Err(StoreError::Unavailable(
+            "activity lookup unavailable".into(),
+        ))
+    }
+    async fn identify_attempt(&self, _record: &ActivityRecord) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable(
+            "activity identity updates are unavailable".into(),
+        ))
+    }
+    async fn finish_attempt(
+        &self,
+        _id: &ActivityId,
+        _outcome: &ActivityOutcome,
+        _status: u16,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable(
+            "activity outcome updates are unavailable".into(),
+        ))
+    }
     /// Adapters may batch this operation; retries must preserve record IDs.
     async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
         for record in records {
@@ -43,30 +69,53 @@ impl ActivityService {
         self.store.append(record).await
     }
 
+    pub async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
+        self.store.attempt(id).await
+    }
+
+    pub async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
+        self.store.identify_attempt(record).await
+    }
+
+    pub async fn finish_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+    ) -> Result<(), StoreError> {
+        self.store.finish_attempt(id, outcome, status).await
+    }
+
     pub async fn list_summaries(
         &self,
         caller: &Caller,
         query: &ActivityQuery,
-    ) -> Result<Page<ActivitySummary>, CoreError> {
+    ) -> Result<ActivityPage<ActivitySummary>, CoreError> {
         caller.require(Capability::ReadActivityLog)?;
         query.validate()?;
-        self.store
-            .list_summaries(query)
-            .await
-            .map_err(|error| CoreError::RuntimeUnavailable(error.to_string()))
+        self.page(query, self.store.list_summaries(query).await)
     }
 
     pub async fn list(
         &self,
         caller: &Caller,
         query: &ActivityQuery,
-    ) -> Result<Page<ActivityRecord>, CoreError> {
+    ) -> Result<ActivityPage<ActivityRecord>, CoreError> {
         caller.require(Capability::ReadActivityLog)?;
         query.validate()?;
-        self.store
-            .list(query)
-            .await
-            .map_err(|error| CoreError::RuntimeUnavailable(error.to_string()))
+        self.page(query, self.store.list(query).await)
+    }
+
+    fn page<T>(
+        &self,
+        query: &ActivityQuery,
+        page: Result<Page<T>, StoreError>,
+    ) -> Result<ActivityPage<T>, CoreError> {
+        let page = page.map_err(|error| CoreError::RuntimeUnavailable(error.to_string()))?;
+        let retention = self.store.retention_policy().and_then(|policy| {
+            ActivityRetention::for_query(policy, time::OffsetDateTime::now_utc(), query)
+        });
+        Ok(ActivityPage::new(page, retention))
     }
 }
 

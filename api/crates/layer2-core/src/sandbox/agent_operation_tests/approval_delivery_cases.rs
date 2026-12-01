@@ -72,7 +72,7 @@ async fn concurrent_approvals_remain_waiting_and_pre_write_failure_restores_only
                 &waiting.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                layer3_adapter::ConversationUpdate::Asked(layer3_adapter::PermissionRequest {
+                &layer3_adapter::ConversationUpdate::Asked(layer3_adapter::PermissionRequest {
                     id: "approval-second".into(),
                     locator: Some(layer3_adapter::PermissionLocator::new("route-second")),
                     request: layer3_adapter::RequestPermissionRequest::new(

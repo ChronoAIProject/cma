@@ -1,6 +1,6 @@
 //! Public desktop discovery and owner-authenticated binary stream.
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{
@@ -18,6 +18,7 @@ use layer2_core::{
     sandbox::{DesktopConnection, DesktopError, DesktopFrame, DesktopService},
     AgentId, Caller,
 };
+use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::desktop_telemetry::{CloseReason, Direction, RelayObservation};
@@ -111,11 +112,29 @@ async fn websocket(
     };
     let connection = match opened {
         Ok(connection) => connection,
-        Err(error) => return problem(error),
+        Err(error) => return websocket_problem(error, &headers),
     };
+    let permit = crate::request_custody::retain();
+    // Axum calls exactly one callback. Either path owns the connection until
+    // its renewal task and close have settled.
+    let pending = Arc::new(Mutex::new(Some((connection, permit))));
+    let failed_connection = pending.clone();
+    let cleanup_service = state.service.clone();
     ws.max_message_size(8 * 1024 * 1024)
         .max_frame_size(8 * 1024 * 1024)
-        .on_upgrade(move |socket| relay(state.service, caller, id, socket, connection))
+        .on_failed_upgrade(move |_| {
+            let (mut connection, permit) = failed_connection.lock().unwrap().take().unwrap();
+            tokio::spawn(async move {
+                let _permit = permit;
+                cleanup_service.close_connection(&mut connection).await;
+                drop(connection);
+            });
+        })
+        .on_upgrade(move |socket| async move {
+            let (connection, permit) = pending.lock().unwrap().take().unwrap();
+            let _permit = permit;
+            relay(state.service, caller, id, socket, connection).await;
+        })
         .into_response()
 }
 
@@ -280,6 +299,25 @@ fn frame_bytes(frame: &DesktopFrame) -> usize {
     }
 }
 
+fn websocket_problem(error: DesktopError, headers: &HeaderMap) -> Response {
+    if let (
+        DesktopError::Starting | DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed,
+        Some(request_id),
+    ) = (&error, super::request_id_from_headers(headers))
+    {
+        let context = layer2_core::diagnostic_context::DiagnosticContext::current();
+        tracing::info!(
+            target: "cma::desktop::connect",
+            parent: None,
+            request_hash = %context.request_hash,
+            request_sha256 = %format_args!("{:x}", Sha256::digest(request_id)),
+            public_http_status = 503,
+            "desktop WebSocket runtime unavailable"
+        );
+    }
+    problem(error)
+}
+
 fn problem(error: DesktopError) -> Response {
     let (status, code) = match error {
         DesktopError::RuntimeCapacity(capacity) => {
@@ -287,6 +325,7 @@ fn problem(error: DesktopError) -> Response {
         }
         DesktopError::Unavailable => (StatusCode::NOT_FOUND, "desktop_unavailable"),
         DesktopError::Busy => (StatusCode::CONFLICT, "desktop_busy"),
+        DesktopError::Starting => (StatusCode::SERVICE_UNAVAILABLE, "desktop_starting"),
         DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "desktop_runtime_unavailable",
@@ -303,7 +342,10 @@ fn problem(error: DesktopError) -> Response {
         .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
     if matches!(
         error,
-        DesktopError::Busy | DesktopError::RuntimeUnavailable | DesktopError::AuthorityUnavailable
+        DesktopError::Busy
+            | DesktopError::Starting
+            | DesktopError::RuntimeUnavailable
+            | DesktopError::AuthorityUnavailable
     ) {
         response
             .headers_mut()
@@ -339,6 +381,18 @@ mod tests {
             assert_eq!(body["code"], "desktop_runtime_unavailable");
             assert_eq!(body["detail"], detail);
         }
+    }
+
+    #[tokio::test]
+    async fn starting_display_has_a_typed_retryable_problem() {
+        let response = problem(DesktopError::Starting);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        let bytes = axum::body::to_bytes(response.into_body(), 2048)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "desktop_starting");
     }
 
     #[test]

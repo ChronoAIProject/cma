@@ -57,10 +57,33 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
         credential: &str,
         owner: &super::AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError>;
+
+    /// Verify independent bearer authority without retaining a credential.
+    async fn input_receipt_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+        _owner: &super::AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        Err(CommandAuthorizationError::Unavailable)
+    }
+
+    /// Resolve the original key namespace under live credentials without
+    /// creating or refreshing durable command custody.
+    async fn control_receipt_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+        _owner: &super::AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        Err(CommandAuthorizationError::Unavailable)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommandAuthorizationError {
+    #[error("refresh the sign-in before submitting a command")]
+    RenewalRequired,
     #[error("the authority that admitted this command is no longer available")]
     Revoked,
     #[error("current command authority could not be verified")]

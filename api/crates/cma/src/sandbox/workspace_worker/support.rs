@@ -61,6 +61,7 @@ fn valid_sha256(value: &str) -> bool {
 
 #[derive(Debug)]
 pub(super) struct WorkerFailure {
+    pub(super) observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
     pub(super) class: &'static str,
     pub(super) detail: &'static str,
     pub(super) retryable: bool,
@@ -69,6 +70,7 @@ pub(super) struct WorkerFailure {
 impl WorkerFailure {
     pub(super) fn retryable(detail: &'static str) -> Self {
         Self {
+            observation: None,
             class: "workspace_dependency_unavailable",
             detail,
             retryable: true,
@@ -77,6 +79,7 @@ impl WorkerFailure {
 
     pub(super) fn terminal(class: &'static str, detail: &'static str) -> Self {
         Self {
+            observation: None,
             class,
             detail,
             retryable: false,
@@ -136,7 +139,14 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
             "repository_source_invalid", "Repository files could not be safely prepared. The task has not run. Check source contents before starting another task.",
         ),
         AdapterError::Rejected(_)
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)

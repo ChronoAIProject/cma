@@ -107,7 +107,7 @@ pub(super) async fn router_with_policy(
         store.clone(),
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         profiles,
-        ImageManagerResolver::new("http://127.0.0.1:1".into(), false).unwrap(),
+        Arc::new(RetiredImageResolver),
         ProfileCapacityBounds {
             min_cpu_millis: 100,
             max_cpu_millis: 8000,
@@ -158,9 +158,7 @@ pub(super) async fn router_with_policy(
                 credentials,
             )
             .unwrap(),
-            Arc::new(crate::projections::AdapterAgentModelSupport(
-                harness.adapter.clone(),
-            )),
+            crate::agent_models::CachedModelSupport::wrap(harness.adapter.clone(), false),
         ))
         .merge(rest::agent_source_router(
             services.reads(),

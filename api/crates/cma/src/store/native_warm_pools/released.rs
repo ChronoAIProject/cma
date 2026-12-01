@@ -62,41 +62,16 @@ impl MongoNativeWarmPools {
             .map_err(|_| WarmPoolError::Unavailable)?;
         Ok(true)
     }
-    pub(crate) async fn retain_release_authority(
-        &self,
-        target: &PoolTarget,
-    ) -> Result<(), WarmPoolError> {
-        let mut filter = self.scope();
-        filter.extend(doc! {"_id": &target.id, "activated_at": {"$type": "date"},
-        "retiring": {"$ne": true}, "retired": {"$ne": true}});
-        self.check_fenced_write(
-            self.targets
-                .update_one(
-                    filter,
-                    doc! {
-                        "$set": {"durable_release_authority": true},
-                    },
-                )
-                .await,
-        )
-        .await
-    }
     pub(crate) async fn historical_candidate(
         &self,
         machine: bool,
         image: &str,
         session: &mut ClientSession,
     ) -> Result<bool, WarmPoolError> {
-        let mut scope = retirement::release_scope(self, machine);
-        scope.insert("plan.spec.image.uri", image);
-        scope.insert(
-            "$or",
-            vec![
-                doc! {"activated_at": {"$type": "date"}},
-                doc! {"retiring": true},
-                doc! {"retired": true},
-            ],
-        );
+        // Only images previously promoted/activated carry release-order history.
+        // A candidate that timed out waiting for capacity was never activated
+        // and must remain eligible to retry once capacity is available.
+        let scope = historical_candidate_filter(retirement::release_scope(self, machine), image);
         Ok(self
             .targets
             .find_one(scope)
@@ -131,16 +106,62 @@ impl MongoNativeWarmPools {
         machine: bool,
         image: &str,
     ) -> Result<(), WarmPoolError> {
+        self.verify_bootstrap_in(machine, image, None).await
+    }
+
+    /// Startup can hold a lane with unreadable activation authority. Other
+    /// callers must refuse to act on that lane.
+    pub(crate) async fn startup_bootstrap_held(
+        &self,
+        machine: bool,
+        image: &str,
+    ) -> Result<bool, WarmPoolError> {
+        self.inspect_bootstrap(machine, image, None).await
+    }
+
+    pub(super) async fn verify_bootstrap_in(
+        &self,
+        machine: bool,
+        image: &str,
+        session: Option<&mut ClientSession>,
+    ) -> Result<(), WarmPoolError> {
+        if self.inspect_bootstrap(machine, image, session).await? {
+            return Err(WarmPoolError::Conflict);
+        }
+        Ok(())
+    }
+
+    async fn inspect_bootstrap(
+        &self,
+        machine: bool,
+        image: &str,
+        mut session: Option<&mut ClientSession>,
+    ) -> Result<bool, WarmPoolError> {
         let mut scope = retirement::release_scope(self, machine);
         scope.insert("activated_at", doc! {"$type": "date"});
-        let Some(latest) = self
-            .targets
+        let raw = self.targets.clone_with_type::<Document>();
+        let query = raw
             .find_one(scope.clone())
-            .sort(doc! {"activated_at": -1})
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?
+            .sort(retirement::release_order(machine));
+        let Some(latest) = (match session.as_deref_mut() {
+            Some(session) => query.session(session).await,
+            None => query.await,
+        })
+        .map_err(|_| WarmPoolError::Unavailable)?
         else {
-            return Ok(());
+            return Ok(false);
+        };
+        let latest = if self.startup_document_containment {
+            match decode_target(&latest) {
+                Ok(target) => target,
+                Err(_) => {
+                    crate::store::schema::log_held_document(COLLECTION, latest.get("_id"));
+                    return Ok(true);
+                }
+            }
+        } else {
+            mongodb::bson::deserialize_from_document(latest)
+                .map_err(|_| WarmPoolError::Unavailable)?
         };
         if latest.plan.spec.image.uri != image || latest.retiring || latest.retired {
             return Err(WarmPoolError::Conflict);
@@ -149,18 +170,18 @@ impl MongoNativeWarmPools {
             "activated_at": latest.activated_at,
             "plan.spec.image.uri": {"$ne": image},
         });
-        if self
-            .targets
-            .find_one(scope)
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?
-            .is_some()
-        {
+        let query = raw.find_one(scope).projection(doc! {"_id": 1});
+        let competing = match session {
+            Some(session) => query.session(session).await,
+            None => query.await,
+        }
+        .map_err(|_| WarmPoolError::Unavailable)?
+        .is_some();
+        if competing && !self.startup_document_containment {
             return Err(WarmPoolError::Conflict);
         }
-        Ok(())
+        Ok(competing)
     }
-
     pub(crate) async fn prepare_candidate(
         &self,
         mut target: PoolTarget,
@@ -170,7 +191,6 @@ impl MongoNativeWarmPools {
         let mut identity = self.scope();
         identity.extend(doc! {
             "plan.config_sha256": &target.plan.config_sha256,
-            "retiring": {"$ne": true}, "retired": {"$ne": true},
             "activated_at": mongodb::bson::Bson::Null,
         });
         let marker = doc! {"observation_id": &candidate.observation_id};
@@ -182,19 +202,49 @@ impl MongoNativeWarmPools {
             .map_err(|_| WarmPoolError::Unavailable)?
         {
             Some(existing)
-                if existing.plan == target.plan && existing.machine == target.machine =>
+                if existing.plan == target.plan
+                    && existing.machine == target.machine
+                    && (!existing.retiring || existing.retired) =>
             {
+                let mut fields = doc! {
+                    "preparation": marker,
+                    "target_replicas": i64::from(target.target_replicas),
+                    "reconcile_after": DateTime::from_millis(0),
+                };
+                if existing.retired {
+                    // Previous never-activated preparation finished full K8s
+                    // retirement; reset binding and retirement flags for retry.
+                    fields.extend(doc! {
+                        "retiring": false,
+                        "retired": false,
+                        "binding": mongodb::bson::Bson::Null,
+                        "applied_revision": 0_i64,
+                        "error": mongodb::bson::Bson::Null,
+                        "reconciliation_failure": mongodb::bson::Bson::Null,
+                    });
+                }
                 identity.extend(doc! {
                     "_id": &existing.id,
                     "revision": existing.revision,
+                    "retiring": existing.retiring,
+                    "retired": existing.retired,
                     "preparation": {"$exists": false},
                     "lease_until": {"$lte": DateTime::now()},
                 });
-                self.check_fenced_write(self.targets.update_one(identity, doc! {
-                    "$set": {"preparation": marker, "target_replicas": i64::from(target.target_replicas),
-                        "reconcile_after": DateTime::from_millis(0)},
-                    "$inc": {"revision": 1_i64},
-                }).session(session).await).await
+                self.check_fenced_write(
+                    self.targets
+                        .update_one(
+                            identity,
+                            doc! {
+                                "$set": fields,
+                                "$inc": {"revision": 1_i64},
+                                "$unset": {"provider_create_never_dispatched": ""},
+                            },
+                        )
+                        .session(session)
+                        .await,
+                )
+                .await
             }
             Some(_) => Err(WarmPoolError::Conflict),
             None => {
@@ -202,6 +252,7 @@ impl MongoNativeWarmPools {
                 let mut row = mongodb::bson::serialize_to_document(&target)
                     .map_err(|_| WarmPoolError::Unavailable)?;
                 row.insert("preparation", marker);
+                self.fence_target_publication(&target.plan, session).await?;
                 majority_collection::<Document>(&self.database, COLLECTION)
                     .insert_one(row)
                     .session(session)
@@ -283,6 +334,9 @@ impl MongoNativeWarmPools {
         promotion_at: DateTime,
         session: &mut ClientSession,
     ) -> Result<(), WarmPoolError> {
+        self.fence_activation(active.machine, session)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
         let observed = lane.candidate.as_ref().ok_or(WarmPoolError::Conflict)?;
         if !ready.observed
             || candidate.binding.as_ref() != Some(&ready.binding)
@@ -303,7 +357,7 @@ impl MongoNativeWarmPools {
         let latest = self
             .targets
             .find_one(scope.clone())
-            .sort(doc! {"activated_at": -1})
+            .sort(retirement::release_order(active.machine))
             .session(&mut *session)
             .await
             .map_err(|_| WarmPoolError::Unavailable)?
@@ -311,6 +365,7 @@ impl MongoNativeWarmPools {
         if latest.plan.spec.image.uri != lane.active.image
             || latest.retiring
             || latest.retired
+            || (active.machine && latest.id != active.id)
             || latest.activated_at.is_none_or(|at| at >= promotion_at)
         {
             return Err(WarmPoolError::Conflict);
@@ -363,6 +418,11 @@ impl MongoNativeWarmPools {
             "retired": {"$ne": true}, "retiring": {"$ne": true},
         });
         let mut fields = doc! {"activated_at": promotion_at};
+        if candidate.machine {
+            fields.insert("machine_plan_activated_at", promotion_at);
+        } else {
+            fields.insert("agent_plan_activated_at", promotion_at);
+        }
         if let Some(choice) = active.operator_replicas {
             fields.insert(
                 "operator_replicas",
@@ -431,4 +491,10 @@ impl MongoNativeWarmPools {
         )
         .await
     }
+}
+
+pub(super) fn historical_candidate_filter(mut scope: Document, image: &str) -> Document {
+    scope.insert("plan.spec.image.uri", image);
+    scope.insert("activated_at", doc! {"$type": "date"});
+    scope
 }

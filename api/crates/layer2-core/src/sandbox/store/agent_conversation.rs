@@ -242,6 +242,7 @@ pub trait AgentConversationStore: Send + Sync {
 
     /// CAS the private checkpoint and, when present, semantic history in one transaction.
     /// Repeating the exact update ID/fingerprint returns the original bounded outcome.
+    /// `AgentMessageUpdateUnpublished` guarantees this attempt did not reach publication.
     async fn commit_agent_message_update(
         &self,
         current: Agent,

@@ -51,6 +51,10 @@ interface ModalProps {
   readonly placement?: string;
   /** Preserve an editor's draft while its closed dialog is hidden and inert. */
   readonly keepMounted?: boolean;
+  /** Recover focus when changing content removes the current control. */
+  readonly recoverFocusOnContentChange?: boolean;
+  /** Return focus to a persistent control when this dialog replaces another. */
+  readonly getReturnFocus?: () => HTMLElement | null;
   /** A fixed viewport shell with independently scrolling configuration sections. */
   readonly layout?: 'sections';
 }
@@ -67,6 +71,8 @@ export function Modal({
   headless = false,
   placement,
   keepMounted = false,
+  recoverFocusOnContentChange,
+  getReturnFocus,
   layout,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -82,6 +88,8 @@ export function Modal({
       headless={headless}
       placement={placement}
       layout={layout}
+      recoverFocusOnContentChange={recoverFocusOnContentChange}
+      getReturnFocus={getReturnFocus}
       panelRef={panelRef}
     >
       {children}
@@ -102,6 +110,8 @@ export function Modal({
           headless={headless}
           placement={placement}
           layout={layout}
+          recoverFocusOnContentChange={recoverFocusOnContentChange}
+          getReturnFocus={getReturnFocus}
           panelRef={panelRef}
         >
           {children}
@@ -147,6 +157,8 @@ function ModalBody({
   placement,
   panelRef,
   hidden = false,
+  recoverFocusOnContentChange = false,
+  getReturnFocus,
   layout,
   'data-presence': presence,
 }: Omit<ModalProps, 'open' | 'headless' | 'dismissible'> & {
@@ -160,7 +172,14 @@ function ModalBody({
   const close = () => {
     if (dismissible && !exiting) onClose();
   };
-  usePlateFocus(panelRef, close, !exiting && !hidden);
+  usePlateFocus(
+    panelRef,
+    close,
+    !exiting && !hidden,
+    getReturnFocus,
+    'modal',
+    recoverFocusOnContentChange,
+  );
 
   useEffect(() => {
     if (exiting || hidden) return;
@@ -190,6 +209,7 @@ function ModalBody({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         ref={panelRef}
       >
         {headless ? (

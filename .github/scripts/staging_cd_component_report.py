@@ -11,6 +11,7 @@ from staging_cd_set import ALREADY_VERIFIED, OVERTAKEN, RETRY_PENDING, document
 from staging_cd_targets import TARGETS
 
 CONCLUSIONS = {"success", "failure", "skipped", "cancelled"}
+PROMOTION_HELD = "promotion_held"
 # A newer reservation's skip is handled: that newer run deploys. When an older
 # run finalized the same source first, no run is known to own the deployment
 # (a newer run may have planned around this one), so that skip always fails.
@@ -18,7 +19,8 @@ DISPOSITIONS = frozenset({"reservation_superseded", "source_already_final"})
 UNSUCCESSFUL = ("failure", "skipped", "cancelled", "unknown")
 # Every code a row or a run-level line can explain, from the component-report catalogue family.
 CODES = frozenset({"allocation-incomplete", "evidence-invalid", *DISPOSITIONS, OVERTAKEN, "superseded-peer",
-                   "finalize-incomplete", "admit-skipped", "admit-unknown", "controller-unreported", "retry-not-run",
+                   "finalize-incomplete", "promotion-held", "admit-skipped", "admit-unknown",
+                   "controller-unreported", "retry-not-run",
                    *("publish-" + value for value in UNSUCCESSFUL), *("deploy-" + value for value in UNSUCCESSFUL)})
 HEADER = ["| Component | Publish + finalize | Admit | Deploy job | Controller outcome | Reason | Likely cause | Next step |",
           "|---|---|---|---|---|---|---|---|"]
@@ -30,6 +32,8 @@ def outcome(value):
 
 def diagnosis(publish, admit, deploy, state):
     """Return (family, code) for a row's first unproven column, or None if verified."""
+    if admit == "held" and (publish == "success" or publish in DISPOSITIONS):
+        return "component-report", "promotion-held"
     if publish in DISPOSITIONS or publish in ("superseded-peer", "finalize-incomplete"):
         return "component-report", publish
     if publish not in ("success", "retained"):
@@ -69,7 +73,7 @@ def next_step(code):
 
 
 def summarize(env):
-    """True requires verified releases; None denotes a handled takeover."""
+    """True requires verified releases; None or PROMOTION_HELD denotes a deliberate skip."""
     changed, allocation = env["CD_PLAN_CHANGED"], env["CD_ALLOCATION_RESULT"]
     require(changed in ("true", "false"), "Plan outcome is missing")
     if changed == "false":
@@ -94,12 +98,28 @@ def summarize(env):
                     "Superseded publication conflicts with finalization evidence")
             superseded[c] = disposition
     overtaken, admission_overtaken, already_verified = set(), set(), set()
+    am_promotion_hold = env.get("CMA_STAGING_AM_PROMOTION_HOLD", "").lower() == "true"
+    held = set()
     passed = env["CD_INFRASTRUCTURE_RESULT"] == "success"
     lines = list(HEADER)
     for lane in sorted(set(lanes.values())):
         selected = {c for c in lanes if lanes[c] == lane}
         job = document(env["CD_PROMOTE_" + lane.upper().replace("-", "_")])
         outputs = job.get("outputs", {})
+        if am_promotion_hold and selected <= GROUP:
+            require(job["result"] == "skipped" and not any(outputs.values()), "Held promotion produced job evidence")
+            held.update(selected)
+            for c in sorted(selected):
+                suffix = c.upper().replace("-", "_")
+                publish = outcome(env["CD_PUBLISH_" + suffix])
+                if publish == "success":
+                    if c in superseded:
+                        publish = superseded[c]
+                    elif env.get("CD_FINALIZED_" + suffix) != "success":
+                        publish = "finalize-incomplete"
+                lines.append(row(c, publish, "held", "held", "unreported"))
+                passed &= publish == "success" or publish in DISPOSITIONS
+            continue
         missing = "skipped" if job["result"] == "skipped" else "unknown"
         admitted = document(outputs.get("admitted") or "[]")
         failures = validate_failures(document(outputs.get("failures") or "{}"))
@@ -182,7 +202,8 @@ def summarize(env):
                        and outputs.get("admit") == "success"
                        and (handled or (c in admitted and deploy == "success"
                                         and state in ("controller-verified", OVERTAKEN))))
-    for c, disposition in sorted(superseded.items()):
+    for c in sorted(superseded.keys() - held):
+        disposition = superseded[c]
         lines.append(f"{c} publication skipped: {disposition}. This run has no verified {c} release.")
         if disposition == "source_already_final":
             lines.append(f"{c}: an older run finalized this source. The next develop push resumes this "
@@ -196,6 +217,8 @@ def summarize(env):
                      f"this run has no verified {c} release.")
     for c in sorted(already_verified):
         lines.append(f"{c} deployment skipped: a previous staging deployment verified this exact release.")
+    if held and passed:
+        return lines, PROMOTION_HELD
     if (superseded or overtaken or admission_overtaken) and passed:
         return lines, None
     return lines, passed
@@ -211,9 +234,10 @@ def main():
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
             stream.write(message + "\n")
-    if passed is None and os.environ.get("GITHUB_OUTPUT"):
+    if (passed is None or passed == PROMOTION_HELD) and os.environ.get("GITHUB_OUTPUT"):
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
-            stream.write("release_outcome=reservation_superseded\n")
+            release_outcome = "reservation_superseded" if passed is None else PROMOTION_HELD
+            stream.write(f"release_outcome={release_outcome}\n")
     return int(passed is False)
 
 

@@ -2,11 +2,18 @@
 use super::*;
 use layer2_core::profiles::EnvironmentVariable;
 
+#[cfg(test)]
 pub(crate) fn prepared_default_agent_profile(
+) -> Result<layer2_core::profiles::AgentProfileContent, String> {
+    prepared_default_agent_profile_for(&crate::config::FeatureFlags::default())
+}
+
+pub(crate) fn prepared_default_agent_profile_for(
+    flags: &crate::config::FeatureFlags,
 ) -> Result<layer2_core::profiles::AgentProfileContent, String> {
     validation::agent_content(&guidance::profile_with_instructions(
         layer1_public::rest::AgentLifecycleProfile::default(),
-        Some(guidance::managed_v3()),
+        Some(guidance::prepared_admission_instructions(flags)),
     ))
     .map_err(|error| format!("default Agent preparation profile is invalid: {error:?}"))
 }
@@ -76,27 +83,67 @@ pub(super) async fn create_profiles(
                 revision: workspace_revision.revision,
             };
 
+            // Plain default-Agent Sandboxes (including repository preflight
+            // paths) follow the managed Agent lane rather than pinning an
+            // explicit image onto the Sandbox profile.
+            let drop_default_agent_pin = canary_operation.is_none()
+                && request.image.is_none()
+                && !request.desktop
+                && !request.machine_included;
+            let desired_runtime_image = if drop_default_agent_pin {
+                None
+            } else {
+                runtime_image.clone()
+            };
             let sandbox_content = inline_sandbox_content(
                 request,
-                runtime_image,
+                desired_runtime_image,
                 capacity,
                 limits,
                 behavior,
                 Some(workspace_ref.clone()),
             )?;
-            let sandbox_revision = profiles
+            let sandbox_key = profile_key("sandbox");
+            let sandbox_name = display_name(&request.name, " sandbox");
+            let sandbox_input = |content| layer2_core::profiles::PrivateSandboxProfileInput {
+                name: sandbox_name.clone(),
+                description: "Inline Agent Manager sandbox configuration".into(),
+                content,
+                availability,
+            };
+            let sandbox_revision = match profiles
                 .create_sandbox_configured_for_owner(
                     &caller.subject,
-                    &profile_key("sandbox"),
-                    layer2_core::profiles::PrivateSandboxProfileInput {
-                        name: display_name(&request.name, " sandbox"),
-                        description: "Inline Agent Manager sandbox configuration".into(),
-                        content: sandbox_content,
-                        availability,
-                    },
+                    &sandbox_key,
+                    sandbox_input(sandbox_content),
                 )
                 .await
-                .map_err(validation::profile_error)?;
+            {
+                Err(layer2_core::profiles::ProfileCreationError::Conflict)
+                    if drop_default_agent_pin && runtime_image.is_some() =>
+                {
+                    // In-flight operations created before this change already
+                    // materialized their private profile with the admitted Agent
+                    // image pinned; replay that exact immutable profile.
+                    let legacy_content = inline_sandbox_content(
+                        request,
+                        runtime_image,
+                        capacity,
+                        limits,
+                        behavior,
+                        Some(workspace_ref.clone()),
+                    )?;
+                    profiles
+                        .create_sandbox_configured_for_owner(
+                            &caller.subject,
+                            &sandbox_key,
+                            sandbox_input(legacy_content),
+                        )
+                        .await
+                        .map_err(validation::profile_error)?
+                }
+                result => result.map_err(validation::profile_error)?,
+            };
             let sandbox_ref = SandboxProfileRef {
                 id: SandboxProfileId(sandbox_revision.profile_id.to_string()),
                 revision: sandbox_revision.revision,
@@ -193,3 +240,7 @@ mod name_tests;
 #[cfg(test)]
 #[path = "agent_lifecycle_profile_parallel_tests.rs"]
 mod parallel_tests;
+
+#[cfg(test)]
+#[path = "agent_lifecycle_profile_origin_tests.rs"]
+mod origin_tests;

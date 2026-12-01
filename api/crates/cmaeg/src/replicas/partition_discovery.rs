@@ -13,25 +13,63 @@ use crate::{
 use futures_util::future::BoxFuture;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    future::Future,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 use tokio::{sync::Mutex, time::Instant};
 
+const SNAPSHOT_TTL: Duration = Duration::from_millis(100);
+
 pub(super) struct Snapshot {
     at: Instant,
+    epoch: u64,
     heads: BTreeMap<String, Head>,
     lanes: BTreeSet<String>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
-            at: Instant::now() - std::time::Duration::from_secs(1),
+            at: Instant::now() - Duration::from_secs(1),
+            epoch: 0,
             heads: BTreeMap::new(),
             lanes: BTreeSet::new(),
         }
     }
 }
+impl Snapshot {
+    fn is_fresh(&self, epoch: u64) -> bool {
+        self.epoch == epoch && self.at.elapsed() < SNAPSHOT_TTL
+    }
+}
 pub(super) type Cache = Arc<Mutex<Snapshot>>;
+
+pub(super) async fn load_snapshot<F, Fut>(
+    cache: &Cache,
+    snapshot_epoch: &AtomicU64,
+    fetch: F,
+) -> Result<(BTreeMap<String, Head>, BTreeSet<String>), Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<(BTreeMap<String, Head>, BTreeSet<String>), Error>>,
+{
+    let mut snapshot = cache.lock().await;
+    // Capture epoch before the read so any concurrent local commit invalidates
+    // this snapshot even if it lands while the store query is in flight.
+    let epoch = snapshot_epoch.load(Ordering::Acquire);
+    if snapshot.is_fresh(epoch) {
+        return Ok((snapshot.heads.clone(), snapshot.lanes.clone()));
+    }
+    let (heads, lanes) = fetch().await?;
+    snapshot.at = Instant::now();
+    snapshot.epoch = epoch;
+    snapshot.heads = heads.clone();
+    snapshot.lanes = lanes.clone();
+    Ok((heads, lanes))
+}
 
 impl Partitions {
     #[cfg(test)]
@@ -40,10 +78,15 @@ impl Partitions {
     }
 
     async fn active_snapshot(&self) -> Result<(BTreeMap<String, Head>, BTreeSet<String>), Error> {
-        let mut snapshot = self.snapshot.lock().await;
-        if snapshot.at.elapsed() < std::time::Duration::from_millis(100) {
-            return Ok((snapshot.heads.clone(), snapshot.lanes.clone()));
-        }
+        load_snapshot(&self.snapshot, &self.snapshot_epoch, || {
+            self.fetch_active_snapshot()
+        })
+        .await
+    }
+
+    async fn fetch_active_snapshot(
+        &self,
+    ) -> Result<(BTreeMap<String, Head>, BTreeSet<String>), Error> {
         let mut heads = BTreeMap::new();
         let mut lanes = BTreeSet::new();
         let mut active = BTreeSet::new();
@@ -125,9 +168,6 @@ impl Partitions {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(&active);
-        snapshot.at = Instant::now();
-        snapshot.heads = heads.clone();
-        snapshot.lanes = lanes.clone();
         Ok((heads, lanes))
     }
 
@@ -264,6 +304,10 @@ impl RecoverySource for Frontier {
 #[cfg(test)]
 #[path = "partition_discovery_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "partition_discovery_epoch_tests.rs"]
+mod epoch_tests;
 
 pub(super) fn admission_error(error: Error) -> AdmissionError {
     match error {

@@ -1,11 +1,27 @@
 use super::*;
+mod canary_and_candidate_tests;
 mod machine;
+mod standard_size;
+mod unsettled_subreason;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+
+impl MongoNativeWarmPools {
+    async fn retirement_drain_homes(
+        &self,
+        target: &PoolTarget,
+        image: &str,
+    ) -> Result<Option<NativePoolDrain>, WarmPoolError> {
+        Ok(self
+            .scan_retirement_drain(target, image)
+            .await?
+            .into_drain())
+    }
+}
 
 fn drain_homes_only(homes: Vec<HomeVolumeAttachment>) -> Option<NativePoolDrain> {
     Some(NativePoolDrain {
         homes,
-        claims: vec![],
+        ..Default::default()
     })
 }
 
@@ -57,13 +73,14 @@ async fn activation_is_immutable_and_old_process_cannot_retire_new_release() {
         drain_homes_only(vec![])
     );
     let current = store.find("current").await.unwrap().unwrap();
+    let old_uri = &old.plan.spec.image.uri;
     assert!(store
-        .retirement_homes(&current, &old.plan.spec.image.uri)
+        .retirement_homes(&current, old_uri)
         .await
         .unwrap()
         .is_none());
     assert!(store
-        .retirement_drain_homes(&current, &old.plan.spec.image.uri)
+        .retirement_drain_homes(&current, old_uri)
         .await
         .unwrap()
         .is_none());
@@ -150,17 +167,28 @@ async fn changed_plan_cannot_promote_a_superseded_runtime_image() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authority() {
-    let (db, store, old, image) = fixture().await;
+    let (mut native_sandbox, target, _) = super::eligibility_tests::upgraded();
+    native_sandbox.runtime.as_mut().unwrap().runtime_version = target.plan.spec.image.uri.clone();
+    let (db, store, old, image) = fixture_with_old(target).await;
     let sandboxes = db.collection::<Document>("sandboxes");
-    let mut sandbox = active_sandbox("retirement-test");
-    sandbox.runtime.as_mut().unwrap().runtime_version = old.plan.spec.image.uri.clone();
-    let doc = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
-    sandboxes.insert_one(doc).await.unwrap();
-    assert!(store
-        .retirement_homes(&old, &image)
+    // An unrelated settled ephemeral Sandbox running the same image never
+    // holds a native Claim/PVC and must not block native warm-pool retirement.
+    let mut ephemeral = active_sandbox("ephemeral-same-image");
+    ephemeral.runtime.as_mut().unwrap().runtime_version = old.plan.spec.image.uri.clone();
+    sandboxes
+        .insert_one(crate::store::sandboxes::sandbox_document(&ephemeral, 0).unwrap())
         .await
-        .unwrap()
-        .is_none());
+        .unwrap();
+    assert_eq!(
+        store.retirement_homes(&old, &image).await.unwrap(),
+        Some(vec![])
+    );
+    sandboxes.delete_many(doc! {}).await.unwrap();
+
+    // A native-pool Sandbox still running the retiring pool's image blocks definition removal.
+    let doc = crate::store::sandboxes::sandbox_document(&native_sandbox, 0).unwrap();
+    sandboxes.insert_one(doc).await.unwrap();
+    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
     sandboxes.delete_many(doc! {}).await.unwrap();
     assert_eq!(
         store.retirement_homes(&old, &image).await.unwrap(),
@@ -168,15 +196,12 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
     );
     // A reservation inserted between pre-marker scan and post-marker scan is
     // visible even before it has selected or stored a provider Claim.
+    let mut sandbox = active_sandbox("retirement-test");
     sandbox.status = SandboxStatus::Provisioning;
     sandbox.runtime = None;
     let doc = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
     sandboxes.insert_one(doc).await.unwrap();
-    assert!(store
-        .retirement_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
     sandboxes
         .update_one(
             doc! {"_id":sandbox.id.as_str()},
@@ -185,6 +210,45 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
         .await
         .unwrap();
     assert!(store.retirement_homes(&old, &image).await.is_err());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn absent_pool_requires_applied_drain_revision_from_store() {
+    let mut old = crate::warm_pools::tests::target();
+    old.applied_revision = old.revision;
+    old.binding = Some(NativePoolBinding {
+        spec: old.plan.spec.clone(),
+        pod_policy: old.plan.pod_policy.clone(),
+        name: "pool".into(),
+        uid: "original-pool-uid".into(),
+        template_name: "template".into(),
+        template_uid: "original-template-uid".into(),
+        config_sha256: old.plan.config_sha256.clone(),
+    });
+    let (db, store, old, _) = fixture_with_old(old).await;
+    let retiring = store.begin_retirement(&old).await.unwrap();
+    let previous_apply = store.find(&old.id).await.unwrap().unwrap();
+    assert_eq!(previous_apply.applied_revision, old.revision);
+    assert_eq!(
+        previous_apply
+            .view_with_retirement_absence(None, true, true)
+            .status,
+        "pending"
+    );
+
+    store.finish(&retiring, true).await.unwrap();
+    let applied = store.find(&old.id).await.unwrap().unwrap();
+    assert_eq!(applied.binding, old.binding);
+    assert_eq!(applied.applied_revision, retiring.revision);
+    assert_eq!(applied.view(None, true).status, "pending");
+    let absent = applied.view_with_retirement_absence(None, true, true);
+    assert_eq!(absent.status, "disabled");
+    assert_eq!(absent.retirement_status.as_deref(), Some("drained"));
+    assert_eq!(absent.provider_target_replicas, Some(0));
+    assert_eq!(absent.ready_replicas, Some(0));
+    assert!(absent.observed);
     db.drop().await.unwrap();
 }
 
@@ -349,7 +413,8 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
         drain,
         NativePoolDrain {
             homes: vec![],
-            claims: vec![claim]
+            claims: vec![claim],
+            ..Default::default()
         }
     );
     for collection in ["native_prepared_sandboxes", "warm_sandboxes"] {
@@ -391,15 +456,15 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .unwrap()
         .unwrap();
     assert!(unowned.home.is_none());
-    assert!(store
-        .retirement_drain_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    let empty = drain_homes_only(vec![]);
+    assert_eq!(
+        store.retirement_drain_homes(&old, &image).await.unwrap(),
+        None
+    );
     prepared.delete_many(doc! {}).await.unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![])
+        empty
     );
     let legacy = db.collection::<Document>("warm_sandboxes");
     let mut warm =
@@ -408,11 +473,10 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .insert_one(crate::store::warm_sandboxes::document(&warm).unwrap())
         .await
         .unwrap();
-    assert!(store
-        .retirement_drain_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(
+        store.retirement_drain_homes(&old, &image).await.unwrap(),
+        None
+    );
     warm.state = layer2_core::sandbox::WarmSandboxState::Retired;
     legacy
         .replace_one(
@@ -423,182 +487,7 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![])
+        empty
     );
-    db.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn frozen_lane_retains_candidate_until_provider_work_settles() {
-    use crate::store::released_runtimes::MongoReleasedRuntimes;
-    use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
-    let (database, targets, old, active) = fixture().await;
-    let lanes = MongoReleasedRuntimes::open(&database, "test");
-    lanes.initialize().await.unwrap();
-    let when = layer2_core::now_rfc3339();
-    let first = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, active.clone(), &when).unwrap();
-    lanes.bootstrap(first.clone()).await.unwrap();
-    let candidate_image = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
-    let preparing = first
-        .enable_following()
-        .unwrap()
-        .observe(candidate_image.clone(), "pending-effect".into(), &when)
-        .unwrap();
-
-    let mut candidate = old;
-    candidate.id = "candidate".into();
-    candidate.activated_at = None;
-    candidate.binding = None;
-    candidate.lease = None;
-    candidate.lease_until = DateTime::from_millis(0);
-    candidate.plan.config_sha256 = "c".repeat(64);
-    candidate.plan.spec.image.uri = candidate_image;
-    let mut session = lanes.session().await.unwrap();
-    targets
-        .prepare_candidate(
-            candidate.clone(),
-            preparing.candidate.as_ref().unwrap(),
-            &mut session,
-        )
-        .await
-        .unwrap();
-    lanes
-        .replace(&first, preparing, Some(&mut session))
-        .await
-        .unwrap();
-    session.commit_transaction().await.unwrap();
-    let claimed = targets.claim_target(&candidate.id).await.unwrap().unwrap();
-    assert!(targets.begin_candidate_effect(&claimed).await.unwrap());
-
-    crate::runtime_pointer::operator::set_following(&lanes, &targets, false)
-        .await
-        .unwrap();
-    let frozen = lanes.load(ReleasedLane::Agent).await.unwrap().unwrap();
-    assert!(frozen.frozen);
-    assert_eq!(frozen.active.image, active);
-    assert!(frozen.candidate.is_some());
-    assert!(!targets.begin_candidate_effect(&claimed).await.unwrap());
-
-    targets.finish(&claimed, false).await.unwrap();
-    database
-        .collection::<Document>(COLLECTION)
-        .update_one(
-            doc! {"_id": &candidate.id},
-            doc! {"$set": {
-                "preparation.effect_until": DateTime::from_millis(0),
-                "reconcile_after": DateTime::from_millis(0),
-            }},
-        )
-        .await
-        .unwrap();
-    // A withheld provider result remains unresolved even after both local time bounds.
-    crate::runtime_pointer::operator::set_following(&lanes, &targets, false)
-        .await
-        .unwrap();
-    assert!(lanes
-        .load(ReleasedLane::Agent)
-        .await
-        .unwrap()
-        .unwrap()
-        .candidate
-        .is_some());
-    let recovery = targets.claim_target(&candidate.id).await.unwrap().unwrap();
-    assert!(targets.candidate_pending(&recovery).await.unwrap());
-    targets.confirm_candidate_barrier(&recovery).await.unwrap();
-    crate::runtime_pointer::operator::set_following(&lanes, &targets, false)
-        .await
-        .unwrap();
-    let confirmed = lanes.load(ReleasedLane::Agent).await.unwrap().unwrap();
-    assert!(confirmed.frozen && confirmed.candidate.is_none());
-    database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn same_image_cold_canary_does_not_block_ordinary_pool_retirement_or_drain() {
-    let (mut sandbox, target, _) = super::eligibility_tests::upgraded();
-    let old_image = target.plan.spec.image.uri.clone();
-    sandbox.runtime.as_mut().unwrap().runtime_version = old_image.clone();
-    sandbox.profile.content.runtime_image = Some(old_image);
-    sandbox.profile.digest =
-        layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
-    let (db, store, old, image) = fixture_with_old(target).await;
-    let sandboxes = db.collection::<Document>("sandboxes");
-    let filter = doc! { "_id": sandbox.id.as_str() };
-    let ordinary = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
-    sandboxes.insert_one(ordinary).await.unwrap();
-    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
-    assert_eq!(
-        store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .attachment()
-            .unwrap()])
-    );
-
-    let home = sandbox.lifecycle.home.as_mut().unwrap();
-    let native = home.native_pool.as_mut().unwrap();
-    let pool = &mut native.request.pool;
-    pool.spec.cold_canary = true;
-    pool.name = "canary-pool".into();
-    pool.uid = "canary-pool-uid".into();
-    pool.config_sha256 = "c".repeat(64);
-    native.claim.as_mut().unwrap().request = native.request.clone();
-    let receipt = home.receipt.as_mut().unwrap();
-    receipt.native_authority.as_mut().unwrap().claim = native.claim.clone().unwrap();
-    sandbox.validate().unwrap();
-    sandboxes
-        .replace_one(
-            filter.clone(),
-            crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store.retirement_homes(&old, &image).await.unwrap(),
-        Some(vec![])
-    );
-    assert_eq!(
-        store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![])
-    );
-
-    // Without a matching profile pin the cold-pool evidence cannot exclude it.
-    sandbox.profile.content.runtime_image = None;
-    sandbox.profile.digest =
-        layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
-    sandboxes
-        .replace_one(
-            filter.clone(),
-            crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
-    assert_eq!(
-        store.retirement_drain_homes(&old, &image).await.unwrap(),
-        None
-    );
-
-    // Simulate a damaged active row, which the aggregate writer would reject.
-    sandboxes
-        .update_one(
-            filter,
-            doc! { "$unset": { "record.lifecycle.home.receipt": "" } },
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        store.retirement_homes(&old, &image).await,
-        Err(WarmPoolError::Unavailable)
-    ));
-    assert!(matches!(
-        store.retirement_drain_homes(&old, &image).await,
-        Err(WarmPoolError::Unavailable)
-    ));
     db.drop().await.unwrap();
 }

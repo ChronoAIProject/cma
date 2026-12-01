@@ -7,12 +7,12 @@ function fit(field: HTMLTextAreaElement): void {
 
 export function useComposerResize(
   inputRef: RefObject<HTMLTextAreaElement | null>,
-  visibleContent: string,
+  visibleText: string,
 ): void {
   useLayoutEffect(() => {
     const field = inputRef.current;
     if (field !== null) fit(field);
-  }, [inputRef, visibleContent]);
+  }, [inputRef, visibleText]);
 
   useLayoutEffect(() => {
     const field = inputRef.current;

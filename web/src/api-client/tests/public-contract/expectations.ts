@@ -73,6 +73,8 @@ export const localCodes = new Map([
   ['agent-events-v2-events-invalid', 'invalid_agent_cursor'],
   ['response-controls-v2-unknown-body', 'invalid_control_request'],
   ['response-controls-v2-invalid-observation', 'invalid_control_observation'],
+  ['stop-receipt-v2-missing-key', 'invalid_idempotency_key'],
+  ['stop-receipt-v2-unknown-body', 'invalid_control_request'],
   ['channel-inventory-invalid-active', 'invalid_instance_query'],
   ['channel-inventory-invalid-history', 'invalid_instance_query'],
   ['provider-associations-zero-limit', 'invalid_query'],
@@ -225,6 +227,23 @@ export function expectation(
   }
   if (browserOperations.has(fixture.operation)) return 'browser-only';
   const body = problemBody(fixture);
+  if (fixture.id === 'runtime-switch-change-oversize') {
+    assert.equal(fixture.operation, 'PATCH /api/v1/admin/settings/runtime-switches');
+    assert.equal(fixture.response.status, 413);
+    assert.equal(body.code, 'runtime_switch_request_too_large');
+    assert(fixture.request.rawBody !== undefined);
+    assert(Buffer.byteLength(fixture.request.rawBody, 'utf8') > 4096);
+    return 'raw-wire-only';
+  }
+  if (fixture.id === 'command-review-invalid') {
+    assert.equal(fixture.operation, 'GET /api/v2/agents/{agent_id}/command-reviews');
+    assert.equal(body.code, 'invalid_command_review_page');
+    const limit = new URL(fixture.request.path, 'https://contract.example').searchParams.get(
+      'limit',
+    );
+    assert(Number(limit) > 4);
+    return 'raw-wire-only';
+  }
   if (fixture.id === 'agent-access-deny-invalid-json') {
     assert.equal(fixture.operation, 'POST /api/v1/agents/{id}/access-requests/{request_id}/deny');
     assert.equal(body.code, 'invalid_json');
@@ -377,6 +396,11 @@ export function expectedProjection(fixture: ContractCase): unknown {
     };
   }
   if (fixture.response.bodyKind === 'empty') return undefined;
+  if (fixture.operation === 'GET /api/v1/agents/{id}/models') {
+    const { models } = fixture.response.body as Record<string, unknown>;
+    // Older clients project the list even when the server supplies discovery metadata.
+    return { models };
+  }
   if (fixture.operation === 'GET /auth/session' && fixture.response.status === 401) {
     // The wire also advertises silent sign-in for the web client's own
     // browser flow; the SDK's signed-out projection deliberately omits it.

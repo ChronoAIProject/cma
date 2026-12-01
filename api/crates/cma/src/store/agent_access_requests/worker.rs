@@ -32,9 +32,18 @@ impl MongoSandboxStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn claim_access_request(
         &self,
         holder: &str,
+    ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
+        self.claim_access_request_until(holder, None).await
+    }
+
+    pub(crate) async fn claim_access_request_until(
+        &self,
+        holder: &str,
+        stop: Option<&tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
         if holder.trim().is_empty() || holder.len() > 128 {
             return Err(AgentAccessError::Invalid);
@@ -53,32 +62,47 @@ impl MongoSandboxStore {
         let now = now_millis();
         let expiry =
             layer2_core::rfc3339_at(std::time::SystemTime::now() - Duration::from_secs(24 * 3600));
-        transaction!(self, session, {
-            let Some(value) = self.agent_access_requests.find_one(doc! {
+        transaction!(
+            self,
+            session,
+            crate::store::contention::can_retry_in_sweep,
+            stop,
+            Option::is_some,
+            {
+                let query = self.agent_access_requests.find_one(doc! {
                 "record.phase":{"$in":ACTIVE}, "record.retry_at":{"$lte":now},
                 "$and":[
                     {"$or":[{"record.phase":{"$ne":"pending"}},{"record.created_at":{"$lte":&expiry}}]},
                     {"$or":[{"record.lease":null},{"record.lease.expires_at":{"$lte":now}}]},
                 ],
-            }).sort(doc! {"record.retry_at":1,"record.created_at":1,"_id":1}).session(&mut *session).await? else {
-                self.empty_discovery.observed(super::super::empty_discovery::Kind::Access, true);
-                return Ok(None);
-            };
-            self.empty_discovery
-                .observed(super::super::empty_discovery::Kind::Access, false);
-            let mut record = read(&value)?;
-            let revision = record.revision;
-            record.revision += 1;
-            record.updated_at = layer2_core::now_rfc3339();
-            record.lease = Some(AgentAccessLease {
-                id: record.id.clone(),
-                token: uuid::Uuid::new_v4().to_string(),
-                holder: holder.into(),
-                expires_at: now + LEASE_MILLIS,
-            });
-            replace(self, revision, &record, session).await?;
-            Ok(Some(record))
-        })
+            }).sort(doc! {"record.retry_at":1,"record.created_at":1,"_id":1}).session(&mut *session);
+                let observed = crate::store::contention::discover(stop, async { query.await })
+                    .await
+                    .ok_or(Error::DiscoveryStopped)?;
+                let Some(value) = observed.map_err(Error::Discovery)? else {
+                    self.empty_discovery
+                        .observed(super::super::empty_discovery::Kind::Access, true);
+                    return Ok(None);
+                };
+                if stop.is_some_and(|stop| *stop.borrow()) {
+                    return Err(Error::DiscoveryStopped);
+                }
+                self.empty_discovery
+                    .observed(super::super::empty_discovery::Kind::Access, false);
+                let mut record = read(&value)?;
+                let revision = record.revision;
+                record.revision += 1;
+                record.updated_at = layer2_core::now_rfc3339();
+                record.lease = Some(AgentAccessLease {
+                    id: record.id.clone(),
+                    token: uuid::Uuid::new_v4().to_string(),
+                    holder: holder.into(),
+                    expires_at: now + LEASE_MILLIS,
+                });
+                replace(self, revision, &record, session).await?;
+                Ok(Some(record))
+            }
+        )
     }
 
     pub(crate) async fn renew_access_lease(

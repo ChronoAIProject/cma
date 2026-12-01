@@ -87,9 +87,20 @@ impl HostedAdapter {
                     .await?;
                 return Ok(Some(inspection));
             }
+            if admission.uses_consolidated_native_fallback() {
+                admission.wait().await?;
+                return crate::reopen_diagnostics::measure(
+                    "consolidated_native_fallback",
+                    self.inspect_native_fallback(adoption, &request, expected),
+                )
+                .await;
+            }
         }
         admission.wait().await?;
-        let Some(observation) = self.adopt_exact(adoption).await? else {
+        let Some(observation) =
+            crate::reopen_diagnostics::measure("generic_adoption", self.adopt_exact(adoption))
+                .await?
+        else {
             return Ok(None);
         };
         let status = if adoption.spec.home_volume.is_some() {

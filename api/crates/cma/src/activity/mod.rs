@@ -14,6 +14,8 @@ use layer2_core::{
     ActivityAction, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, SubjectId,
 };
 
+pub(crate) mod gateway;
+pub(crate) mod ingress;
 mod policy;
 pub(crate) mod queue;
 
@@ -21,6 +23,7 @@ pub struct ActivityRecorder {
     activity: Arc<ActivityService>,
     sink: Option<Arc<dyn queue::ActivitySink>>,
     policy: policy::RequestAuditPolicy,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
 }
 
 impl ActivityRecorder {
@@ -45,7 +48,17 @@ impl ActivityRecorder {
             activity,
             sink,
             policy: policy::RequestAuditPolicy::new(sampling),
+            runtime_policy: None,
         })
+    }
+    pub(crate) fn with_runtime_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .runtime_policy = Some(policy);
+        self
     }
 }
 
@@ -58,15 +71,37 @@ pub(crate) struct PendingActivity {
     matched_route: Option<String>,
     path: String,
     actor: Option<SubjectId>,
+    sampling: bool,
 }
 
 impl PendingActivity {
+    fn is_usage_view_probe(&self, response: &Response) -> bool {
+        response.status() == StatusCode::NOT_IMPLEMENTED
+            && response
+                .extensions()
+                .get::<layer1_public::rest::UsageReportViewDisabled>()
+                .is_some()
+            && matches!(
+                (&self.method, self.matched_route.as_deref()),
+                (
+                    &Method::GET,
+                    Some("/api/v1/admin/usage/metrics/view" | "/api/v1/usage/metrics/view")
+                ) | (
+                    &Method::POST,
+                    Some(
+                        "/api/v1/admin/usage/metrics/initial/view"
+                            | "/api/v1/usage/metrics/initial/view"
+                    )
+                )
+            )
+    }
+
     pub(crate) async fn record(self, status: StatusCode) {
         let action = classify(&self.method, &self.path);
         let mut activity =
             ActivityRecord::new(action, outcome(status)).on(ActivityTarget::Resource(self.path));
         activity.actor = self.actor;
-        if !self.recorder.policy.retain(
+        if !policy::RequestAuditPolicy::new(self.sampling).retain(
             &self.method,
             self.matched_route.as_deref(),
             status,
@@ -90,6 +125,14 @@ pub async fn record(
     request: Request,
     next: Next,
 ) -> Response {
+    if cma_am_auth::request_audit::active()
+        || request
+            .extensions()
+            .get::<ingress::AuditedPeerHop>()
+            .is_some()
+    {
+        return next.run(request).await;
+    }
     if request
         .extensions()
         .get::<ChargedQueuedCancellation>()
@@ -121,7 +164,17 @@ pub async fn record(
         .extensions()
         .get::<AuthenticatedSubject>()
         .map(|subject| subject.0.clone());
+    let sampling = recorder.runtime_policy.as_deref().map_or_else(
+        || recorder.policy.enabled(),
+        |policy| {
+            crate::runtime_policy::enabled(
+                policy,
+                cma_runtime_policy::RuntimeSwitchKey::ActivityReadSampling,
+            )
+        },
+    );
     let pending = PendingActivity {
+        sampling,
         recorder,
         method,
         matched_route,
@@ -129,6 +182,9 @@ pub async fn record(
         actor,
     };
     let mut response = next.run(request).await;
+    if pending.is_usage_view_probe(&response) {
+        return response;
+    }
     if defer
         && response
             .extensions()
@@ -151,6 +207,7 @@ fn classify(method: &Method, path: &str) -> ActivityAction {
             path,
             "/api/v1/profile-authoring/repositories/resolve"
                 | "/api/v1/admin/usage/metrics/options"
+                | layer1_public::responses::v2::CONTROL_RECEIPT_PATH
         )
     {
         return ActivityAction::Read;
@@ -165,7 +222,7 @@ fn classify(method: &Method, path: &str) -> ActivityAction {
 }
 
 fn outcome(status: StatusCode) -> ActivityOutcome {
-    if status.is_success() || status.is_redirection() {
+    if status.is_success() || status.is_redirection() || status == StatusCode::SWITCHING_PROTOCOLS {
         ActivityOutcome::Succeeded
     } else if status.is_client_error() {
         ActivityOutcome::Refused(status.as_u16().to_string())

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "capacity_public_tests/capture_advance.rs"]
+mod capture_advance;
 #[path = "capacity_public_tests/retained_output.rs"]
 mod retained_output;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
@@ -86,7 +88,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Preserved answer",
                 )),
@@ -100,7 +102,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            &ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                 "recorded-tool",
                 ToolCallUpdateFields::new().title("Recorded calculation"),
             ))),
@@ -126,7 +128,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Visible partial reply before settlement",
                 )),
@@ -164,7 +166,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: RuntimeOutputReceipt::new(source, acks),
                 update: Some(Box::new(update).into()),
             },

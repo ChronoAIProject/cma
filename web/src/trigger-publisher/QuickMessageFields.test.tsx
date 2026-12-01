@@ -46,3 +46,35 @@ it('rejects empty, duplicate and oversized shortcut fields, including multibyte 
     /different name/,
   );
 });
+
+it('keeps keyboard focus on the next row, previous row or Add after removal', async () => {
+  const messages = ['First', 'Second', 'Third'].map((name) => ({
+    name,
+    description: `${name} description`,
+    text: `${name} text`,
+  }));
+  function Editor() {
+    const [value, setValue] = useState<readonly TriggerQuickMessage[]>(messages);
+    return <QuickMessageFields value={value} disabled={false} onChange={setValue} />;
+  }
+  const user = userEvent.setup();
+  render(<Editor />);
+  const remove = async (position: number) => {
+    screen.getByRole('button', { name: `Remove quick message ${position}` }).focus();
+    await user.keyboard('{Enter}');
+  };
+  const verify = (position: number, message: TriggerQuickMessage) => {
+    const row = within(screen.getByRole('group', { name: `Quick message ${position}` }));
+    expect(row.getByLabelText('Name')).toHaveValue(message.name);
+    expect(row.getByLabelText('Description')).toHaveValue(message.description);
+    expect(row.getByLabelText('Message text')).toHaveValue(message.text);
+    return row.getByLabelText('Name');
+  };
+  await remove(2);
+  verify(1, messages[0]!);
+  expect(verify(2, messages[2]!)).toHaveFocus();
+  await remove(2);
+  expect(verify(1, messages[0]!)).toHaveFocus();
+  await remove(1);
+  expect(screen.getByRole('button', { name: 'Add quick message' })).toHaveFocus();
+});

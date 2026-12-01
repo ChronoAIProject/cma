@@ -17,31 +17,32 @@ const usage: AgentUsage = {
 
 const ring = () => screen.getByRole('button', { name: 'Context usage' });
 
-it('shows provider token provenance and uses only the latest context for the arc', () => {
+it('explains repeated context across model calls and uses only the latest context for the arc', () => {
   const multiRequest: AgentUsage = {
     ...usage,
-    inputTokens: 237000,
-    outputTokens: 3300,
-    contextUsed: 83100,
-    contextWindow: 128000,
-    currentTurn: { turnSequence: 3, inputTokens: 82000, outputTokens: 1100 },
+    inputTokens: 186070,
+    outputTokens: 555,
+    contextUsed: 21264,
+    contextWindow: 258400,
+    currentTurn: { turnSequence: 3, inputTokens: 63218, outputTokens: 256 },
   };
   const { container } = render(<ContextRing usage={multiRequest} />);
   const arc = container.querySelector('.context-ring__arc')!;
   const circumference = 2 * Math.PI * 8;
   const [drawn] = arc.getAttribute('stroke-dasharray')!.split(' ').map(Number);
-  expect(drawn).toBeCloseTo((circumference * 83100) / 128000, 3);
+  expect(drawn).toBeCloseTo((circumference * 21264) / 258400, 3);
   fireEvent.focus(ring());
   const tooltip = screen.getByRole('tooltip');
   expect(tooltip).toBeVisible();
-  expect(tooltip).toHaveTextContent('Latest provider observation for one context window.');
-  expect(tooltip).toHaveTextContent('Provider-reported usage attributed to this CMA turn.');
+  expect(tooltip).toHaveTextContent('Latest context usage reported by the model provider.');
+  expect(tooltip).toHaveTextContent('Each call may include earlier context again.');
+  expect(tooltip).toHaveTextContent('Usage from the model calls in this turn.');
   expect(tooltip).toHaveTextContent('Cache breakdown and billed usage are unavailable here.');
   expect(ring()).toHaveAccessibleDescription(
-    /Context 83,100 \/ 128,000 \(65%\).*Total tokens 240,300 237,000 input · 3,300 output.*This turn 82,000 input · 1,100 output.*Input includes any cache reads/,
+    /Context 21,264 \/ 258,400 \(8%\).*Total tokens 186,625 186,070 input · 555 output.*Each call may include earlier context again\..*This turn 63,218 input · 256 output.*Provider-reported input may include cache reads/,
   );
   expect(usageDescription(multiRequest)).toContain(
-    'Total tokens: 240,300 (237,000 input · 3,300 output). Provider-reported input and output accumulated for this Agent.',
+    'Total tokens: 186,625 (186,070 input · 555 output). Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
   );
 });
 
@@ -50,10 +51,11 @@ it('says not reported instead of drawing zero when usage or its ceiling is missi
   expect(container.querySelector('.context-ring__arc')).toBeNull();
   expect(ring()).toHaveAccessibleDescription(/Context not reported.*Total tokens not reported/);
   expect(usageDescription()).toContain('Total tokens: not reported.');
+  expect(usageDescription()).toContain('Cache breakdown and billed usage are unavailable here.');
   expect(usageDescription()).not.toContain('This turn');
   rerender(<ContextRing usage={{ ...usage, contextWindow: undefined, currentTurn: undefined }} />);
   expect(container.querySelector('.context-ring__arc')).toBeNull();
-  expect(ring()).toHaveAccessibleDescription(/^Context 54,210 Latest provider/);
+  expect(ring()).toHaveAccessibleDescription(/^Context 54,210 Latest context usage/);
   expect(ring()).not.toHaveAccessibleDescription(/This turn/);
   expect(contextFraction({ ...usage, contextWindow: 0 })).toBeUndefined();
   expect(contextFraction({ ...usage, contextUsed: 300000 })).toBe(1);

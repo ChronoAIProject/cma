@@ -31,9 +31,11 @@ impl AgentSandboxClient {
             let version = actual
                 .resource_version()
                 .ok_or_else(|| rejected("missing resource version"))?;
-            let patch = json!({"metadata": {"uid": actual.uid(),
+            let mut patch = json!({"metadata": {"uid": actual.uid(),
                 "resourceVersion": version},
                 "spec": {"operatingMode": "Suspended"}});
+            self.capture_pause_node(&actual, request, &mut patch)
+                .await?;
             self.sandboxes
                 .patch(name, &PatchParams::default(), &Patch::Merge(patch))
                 .await
@@ -79,7 +81,7 @@ impl AgentSandboxClient {
         validate_successor(previous, next)?;
         let (name, _) = parse_handle(runtime)?;
         timing.completed("local_guard");
-        let (mut before, desired) = if let Some(home) = home {
+        let (mut before, mut desired) = if let Some(home) = home {
             self.native_resume_desired(runtime, previous, next, home)
                 .await?
         } else {
@@ -100,6 +102,7 @@ impl AgentSandboxClient {
         // A lost acknowledgement may leave the admitted next generation Running.
         // This does not authorize another generation or another creation.
         if self.matches(&actual, &desired).is_ok() {
+            resume_placement::verify_predecessor(&actual, previous)?;
             timing.completed("already_resumed");
             return Ok(());
         }
@@ -114,11 +117,12 @@ impl AgentSandboxClient {
         let version = actual
             .resource_version()
             .ok_or_else(|| rejected("missing resource version"))?;
-        let patch = json!({
-            "metadata": {"uid": actual.uid(), "resourceVersion": version,
-                "annotations": desired.annotations()},
-            "spec": desired.data["spec"],
-        });
+        if let Some(home) = home {
+            let origin = self.native_runtime_home_origin(runtime, home)?;
+            self.admit_resume_placement(&actual, origin, next, &mut desired)
+                .await?;
+        }
+        let patch = resume_placement::generation_patch(&actual, &mut desired, &version)?;
         let updated = self
             .sandboxes
             .patch(name, &PatchParams::default(), &Patch::Merge(patch))

@@ -50,7 +50,6 @@ application services:
 |---|---|
 | `cma-agent-manager` | Agents, messages, turns, approvals, workspaces, runtime bindings, persistent homes and recovery. |
 | `cma-event-gateway` | Channels, sealed credentials, incoming event normalization, routing and reply delivery. |
-| `cma-image-manager` | Image catalog, builds, immutable versions, sharing and image lifecycle. |
 
 Each service owns its permissions, records and migrations. Agent Manager uses
 the infrastructure-owned Kubernetes `agent-sandbox` controller to provision
@@ -101,6 +100,20 @@ is the Agent id). The first-party conversation surface uses the same public
 interfaces available to other clients. There is no terminal plane, separate
 Chat model, billing, sponsorship or repository-contribution workflow.
 
+With an OpenAI SDK configured for CMA's `/api/v2`, use `responses.create` with
+`stream: true` or the `responses.stream` helper to send text to an existing
+Agent. Use `responses.retrieve` for the durable result and
+`conversations.retrieve` and `conversations.items.list` for conversation history.
+
+For a response you can read, `responses.cancel` returns HTTP 422 with
+`response_cancel_unsupported`. To cancel an active turn, discover the CMA
+control at `GET /api/v2`. Read its target turn sequence and Agent revision,
+then submit `{"type":"cancel"}` as the control command with those values and an
+`Idempotency-Key`. Retry with the same key and body if the reply is lost.
+HTTP 202 acknowledges the control. Read the response or replay its events to
+confirm the outcome. An interrupted turn reports `incomplete` with reason
+`interrupted`.
+
 The general public MCP interface remains unsupported. A separate, authenticated
 runtime capability exposes only `agent_key_scope_revision` to request owner
 consent; Agents must wait for CMA's confirmed credential update before retrying
@@ -120,7 +133,7 @@ it is not a blanket statement of current API availability.
 | Path | Contents |
 |---|---|
 | `api/` | Rust workspace: four layers, service implementations and production composition. |
-| `web/` | React/TypeScript client: Agent Manager, Event Gateway, Image Manager, Trigger journeys and Operations. |
+| `web/` | React/TypeScript client: Agent Manager, Event Gateway, Trigger journeys and Operations. |
 
 The backend uses Axum/Tokio and MongoDB; the frontend uses React, TypeScript and
 Vite. Dockerfiles live beside their owning components. Deployment configuration and internal documentation are maintained outside this repository.
@@ -173,21 +186,19 @@ Fixture mode never reaches production and is absent from builds and tests.
 
 ### Message Task Audit
 
-Agent Manager samples message-task reconciliation by default from
-`2026-11-24T16:00:00Z` (25 November 2026, 00:00 at UTC+08:00), with no admission
-end time and a 3,600-second review threshold. The cutoff stays fixed across
-restarts. The threshold flags work for investigation; it does not cancel work.
+Agent Manager audits newly admitted message tasks from `2026-11-24T16:00:00Z`
+by default. The default has no admission end time and flags unresolved tasks
+for review after 3,600 seconds. Restarts use the same cutoff.
 
-`CHRONO_TASK_AUDIT_SELECTION` can override the cohort with JSON containing
-`from`, optional `to`, and `overdue_seconds`. Set the variable to the literal
-JSON value `null` to disable this sampling. Invalid overrides fail configuration
-validation instead of silently using the default.
+Set `CHRONO_TASK_AUDIT_SELECTION` to a JSON object with `from`, optional `to`,
+and `overdue_seconds` to select a different cohort. Use canonical UTC timestamps.
+The start is inclusive and the end is exclusive. Set the variable to JSON
+`null` to disable background sampling. Invalid values fail startup validation.
 
-The explicit `am-command-cohort-index-v1` migration remains a prerequisite.
-Missing schema or indexes produce sampling failure metrics; sampling never
-creates them. Queries retain the 10,000-task, 16-MiB and 10-second bounds.
-An open cohort that exceeds these bounds reports failure rather than partial
-counts. Use a fixed `to` when selecting a bounded admission cohort.
+Run the `am-command-cohort-index-v1` migration before sampling. The sampler
+reads the existing index and reports a sample failure if the index is missing
+or the query exceeds its 10,000-task, 16 MiB of receipt data, or 10-second limit.
+The task audit CLI takes an explicit selection.
 
 ### Local Checks
 

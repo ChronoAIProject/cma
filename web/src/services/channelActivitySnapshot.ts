@@ -23,6 +23,8 @@ const delivery = object({
   observed_at: text,
   confirmed_at: optionalText,
   platform_message_id: optionalText,
+  effect_id: optionalText,
+  confirmed_part_ids: optional(array(text)),
   recipients: optional(nullable(array(ActivityRecipientSchema))),
 });
 
@@ -47,6 +49,7 @@ const consumer = object({
 
 const event = object({
   event_id: text,
+  source_refusal: optionalText,
   quoted_context: optional(nullable(QuotedContextSummarySchema)),
   kind: optionalText,
   event_type: optionalText,

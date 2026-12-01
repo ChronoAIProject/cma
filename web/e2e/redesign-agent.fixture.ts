@@ -19,6 +19,39 @@ export async function stoppedClock(page: Page) {
     Math.random = () => 0;
   });
 }
+type DesktopDiscoveryWindow = Window & {
+  desktopDiscovery: { available: boolean; reads: number };
+};
+
+export async function clockedDesktopDiscovery(page: Page, path: string) {
+  await page.addInitScript((path) => {
+    const state = { available: false, reads: 0 };
+    (window as unknown as DesktopDiscoveryWindow).desktopDiscovery = state;
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      if (url.origin !== location.origin || url.pathname !== path || method !== 'GET')
+        return fetch(input, init);
+      state.reads++;
+      return state.available
+        ? Response.json({ websocket_url: path + '/ws' })
+        : Response.json(
+            { code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' },
+            { status: 503, headers: { 'Retry-After': '1' } },
+          );
+    };
+  }, path);
+  return {
+    reads: () =>
+      page.evaluate(() => (window as unknown as DesktopDiscoveryWindow).desktopDiscovery.reads),
+    makeAvailable: () =>
+      page.evaluate(() => {
+        (window as unknown as DesktopDiscoveryWindow).desktopDiscovery.available = true;
+      }),
+  };
+}
+
 export async function liveHead(page: Page, fixture: LocalAgentV2) {
   await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
     route.fulfill({

@@ -10,7 +10,7 @@ use layer3_adapter::HomeVolumeStore;
 use serde_json::Value;
 use tower::ServiceExt;
 
-struct Operations;
+pub(super) struct Operations;
 
 #[async_trait::async_trait]
 impl OperationStore for Operations {
@@ -24,9 +24,13 @@ impl OperationStore for Operations {
 }
 
 fn router(fixture: &Fixture) -> Router {
-    use layer1_public::rest::{hierarchy_router, HierarchyState};
+    layer1_public::rest::hierarchy_router(hierarchy_state(fixture))
+}
+
+pub(super) fn hierarchy_state(fixture: &Fixture) -> layer1_public::rest::HierarchyState {
+    use layer1_public::rest::HierarchyState;
     use layer2_core::sandbox::{HierarchyReadService, WorkspaceService};
-    hierarchy_router(HierarchyState::new(
+    HierarchyState::new(
         SandboxService::new(
             fixture.harness.store.clone(),
             Arc::new(InMemoryProfileStore::default()),
@@ -39,7 +43,7 @@ fn router(fixture: &Fixture) -> Router {
         ),
         HierarchyReadService::new(fixture.harness.store.clone()),
         Arc::new(Operations),
-    ))
+    )
 }
 
 async fn public_call(

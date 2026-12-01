@@ -12,6 +12,8 @@ pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
 pub struct AgentMessageAssembly {
     pub(crate) message_id: Option<String>,
     pub(crate) content: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) text_published: bool,
     pub(crate) prompt_evidence: bool,
     pub(crate) live_message: Option<super::conversation_recorder::live::AgentLiveMessageIdentity>,
     pub(crate) live_thought: Option<super::conversation_recorder::live::AgentLiveMessageIdentity>,
@@ -25,14 +27,20 @@ pub struct AgentMessageAssembly {
 pub(crate) struct PendingAgentUpdate {
     pub id: String,
     pub fingerprint: String,
+    pub native_conversation_id: String,
     pub runtime_generation: u64,
     pub active_turn: Option<u64>,
     pub after_seq: u64,
+    pub may_have_committed: bool,
 }
 
 impl AgentMessageAssembly {
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
+    }
+
+    pub fn published_text(&self) -> Option<&str> {
+        self.text_published.then_some(&self.content)
     }
 }
 
@@ -90,7 +98,7 @@ pub trait AgentUpdateRecorder: Send + Sync {
         _id: &AgentId,
         _guard: &super::store::AgentReopenGuard,
         _assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         Err(AgentConversationError::InvalidState(
@@ -133,13 +141,12 @@ pub trait AgentUpdateRecorder: Send + Sync {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
-        let source = match &update {
-            ConversationUpdate::RuntimeOutput { receipt, .. } => Some(receipt.source.clone()),
-            _ => None,
-        };
+        let source = update
+            .delivery_receipt()
+            .map(|receipt| receipt.source.clone());
         let outcome = self
             .record_update(id, runtime_generation, assembly, update, appended_at)
             .await?;
@@ -164,7 +171,7 @@ pub trait AgentUpdateRecorder: Send + Sync {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError>;
 }

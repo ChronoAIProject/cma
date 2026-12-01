@@ -8,6 +8,8 @@ mod history_tests;
 mod list;
 #[path = "reads/observation_tests.rs"]
 mod observation;
+#[path = "reads/fences/owner_orphan.rs"]
+mod owner_orphan;
 #[path = "reads/prefix.rs"]
 mod prefix;
 #[path = "reads/provider_failure.rs"]

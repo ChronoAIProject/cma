@@ -1,18 +1,14 @@
 import type { SandboxDetail } from '../api/types';
+import { AgentMascot } from '../brand/AgentMascot';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import { sandboxUnavailableNotice } from './lifecycle';
+import { sandboxPauseWaitExceeded, sandboxUnavailableNotice } from './lifecycle';
 import { SandboxRecoveryNotice, sandboxRecoveryFailed } from './SandboxRecoveryNotice';
+import { sandboxVisual } from './sandboxVisual';
 
 /**
- * Every message about the Sandbox, in one stack under its header —
- * the shared style contracts
- *
- * The page used to say the same fact in up to six separate paragraphs. Here
- * each fact appears once, in the tone of its severity: a refresh that failed
- * is a warning and keeps the content, a failure is an error with what to do,
- * and the state line is information with a way to its recorded progress.
+ * The status illustration and Sandbox notices stay visible across the detail tabs.
  */
 export function SandboxAlerts({
   sandbox,
@@ -27,37 +23,50 @@ export function SandboxAlerts({
   readonly onViewProgress?: () => void;
 }) {
   const failed = sandbox.status === 'failed';
+  const pauseTimeout = sandboxPauseWaitExceeded(sandbox);
+  const visual = sandboxVisual(sandbox, stale);
   // A failure gets its own error alert, so the generic state line would only repeat it.
   const notice = failed ? undefined : sandboxUnavailableNotice(sandbox);
   return (
-    <div className="alert-stack" data-sandbox-alerts="">
-      <Presence>
-        {pollError ? (
-          <Alert tone="warning">Progress could not be refreshed. Reconnecting.</Alert>
+    <div className="sandbox-page__status-notice" data-sandbox-alerts="">
+      <AgentMascot visual={visual} size={48} decorative />
+      <div className="alert-stack">
+        <Presence>
+          {pollError ? (
+            <Alert tone="warning">Progress could not be refreshed. Reconnecting.</Alert>
+          ) : null}
+        </Presence>
+        <SandboxRecoveryNotice sandbox={sandbox} stale={stale} />
+        <Presence>
+          {failed && !sandboxRecoveryFailed(sandbox) ? (
+            <Alert tone="error" title="Your sandbox needs attention.">
+              {sandbox.failure?.remediation ?? 'Open Technical details for the reported failure.'}
+            </Alert>
+          ) : null}
+        </Presence>
+        {visual.action === 'ready' && notice === undefined ? (
+          <p className="sandbox-page__status-text">This Sandbox is ready for your Agents.</p>
         ) : null}
-      </Presence>
-      <SandboxRecoveryNotice sandbox={sandbox} stale={stale} />
-      <Presence>
-        {failed && !sandboxRecoveryFailed(sandbox) ? (
-          <Alert tone="error" title="Your sandbox needs attention.">
-            {sandbox.failure?.remediation ?? 'Open Technical details for the reported failure.'}
+        {notice === undefined ? null : (
+          <Alert
+            tone={pauseTimeout === undefined ? 'info' : 'warning'}
+            title={pauseTimeout === undefined ? undefined : 'Pause reached its wait limit'}
+            actions={
+              onViewProgress === undefined ? null : (
+                <Button size="sm" onClick={onViewProgress}>
+                  View progress
+                </Button>
+              )
+            }
+          >
+            {pauseTimeout === undefined
+              ? notice
+              : pauseTimeout.continuing
+                ? 'The pause is still running in the background.'
+                : 'The pause is no longer running.'}
           </Alert>
-        ) : null}
-      </Presence>
-      {notice === undefined ? null : (
-        <Alert
-          tone="info"
-          actions={
-            onViewProgress === undefined ? null : (
-              <Button size="sm" onClick={onViewProgress}>
-                View progress
-              </Button>
-            )
-          }
-        >
-          {notice}
-        </Alert>
-      )}
+        )}
+      </div>
     </div>
   );
 }

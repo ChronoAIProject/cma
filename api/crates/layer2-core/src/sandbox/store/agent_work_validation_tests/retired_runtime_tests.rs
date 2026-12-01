@@ -1,13 +1,163 @@
 use super::*;
 use crate::sandbox::store::{
     retired_sandbox_cleanup_is_absent, retiring_sandbox_process_is_absent,
-    validate_agent_work_mutation_with_sandbox,
+    validate_agent_work_mutation_with_sandbox, validate_retired_initial_worktree_cleanup,
+    RetiredCleanupRefusal,
 };
 use crate::sandbox::{
     Sandbox, SandboxCheckpointConversation, SandboxCheckpointRef, SandboxStatus, SandboxWorkStep,
 };
-use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
+use layer3_adapter::{
+    CheckpointReceipt, ConversationSnapshot, HomeVolumePolicy, WorktreeRequest, WriterState,
+};
 use sha2::{Digest, Sha256};
+
+#[test]
+fn stopped_first_worktree_cleanup_requires_exact_retired_parent_evidence() {
+    let (mut agent, worktree) = claimed(
+        AgentWorkStep::EnsureProcessClosed,
+        AgentStatus::Starting,
+        WorktreeStatus::Failed,
+    );
+    agent
+        .transition(
+            AgentStatus::Stopped,
+            NOW.into(),
+            Some(AgentStopReason::SandboxRetired),
+        )
+        .unwrap();
+    let request = WorktreeRequest::new(
+        "worktree:project:wt-1:add:v1",
+        "project",
+        worktree.name.clone(),
+        worktree.base_commit.clone(),
+    );
+    agent.work.cleanup_debt.push(AgentCleanupDebt {
+        step: AgentWorkStep::AddWorktree,
+        operation_id: request.operation_id,
+        request_sha256: request.request_sha256,
+    });
+    let (_, _, mut sandbox) = fixture();
+    let mut home = crate::sandbox::SandboxHome::reserve(
+        &sandbox.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture".into(),
+            capacity_gib: 64,
+            template_name: "fixture".into(),
+            template_generation: "fixture".into(),
+        },
+    )
+    .unwrap();
+    home.released = true;
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox
+        .transition(SandboxStatus::Retired, AT.into(), None)
+        .unwrap();
+    sandbox
+        .work
+        .schedule(SandboxWorkStep::WaitForPurge, AT.into());
+    assert!(sandbox.validate().is_ok());
+    assert_eq!(
+        validate_retired_initial_worktree_cleanup(&agent, &worktree, &sandbox),
+        Ok(())
+    );
+
+    let mut next_worktree = worktree.clone();
+    next_worktree.transition(WorktreeStatus::Removing).unwrap();
+    let mut cleanup = completed_advance(&agent, AgentWorkStep::RemoveHome);
+    cleanup.worktree = Some(VersionedWorktree {
+        expected_revision: worktree.revision,
+        worktree: next_worktree,
+    });
+    assert_eq!(
+        validate_agent_work_mutation_with_sandbox(
+            &agent,
+            &worktree,
+            agent.conversation.last_seq,
+            &cleanup,
+            &sandbox,
+        ),
+        Ok(())
+    );
+    cleanup.fence += 1;
+    assert_eq!(
+        validate_agent_work_mutation_with_sandbox(
+            &agent,
+            &worktree,
+            agent.conversation.last_seq,
+            &cleanup,
+            &sandbox,
+        ),
+        Err(SandboxStoreError::Conflict)
+    );
+
+    for invalid in [
+        "operation",
+        "digest",
+        "extra debt",
+        "lineage",
+        "home",
+        "queued input",
+        "prior startup",
+        "parent",
+        "worktree state",
+    ] {
+        let mut agent = agent.clone();
+        let mut worktree = worktree.clone();
+        let mut sandbox = sandbox.clone();
+        let reason = match invalid {
+            "operation" => {
+                agent.work.cleanup_debt[0].operation_id = "worktree:project:wt-2:add:v1".into();
+                RetiredCleanupRefusal::DebtMismatch
+            }
+            "digest" => {
+                agent.work.cleanup_debt[0].request_sha256 = "b".repeat(64);
+                RetiredCleanupRefusal::DebtMismatch
+            }
+            "extra debt" => {
+                agent
+                    .work
+                    .cleanup_debt
+                    .push(debt(&agent, AgentWorkStep::OpenConversation));
+                RetiredCleanupRefusal::DebtMismatch
+            }
+            "lineage" => {
+                worktree.workspace_id = WorkspaceId("another-workspace".into());
+                RetiredCleanupRefusal::LineageMismatch
+            }
+            "home" => {
+                sandbox.lifecycle.home = None;
+                RetiredCleanupRefusal::HomeNotReleased
+            }
+            "queued input" => {
+                agent.conversation.queued_messages.push(
+                    crate::sandbox::QueuedAgentMessage::new(1, "queued input".into(), NOW.into())
+                        .unwrap(),
+                );
+                RetiredCleanupRefusal::QueuedInput
+            }
+            "prior startup" => {
+                agent.ready_at = Some(NOW.into());
+                RetiredCleanupRefusal::PriorStartup
+            }
+            "parent" => {
+                sandbox.status = SandboxStatus::Retiring;
+                RetiredCleanupRefusal::ParentNotFinal
+            }
+            "worktree state" => {
+                worktree.status = WorktreeStatus::Creating;
+                RetiredCleanupRefusal::WorktreeState
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            validate_retired_initial_worktree_cleanup(&agent, &worktree, &sandbox),
+            Err(reason),
+            "{invalid}"
+        );
+    }
+}
 
 #[test]
 fn retired_sandbox_delete_proof_is_scoped_to_terminal_owner_and_cleanup_steps() {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ArmedControl, ReachedControl, RenewalArm};
+use crate::{ArmedControl, ReachedControl, RenewalArm, RevokeArm};
 use layer2_core::qualification::ScheduleEffect;
 
 enum Session {
@@ -9,6 +9,7 @@ enum Session {
         reached: Option<ReachedControl>,
     },
     Renewal(RenewalArm),
+    ReceiverRevoke(RevokeArm),
 }
 
 impl Session {
@@ -27,6 +28,14 @@ impl Session {
                     .capture_qualification_owner_digest(plan.context.agent_digest(), digest)
                     .await?,
             ),
+            (Mode::ReceiverRevoke, Some(digest), Some(coordinator)) => {
+                let agent = plan.revoke_agent(request.revoke_case?)?;
+                Some(
+                    coordinator
+                        .capture_qualification_owner_digest(agent, digest)
+                        .await?,
+                )
+            }
             _ => return None,
         };
         *self = match plan.mode {
@@ -45,6 +54,12 @@ impl Session {
                     .arm_renewal(owner?, Arc::clone(isolated_store?), plan.lifetime)
                     .ok()?,
             ),
+            Mode::ReceiverRevoke => Self::ReceiverRevoke(registry.arm_revoke(
+                &owner?,
+                request.receiver_digest?,
+                request.revoke_case?,
+                plan.lifetime,
+            )?),
         };
         Some(Reply::Armed)
     }
@@ -75,6 +90,9 @@ impl Session {
                     caller_dropped: evidence.caller_dropped,
                 })
             }
+            Self::ReceiverRevoke(arm) => Ok(Reply::ReceiverRevoke {
+                attempts: arm.attempts(),
+            }),
             _ => Ok(Reply::Refused),
         }
     }
@@ -96,10 +114,25 @@ impl Session {
         match std::mem::replace(self, Self::Empty) {
             Self::Control { arm, .. } => arm.release(),
             Self::Renewal(arm) => arm.disarm(),
+            Self::ReceiverRevoke(arm) => drop(arm),
             Self::Empty => return Reply::Refused,
         }
         Reply::Released
     }
+}
+
+async fn inspect_receiver(
+    request: &Request,
+    plan: &Plan,
+    coordinator: Option<&OwnershipCoordinator>,
+) -> Option<Reply> {
+    let agent = plan.revoke_agent(request.revoke_case?)?;
+    let owner = coordinator?
+        .capture_qualification_owner_digest(agent, request.owner_digest?)
+        .await?;
+    Some(Reply::ConfirmedReceiver {
+        receiver_digest: owner.confirmed_receiver_digest()?,
+    })
 }
 
 pub(super) async fn serve(
@@ -108,8 +141,8 @@ pub(super) async fn serve(
     registry: &Registry,
     coordinator: Option<&OwnershipCoordinator>,
     isolated_store: Option<&Arc<dyn OwnershipStore>>,
-    used: &mut bool,
 ) -> io::Result<()> {
+    use std::sync::atomic::Ordering;
     let mut session = Session::Empty;
     let mut history = Vec::<(Request, Reply)>::new();
     loop {
@@ -119,9 +152,26 @@ pub(super) async fn serve(
             plan.lifetime.max(IO_TIMEOUT)
         };
         let request = timeout(read_budget, read_request(&mut stream)).await??;
-        if request.plan_digest != plan.digest
-            || (request.action != Action::Arm && request.owner_digest.is_some())
-        {
+        let valid_arguments = match (plan.mode, request.action) {
+            (Mode::ReceiverRevoke, Action::Arm) => {
+                request.owner_digest.is_some()
+                    && request.receiver_digest.is_some()
+                    && request.revoke_case.is_some()
+            }
+            (Mode::ReceiverRevoke, Action::InspectRevoke) => {
+                request.owner_digest.is_some()
+                    && request.receiver_digest.is_none()
+                    && request.revoke_case.is_some()
+            }
+            (_, Action::InspectRevoke) => false,
+            (_, Action::Arm) => request.receiver_digest.is_none() && request.revoke_case.is_none(),
+            _ => {
+                request.owner_digest.is_none()
+                    && request.receiver_digest.is_none()
+                    && request.revoke_case.is_none()
+            }
+        };
+        if request.plan_digest != plan.digest || !valid_arguments {
             return Err(refusal("qualification request plan mismatch"));
         }
         let sequence = usize::from(request.sequence);
@@ -135,15 +185,23 @@ pub(super) async fn serve(
         if sequence != history.len() || sequence > 7 {
             return Err(refusal("qualification command sequence refused"));
         }
+        let used = request
+            .revoke_case
+            .map_or(&*plan.used, |case| &plan.revoke_used[case.index()]);
         let reply = match request.action {
-            Action::Arm if !*used => {
+            Action::InspectRevoke if matches!(session, Session::Empty) => {
+                timeout(IO_TIMEOUT, inspect_receiver(&request, plan, coordinator))
+                    .await?
+                    .unwrap_or(Reply::Refused)
+            }
+            Action::Arm if matches!(session, Session::Empty) && !used.load(Ordering::Acquire) => {
                 let armed = timeout(
                     IO_TIMEOUT,
                     session.arm(&request, plan, registry, coordinator, isolated_store),
                 )
                 .await?;
                 if armed.is_some() {
-                    *used = true;
+                    used.store(true, Ordering::Release);
                 }
                 armed.unwrap_or(Reply::Refused)
             }

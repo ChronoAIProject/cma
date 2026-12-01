@@ -1,5 +1,6 @@
 //! Read-only visibility of acknowledged text retained outside the event log.
 use super::*;
+use crate::sandbox::agent_io::CommandOutputBinding;
 use crate::sandbox::store::{AgentMessageCheckpoint, AGENT_LOG_CAPACITY_FAILURE};
 use crate::sandbox::{AgentLogKind, AgentStatus};
 use serde::{Deserialize, Serialize};
@@ -61,7 +62,7 @@ impl AgentReadService {
                 .owner_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
                 .await?;
             let result = self
-                .read_retained_output(&lineage.agent, None, cursor)
+                .read_retained_output(&lineage.agent, None, cursor, None)
                 .await;
             self.finish_owner_projection(
                 caller,
@@ -85,6 +86,32 @@ impl AgentReadService {
         turn: Option<u64>,
         cursor: Option<&str>,
     ) -> Result<AgentRetainedOutputPage, AgentReadError> {
+        self.read_retained_output_for_stream(authority, turn, cursor, None)
+            .await
+    }
+
+    pub async fn bound_retained_output_for_stream(
+        &self,
+        authority: &AgentEventStreamAuthorization,
+        binding: &CommandOutputBinding,
+        cursor: Option<&str>,
+    ) -> Result<AgentRetainedOutputPage, AgentReadError> {
+        self.read_retained_output_for_stream(
+            authority,
+            Some(binding.turn_sequence),
+            cursor,
+            Some(binding),
+        )
+        .await
+    }
+
+    async fn read_retained_output_for_stream(
+        &self,
+        authority: &AgentEventStreamAuthorization,
+        turn: Option<u64>,
+        cursor: Option<&str>,
+        binding: Option<&CommandOutputBinding>,
+    ) -> Result<AgentRetainedOutputPage, AgentReadError> {
         let result = authority
             .bounded(async {
                 let agent = self
@@ -94,7 +121,8 @@ impl AgentReadService {
                     .agent
                     .ok_or(AgentReadError::NotFound)?;
                 require_granted(&agent, crate::RuntimeCapability::Conversation)?;
-                self.read_retained_output(&agent, turn, cursor).await
+                self.read_retained_output(&agent, turn, cursor, binding)
+                    .await
             })
             .await;
         self.validate_event_stream(authority).await?;
@@ -106,14 +134,28 @@ impl AgentReadService {
         agent: &Agent,
         turn: Option<u64>,
         cursor: Option<&str>,
+        binding: Option<&CommandOutputBinding>,
     ) -> Result<AgentRetainedOutputPage, AgentReadError> {
-        let Some(prefix) = self
-            .store
-            .retained_agent_output(agent)
-            .await
-            .map_err(store_error)?
-        else {
-            return absent(cursor);
+        let (prefix, captured) = if let Some(binding) = binding {
+            let Some(capture) = self
+                .store
+                .agent_bound_retained_output(agent, binding)
+                .await
+                .map_err(log_store_error)?
+            else {
+                return absent(cursor);
+            };
+            (capture.checkpoint, Some(capture.evidence))
+        } else {
+            let Some(prefix) = self
+                .store
+                .retained_agent_output(agent)
+                .await
+                .map_err(store_error)?
+            else {
+                return absent(cursor);
+            };
+            (prefix, None)
         };
         prefix.validate().map_err(store_error)?;
         let original_turn = prefix
@@ -138,7 +180,7 @@ impl AgentReadService {
         }
         let mut budget = 8 * 1024 * 1024;
         let start = self
-            .retained_entry(agent, original_turn, &mut budget)
+            .retained_entry(agent, original_turn, &mut budget, captured.as_deref())
             .await?;
         if !matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == original_turn)
         {
@@ -154,7 +196,9 @@ impl AgentReadService {
                 .last_seq
                 .min(prefix.after_seq.saturating_add(64))
         {
-            let entry = self.retained_entry(agent, sequence, &mut budget).await?;
+            let entry = self
+                .retained_entry(agent, sequence, &mut budget, captured.as_deref())
+                .await?;
             match entry.kind {
                 AgentLogKind::Usage { .. }
                 | AgentLogKind::UsageUpdated { .. }
@@ -205,13 +249,17 @@ impl AgentReadService {
         agent: &Agent,
         sequence: u64,
         budget: &mut usize,
+        captured: Option<&[AgentLogEntry]>,
     ) -> Result<AgentLogEntry, AgentReadError> {
-        let entry = self
-            .store
-            .agent_log_entry(&agent.id, sequence)
-            .await
-            .map_err(log_store_error)?
-            .ok_or_else(|| corrupt("retained output evidence contains a gap"))?;
+        let entry = match captured {
+            Some(rows) => rows.iter().find(|row| row.seq == sequence).cloned(),
+            None => self
+                .store
+                .agent_log_entry(&agent.id, sequence)
+                .await
+                .map_err(log_store_error)?,
+        }
+        .ok_or_else(|| corrupt("retained output evidence contains a gap"))?;
         if entry.agent_id != agent.id
             || entry.seq != sequence
             || crate::seconds_from_rfc3339(&entry.appended_at).is_none()

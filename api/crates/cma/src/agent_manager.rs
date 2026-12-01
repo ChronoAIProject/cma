@@ -32,16 +32,20 @@ use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
-    store: Arc<MongoSandboxStore>,
+    store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
+    confirmed_ownership: Mutex<Instant>,
+    failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
+    unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     retired_since: Mutex<BTreeMap<AgentId, Instant>>,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<drain_episode::DrainEpisode>,
     handoffs: Mutex<BTreeMap<AgentId, Instant>>,
     contained: receiver_containment::ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
+    retirement_capture: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
     containment_times: Mutex<containment::IntentTimes>,
     supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
     supervisor_outcome: OnceLock<Result<(), String>>,
@@ -126,13 +130,17 @@ impl AgentManager {
             store,
             registry,
             serving: AtomicBool::new(false),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
             retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
             handoffs: Mutex::new(BTreeMap::new()),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
+            retirement_capture: OnceLock::new(),
             containment_times: Mutex::default(),
             supervisor: tokio::sync::Mutex::new(None),
             supervisor_outcome: OnceLock::new(),
@@ -140,8 +148,36 @@ impl AgentManager {
         Ok(manager)
     }
 
-    /// Contain a transient receiver housekeeping failure to that receiver
-    /// instead of stopping the process (#3069). Off unless configured.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        coordinator: Arc<OwnershipCoordinator>,
+        store: Arc<dyn AgentStore>,
+        registry: Arc<LiveAgentRegistry>,
+    ) -> Arc<Self> {
+        registry.install_ownership(coordinator.clone());
+        Arc::new(Self {
+            serving: AtomicBool::new(coordinator.is_ready()),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
+            coordinator,
+            store,
+            registry,
+            retired_cursor: std::sync::atomic::AtomicUsize::new(0),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
+            retired_since: Mutex::default(),
+            drain: tokio::sync::Mutex::new(false),
+            drain_episode: OnceLock::new(),
+            handoffs: Mutex::new(BTreeMap::new()),
+            contained: Default::default(),
+            lifecycle: OnceLock::new(),
+            retirement_capture: OnceLock::new(),
+            containment_times: Mutex::default(),
+            supervisor: tokio::sync::Mutex::new(None),
+            supervisor_outcome: OnceLock::new(),
+        })
+    }
+
+    /// Extend legacy receiver containment to transient lease release failures.
     pub fn enable_receiver_containment(&self) {
         if !self.coordinator.contains_failures() {
             self.contained.enable();
@@ -162,6 +198,7 @@ impl AgentManager {
             return Err("Agent Manager lifecycle drain is missing".into());
         }
         let mut supervisor = self.supervisor.lock().await;
+        let confirmation_started = Instant::now();
         self.coordinator
             .activate()
             .await
@@ -172,12 +209,25 @@ impl AgentManager {
         if supervisor.is_none() {
             *supervisor = Some(renewal::spawn(self));
         }
+        self.confirm_ownership(confirmation_started);
         self.serving.store(true, Ordering::Release);
         Ok(())
     }
 
     pub fn is_ready(&self) -> bool {
         self.serving.load(Ordering::Acquire) && self.coordinator.is_ready()
+    }
+
+    fn confirm_ownership(&self, started: Instant) {
+        *self.confirmed_ownership.lock().unwrap() = started;
+    }
+
+    pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
+        self.is_ready() && *self.confirmed_ownership.lock().unwrap() >= loss
+    }
+
+    pub(crate) fn failed_by_expiry(&self) -> bool {
+        self.failed_by_expiry.load(Ordering::Acquire)
     }
 
     pub async fn failed(&self) {

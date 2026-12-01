@@ -2,8 +2,10 @@
 use super::capture::preview_budget::PreviewBudget;
 use super::{corrupt, Head};
 use crate::store::{
-    agent_log_integrity::TransactionLogError, durability::majority_collection,
+    agent_log_integrity::TransactionLogError,
+    durability::majority_collection,
     migrations::agent_log_source_keys,
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
@@ -12,6 +14,26 @@ use mongodb::{
     ClientSession, Database,
 };
 use std::time::Duration;
+
+pub(in crate::store) async fn require_index(
+    database: &Database,
+    budget: Option<&mut PreviewBudget>,
+) -> Result<(), TransactionLogError> {
+    // Catalog qualification is outside the data snapshot, as for the opening index.
+    let inspection = agent_log_source_keys::inspect(database);
+    let pending = match budget {
+        Some(budget) => budget.catalog(inspection).await?,
+        None => inspection.await,
+    }
+    .map_err(|reason| SandboxStoreError::Unavailable(reason.into()))?;
+    if !pending.is_empty() {
+        return Err(SandboxStoreError::Unavailable(
+            "Agent log source-key index migration is required".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
 
 pub(super) async fn prove(
     database: &Database,
@@ -29,22 +51,8 @@ pub(super) async fn prove_budgeted(
     snapshot: bool,
     mut budget: Option<&mut PreviewBudget>,
 ) -> Result<(), TransactionLogError> {
-    // Catalog qualification is outside the data snapshot, as for the opening
-    // index. Every source query below joins the caller's original session.
-    let pending = if let Some(budget) = budget.as_deref_mut() {
-        budget
-            .catalog(agent_log_source_keys::inspect(database))
-            .await?
-    } else {
-        agent_log_source_keys::inspect(database).await
-    }
-    .map_err(|reason| SandboxStoreError::Unavailable(reason.into()))?;
-    if !pending.is_empty() {
-        return Err(SandboxStoreError::Unavailable(
-            "Agent log source-key index migration is required".into(),
-        )
-        .into());
-    }
+    require_index(database, budget.as_deref_mut()).await?;
+    // Both source queries join the caller's original data snapshot.
     let source = majority_collection::<Document>(database, "agent_log");
     // Under simple binary collation, [id, id + NUL) contains exactly id,
     // including arbitrary UTF-8 and embedded NUL. A hint alone can scan every
@@ -62,10 +70,12 @@ pub(super) async fn prove_budgeted(
     } else {
         malformed
     };
-    let malformed = malformed
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let malformed = measure_evidence_read(
+        EvidenceRead::SegmentedPoint,
+        malformed.session(&mut *session),
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     if let Some(budget) = budget.as_deref_mut() {
         match &malformed {
             Some(row) => budget.charge_document(row)?,
@@ -88,8 +98,7 @@ pub(super) async fn prove_budgeted(
     } else {
         outside
     };
-    let outside = outside
-        .session(session)
+    let outside = measure_evidence_read(EvidenceRead::SegmentedPoint, outside.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(budget) = budget {

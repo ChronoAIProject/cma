@@ -91,6 +91,8 @@ async fn missing_drain_qualification() {
             allocation_rollups_enabled: Some(false),
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: 86_400,
             drain_qualification: None,
         },
@@ -122,6 +124,19 @@ async fn missing_drain_qualification() {
 
 async fn disabled_absent() {
     let fixture = Fixture::new(false, None).await;
+    for name in crate::store::sandbox_usage_export::COLLECTIONS {
+        let denied = fixture
+            .runtime
+            .collection::<Document>(name)
+            .find_one(doc! {})
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            denied.kind.as_ref(),
+            mongodb::error::ErrorKind::Command(error) if error.code == 13
+        ));
+    }
+    fixture.commands.lock().unwrap().clear();
     crate::store::isolation::replicas::verify(
         &fixture.runtime,
         cma_service_auth::mongodb_authority::MongoAuthorityMode::Isolated,
@@ -136,9 +151,19 @@ async fn disabled_absent() {
     assert_eq!(deleted.get("users"), Some(&1));
     assert_eq!(count(&fixture.admin, "users").await, 1);
     fixture.absent().await;
+    let names = fixture.admin.list_collection_names().await.unwrap();
+    for name in crate::store::sandbox_usage_export::COLLECTIONS {
+        assert!(!names.iter().any(|present| present == name));
+    }
     {
         let commands = fixture.commands.lock().unwrap();
         for command in commands.iter() {
+            for name in crate::store::sandbox_usage_export::COLLECTIONS {
+                assert!(
+                    !command.to_string().contains(name),
+                    "retained usage namespace received an erasure command: {command}"
+                );
+            }
             for operation in [
                 "createIndexes",
                 "create",
@@ -239,6 +264,8 @@ async fn once_with(
             allocation_rollups_enabled: mode,
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
+            sandbox_claim_operations: None,
         },
     )
     .await
@@ -378,6 +405,13 @@ async fn missing_metadata() {
         .await
         .unwrap();
     assert!(!visible.iter().any(|name| name == OPTIONAL));
+    assert!(matches!(
+        super::resource_execution::namespaces(&fixture.runtime).await,
+        Err(Error::CohortBlocked(CohortBlock::CollectionAuthority {
+            collection: "resource_execution_grants_v1",
+            operation: "listCollections",
+        }))
+    ));
     authority_block(
         once_with(&fixture, Some(false), &mut Cursor::default())
             .await

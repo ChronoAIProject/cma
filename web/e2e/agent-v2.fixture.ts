@@ -30,6 +30,7 @@ export class LocalAgentV2 {
   readonly items: EventItem[] = [];
   readonly writes: CapturedWrite[] = [];
   readonly receiptReads: CapturedWrite[] = [];
+  readonly controlReceiptReads: CapturedWrite[] = [];
   readonly reads: string[] = [];
   readonly errors: string[] = [];
   readonly streams = new Set<ServerResponse>();
@@ -59,7 +60,8 @@ export class LocalAgentV2 {
   async route(page: Page, baseURL: string) {
     this.baseURL = baseURL;
     this.boundary.sandbox = { ...this.boundary.sandbox, owner: this.owner };
-    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    if (!this.server.listening)
+      await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
     const address = this.server.address();
     if (!address || typeof address === 'string') throw new Error('Missing local fixture port');
     const origin = `http://127.0.0.1:${address.port}`;
@@ -301,6 +303,11 @@ export class LocalAgentV2 {
           this.revealInputReceipt && admitted ? commandStatus(this.started) : null,
         );
       }
+      if (/^\/api\/v2\/agents\/agt_contract\/responses\/[^/]+\/controls\/lookup$/.test(path)) {
+        // Receipt lookup uses POST for the immutable intent, but never admits a control.
+        this.controlReceiptReads.push(captured);
+        return this.json(response, { state: 'unknown' });
+      }
       this.writes.push(captured);
       if (this.queued.handle('POST', path, response, body, key)) return;
       if (path === `/api/v2/agents/${agent}/responses`) {
@@ -369,6 +376,10 @@ export class LocalAgentV2 {
           503,
         );
       if (this.queued.handle('GET', path, response)) return;
+      if (path === `/api/v2/agents/${agent}/command-reviews`) {
+        response.writeHead(404);
+        return response.end();
+      }
       if (path === `/api/v2/agents/${agent}/queued-inputs`)
         return this.json(response, {
           object: 'cma.agent.queued_inputs',
@@ -432,14 +443,35 @@ export class LocalAgentV2 {
         });
       if (path === '/api/v2/commands/cmd_control')
         return this.json(response, commandStatus(this.started, true));
-      if (path === '/api/v2/commands/cmd_1') {
-        const turn = this.items.find((item) => item.response_binding?.command_id === 'cmd_1');
+      if (path.startsWith('/api/v2/commands/')) {
+        const commandId = path.split('/').at(-1);
+        const turn = this.items.find((item) => item.response_binding?.command_id === commandId);
+        if (!turn && commandId !== 'cmd_1') {
+          return this.json(
+            response,
+            {
+              error: {
+                type: 'invalid_request_error',
+                code: 'response_not_found',
+                message: 'Unavailable',
+                param: null,
+              },
+            },
+            404,
+          );
+        }
         const sequence = turn?.response_binding?.turn_sequence;
         const completed = this.items.some(
           (item) => item.kind.type === 'turn_completed' && item.kind.turn_sequence === sequence,
         );
+        const status = commandStatus(this.started);
         return this.json(response, {
-          ...commandStatus(this.started),
+          ...status,
+          receipt: {
+            ...status.receipt,
+            command_id: commandId,
+            response_id: turn?.response_binding?.response_id ?? status.receipt.response_id,
+          },
           status: turn === undefined ? 'queued' : completed ? 'completed' : 'in_progress',
           turn_sequence: sequence ?? null,
           observed_cursor: turn === undefined ? null : this.items.length,

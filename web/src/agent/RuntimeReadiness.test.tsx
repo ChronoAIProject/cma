@@ -322,7 +322,12 @@ it('keeps stored settings visible and defers only models until ready, including 
   });
   const draw = (runtimeReady: boolean) => (
     <CmaClientProvider client={client}>
-      <SessionSettings agentId="agt_1" active busy runtimeReady={runtimeReady} />
+      <SessionSettings
+        agentId="agt_1"
+        active
+        applyBlockedBy="startup"
+        runtimeReady={runtimeReady}
+      />
     </CmaClientProvider>
   );
   const view = render(draw(false));

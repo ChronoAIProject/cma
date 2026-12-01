@@ -130,6 +130,9 @@ impl Source {
     }
 }
 
+#[path = "incremental_text_replay_tests.rs"]
+mod incremental_text_replay_tests;
+
 pub(super) async fn retained_completed_response(f: &Fixture) -> String {
     use layer3_adapter::{ConversationUpdate, PromptIdentity, PromptResponse, TurnStopReason};
 
@@ -171,7 +174,7 @@ pub(super) async fn retained_completed_response(f: &Fixture) -> String {
             id,
             generation,
             &mut AgentMessageAssembly::default(),
-            complete,
+            &complete,
             layer2_core::now_rfc3339(),
         )
         .await

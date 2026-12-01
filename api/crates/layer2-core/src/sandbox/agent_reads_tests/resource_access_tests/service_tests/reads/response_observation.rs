@@ -10,6 +10,8 @@ use log::CountedLog;
 mod fences;
 #[path = "response_observation_memo.rs"]
 mod memo;
+#[path = "response_observation_recovery.rs"]
+mod recovery;
 
 struct Fixture {
     store: Arc<InMemorySandboxStore>,

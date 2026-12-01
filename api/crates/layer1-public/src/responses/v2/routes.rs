@@ -1,4 +1,8 @@
-use super::{error, ResponsesV2State};
+use super::{
+    error,
+    read_cycle::{read_category, ObservationFailures},
+    ResponsesV2State,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, Query, State},
@@ -8,10 +12,7 @@ use axum::{
 };
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::{
-        agent_io::{CommandStatusView, CommandSubmissionSource},
-        AgentEventStreamAuthorization,
-    },
+    sandbox::agent_io::CommandSubmissionSource,
     AgentId,
 };
 use serde::Deserialize;
@@ -19,6 +20,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
+
+#[path = "routes_authority.rs"]
+mod authority;
+use authority::authorize;
 
 #[path = "routes_output.rs"]
 pub(super) mod output;
@@ -41,7 +46,17 @@ pub(super) struct CreateV2ResponseRequest {
     binding_generation: Option<u64>,
     store: Option<bool>,
 }
-#[utoipa::path(post, path = "/api/v2/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("Idempotency-Key" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -50,7 +65,17 @@ pub(super) async fn create(
 ) -> Response {
     submit(state, auth, headers, body, None).await
 }
-#[utoipa::path(post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create_alias(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -225,17 +250,29 @@ async fn submit(
             Err(_) => return super::routing::error(super::BindingRouteError::SenderUnavailable),
         }
     }
-    let admitted = match state
-        .commands
-        .admit_at_binding_revision(
-            &auth.context,
-            credential.value(),
-            CommandSubmissionSource::Api,
-            submission.clone(),
-            policy_revision,
-        )
-        .await
-    {
+    let admission = if binding {
+        state
+            .commands
+            .admit_at_binding_revision(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission.clone(),
+                policy_revision,
+            )
+            .await
+    } else {
+        state
+            .commands
+            .admit(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission.clone(),
+            )
+            .await
+    };
+    let admitted = match admission {
         Ok(value) => value,
         Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
             layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict,
@@ -267,8 +304,14 @@ async fn submit(
             }
         }
         Err(value) if binding => return error::binding_admission(value),
+        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
+            layer2_core::sandbox::agent_io::CommandLedgerError::KnownAborted,
+        )) if headers.contains_key("idempotency-key") => return error::admission_aborted(),
         Err(value) => return error::admission(value),
     };
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), true, None);
+    failures.bind(&admitted.receipt);
     let authorization = match state
         .reads
         .authorize_event_stream(
@@ -279,7 +322,10 @@ async fn submit(
         .await
     {
         Ok(value) => value,
-        Err(value) => return error::read(value),
+        Err(value) => {
+            failures.record_open(("authorization_open", read_category(&value)));
+            return error::read(value);
+        }
     };
     super::stream::open(
         state,
@@ -287,11 +333,19 @@ async fn submit(
         admitted.receipt,
         None,
         Some(admitted.turn_sequence.is_some()),
+        failures,
     )
     .await
 }
 
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}", tag = "responses v2", params(("response_id" = String, Path)), responses((status = 200, body = super::V2ResponseObject), (status = 404, body = Value)))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}", tag = "responses v2",
+    params(("response_id" = String, Path)),
+    responses(
+        (status = 200, body = super::V2ResponseObject),
+        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn retrieve(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -302,14 +356,13 @@ pub(super) async fn retrieve(
         return error::unauthenticated();
     };
     match query { Ok(Query(query)) if query.is_empty() => {}, _ => return error::field("query", "responses_field_unsupported", "Retrieve the durable response without query parameters. Use the documented events extension for replay.") }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
+    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id), None).await {
         Ok(value) => value,
         Err(value) => return *value,
     };
     match super::stream::snapshot(&state, &authorization, &status.receipt).await {
         Ok((response, _)) => {
             if state.reads.shared_observation_enabled()
-                && layer2_core::sandbox::agent_observation::observation_agent().is_some()
                 && serde_json::to_vec(&response).map_or(true, |bytes| {
                     bytes.len() > layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES
                 })
@@ -326,7 +379,18 @@ pub(super) async fn retrieve(
 pub(super) struct ReplayQuery {
     starting_after: Option<u64>,
 }
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2", params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream")))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2",
+    params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)),
+    responses(
+        (status = 200, description = "Response event stream. If starting_after or Last-Event-ID is ahead of durable events and the cursor is checked after headers, the stream sends one event: error frame with JSON data carrying code invalid_replay_cursor and no SSE id, then closes.", body = String, content_type = "text/event-stream"),
+        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid replay cursor before the stream opens (invalid_replay_cursor). Includes malformed, conflicting, and overflowing cursors, or a future cursor detected before headers.", body = error::ResponsesV2ErrorEnvelope),
+        (status = 429, description = "Replay admission capacity exhausted", body = crate::rest::ProblemDocument,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay")))
+    )
+)]
 pub(super) async fn replay(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -378,39 +442,33 @@ pub(super) async fn replay(
             "The query cursor and Last-Event-ID must agree.",
         );
     }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
-        Ok(value) => value,
-        Err(value) => return *value,
-    };
+    let after = query.starting_after.or(header);
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), false, after);
+    let (authorization, status) =
+        match authorize(&state, &auth, &AgentResponseId(id), Some(&mut failures)).await {
+            Ok(value) => value,
+            Err(value) => return *value,
+        };
+    if after == Some(u64::MAX) {
+        return error::field(
+            "starting_after",
+            "invalid_replay_cursor",
+            "The replay cursor is out of range.",
+        );
+    }
     super::stream::open(
         state,
         authorization,
         status.receipt,
-        query.starting_after.or(header),
+        after,
         // Replay is already an established read path. Preserve its legacy
         // cursor error contract while allowing submit to use the unbound
         // header fast path; a bound replay still carries the known hint.
         status.turn_sequence.map(|_| true),
+        failures,
     )
     .await
-}
-async fn authorize(
-    state: &ResponsesV2State,
-    auth: &AuthenticatedResourceCaller,
-    id: &AgentResponseId,
-) -> Result<(AgentEventStreamAuthorization, CommandStatusView), Box<Response>> {
-    let credential = auth.credential.as_ref().map(|value| value.value());
-    let value = state
-        .commands
-        .response_status(&auth.context, credential, id)
-        .await
-        .map_err(|value| Box::new(error::admission(value)))?;
-    let authorization = state
-        .reads
-        .authorize_event_stream(&auth.context, credential, &value.receipt.agent_id)
-        .await
-        .map_err(|value| Box::new(error::read(value)))?;
-    Ok((authorization, value))
 }
 
 #[utoipa::path(get, path = "/api/v2", tag = "responses v2", responses((status = 200, body = Value)))]

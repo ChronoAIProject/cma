@@ -214,19 +214,7 @@ impl NativeCodex {
             .as_ref()
             .ok_or(SubscriptionError::Unavailable)?
             .join("auth.json");
-        let metadata = tokio::fs::symlink_metadata(&path)
-            .await
-            .map_err(|_| SubscriptionError::InvalidAccount)?;
-        if !metadata.is_file() || metadata.len() > 128 * 1024 {
-            return Err(SubscriptionError::InvalidAccount);
-        }
-        let cache = SecretValue::new(
-            tokio::fs::read_to_string(&path)
-                .await
-                .map_err(|_| SubscriptionError::Unavailable)?,
-        );
-        SubscriptionTokens::from_native_cache(&cache)?;
-        Ok(cache)
+        read_native_cache(&path).await
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, SubscriptionError> {
@@ -290,6 +278,43 @@ impl NativeCodex {
         }
     }
 }
+
+async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {
+    use std::os::unix::fs::MetadataExt as _;
+    const MAX_BYTES: u64 = 128 * 1024;
+
+    // A native atomic replacement must be read through the descriptor we check.
+    let mut file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .await
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    let metadata = file
+        .metadata()
+        .await
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    if !metadata.is_file()
+        || metadata.len() > MAX_BYTES
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(SubscriptionError::InvalidAccount);
+    }
+    let mut text = Zeroizing::new(String::new());
+    (&mut file)
+        .take(MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .await
+        .map_err(|_| SubscriptionError::Unavailable)?;
+    let cache = SecretValue::new(std::mem::take(&mut *text));
+    SubscriptionTokens::from_native_cache(&cache)?;
+    Ok(cache)
+}
+
+#[cfg(test)]
+#[path = "native_codex_cache_tests.rs"]
+mod cache_tests;
 
 impl Drop for NativeCodex {
     fn drop(&mut self) {

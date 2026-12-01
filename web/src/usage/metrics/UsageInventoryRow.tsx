@@ -1,26 +1,38 @@
 import { useState, type ReactNode } from 'react';
 import type { UsageMetricRow } from '@cma/client';
-import { StatusBadge } from '../../ui/Badge';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { TableCell } from '../../ui/Table';
 import { UsageIdentity } from './UsageIdentity';
 import { AllocationCoverageStatus } from './AllocationCoverageStatus';
+import { usageRowStatusPresentation } from './lifecyclePresentation';
 import { displayQuantity, metricTime, metricValue, type Metric } from './model';
+import { sandboxRowBaseName, sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function UsageInventoryRow({
   row,
+  identity,
+  disambiguated = false,
   admin,
   measured,
+  reportStale = false,
   onDetail,
   actions,
 }: {
   readonly row: UsageMetricRow;
+  readonly identity?: string;
+  readonly disambiguated?: boolean;
   readonly admin: boolean;
   readonly measured: boolean;
-  readonly onDetail: (row: UsageMetricRow) => void;
-  readonly actions?: (row: UsageMetricRow) => ReactNode;
+  readonly reportStale?: boolean;
+  readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
+  readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
 }) {
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const statusPresentation = usageRowStatusPresentation(row, { reportStale });
+  const displayName = sandboxRowBaseName(row.name);
+  const rowIdentity = identity ?? sandboxRowIdentity(row);
+  const detailsLabel = `Details · ${displayQuantity(row.agent_count)} ${row.agent_count === 1 ? 'Agent' : 'Agents'}`;
   return (
     <tr>
       <TableCell>
@@ -28,12 +40,20 @@ export function UsageInventoryRow({
           <Button
             size="sm"
             placement="usage-inventory-name__button"
-            title={row.name || 'Unnamed Sandbox'}
-            onClick={() => onDetail(row)}
+            title={displayName}
+            aria-label={disambiguated || !row.name.trim() ? rowIdentity : undefined}
+            data-usage-sandbox-trigger={row.sandbox_id}
+            onClick={(event) => onDetail(row, event.currentTarget)}
           >
-            {row.name || 'Unnamed Sandbox'}
+            {displayName}
           </Button>
-          <StatusBadge status={row.status} />
+          <Badge tone={statusPresentation.tone} wrap>
+            {statusPresentation.label}
+          </Badge>
+        </div>
+        <div className="usage-inventory-id">
+          <span className="usage-metric-id">Sandbox ID</span>
+          <UsageIdentity label="Sandbox ID" value={row.sandbox_id} context={rowIdentity} />
         </div>
         <div className="usage-inventory-secondary">
           {admin && (
@@ -45,17 +65,19 @@ export function UsageInventoryRow({
             className="usage-inventory-meta"
             onToggle={(event) => setMetadataOpen(event.currentTarget.open)}
           >
-            <summary>
-              Details · {displayQuantity(row.agent_count)}{' '}
-              {row.agent_count === 1 ? 'Agent' : 'Agents'}
-            </summary>
+            <summary aria-label={`${detailsLabel} for ${rowIdentity}`}>{detailsLabel}</summary>
             {metadataOpen && (
               <>
-                <UsageIdentity label="Sandbox ID" value={row.sandbox_id} />
-                {admin && <UsageIdentity label="Owner ID" value={row.owner.subject} />}
+                {admin && (
+                  <UsageIdentity label="Owner ID" value={row.owner.subject} context={rowIdentity} />
+                )}
                 <span className="usage-metric-id">Runtime image</span>
                 {row.runtime_version ? (
-                  <UsageIdentity label="runtime image" value={row.runtime_version} />
+                  <UsageIdentity
+                    label="runtime image"
+                    value={row.runtime_version}
+                    context={rowIdentity}
+                  />
                 ) : (
                   <span>Not bound</span>
                 )}
@@ -66,8 +88,12 @@ export function UsageInventoryRow({
             )}
           </details>
         </div>
-        <AllocationCoverageStatus value={row.allocated_period} />
-        {actions && <div className="usage-metric-actions">{actions(row)}</div>}
+        <AllocationCoverageStatus
+          value={row.allocated_period}
+          scope="sandbox"
+          context={rowIdentity}
+        />
+        {actions && <div className="usage-metric-actions">{actions(row, rowIdentity)}</div>}
       </TableCell>
       {(['cpu', 'memory', 'disk'] as const).map((metric) => (
         <TableCell key={metric} align="end">

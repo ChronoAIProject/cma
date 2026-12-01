@@ -87,6 +87,11 @@ pub(crate) async fn compose(
     let mut journal = Journal::new((*state.records).clone(), state.master_keys.clone())
         .with_activity(state.activity.clone())
         .with_execution_verifiers(state.providers.execution_verifiers.clone());
+    if config.routing.external_outcome_observation_enabled {
+        journal.external_outcomes = Some(Default::default());
+    }
+    journal.accepted_answer_receipts =
+        config.routing.accepted_answer_receipts_enabled && deps.partitions.is_some();
     if let Some(partitions) = &deps.partitions {
         plans = plans.with_admission_queue(Arc::new(partitions.clone()));
         journal = journal.with_partitions(partitions.clone());
@@ -113,10 +118,8 @@ pub(crate) async fn compose(
         } else {
             Default::default()
         };
-    let stream_monitor = deps
-        .partitions
-        .as_ref()
-        .map(|_| crate::turns::routed::StreamMonitor::new(journal.clone(), deps.custom.clone()));
+    let stream_monitor =
+        crate::turns::routed::StreamMonitor::new(journal.clone(), deps.custom.clone());
     let coordinator = DeliveryCoordinator::new(deps.delivery).with_custom_stream(deps.custom);
     let mut media_effects: Option<Arc<dyn crate::replicas::effects::EffectExecutor>> = None;
     let media_scheduler = if media_ready {
@@ -186,6 +189,8 @@ pub(crate) async fn compose(
     } else {
         delivery
     };
+    let sync_delivery = delivery.stream_relay_enabled();
+    state.routed_custom_sync_enabled = sync_delivery && config.routing.admission_enabled;
     let tools = delivery.tool_replies();
     let tool_replies = Arc::new(if deps.partitions.is_some() {
         tools
@@ -194,9 +199,12 @@ pub(crate) async fn compose(
     } else {
         tools
     });
-    let executor: Arc<dyn crate::turns::routed::scheduler::TargetExecutor> = Arc::new(
-        RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery),
-    );
+    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery)
+        .with_preparation_acknowledgement(config.routing.preparation_acknowledgement_enabled);
+    if deps.partitions.is_none() && config.routing.legacy_recovery_pacing_enabled {
+        executor = executor.with_legacy_recovery_pacing();
+    }
+    let executor: Arc<dyn crate::turns::routed::scheduler::TargetExecutor> = Arc::new(executor);
     let (recovery, executor, replica_routes) = if deps.partitions.is_some() {
         let effects = match media_effects {
             Some(media) => tool_replies.replica_effect_executor_with_media(media),
@@ -228,7 +236,7 @@ pub(crate) async fn compose(
     } else {
         (recovery, executor, axum::Router::new())
     };
-    let (scheduler, schedule) = Scheduler::new(
+    let (mut scheduler, schedule) = Scheduler::new(
         recovery,
         executor,
         ScheduleConfig {
@@ -241,6 +249,11 @@ pub(crate) async fn compose(
             ..Default::default()
         },
     )?;
+    if let Some(partitions) = &deps.partitions {
+        scheduler = scheduler
+            .with_idle_sweep_max(std::time::Duration::from_secs(1))
+            .with_wake(partitions.discovery_wake());
+    }
     let replay_providers = config
         .providers
         .iter()
@@ -265,8 +278,8 @@ pub(crate) async fn compose(
         )
         .with_admissions_enabled(config.routing.admission_enabled)
         .with_quoted_context(config.routing.quoted_context_enabled)
-        .with_sync_delivery(true)
-        .with_stream_monitor(stream_monitor)
+        .with_sync_delivery(sync_delivery)
+        .with_stream_monitor(Some(stream_monitor))
         .with_custom_media_providers(state.custom_existing_agent_media_providers.clone()),
     );
     Ok(Some(Composition {

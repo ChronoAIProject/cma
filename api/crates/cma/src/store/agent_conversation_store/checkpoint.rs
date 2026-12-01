@@ -4,9 +4,15 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::bson::{Bson, Document, Timestamp};
+use mongodb::options::ReadConcern;
 
 use super::*;
-use crate::store::sandbox_mongo::record_bson;
+use crate::store::sandbox_mongo::{commit_checkpoint, record_bson};
+use crate::telemetry::agent_output::terminal::{
+    commit_confirmed, commit_is_observed, commit_retry, commit_started,
+};
+use layer3_adapter::terminal_observation::Outcome;
+use tokio::time::Instant;
 
 pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
 
@@ -46,6 +52,10 @@ pub(in crate::store) fn read(
     checkpoint.validate()?;
     Ok(Some(checkpoint))
 }
+
+mod published_text;
+
+pub(in crate::store) use published_text::finish_published_text;
 
 pub(super) async fn load(
     store: &MongoSandboxStore,
@@ -137,18 +147,25 @@ async fn commit_inner(
     }
     let adoption = match (&authority, mutation.as_ref()) {
         (Authority::Live, Some(mutation)) => {
-            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next))).await?
+            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
+                .await
+                .map_err(|error| match error {
+                    SandboxStoreError::Unavailable(detail) => {
+                        SandboxStoreError::AgentMessageUpdateUnpublished(detail)
+                    }
+                    error => error,
+                })?
         }
         _ => None,
     };
     let mut last_transient = None;
+    commit_started();
     for attempt in 0..TRANSACTION_ATTEMPTS {
-        if attempt > 0 {
-            tokio::task::yield_now().await;
-        }
+        contention::backoff(attempt).await;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => {
+                commit_retry(Outcome::Unavailable);
                 last_transient = Some(error.to_string());
                 continue;
             }
@@ -157,6 +174,7 @@ async fn commit_inner(
         let mut scope = match TransactionScope::start(&mut session).await {
             Ok(scope) => scope,
             Err(error) if is_transient(&error) => {
+                commit_retry(Outcome::Unavailable);
                 last_transient = Some(error.to_string());
                 continue;
             }
@@ -176,10 +194,14 @@ async fn commit_inner(
         let (outcome, publication) = match applied {
             Ok(outcome) => outcome,
             Err(ApplyError::Domain(error)) => {
+                if matches!(error, SandboxStoreError::Conflict) {
+                    commit_retry(Outcome::Conflict);
+                }
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                commit_retry(Outcome::Conflict);
                 let _ = session.abort_guarded().await;
                 last_transient = Some(error.to_string());
                 continue;
@@ -202,6 +224,7 @@ async fn commit_inner(
                 crate::store::agent_ownership::FenceError::Driver(error)
                     if is_transient(&error) =>
                 {
+                    commit_retry(Outcome::Conflict);
                     last_transient = Some("checkpoint ownership fence aborted".into());
                     continue;
                 }
@@ -212,15 +235,30 @@ async fn commit_inner(
                 }
             }
         }
-        let published = publication.is_some();
-        match commit_transaction(&mut session).await {
+        let previous_revision = mutation
+            .as_ref()
+            .map(|mutation| mutation.expected_agent_revision);
+        match commit_checkpoint(&mut session).await {
             CommitOutcome::Committed => {
-                if published {
-                    crate::telemetry::work::published(&outcome.appended, "committed");
+                commit_confirmed((outcome.turn_closed && commit_is_observed()).then(Instant::now));
+                if let Some(receipt) = &publication {
+                    if let Some(previous_revision) = previous_revision {
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            "message_checkpoint",
+                            "committed",
+                        );
+                    }
+                    publish_work(store, &outcome.appended, "committed");
                 }
                 return Ok(outcome);
             }
-            CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
+            CommitOutcome::Retry(error) => {
+                commit_retry(Outcome::Conflict);
+                last_transient = Some(error.to_string());
+            }
             CommitOutcome::Unknown(error) => {
                 let snapshot_time = session.operation_time().ok_or_else(|| {
                     SandboxStoreError::Unavailable(format!(
@@ -234,33 +272,47 @@ async fn commit_inner(
                     Authority::Capacity(proof) => Some(proof.clone()),
                     _ => None,
                 };
-                return wait_for_reconciliation("agent message commit", async move {
-                    let confirmed = Box::pin(reconcile(
-                        &store,
-                        &current.id,
-                        &next,
-                        snapshot_time,
-                        reanchor,
-                        capacity.as_deref(),
-                        publication.as_ref(),
-                    ))
-                    .await?
-                    .ok_or_else(|| {
-                        SandboxStoreError::Unavailable(format!(
-                            "agent message commit remained unknown: {unresolved}"
+                let observed = commit_is_observed();
+                let (confirmed, confirmed_at) =
+                    wait_for_reconciliation("agent message commit", async move {
+                        let confirmed = Box::pin(reconcile(
+                            &store,
+                            &current.id,
+                            &next,
+                            snapshot_time,
+                            reanchor,
+                            capacity.as_deref(),
+                            publication.as_ref(),
                         ))
-                    })?;
-                    if published {
-                        crate::telemetry::work::published(&confirmed.appended, "reconciled");
-                    }
-                    Ok(confirmed)
-                })
-                .await
-                .map_err(|deadline| {
-                    SandboxStoreError::Unavailable(format!(
-                        "{deadline}; ambiguous commit: {commit_error}"
-                    ))
-                })?;
+                        .await?
+                        .ok_or_else(|| {
+                            SandboxStoreError::Unavailable(format!(
+                                "agent message commit remained unknown: {unresolved}"
+                            ))
+                        })?;
+                        let confirmed_at = (observed && confirmed.turn_closed).then(Instant::now);
+                        if let Some(receipt) = &publication {
+                            if let Some(previous_revision) = previous_revision {
+                                crate::telemetry::work::admission_writer_committed(
+                                    &receipt.agent,
+                                    previous_revision,
+                                    &receipt.logs,
+                                    "message_checkpoint",
+                                    "reconciled",
+                                );
+                            }
+                            publish_work(&store, &confirmed.appended, "reconciled");
+                        }
+                        Ok::<_, SandboxStoreError>((confirmed, confirmed_at))
+                    })
+                    .await
+                    .map_err(|deadline| {
+                        SandboxStoreError::Unavailable(format!(
+                            "{deadline}; ambiguous commit: {commit_error}"
+                        ))
+                    })??;
+                commit_confirmed(confirmed_at);
+                return Ok(confirmed);
             }
             CommitOutcome::Failed(error) => {
                 return Err(SandboxStoreError::Unavailable(error.to_string()))

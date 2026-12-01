@@ -17,6 +17,65 @@ const permissions: TreePermissions = {
 };
 const settled = { busy: false, stale: false, needsConnections: false };
 
+function pauseResult(actions: readonly ('observe' | 'retire')[], saving = false): SandboxSummary {
+  return {
+    ...pausing,
+    status: 'pausing',
+    lifecycle: {
+      ...pausing.lifecycle!,
+      checkpoint: saving
+        ? { phase: 'capture', startedAt: pausing.lifecycle!.operation!.startedAt, epoch: 1 }
+        : undefined,
+      result: {
+        state: 'recoverable_pending',
+        code: 'lifecycle_wait_exceeded',
+        startedAt: pausing.lifecycle!.operation!.startedAt,
+        continuing: true,
+        actions,
+      },
+    },
+  };
+}
+
+it.each([false, true])(
+  'honors advertised retirement during a pause with checkpoint=%s',
+  (saving) => {
+    const sandbox = pauseResult(['observe', 'retire'], saving);
+    const context = { ...settled, lifecycleBusy: true };
+    expect(
+      row(sandboxHeaderMenu(sandbox, permissions, context, false), 'delete_sandbox'),
+    ).toMatchObject({ disabled: false });
+  },
+);
+
+it('explains why Delete is unavailable when a pause only advertises observation', () => {
+  expect(
+    row(sandboxHeaderMenu(pauseResult(['observe']), permissions, settled, false), 'delete_sandbox'),
+  ).toMatchObject({ disabled: true, reason: /View progress/ });
+});
+
+it('does not use retirement eligibility from a previous pause', () => {
+  const sandbox = pauseResult(['observe', 'retire']);
+  const lifecycle = sandbox.lifecycle!;
+  expect(
+    row(
+      sandboxHeaderMenu(
+        {
+          ...sandbox,
+          lifecycle: {
+            ...lifecycle,
+            operation: { ...lifecycle.operation!, startedAt: '2026-10-22T00:00:00Z' },
+          },
+        },
+        permissions,
+        settled,
+        false,
+      ),
+      'delete_sandbox',
+    ),
+  ).toMatchObject({ disabled: true });
+});
+
 it('allows deleting a parked runtime update despite retained lifecycle work', () => {
   const menu = sandboxHeaderMenu(
     parkedRuntimeUpdateFixture(),

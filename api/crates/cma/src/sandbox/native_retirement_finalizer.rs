@@ -5,23 +5,30 @@ use std::{
 };
 
 use layer2_core::sandbox::store::{
-    SandboxLifecycleExecutionStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
-    SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError, WorkAuthority,
+    AgentStore, SandboxLifecycleExecutionStore, SandboxReconciliationStore,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
+    WorkAuthority,
 };
 use layer2_core::sandbox::{Sandbox, SandboxInterruptionCause, SandboxStatus, SandboxWorkStep};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
-use layer3_adapter::{AdapterError, RuntimeAdoptionRequest, RuntimeRetirement, SandboxAdapter};
-
-use crate::store::native_retirement_action::{
-    RetirementAction, RetirementPhase, RetirementRecords,
+use layer3_adapter::{
+    AdapterError, RuntimeAdoptionRequest, RuntimeObservation, RuntimeRetirement, SandboxAdapter,
 };
 
+use crate::store::native_retirement_action::{
+    capture::RetirementCaptureConsumer, RetirementAction, RetirementPhase, RetirementRecords,
+};
+
+mod dispatch;
+mod receiver;
+
 trait RetirementStore:
-    SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore
+    SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + AgentStore
 {
 }
-impl<S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore> RetirementStore
-    for S
+impl<
+        S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + AgentStore,
+    > RetirementStore for S
 {
 }
 
@@ -40,6 +47,9 @@ pub(crate) struct NativeRetirementFinalizer {
     clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
     records: Arc<dyn RetirementRecords>,
     admit: bool,
+    capture: Option<Arc<dyn RetirementCaptureConsumer>>,
+    capture_admission: Option<crate::agent_lifecycle::LifecycleDrain>,
+    probe_unreachable: bool,
 }
 
 impl NativeRetirementFinalizer {
@@ -51,7 +61,11 @@ impl NativeRetirementFinalizer {
         admit: bool,
     ) -> Self
     where
-        S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + 'static,
+        S: SandboxStore
+            + SandboxReconciliationStore
+            + SandboxLifecycleExecutionStore
+            + AgentStore
+            + 'static,
     {
         Self {
             store,
@@ -59,8 +73,26 @@ impl NativeRetirementFinalizer {
             deployment,
             records,
             admit,
+            capture: None,
+            capture_admission: None,
+            probe_unreachable: false,
             clock: Arc::new(SystemTime::now),
         }
+    }
+
+    pub(crate) fn with_capture(
+        mut self,
+        capture: Arc<dyn RetirementCaptureConsumer>,
+        admission: Option<crate::agent_lifecycle::LifecycleDrain>,
+    ) -> Self {
+        self.capture = Some(capture);
+        self.capture_admission = admission;
+        self
+    }
+
+    pub(crate) fn with_unreachable_probe(mut self, enabled: bool) -> Self {
+        self.probe_unreachable = enabled;
+        self
     }
 
     #[cfg(test)]
@@ -156,8 +188,23 @@ impl NativeRetirementFinalizer {
                 "retirement custody identity changed",
             ));
         }
-        if present {
-            if !self.runtime_identity_unchanged(original, &request).await {
+        if let Some(observed) = present {
+            let stopped = matches!(
+                observed.lifecycle.state.as_str(),
+                "suspended" | "terminating"
+            ) && action
+                .as_ref()
+                .is_some_and(|action| action.phase == RetirementPhase::Dispatching);
+            if stopped && !after_graceful_stop {
+                return Ok(RetirementOutcome::GracefulWithCustody);
+            }
+            let probe_owns_identity = action.as_ref().map_or(self.probe_unreachable, |action| {
+                action.observation.receiver.pod.is_uid_only()
+            });
+            if !stopped
+                && !probe_owns_identity
+                && !self.runtime_identity_unchanged(original, &request).await
+            {
                 return Ok(RetirementOutcome::ProviderPending(
                     "retirement runtime identity changed or was refused",
                 ));
@@ -168,8 +215,11 @@ impl NativeRetirementFinalizer {
             let Some(current) = action.as_mut() else {
                 return Ok(RetirementOutcome::GracefulPending);
             };
-            if let Some(outcome) = self
-                .dispatch(
+            let outcome = if stopped {
+                self.dispatch_suspended(original, holder, provider, &request, current)
+                    .await?
+            } else {
+                self.dispatch(
                     original,
                     holder,
                     provider,
@@ -178,7 +228,8 @@ impl NativeRetirementFinalizer {
                     after_graceful_stop,
                 )
                 .await?
-            {
+            };
+            if let Some(outcome) = outcome {
                 return Ok(outcome);
             }
         }
@@ -232,6 +283,20 @@ impl NativeRetirementFinalizer {
 
     pub(crate) async fn holds_custody(&self, sandbox: &Sandbox) -> Result<bool, SandboxStoreError> {
         Ok(Self::applies(sandbox) && self.records.action(&sandbox.id).await?.is_some())
+    }
+
+    pub(crate) async fn has_dispatched(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(Self::applies(sandbox)
+            && self
+                .records
+                .action(&sandbox.id)
+                .await?
+                .is_some_and(|action| {
+                    action.matches(sandbox) && action.phase == RetirementPhase::Dispatching
+                }))
     }
 
     pub(crate) fn admission_enabled(&self) -> bool {
@@ -291,7 +356,7 @@ impl NativeRetirementFinalizer {
         &self,
         sandbox: &Sandbox,
         request: &RuntimeAdoptionRequest,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<Option<RuntimeObservation>, &'static str> {
         let inventory =
             match tokio::time::timeout(Duration::from_secs(30), self.adapter.runtime_inventory())
                 .await
@@ -307,89 +372,9 @@ impl NativeRetirementFinalizer {
         }) {
             return Err("retirement inventory contains changed authority");
         }
-        Ok(inventory.iter().any(|item| item.handle == request.handle))
-    }
-
-    async fn admit_action(
-        &self,
-        sandbox: &Sandbox,
-        provider: &dyn RuntimeRetirement,
-        request: &RuntimeAdoptionRequest,
-    ) -> Result<Option<RetirementAction>, SandboxStoreError> {
-        let Some((observation, fences)) = self
-            .records
-            .observation(&sandbox.id)
-            .await?
-            .filter(|(observation, _)| observation.matches(sandbox))
-        else {
-            return Ok(None);
-        };
-        let children = super::live_agent_stopper::retirement_agents(self.store.as_ref(), sandbox)
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let action = RetirementAction::new(sandbox, observation, &children, fences)?;
-        if probe(provider, request, &action).await != Some(true) {
-            return Ok(None);
-        }
-        self.records.admit(sandbox, &action).await?;
-        Ok(Some(action))
-    }
-
-    async fn dispatch(
-        &self,
-        parent: &Sandbox,
-        holder: &str,
-        provider: &dyn RuntimeRetirement,
-        request: &RuntimeAdoptionRequest,
-        action: &mut RetirementAction,
-        after_graceful_stop: bool,
-    ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
-        if !after_graceful_stop {
-            match probe(provider, request, action).await {
-                Some(true) => {}
-                Some(false) if action.phase == RetirementPhase::Admitted => {
-                    self.records.transition(parent, action, None).await?;
-                    return Ok(Some(RetirementOutcome::GracefulPending));
-                }
-                Some(false) => {
-                    // The previous provider call may still be in flight.
-                    // Resume normal closes while retaining the same custody.
-                    return Ok(Some(RetirementOutcome::GracefulWithCustody));
-                }
-                None => {
-                    return Ok(Some(RetirementOutcome::ProviderPending(
-                        "retirement receiver proof is unavailable",
-                    )))
-                }
-            }
-        }
-        if action.phase == RetirementPhase::Admitted {
-            let mut dispatched = action.clone();
-            dispatched.phase = RetirementPhase::Dispatching;
-            self.records
-                .transition(parent, action, Some(&dispatched))
-                .await?;
-            *action = dispatched;
-        }
-        if !self.current(parent, holder).await? {
-            return Ok(Some(RetirementOutcome::Superseded));
-        }
-        if self.records.action(&parent.id).await?.as_ref() != Some(action) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if !matches!(
-            tokio::time::timeout(
-                Duration::from_secs(180),
-                provider.retire_unreachable(request, &action.observation.receiver.pod),
-            )
-            .await,
-            Ok(Ok(())),
-        ) {
-            return Ok(Some(RetirementOutcome::ProviderPending(
-                "native retirement deletion remains unconfirmed",
-            )));
-        }
-        Ok(None)
+        Ok(inventory
+            .into_iter()
+            .find(|item| item.handle == request.handle))
     }
 
     async fn current(&self, original: &Sandbox, holder: &str) -> Result<bool, SandboxStoreError> {
@@ -420,7 +405,11 @@ async fn probe(
     action: &RetirementAction,
 ) -> Option<bool> {
     tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(if action.observation.receiver.pod.is_uid_only() {
+            15
+        } else {
+            5
+        }),
         provider.challenge_retirement_receiver(request, &action.observation.receiver),
     )
     .await

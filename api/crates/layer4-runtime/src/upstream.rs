@@ -162,13 +162,18 @@ pub(crate) struct PreparedProxies {
 impl PreparedProxies {
     pub(crate) async fn bind(config: &RuntimeConfig) -> Result<Self> {
         let mut proxies = Vec::new();
-        for proxy in [&config.model_proxy, &config.platform_proxy]
-            .into_iter()
-            .flatten()
-        {
-            proxies.push(
-                bind_proxy(proxy, config.model_credit_required && proxy.role == "model").await?,
-            );
+        if let Some(model) = &config.model_proxy {
+            proxies.push(bind_proxy(model, config.model_credit_required).await?);
+        }
+        if let Some(platform) = &config.platform_proxy {
+            proxies.push(bind_proxy(platform, false).await?);
+            if let Some(bind) = platform_loopback_alias(platform.bind) {
+                let alias = ProxyConfig {
+                    bind,
+                    ..platform.clone()
+                };
+                proxies.push(bind_proxy(&alias, false).await?);
+            }
         }
         let github = match &config.github_proxy {
             Some(config) => Some(crate::github_proxy::PreparedGithubProxy::bind(config).await?),
@@ -195,6 +200,17 @@ impl PreparedProxies {
         for proxy in self.proxies {
             spawn_proxy(proxy, credential.clone());
         }
+    }
+}
+
+// Preserve both fixed platform addresses across Runtime/Agent Manager upgrades.
+fn platform_loopback_alias(bind: std::net::SocketAddr) -> Option<std::net::SocketAddr> {
+    let legacy = std::net::SocketAddr::from(([127, 0, 0, 2], 9092));
+    let canonical = std::net::SocketAddr::from(([127, 0, 0, 1], 9092));
+    match bind {
+        addr if addr == legacy => Some(canonical),
+        addr if addr == canonical => Some(legacy),
+        _ => None,
     }
 }
 
@@ -273,6 +289,7 @@ fn proxy_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
 }
 
 async fn forward(State(state): State<ProxyState>, request: Request) -> Response {
+    let received_at = tokio::time::Instant::now();
     if state
         .allowed_host
         .is_some_and(|host| !allowed_request_host(&request, host))
@@ -292,15 +309,23 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     };
     let (parts, body) = request.into_parts();
     let route = credential.github_route.as_ref();
-    let github_client = state.github_client.as_ref().filter(|_| {
-        github_write::is_write(
-            state.allowed_host,
-            state.model_proxy,
-            &parts.method,
-            &parts.uri,
-            route,
-        )
-    });
+    let github_write = state
+        .github_client
+        .as_ref()
+        .filter(|_| {
+            github_write::is_write(
+                state.allowed_host,
+                state.model_proxy,
+                &parts.method,
+                &parts.uri,
+                route,
+            )
+        })
+        .map(|client| {
+            let observation =
+                github_write::WriteObservation::new(route, credential.generation, received_at);
+            (client, observation)
+        });
     let github_scope = credential.github_route.as_ref().and_then(|route| {
         let scoped = route.repository_scope.as_ref()?;
         github_scope::is_selected_route(state.allowed_host, state.model_proxy, &parts.uri, route)
@@ -311,6 +336,10 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
         github_scope.map(|(route, _)| route),
         credential.generation,
     ) {
+        if let Some((_, observation)) = &github_write {
+            observation
+                .pre_dispatch_refusal(github_write::Phase::Ingress, "source_connection_changed");
+        }
         return (StatusCode::FORBIDDEN, "GitHub source connection changed").into_response();
     }
     let scope_read = state.allowed_host == Some("api.github.com")
@@ -335,18 +364,23 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     };
     let target = match target {
         Ok(target) => target,
-        Err(error) if github_client.is_some() => {
-            return github_write::failure(
-                StatusCode::BAD_REQUEST,
-                &error.code,
-                &error.detail,
-                false,
-                route,
-                credential.generation,
-            )
+        Err(error) => {
+            return match &github_write {
+                Some((_, observation)) => observation.failure(
+                    github_write::Phase::Ingress,
+                    StatusCode::BAD_REQUEST,
+                    &error.code,
+                    &error.detail,
+                    false,
+                    None,
+                ),
+                None => (StatusCode::BAD_REQUEST, error.detail).into_response(),
+            };
         }
-        Err(error) => return (StatusCode::BAD_REQUEST, error.detail).into_response(),
     };
+    if let Some((client, observation)) = github_write {
+        return github_write::forward(client, target, parts, body, &credential, &observation).await;
+    }
     let body = match axum::body::to_bytes(body, MAX_REQUEST_BYTES).await {
         Ok(body) => body,
         Err(_) => {
@@ -377,27 +411,12 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     } else {
         copy_request_headers(&parts.headers, outbound.headers_mut());
     }
-    let bearer = match HeaderValue::from_str(&format!("Bearer {}", credential.value)) {
-        Ok(value) => value,
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "runtime credential is not a usable header",
-            )
-                .into_response()
-        }
-    };
-    outbound.headers_mut().insert(header::AUTHORIZATION, bearer);
-    *outbound.body_mut() = Some(body.to_vec().into());
-    if github_client.is_some() {
-        github_write::set_deadline(&mut outbound);
+    if let Err(error) = insert_bearer(&mut outbound, &credential) {
+        return unusable_credential(error);
     }
-    let client = github_client.unwrap_or(&state.client);
-    let response = match client.execute(outbound).await {
+    *outbound.body_mut() = Some(body.to_vec().into());
+    let response = match state.client.execute(outbound).await {
         Ok(response) => response,
-        Err(error) if github_client.is_some() => {
-            return github_write::transport_error(&error, route, credential.generation)
-        }
         Err(error) => {
             tracing::warn!(error = %error.without_url(), "credential proxy upstream request failed");
             return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
@@ -432,6 +451,23 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     *proxied.status_mut() = status;
     copy_response_headers(&headers, proxied.headers_mut());
     proxied
+}
+
+fn insert_bearer(
+    request: &mut reqwest::Request,
+    credential: &Credential,
+) -> std::result::Result<(), header::InvalidHeaderValue> {
+    let bearer = HeaderValue::from_str(&format!("Bearer {}", credential.value))?;
+    request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    Ok(())
+}
+
+fn unusable_credential(_: header::InvalidHeaderValue) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "runtime credential is not a usable header",
+    )
+        .into_response()
 }
 
 fn allowed_request_host(request: &Request, host: &str) -> bool {

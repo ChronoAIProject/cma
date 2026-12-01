@@ -1,14 +1,20 @@
 use layer3_adapter::{ConversationUpdate, SessionUpdate};
 
 use super::conversation_fold_support::{
-    active_turn, append_bounded, approval_detail, bounded_ref as bounded, complete_first_message,
+    active_turn, approval_detail, bounded_ref as bounded, complete_first_message,
     fail_first_message, flush_message, observe_first_message, observe_operation, prompt_evidence,
     recorded_initial_tool_output, recorded_tool_output, validate_prompt_identity, wire_name,
 };
 use super::{
     Agent, AgentAvailableCommand, AgentConfigOption, AgentConversationError, AgentLogKind,
-    AgentMessageAssembly, AgentPlanStep, AgentStatus, MAX_DURABLE_AGENT_MESSAGE_BYTES,
+    AgentMessageAssembly, AgentPlanStep, AgentStatus,
 };
+
+#[path = "conversation_capture.rs"]
+mod capture;
+#[path = "conversation_fold_text.rs"]
+mod text;
+use text::fold_message_chunk;
 
 pub(super) struct ConversationChange {
     pub(super) agent: Agent,
@@ -28,6 +34,26 @@ pub(super) fn fold_update(
     update: impl std::borrow::Borrow<ConversationUpdate>,
     appended_at: &str,
     durable_tool_output: bool,
+) -> Result<FoldedConversationUpdate, AgentConversationError> {
+    fold_with_output_policy(
+        current,
+        assembly,
+        update,
+        appended_at,
+        durable_tool_output,
+        false,
+        false,
+    )
+}
+
+pub(super) fn fold_with_output_policy(
+    current: &Agent,
+    assembly: &AgentMessageAssembly,
+    update: impl std::borrow::Borrow<ConversationUpdate>,
+    appended_at: &str,
+    durable_tool_output: bool,
+    incremental_text: bool,
+    durable_exit_codes: bool,
 ) -> Result<FoldedConversationUpdate, AgentConversationError> {
     if !current.status.is_live() {
         return Err(AgentConversationError::InvalidState(
@@ -80,9 +106,14 @@ pub(super) fn fold_update(
                 appended_at,
             )
         }
-        ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(chunk)) => {
-            fold_message_chunk(current, assembly, chunk, prompt_evidence, appended_at)
-        }
+        ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(chunk)) => fold_message_chunk(
+            current,
+            assembly,
+            chunk,
+            prompt_evidence,
+            appended_at,
+            incremental_text,
+        ),
         ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(_))
         | ConversationUpdate::Said(SessionUpdate::UserMessageChunk(_)) => {
             Ok(FoldedConversationUpdate::Quiet(assembly.clone()))
@@ -94,6 +125,7 @@ pub(super) fn fold_update(
             prompt_evidence,
             appended_at,
             durable_tool_output,
+            durable_exit_codes,
         ),
         ConversationUpdate::Asked(request) => {
             let turn = active_turn(current)?;
@@ -264,49 +296,6 @@ pub(super) fn fold_update(
     }
 }
 
-fn fold_message_chunk(
-    current: &Agent,
-    assembly: &AgentMessageAssembly,
-    chunk: &layer3_adapter::ContentChunk,
-    prompt_evidence: bool,
-    appended_at: &str,
-) -> Result<FoldedConversationUpdate, AgentConversationError> {
-    active_turn(current)?;
-    let layer3_adapter::ContentBlock::Text(text) = &chunk.content else {
-        return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
-    };
-    let message_id = chunk.message_id.as_ref().map(|id| id.0.to_string());
-    let mut agent = current.clone();
-    let mut next_assembly = assembly.clone();
-    let mut logs = Vec::new();
-    if !next_assembly.content.is_empty() && next_assembly.message_id != message_id {
-        logs.extend(flush_message(&next_assembly));
-        next_assembly = AgentMessageAssembly::default();
-    }
-    next_assembly.message_id = message_id;
-    next_assembly.prompt_evidence =
-        (next_assembly.content.is_empty() || next_assembly.prompt_evidence) && prompt_evidence;
-    append_bounded(
-        &mut next_assembly.content,
-        &text.text,
-        MAX_DURABLE_AGENT_MESSAGE_BYTES,
-    );
-    observe_first_message(&mut agent, prompt_evidence, appended_at, &mut logs)?;
-    observe_operation(&mut agent, prompt_evidence, false, appended_at, &mut logs)?;
-    if logs.is_empty() {
-        return Ok(FoldedConversationUpdate::Quiet(next_assembly));
-    }
-    changed(
-        agent,
-        logs,
-        next_assembly,
-        None,
-        current.conversation.active_turn,
-        false,
-        appended_at,
-    )
-}
-
 fn fold_semantic_update(
     current: &Agent,
     assembly: &AgentMessageAssembly,
@@ -314,6 +303,7 @@ fn fold_semantic_update(
     prompt_evidence: bool,
     appended_at: &str,
     durable_tool_output: bool,
+    durable_exit_codes: bool,
 ) -> Result<FoldedConversationUpdate, AgentConversationError> {
     let mut agent = current.clone();
     let mut logs = flush_message(assembly);
@@ -321,7 +311,7 @@ fn fold_semantic_update(
     observe_operation(&mut agent, prompt_evidence, false, appended_at, &mut logs)?;
     let initial_output = match update {
         SessionUpdate::ToolCall(call)
-            if durable_tool_output && layer3_adapter::has_reported_file_changes(call) =>
+            if durable_tool_output && layer3_adapter::has_reported_initial_output(call) =>
         {
             recorded_initial_tool_output(call).map(|output| AgentLogKind::ToolOutputReported {
                 call_id: call.tool_call_id.0.to_string(),
@@ -331,16 +321,16 @@ fn fold_semantic_update(
         _ => None,
     };
     let kind = match update {
-        SessionUpdate::ToolCall(call) => AgentLogKind::ToolCallStarted {
+        SessionUpdate::ToolCall(call) => Some(AgentLogKind::ToolCallStarted {
             call_id: call.tool_call_id.0.to_string(),
             title: bounded(&call.title, 4 * 1024),
             kind: wire_name(&call.kind),
             status: wire_name(&call.status),
-        },
+        }),
         SessionUpdate::ToolCallUpdate(update)
             if update.fields.status.is_some() || update.fields.title.is_some() =>
         {
-            AgentLogKind::ToolCallUpdated {
+            Some(AgentLogKind::ToolCallUpdated {
                 call_id: update.tool_call_id.0.to_string(),
                 status: update
                     .fields
@@ -356,42 +346,25 @@ fn fold_semantic_update(
                     .title
                     .as_ref()
                     .map(|value| bounded(value, 4 * 1024)),
-            }
+            })
         }
-        SessionUpdate::ToolCallUpdate(update) => {
-            let Some(output) = durable_tool_output
-                .then(|| recorded_tool_output(&update.fields))
-                .flatten()
-            else {
-                return if logs.is_empty() {
-                    Ok(FoldedConversationUpdate::Quiet(assembly.clone()))
-                } else {
-                    changed(
-                        agent,
-                        logs,
-                        AgentMessageAssembly::default(),
-                        None,
-                        current.conversation.active_turn,
-                        false,
-                        appended_at,
-                    )
-                };
-            };
-            AgentLogKind::ToolOutputReported {
+        SessionUpdate::ToolCallUpdate(update) => durable_tool_output
+            .then(|| recorded_tool_output(&update.fields))
+            .flatten()
+            .map(|output| AgentLogKind::ToolOutputReported {
                 call_id: update.tool_call_id.0.to_string(),
                 output,
-            }
-        }
-        SessionUpdate::UsageUpdate(usage) => AgentLogKind::Usage {
+            }),
+        SessionUpdate::UsageUpdate(usage) => Some(AgentLogKind::Usage {
             input_tokens: 0,
             output_tokens: 0,
             context_used: usage.used,
             context_window: (usage.size > 0).then_some(usage.size),
-        },
-        SessionUpdate::CurrentModeUpdate(update) => AgentLogKind::ModeChanged {
+        }),
+        SessionUpdate::CurrentModeUpdate(update) => Some(AgentLogKind::ModeChanged {
             mode: update.current_mode_id.0.to_string(),
-        },
-        SessionUpdate::Plan(plan) => AgentLogKind::PlanSet {
+        }),
+        SessionUpdate::Plan(plan) => Some(AgentLogKind::PlanSet {
             entries: plan
                 .entries
                 .iter()
@@ -400,8 +373,8 @@ fn fold_semantic_update(
                     status: wire_name(&entry.status),
                 })
                 .collect(),
-        },
-        SessionUpdate::ConfigOptionUpdate(update) => AgentLogKind::ConfigOptionsSet {
+        }),
+        SessionUpdate::ConfigOptionUpdate(update) => Some(AgentLogKind::ConfigOptionsSet {
             options: update
                 .config_options
                 .iter()
@@ -411,35 +384,36 @@ fn fold_semantic_update(
                     kind: wire_name(&option.kind),
                 })
                 .collect(),
-        },
-        SessionUpdate::AvailableCommandsUpdate(update) => AgentLogKind::AvailableCommandsSet {
-            commands: update
-                .available_commands
-                .iter()
-                .map(|command| AgentAvailableCommand {
-                    name: bounded(&command.name, 512),
-                    description: bounded(&command.description, 4 * 1024),
-                })
-                .collect(),
-        },
-        _ => {
-            return if logs.is_empty() {
-                Ok(FoldedConversationUpdate::Quiet(assembly.clone()))
-            } else {
-                changed(
-                    agent,
-                    logs,
-                    AgentMessageAssembly::default(),
-                    None,
-                    current.conversation.active_turn,
-                    false,
-                    appended_at,
-                )
-            };
+        }),
+        SessionUpdate::AvailableCommandsUpdate(update) => {
+            Some(AgentLogKind::AvailableCommandsSet {
+                commands: update
+                    .available_commands
+                    .iter()
+                    .map(|command| AgentAvailableCommand {
+                        name: bounded(&command.name, 512),
+                        description: bounded(&command.description, 4 * 1024),
+                    })
+                    .collect(),
+            })
         }
+        _ => None,
     };
-    logs.push(kind);
+    logs.extend(kind);
     logs.extend(initial_output);
+    if durable_exit_codes {
+        logs.extend(
+            layer3_adapter::reported_tool_exit_code(update).map(|(id, exit_code)| {
+                AgentLogKind::ToolExitCodeReported {
+                    call_id: id.0.to_string(),
+                    exit_code,
+                }
+            }),
+        );
+    }
+    if logs.is_empty() {
+        return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
+    }
     changed(
         agent,
         logs,

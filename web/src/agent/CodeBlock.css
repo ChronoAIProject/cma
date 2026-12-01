@@ -34,3 +34,10 @@
 .code-block .code-block__pre {
   padding-top: 40px;
 }
+
+.code-block__copy-status {
+  margin-top: 4px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}

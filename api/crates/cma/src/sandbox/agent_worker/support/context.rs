@@ -70,31 +70,44 @@ impl AgentWorker {
         self.context(agent).await
     }
 
+    pub(in crate::sandbox::agent_worker) async fn owner_stop_context(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<AgentContext>, WorkerFailure> {
+        let (sandbox, workspace, worktree) = self.read_parents(agent, None).await?;
+        validate_parents(agent, &sandbox, &workspace, &worktree)?;
+        if !crate::sandbox::agent_process_proof::parents_permit_close_proof(
+            agent,
+            &sandbox,
+            &workspace,
+            &worktree,
+            crate::sandbox::agent_process_proof::CloseProofPurpose::SettleStop,
+        ) {
+            return Ok(None);
+        }
+        self.inspect_context(agent, sandbox, workspace, worktree, None)
+            .await
+            .map(Some)
+    }
+
     pub(in crate::sandbox::agent_worker) async fn context(
         &self,
         agent: &Agent,
+    ) -> Result<AgentContext, WorkerFailure> {
+        self.context_with_parent(agent, None).await
+    }
+
+    pub(in crate::sandbox::agent_worker) async fn context_with_parent(
+        &self,
+        agent: &Agent,
+        parent: Option<layer2_core::sandbox::Sandbox>,
     ) -> Result<AgentContext, WorkerFailure> {
         if agent.status == AgentStatus::Starting
             && agent.work.step == AgentWorkStep::OpenConversation
         {
             return self.overlapped_open_context(agent).await;
         }
-        // These IDs come from the claimed Agent. Read independently, then retain
-        // the existing error precedence and validate all lineage before adoption.
-        let (sandbox, workspace, worktree) = tokio::join!(
-            self.dependencies.store.get_sandbox(&agent.sandbox_id),
-            self.dependencies.store.get_workspace(&agent.workspace_id),
-            self.dependencies.store.get_worktree(&agent.worktree_id),
-        );
-        let sandbox = sandbox
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
-        let workspace = workspace
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
-        let worktree = worktree
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
+        let (sandbox, workspace, worktree) = self.read_parents(agent, parent).await?;
         validate_parents(agent, &sandbox, &workspace, &worktree)?;
         let command_generation = if agent.work.step == AgentWorkStep::PublishConnection {
             self.dependencies
@@ -130,18 +143,67 @@ impl AgentWorker {
                 });
             return Err(failure);
         }
+        self.inspect_context(agent, sandbox, workspace, worktree, command_generation)
+            .await
+    }
+
+    async fn read_parents(
+        &self,
+        agent: &Agent,
+        parent: Option<layer2_core::sandbox::Sandbox>,
+    ) -> Result<(Sandbox, Workspace, Worktree), WorkerFailure> {
+        // These IDs come from the claimed Agent. Read independently, then retain
+        // the existing error precedence and validate all lineage before adoption.
+        let (sandbox, workspace, worktree) = tokio::join!(
+            async {
+                match parent {
+                    Some(parent) => Ok(Some(parent)),
+                    None => self.dependencies.store.get_sandbox(&agent.sandbox_id).await,
+                }
+            },
+            self.dependencies.store.get_workspace(&agent.workspace_id),
+            self.dependencies.store.get_worktree(&agent.worktree_id),
+        );
+        let sandbox = sandbox
+            .map_err(parent_store_failure)?
+            .ok_or_else(missing_parent)?;
+        let workspace = workspace
+            .map_err(parent_store_failure)?
+            .ok_or_else(missing_parent)?;
+        let worktree = worktree
+            .map_err(parent_store_failure)?
+            .ok_or_else(missing_parent)?;
+        Ok((sandbox, workspace, worktree))
+    }
+
+    async fn inspect_context(
+        &self,
+        agent: &Agent,
+        sandbox: Sandbox,
+        workspace: Workspace,
+        worktree: Worktree,
+        command_generation: Option<u64>,
+    ) -> Result<AgentContext, WorkerFailure> {
         let inspection = self.inspection_correlation(agent);
         let inspection_started = tokio::time::Instant::now();
-        let attached = super::super::inspection_park::observe(
+        let inspect = super::super::inspection_park::observe(
             agent,
             &sandbox,
+            self.config.inspection_refusal.as_ref(),
             crate::sandbox::runtime_attachment::inspect_bound_runtime(
                 self.dependencies.adapter.as_ref(),
                 &sandbox,
                 &self.config.deployment_id,
             ),
-        )
-        .await;
+        );
+        let (attached, receiver_failure) = if agent.work.step == AgentWorkStep::CloseProcess
+            && crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
+                &sandbox,
+            ) {
+            layer3_adapter::receiver_failure::observe(inspect).await
+        } else {
+            (inspect.await, None)
+        };
         self.observe_runtime_startup(&sandbox, inspection_started, &attached);
         report_inspection(
             &inspection,
@@ -155,7 +217,12 @@ impl AgentWorker {
             // mutation outcome. Other operation failures retain their cadence.
             let eligible = agent.work.step == AgentWorkStep::PublishConnection
                 && matches!(error, AdapterError::Unavailable(_));
+            let observed_unavailable =
+                receiver_failure.is_some() && matches!(error, AdapterError::Unavailable(_));
             let mut failure = adapter_failure(error);
+            if observed_unavailable {
+                failure = receiver_close_failure(failure);
+            }
             if let Some(command_admission_generation) = command_generation.filter(|_| eligible) {
                 failure.observation = Some(AgentRetryObservation {
                     agent_revision: agent.revision,

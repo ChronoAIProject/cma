@@ -17,6 +17,7 @@ privacy notice. Without one, both operations answer 404 `legal_terms_not_configu
 | `GET /api/v1/account/legal-consent` | Read the current terms version, its document URLs and when the verified human owner accepted that version (`null` until accepted). |
 | `PUT /api/v1/account/legal-consent` | Accept the exact current `version`; a repeat keeps the original acceptance time, and any other version is refused with 409 `legal_terms_version_mismatch`. An owner without a recorded browser sign-in gets 409 `legal_consent_sign_in_required` and must sign in again. |
 | `GET /api/v1/account/privacy-export` | Page through the verified personal owner's Agent export inventory when account export is enabled. |
+| `GET /api/v1/account/quota` | Read Sandbox slots, daily model budget and configured request rates for the verified signed-in account. |
 | `GET /api/v1/account/privacy-export/agents/{id}/transcript` | Deliver a bounded, verified retained-conversation page with a SHA-256 manifest and source-bound continuation. |
 
 ### Event Worker Profiles
@@ -136,6 +137,11 @@ returns 409, including changing an omitted default into an explicit reference.
 | `PUT /api/v1/admin/admission/ceilings` | ReplaceCeilingsRequest | - | 200 CeilingsStateView |
 | `POST /api/v1/admin/admission/pending-homes/reconcile` | ReconcilePendingHomesRequest | - | 200 PendingHomesReconciliationView |
 | `POST /api/v1/admin/admission/resume` | AdmissionChangeRequest | - | 200 AdmissionView |
+| `GET /api/v1/admin/settings/runtime-switches` | - | ConfigurePlatform | Current runtime switch values, version and freshness |
+| `PATCH /api/v1/admin/settings/runtime-switches` | ChangeRequest | ConfigurePlatform | Apply a revision-checked change and return its durable receipt |
+| `GET /api/v1/admin/settings/runtime-switches/changes` | - | ConfigurePlatform and ReadActivityLog | Page changes after a revision |
+| `GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}` | - | ConfigurePlatform | Read a confirmed operation receipt |
+| `GET /api/v1/cmaeg/platform-runtime-switches` | - | Bound Gateway service bearer | Read the complete Gateway projection and authority age |
 | `GET /api/v1/admin/settings` | - | - | 200 SettingsView |
 | `GET /api/v1/admin/spend` | ConfigurePlatform; no write gate | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 503 platform_spend_unavailable. An absent service precedes the capability check. |
 | `POST /api/v1/admin/spend/observations` | ConfigurePlatform; CHRONO_MODEL_BUDGET_WRITES_ENABLED and CHRONO_PLATFORM_SPEND_WRITES_ENABLED; ObservationRequest | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 422 invalid_request; 503 model_budget_writes_unavailable or platform_spend_unavailable. Identical observations at the same instant are idempotent; conflicting units return 422. |
@@ -149,6 +155,7 @@ returns 409, including changing an omitted default into an explicit reference.
 | `GET /api/v1/admin/warm-pools` | - | - | 200 WarmPoolList |
 | `POST /api/v1/admin/warm-pools` | ConfigureWarmPoolBody; key | - | 202 WarmPoolView |
 | `PUT /api/v1/admin/warm-pools/{id}` | ResizeWarmPoolBody | - | 202 WarmPoolView |
+| `POST /api/v1/admin/warm-pools/{id}/reconcile` | ReconcileWarmPoolBody | - | 202 WarmPoolView |
 
 All admission endpoints require `ConfigurePlatform`. `AdmissionView` is
 `{revision, operator_stop, last_change, writes_available}`; GET returns
@@ -290,6 +297,7 @@ Directory creation uses `directory: true`. File operations do not require an
 | `GET /api/v1/agents/{id}/files/download` | - | path* | 200 application/octet-stream |
 | `POST /api/v1/agents/{id}/files` | WriteFileRequest | - | 200 FileMutationView |
 | `DELETE /api/v1/agents/{id}/files` | - | path*, recursive | 200 FileMutationView |
+| `POST /api/v1/agents/{id}/files/rename` | RenameFileRequest | - | 200 FileRenameView |
 
 `GET /api/v1/agents/{id}/environment` returns a read-only capability observation
 under current `view_details` authority. It contains `agent_id`, `policy_revision`,
@@ -477,12 +485,14 @@ All report, row, chart and owner-search reads reauthorize current access.
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
 | `GET /api/v1/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
+| `GET /api/v1/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
 | `POST /api/v1/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
 | `GET /api/v1/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
 | `GET /api/v1/usage/metrics/reports/{report}/sandboxes` | - | limit, cursor, sort, order | 200 UsageMetricPage |
 | `GET /api/v1/usage/metrics/reports/{report}/series` | - | metric*, group_by, series_id, top | 200 UsageMetricSeries |
 | `GET /api/v1/usage/metrics/reports/{report}/sandboxes/{sandbox}` | - | - | 200 UsageMetricRow |
 | `GET /api/v1/admin/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
+| `GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
 | `POST /api/v1/admin/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
 | `POST /api/v1/admin/usage/metrics/options` | UsageFilterOptionsQuery | - | 200 UsageFilterOptions |
 | `GET /api/v1/admin/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
@@ -548,6 +558,7 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `POST /api/v2/agents/{agent_id}/responses` | CreateV2ResponseRequest | - | 200 SSE |
 | `POST /api/v2/agents/{agent_id}/responses/receipt` | CreateV2ResponseRequest / required Idempotency-Key | - | 200 V2CommandStatus or null |
 | `GET /api/v2/responses/{response_id}` | - | - | 200 V2ResponseObject |
+| `POST /api/v2/responses/{response_id}/cancel` | - | - | 422 `response_cancel_unsupported` for readable responses |
 | `GET /api/v2/responses/{response_id}/events` | - | starting_after | 200 SSE |
 | `GET /api/v2/responses/{response_id}/output` | - | after | 200 JSON output page |
 | `GET /api/v2/responses/{response_id}/retained-output` | - | cursor | 200 RetainedOutputPageView |
@@ -555,7 +566,9 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v2/conversations/{conversation_id}/items` | - | after, before, limit, order | 200 JSON items |
 | `GET /api/v2/agents/{agent_id}/responses/{response_id}/controls` | - | - | 200 V2ResponseControls |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls` | V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |
+| `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup` | V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt` | V2InterruptRequest / required Idempotency-Key | - | 202 V2Interruption; atomic cancellation and distinct replacement response |
+| `GET /api/v2/agents/{agent_id}/command-reviews` | - | after, limit | 200 V2CommandReviewPage |
 | `GET /api/v2/agents/{agent_id}/queued-inputs` | - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input` | V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |
 | `GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation` | - | - | 200 V2QueuedCancellationObservation |
@@ -891,8 +904,10 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 |---|---|
 | `GET /api/v1/documents` | List/search owned and explicitly shared documents. |
 | `POST /api/v1/documents` | Create owned Markdown document. |
+| `GET /api/v1/documents/quota` | Read the signed-in account's charged document slots, retained bytes and objects. Usage is omitted when accounting is disabled or not ready. An owned deletion can be checked for quota release. |
 | `GET /api/v1/documents/{id}` | Read effective document metadata. |
 | `PATCH /api/v1/documents/{id}` | Owner source/title compare-and-swap. |
+| `DELETE /api/v1/documents/{id}` | Owner logical deletion with expected revision and durable receipt. |
 | `GET /api/v1/documents/{id}/source` | Read current or specific source revision. |
 | `GET /api/v1/documents/{id}/revisions` | Page immutable source revision metadata. |
 | `GET /api/v1/documents/{id}/shares` | Owner direct recipient inventory. |
@@ -906,7 +921,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 | `POST /api/v1/documents/{id}/comments` | Add comment under current grant. |
 | `DELETE /api/v1/documents/{id}/comments/{comment_id}` | Owner or author comment removal. |
 
-SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). Read/comment options accept an explicit share token only in the header. Full and focused AgentManager OpenAPI documents include all 15 operations.
+SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
 
 

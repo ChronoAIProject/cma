@@ -66,6 +66,8 @@ export const resourceDispatch: Record<string, Dispatch> = {
     ),
   'POST /api/v1/agents/{id}/files': ({ client, param, body }) =>
     client.agentFiles.write(param('id'), body),
+  'POST /api/v1/agents/{id}/files/rename': ({ client, param, body, options }) =>
+    client.agentFiles.rename(param('id'), body, options),
   'DELETE /api/v1/agents/{id}/files': ({ client, param, query }) =>
     client.agentFiles.remove(
       param('id'),

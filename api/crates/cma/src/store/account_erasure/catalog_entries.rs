@@ -1,5 +1,8 @@
 //! Explicit account record erasure policies.
 use super::{Entry, Erasure::*, InventorySet::*, KeyRule::*, ReferenceRule, Rule};
+use crate::store::resource_access::execution::erasure::{
+    ACTOR, EFFECTS, GRANTS, MEMBERS, OPERATIONS, OWNER, SANDBOX,
+};
 
 const LEGACY_OWNER_PATHS: &[&str] = &[
     "owner",
@@ -49,7 +52,7 @@ const LEGACY_HISTORY_PATHS: &[&str] = &[
 ];
 
 macro_rules! entry {
-    ($collection:literal, $($erasure:expr => $indexed:expr),+ $(,)?) => {
+    ($collection:expr, $($erasure:expr => $indexed:expr),+ $(,)?) => {
         Entry {
             collection: $collection,
             rules: &[$(Rule { erasure: $erasure, indexed: $indexed }),+],
@@ -64,16 +67,25 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("sandbox_metric_bindings", Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("sandbox_metric_rollups", Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("sandbox_usage_rollups", Linked(Sandboxes, &["sandbox_id"]) => true),
+    // Ordinary erasure cannot retire billing evidence without proven custody
+    // and an explicit retention deadline; an ACK alone is insufficient.
+    entry!("sandbox_usage_captures_v1", Retained("financial-usage-source") => true),
+    entry!("sandbox_usage_evidence_v1", Retained("financial-usage-evidence") => true),
+    entry!("sandbox_usage_outbox_v1", Retained("financial-usage-delivery") => true),
+    entry!("sandbox_usage_streams_v1", Retained("financial-usage-lineage") => true),
+    entry!("sandbox_usage_inventory_v1", Retained("financial-usage-lineage") => true),
     entry!("sandbox_usage_allocation_buckets_v1", Linked(Sandboxes, &["sandbox_id"]) => true, Owner(&["owner"]) => false),
-    entry!("sandbox_usage_reports", Owner(&["principal"]) => true),
+    entry!("sandbox_usage_reports", Owner(&["principal"]) => true, Linked(Reports, &["_id"]) => true),
     entry!("sandbox_usage_report_rows", Linked(Reports, &["report_id"]) => true, Owner(&["owner"]) => false),
     entry!("sandbox_usage_report_charts", Linked(Reports, &["report_id"]) => true, Owner(&["owner"]) => false),
+    entry!("sandbox_usage_report_projections_v1", Linked(Reports, &["report_id"]) => true),
     entry!("sandbox_usage_report_control", Reference(ReferenceRule::DiagnosticBindings) => false),
     entry!("request_rate_limits", OwnerKey(RequestLimit) => true),
     entry!("visitor_launch_days", OwnerKey(VisitorDay) => false),
-    entry!("cma_document_artifacts", Owner(&["owner_subject"]) => true, Reference(ReferenceRule::Documents) => false),
+    entry!("cma_document_artifacts", Owner(&["owner_subject", "audit_owner_subject"]) => true, Reference(ReferenceRule::Documents) => false),
     entry!("cma_document_quotas", ObjectAccounting => false),
     entry!("native_warm_pool_targets", Global => true),
+    entry!(crate::store::native_cold_pool_retirements::COLLECTION, Global => true),
     entry!("released_runtimes", Global => true),
     entry!("released_runtime_transitions", Global => true),
     entry!("cma_agent_manager_members", Global => true),
@@ -198,14 +210,14 @@ pub(crate) const ERASURE: &[Entry] = &[
     // and the resource-derived `origin`, `target_ancestry` and `registration`
     // digests; whether those may be retained as pseudonymous evidence is the
     // owner's decision on #3296.
-    entry!("resource_execution_effects_v1", ProvenAbsentJson(&["record"]) => false),
-    entry!("resource_execution_grants_v1", ProvenAbsentJson(&["record"]) => false, ProvenAbsent(&["share_id"]) => false),
-    entry!("resource_execution_records_v1", ProvenAbsentJson(&["record"]) => false),
+    entry!(EFFECTS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
+    entry!(GRANTS, Owner(&[OWNER]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false, ProvenAbsent(&["share_id"]) => false),
+    entry!(MEMBERS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
     entry!("resource_policies", Linked(Sandboxes, &["_id"]) => true, Reference(ReferenceRule::Identities) => false),
-    entry!("resource_revocation_operations_v1", ProvenAbsentJson(&["record"]) => false),
+    entry!(OPERATIONS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
     entry!("resource_share_commands", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::ShareReceipts) => false, Reference(ReferenceRule::Identities) => false),
     entry!("resource_shares", Linked(Sandboxes, &["sandbox_id"]) => true, Reference(ReferenceRule::Shares) => true, Reference(ReferenceRule::Shares) => false, Reference(ReferenceRule::Identities) => false),
-    entry!("sandbox_admissions", OwnerKey(Subject) => true),
+    entry!("sandbox_admissions", OwnerKey(Subject) => true, Owner(&["_id.retirement_wake_owner"]) => true),
     entry!("sandbox_billing_state", Linked(Sandboxes, &["_id"]) => true, Owner(&["owner_id"]) => false),
     entry!("sandbox_colors", OwnerKey(Subject) => true),
     entry!("sandbox_controls", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::Identities) => false),
@@ -215,11 +227,6 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("sandbox_events", Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("sandbox_usage", Owner(&["owner"]) => true),
     entry!("sandbox_usage_events", Owner(&["owner"]) => true),
-    entry!("sandbox_usage_captures_v1", Retained("usage-capture-custody") => false),
-    entry!("sandbox_usage_evidence_v1", Retained("usage-capture-custody") => false),
-    entry!("sandbox_usage_outbox_v1", Retained("usage-delivery-custody") => false),
-    entry!("sandbox_usage_streams_v1", Retained("usage-capture-custody") => false),
-    entry!("sandbox_usage_inventory_v1", Retained("usage-capture-custody") => false),
     entry!("sandbox_billing_measured_observations_v1", Retained("measured-billing-custody") => false),
     entry!("sandbox_billing_measured_batches_v1", Retained("measured-billing-custody") => false),
     entry!("sandbox_billing_measured_projection_v1", Retained("measured-billing-custody") => false),

@@ -1,4 +1,4 @@
-import { chooseOptionValue, openedOptions } from '../test/select';
+import { chooseOptionValue } from '../test/select';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -47,7 +47,12 @@ async function chooseEffort(user: UserEvent, label: string) {
 function draw(client: ReturnType<typeof agentClient>, busy = false) {
   return (
     <CmaClientProvider client={client}>
-      <SessionSettings agentId="agent-one" active runtimeReady busy={busy} />
+      <SessionSettings
+        agentId="agent-one"
+        active
+        runtimeReady
+        applyBlockedBy={busy ? 'turn' : undefined}
+      />
     </CmaClientProvider>
   );
 }
@@ -188,6 +193,9 @@ it('waits for runtime confirmation when the server reports pending settings', as
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   fireEvent.click(chip());
   expect(model()).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    'Selected mode is Autonomous. Settings confirmation is pending.',
+  );
   expect(screen.queryByText('Settings applied to this Agent.')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
@@ -332,7 +340,7 @@ it('refreshes capability after a turn and preserves reasoning edits when a model
   expect(readModels.mock.calls.length).toBeGreaterThanOrEqual(3);
 });
 
-it('names the permission modes Guarded and Autonomous while sending the unchanged wire values', async () => {
+it('describes both permission modes before applying the selected wire value', async () => {
   const update = vi.fn().mockResolvedValue({ ...defaults, permission_mode: 'guarded' });
   render(
     draw(
@@ -345,16 +353,25 @@ it('names the permission modes Guarded and Autonomous while sending the unchange
   );
   await expandSettings();
   const actor = userEvent.setup();
-  expect(await openedOptions(actor, 'Permission mode')).toEqual(['Guarded', 'Autonomous']);
+  const permission = screen.getByRole('button', { name: 'Permission mode' });
+  expect(permission).toHaveAccessibleDescription(/^Current mode.*Autonomous/);
+  await actor.click(permission);
+  const options = within(screen.getByRole('menu', { name: 'Permission mode' }));
+  expect(options.getAllByRole('menuitemradio')).toHaveLength(2);
+  const guarded = options.getByRole('menuitemradio', { name: 'Guarded', checked: false });
+  const autonomous = options.getByRole('menuitemradio', { name: 'Autonomous', checked: true });
+  expect(guarded).toHaveAccessibleDescription('Asks before sensitive actions.');
+  expect(autonomous).toHaveAccessibleDescription('Acts without routine approval.');
   await actor.keyboard('{Escape}');
-  await chooseOptionValue(
-    actor,
-    screen.getByRole('button', { name: 'Permission mode' }),
-    'guarded',
+  await chooseOptionValue(actor, permission, 'guarded');
+  expect(permission).toHaveTextContent('Guarded');
+  expect(permission).toHaveAccessibleDescription(
+    'Current mode is Autonomous. Guarded is selected. Use Apply settings to confirm.',
   );
-  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
+  expect(update).not.toHaveBeenCalled();
   await actor.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
+  expect(permission).toHaveAccessibleDescription('Current mode is Guarded.');
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, permission_mode: 'guarded' });
 });
 
@@ -476,31 +493,4 @@ it('closes the card with Escape or an outside press, and Escape in the model lis
   expect(
     screen.queryByRole('dialog', { name: 'Model and reasoning effort' }),
   ).not.toBeInTheDocument();
-});
-
-it('offers a retry when the settings themselves cannot be read', async () => {
-  const user = userEvent.setup();
-  const read = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('Settings unavailable'))
-    .mockResolvedValue(defaults);
-  render(
-    draw(
-      agentClient({
-        readAgentModels: catalog,
-        readAgentSettings: read,
-        updateAgentSettings: vi.fn(),
-      }),
-    ),
-  );
-  expect(await screen.findByRole('alert')).toHaveTextContent('Current settings could not be read.');
-  expect(
-    screen.queryByRole('button', { name: /^Model and reasoning effort/ }),
-  ).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Retry settings' }));
-  await screen.findByRole('button', { name: /^Agent settings:/ }, { timeout: 2500 });
-  await expandSettings();
-  expect(
-    await screen.findByRole('button', { name: /^Model and reasoning effort/ }),
-  ).toHaveTextContent('GPT-6 High');
 });

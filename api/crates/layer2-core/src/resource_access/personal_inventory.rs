@@ -5,6 +5,76 @@ use crate::sandbox::{Agent, AgentListQuery};
 use crate::Caller;
 
 impl ResourceAccessService {
+    pub(crate) async fn personal_agent_orphans(
+        &self,
+        caller: &Caller,
+        query: &AgentListQuery,
+        request: &PageRequest,
+        page: &Page<Agent>,
+    ) -> Result<Option<std::collections::BTreeSet<crate::AgentId>>, ResourceAccessError> {
+        let Some(fence) = self.store.personal_agent_orphan_fence(&page.items).await? else {
+            return Ok(None);
+        };
+        Self::validate_personal_agent_orphans(caller, query, request, page, fence)
+    }
+
+    pub fn validate_personal_agent_orphans(
+        caller: &Caller,
+        query: &AgentListQuery,
+        request: &PageRequest,
+        page: &Page<Agent>,
+        fence: PersonalAgentOrphanFence,
+    ) -> Result<Option<std::collections::BTreeSet<crate::AgentId>>, ResourceAccessError> {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        if page.items.len() > usize::from(request.limit)
+            || (page.next.is_some() && page.items.len() != usize::from(request.limit))
+        {
+            return Err(ResourceAccessStoreError::Corrupt.into());
+        }
+        if fence.orphaned.is_empty() {
+            return Ok(None);
+        }
+        let mut selected = BTreeMap::new();
+        let mut previous = request.cursor.as_deref();
+        for agent in &page.items {
+            if agent.owner != caller.subject
+                || !query.matches(agent)
+                || previous.is_some_and(|cursor| cursor >= agent.id.as_str())
+            {
+                return Err(ResourceAccessStoreError::Corrupt.into());
+            }
+            previous = Some(agent.id.as_str());
+            selected.insert(&agent.id, agent);
+        }
+        if page.next.as_deref() != page.next.as_ref().and(previous) {
+            return Err(ResourceAccessStoreError::Corrupt.into());
+        }
+        for snapshot in &fence.complete {
+            let agent = personal_agent(caller, snapshot)?;
+            if selected.remove(&agent.id) != Some(agent) {
+                return Err(ResourceAccessStoreError::Conflict.into());
+            }
+        }
+        let mut orphaned = BTreeSet::new();
+        for agent in fence.orphaned {
+            if selected.remove(&agent.id) != Some(&agent) {
+                return Err(ResourceAccessStoreError::Conflict.into());
+            }
+            AccessDecision::personal(caller, &agent.owner)
+                .require(ResourceCapability::ViewDetails)?;
+            orphaned.insert(agent.id);
+        }
+        if !selected.is_empty() {
+            return Err(ResourceAccessStoreError::Conflict.into());
+        }
+        tracing::warn!(
+            count = orphaned.len(),
+            "Personal Agent inventory contains missing Sandboxes"
+        );
+        Ok(Some(orphaned))
+    }
+
     pub(crate) async fn personal_inventory_parents(
         &self,
         caller: &Caller,

@@ -51,7 +51,7 @@ pub(super) async fn complete(store: &MongoSandboxStore) -> (RecoveryRequest, Rec
     (request, work)
 }
 
-pub(super) fn worker(
+pub(in super::super) fn worker(
     store: &MongoSandboxStore,
     router: Arc<dyn CapacityRecoveryReconnect>,
 ) -> Arc<AgentWorker> {

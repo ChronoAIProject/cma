@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import './Button.css';
 
 /**
@@ -23,7 +23,7 @@ export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar' | 'dange
 /** `md` is the 40px control; `sm` the 32px one for dense rows. */
 export type ButtonSize = 'md' | 'sm';
 
-interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
+interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'> {
   readonly children?: ReactNode;
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;

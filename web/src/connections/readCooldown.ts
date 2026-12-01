@@ -12,6 +12,12 @@ const cooldowns = new WeakMap<object, ReadCooldown>();
 const counts = { attempted: 0, deferred: 0 };
 export const connectionReadDiagnostics = () => ({ ...counts });
 
+export function connectionReadWait(context: object, owner: string | undefined): number {
+  const state = cooldowns.get(context);
+  if (!state || state.owner !== owner) return 0;
+  return Math.max(0, Math.ceil(state.until - performance.now()));
+}
+
 /** A failed read's deadline survives remount/retry, without caching readiness or authority. */
 export async function readWithConnectionCooldown<Value>(
   context: object | undefined,

@@ -30,7 +30,8 @@
               "resource_name": null,
               "error": null,
               "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-              "machine": false
+              "machine": false,
+              "current_runtime": true
             },
             {
               "id": "wp_contract_desktop",
@@ -45,7 +46,26 @@
               "resource_name": null,
               "error": null,
               "config_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-              "machine": true
+              "machine": true,
+              "current_runtime": true
+            },
+            {
+              "id": "wp_contract_retiring_desktop",
+              "revision": 1,
+              "image": "registry/desktop@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "cpu_millis": 2000,
+              "memory_mib": 1024,
+              "target_replicas": 0,
+              "provider_target_replicas": 2,
+              "ready_replicas": null,
+              "observed": false,
+              "status": "pending",
+              "retirement_status": "pending",
+              "resource_name": "pool-contract-retiring-desktop",
+              "error": null,
+              "config_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "machine": true,
+              "current_runtime": false
             }
           ],
           "default_image": "registry/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -53,7 +73,18 @@
           "default_memory_mib": 1024,
           "available": true,
           "default_config_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-          "machine_image": "registry/desktop@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          "machine_image": "registry/desktop@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "machine_config_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "default_claim_pool_id": null,
+          "machine_claim_pool_id": "wp_contract_desktop",
+          "default_capacity_pool_id": null,
+          "machine_capacity_pool_id": "wp_contract_desktop",
+          "runtime_versions": [
+            {
+              "image": "registry/desktop@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "version": "1.2.3"
+            }
+          ]
         },
         "bodyKind": "json"
       },
@@ -547,6 +578,224 @@
         "body": {
           "expected_revision": 1,
           "target_replicas": 0
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/operator-resource-not-found",
+          "title": "operator resource not found",
+          "status": 404,
+          "detail": "No operator resource matches this request.",
+          "code": "operator_resource_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-operator",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "wp_contract",
+          "revision": 1,
+          "image": "registry/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cpu_millis": 1000,
+          "memory_mib": 1024,
+          "target_replicas": 2,
+          "ready_replicas": null,
+          "observed": false,
+          "status": "pending",
+          "resource_name": null,
+          "error": null,
+          "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "machine": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-anonymous",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-forbidden",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-an-operator",
+          "title": "not an operator",
+          "status": 403,
+          "detail": "This operation requires an operator capability this caller does not hold.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-unavailable",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/operator-service-unavailable",
+          "title": "operator service unavailable",
+          "status": 503,
+          "detail": "An operator dependency could not complete this request.",
+          "code": "operator_service_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-invalid",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-admin-request",
+          "title": "invalid admin request",
+          "status": 400,
+          "detail": "The operator request parameters are not valid.",
+          "code": "invalid_admin_request"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-conflict",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_conflict",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/operator-conflict",
+          "title": "operator conflict",
+          "status": 409,
+          "detail": "The operator action conflicts with current resource state.",
+          "code": "operator_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "native-pools-reconcile-missing",
+      "operation": "POST /api/v1/admin/warm-pools/{id}/reconcile",
+      "scenario": "warm_pools_missing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/warm-pools/wp_contract/reconcile",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_revision": 1
         }
       },
       "response": {

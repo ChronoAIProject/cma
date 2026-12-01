@@ -2,6 +2,7 @@
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;
+use tracing::Instrument as _;
 
 impl MongoSandboxStore {
     pub(super) fn admit_agent_with_reuse(
@@ -27,11 +28,25 @@ impl MongoSandboxStore {
         catalogue: bool,
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
     ) -> Result<AgentAdmissionResult, SandboxStoreError> {
+        let span = tracing::debug_span!("agent_admission");
+        let trigger_initiation = initiation.is_some();
         let result = self
             .commit_agent_admission(admission, reuse_existing, catalogue, initiation)
-            .await?;
+            .instrument(span.clone())
+            .await;
+        let outcome = match &result {
+            Ok(AgentAdmissionResult::Created(_)) => "created",
+            Ok(AgentAdmissionResult::Existing(_)) => "existing",
+            Err(SandboxStoreError::FirstMessageAttributionInvalid) => "refused",
+            Err(_) => "unconfirmed",
+        };
+        tracing::debug!(parent: &span, outcome, "Agent admission transaction finished");
+        let result = result?;
         // No work or authority travels in this hint; the scheduler discovers and claims.
         self.agent_admitted.notify_one();
+        if trigger_initiation {
+            self.notify_agent_command_admitted();
+        }
         Ok(result)
     }
 

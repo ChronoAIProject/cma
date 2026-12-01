@@ -43,6 +43,7 @@ impl AgentCommandService {
         // Both store phases share one retry scheduling budget. Active database
         // attempts and ambiguous commits must still finish normally; this is
         // separate from the original credential authority deadline.
+        request.allow_cancel_output_advance = true;
         request.retry_deadline =
             Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
         let resource = ResourceTarget::Agent {
@@ -51,7 +52,7 @@ impl AgentCommandService {
         let capability = command_capability(&request.command.envelope.command);
         let result = self
             .with_authority_bound(&authorized, capability, async {
-                match self
+                let output_advanced = match self
                     .store
                     .inspect_targeted_control(request.clone())
                     .await
@@ -61,8 +62,9 @@ impl AgentCommandService {
                     TargetedControlInspection::NotAdmitted => {
                         return Err(TargetedControlError::NotAdmitted)
                     }
-                    TargetedControlInspection::Missing => {}
-                }
+                    TargetedControlInspection::Missing => false,
+                    TargetedControlInspection::MissingAfterOutputAdvance => true,
+                };
                 let agent = authorized
                     .snapshot
                     .lineage
@@ -75,8 +77,11 @@ impl AgentCommandService {
                     .await?
                     .ok_or(CommandLedgerError::NotFound)?;
                 // A stale target cannot be mislabeled as an unsupported operation.
+                // Missing inspection allows a stale Cancel only when the
+                // transaction proved that only output advanced. Reserve checks
+                // that proof again against its own snapshot.
                 request
-                    .validate_target(agent, &response)
+                    .validate_target_with_output_advance(agent, &response, output_advanced)
                     .map_err(|error| trace_rejection(&request, "observed_target", error))?;
                 if !ResponseControlRuntimeSupport::from_runtime(&agent.capabilities)
                     .supports(&request.command.envelope.command)

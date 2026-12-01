@@ -13,6 +13,7 @@ import { ModelEffortPicker } from './ModelEffortPicker';
 import { PermissionChip } from './PermissionChip';
 import { effortLabel, modelLabel, permissionLabel } from './settingsChoices';
 import { IconChevronDownOutline14 } from '../ui/icons';
+import type { SettingsApplyBlock } from './settingsApplyBlock';
 import './ComposerSettings.css';
 
 interface SessionSettingsProps {
@@ -21,7 +22,7 @@ interface SessionSettingsProps {
   readonly viewerId?: string;
   readonly active: boolean;
   readonly runtimeReady: boolean;
-  readonly busy: boolean;
+  readonly applyBlockedBy?: SettingsApplyBlock;
   readonly authorizeUpdate?: (signal: AbortSignal) => Promise<void>;
 }
 
@@ -36,6 +37,11 @@ const settingsFieldLabels = {
   reasoning_effort: 'reasoning effort',
   permission_mode: 'permission mode',
 };
+const applyBlockMessage: Record<SettingsApplyBlock, string> = {
+  startup: 'Settings can be applied after the Agent finishes starting.',
+  turn: 'Settings can be changed after the current turn finishes.',
+  unavailable: 'Settings can be applied when the Agent is ready and idle.',
+};
 const sameSettings = (left: AgentSettingsView, right: AgentSettingsView) =>
   settingsFields.every((field) => left[field] === right[field]);
 
@@ -48,10 +54,11 @@ function SessionSettingsForm({
   viewerId,
   active,
   runtimeReady,
-  busy,
+  applyBlockedBy,
   authorizeUpdate,
   usage,
 }: SessionSettingsProps) {
+  const busy = applyBlockedBy !== undefined;
   const client = useCmaClient();
   const [expanded, setExpanded] = useState(false);
   const settingsId = useId();
@@ -171,7 +178,7 @@ function SessionSettingsForm({
     ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} · ${permissionLabel(saved.permission_mode)}`
     : undefined;
   const compactSummary = saved
-    ? `${summaryModel.match(/\(([^)]+)\)/)?.[1] ?? summaryModel} · ${effortLabel(saved.reasoning_effort)}`
+    ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)}`
     : undefined;
   const settingsTooltip = saved
     ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} reasoning · ${permissionLabel(saved.permission_mode)}`
@@ -207,6 +214,7 @@ function SessionSettingsForm({
               <>
                 <PermissionChip
                   value={draft.permission_mode}
+                  appliedValue={locked ? undefined : saved.permission_mode}
                   disabled={locked}
                   onChange={(permission_mode) => change({ ...draft, permission_mode })}
                 />
@@ -232,15 +240,16 @@ function SessionSettingsForm({
       <div className="agent-settings__status">
         {changed && !intent && !pending ? (
           <p role="status">
-            Unapplied changes to{' '}
-            {changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.
+            {draft?.model === ''
+              ? 'Choose a model to apply these settings.'
+              : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
           </p>
         ) : null}
         {editor.pending ? (
           <p role="status">Waiting for the runtime to confirm these settings.</p>
         ) : null}
-        {busy && changed ? (
-          <p role="status">Settings can be changed after the current turn finishes.</p>
+        {applyBlockedBy && changed ? (
+          <p role="status">{applyBlockMessage[applyBlockedBy]}</p>
         ) : null}
         {intent ? <p role="status">{unconfirmedSettingsWarning(viewerId)}</p> : null}
         {editor.waiting ? <p role="status">Waiting before another request is allowed.</p> : null}

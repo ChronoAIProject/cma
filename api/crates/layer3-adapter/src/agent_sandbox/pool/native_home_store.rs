@@ -116,6 +116,41 @@ impl NativeHomeVolumes {
 }
 #[async_trait::async_trait]
 impl HomeVolumeStore for NativeHomeVolumes {
+    async fn confirm_allocation_absent(&self, home: &HomeVolumeAttachment) -> Result<()> {
+        home.validate_for(&home.request.sandbox_id)?;
+        if !self.native(&home.request)? {
+            return Err(rejected("allocation absence requires a native home"));
+        }
+        let origin = home
+            .receipt
+            .native_authority
+            .as_deref()
+            .ok_or_else(|| rejected("native home authority missing"))?;
+        self.absent(origin).await?;
+        let name = origin
+            .claim
+            .sandbox_name
+            .as_deref()
+            .ok_or_else(|| rejected("native Sandbox identity missing"))?;
+        if self
+            .pools
+            .pods
+            .get_opt(name)
+            .await
+            .map_err(api_error)?
+            .is_some()
+            || !self.pools.cleanup_members(&origin.claim).await?.is_empty()
+        {
+            return Err(unavailable("native allocation still has a Sandbox or Pod"));
+        }
+        self.pools
+            .prove_member_pods_absent(&origin.sandbox_uid)
+            .await?;
+        self.pools
+            .prove_retirement_volumes_absent(&origin.sandbox_uid, home)
+            .await
+    }
+
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
         Some(self.scope.clone())
     }

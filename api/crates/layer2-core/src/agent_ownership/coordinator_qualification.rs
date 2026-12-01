@@ -1,9 +1,10 @@
 //! Capture only authority already held by this process.
 
 use super::{
-    super::authority::ReceiverCancellation, Authority, OwnershipCoordinator, OwnershipToken,
+    super::{authority::ReceiverCancellation, transport::QualificationRevoke, MaintenancePolicy},
+    Authority, OwnershipCoordinator, OwnershipToken,
 };
-use crate::qualification::agent_digest;
+use crate::qualification::{agent_digest, ReceiverRevokeQualification};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -22,6 +23,55 @@ impl CapturedOwner {
 
     pub fn cancel(self) -> bool {
         self.0.cancel_receiver() == ReceiverCancellation::CancelledWhileLive
+    }
+
+    pub fn confirmed_receiver_digest(&self) -> Option<[u8; 32]> {
+        let authority = &self.0;
+        if authority.policy != MaintenancePolicy::ContainFailures || !authority.is_current() {
+            return None;
+        }
+        let registered = authority.receivers.lock().unwrap();
+        let confirmed = authority.confirmed_receivers.lock().unwrap();
+        let mut receivers = confirmed
+            .iter()
+            .filter(|receiver| registered.contains_key(*receiver));
+        let receiver = receivers.next()?;
+        if receivers.next().is_some() {
+            return None;
+        }
+        Some(Sha256::digest(receiver.as_bytes()).into())
+    }
+
+    pub fn arm_receiver_revoke(
+        &self,
+        receiver_digest: [u8; 32],
+        fault: Arc<dyn ReceiverRevokeQualification>,
+    ) -> bool {
+        let authority = &self.0;
+        if authority.policy != MaintenancePolicy::ContainFailures || !authority.is_current() {
+            return false;
+        }
+        let registered = authority.receivers.lock().unwrap();
+        let confirmed = authority.confirmed_receivers.lock().unwrap();
+        let Some(receiver) = confirmed.iter().find(|receiver| {
+            registered.contains_key(*receiver)
+                && <[u8; 32]>::from(Sha256::digest(receiver.as_bytes())) == receiver_digest
+        }) else {
+            return false;
+        };
+        let mut registration = authority.qualification_revoke.lock().unwrap();
+        if !authority.is_current()
+            || registration
+                .as_ref()
+                .is_some_and(|entry| entry.fault.strong_count() > 0)
+        {
+            return false;
+        }
+        *registration = Some(QualificationRevoke {
+            receiver: receiver.clone(),
+            fault: Arc::downgrade(&fault),
+        });
+        true
     }
 }
 
@@ -96,5 +146,88 @@ impl RenewalWindow {
     pub fn accepts(&self, token: &OwnershipToken, lease: &super::super::OwnershipLease) -> bool {
         super::require_same_token(token, lease).is_ok()
             && super::deadline(self.started, self.now_ms, lease.expires_at_ms).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{agent_ownership::test_support::MemoryOwnershipStore, AgentId};
+    use layer3_adapter::owner_protocol::{
+        ReceiverRevocation, RevokeQualificationFault, TransportAuthority,
+    };
+
+    struct Receiver(&'static str);
+
+    #[async_trait::async_trait]
+    impl ReceiverRevocation for Receiver {
+        fn identity(&self) -> String {
+            self.0.to_owned()
+        }
+
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Fault(RevokeQualificationFault);
+
+    impl ReceiverRevokeQualification for Fault {
+        fn consume(&self) -> Option<RevokeQualificationFault> {
+            Some(self.0)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revoke_fault_stays_with_the_confirmed_receiver_and_original_authority() {
+        let store = MemoryOwnershipStore::default();
+        let make_owner = |agent: &str| {
+            Authority::with_store_policy(
+                OwnershipToken {
+                    agent_id: AgentId(agent.into()),
+                    instance_id: "fixture-instance".into(),
+                    epoch: 1,
+                    protocol: 1,
+                },
+                Instant::now() + std::time::Duration::from_secs(15),
+                store.client(),
+                MaintenancePolicy::ContainFailures,
+            )
+        };
+        let old = make_owner("old");
+        let next = make_owner("next");
+        for owner in [&old, &next] {
+            owner
+                .register_receiver(Arc::new(Receiver("exact")))
+                .unwrap();
+            owner
+                .register_receiver(Arc::new(Receiver("other")))
+                .unwrap();
+        }
+        let exact_digest = Sha256::digest(b"exact").into();
+        let first = Arc::new(Fault(RevokeQualificationFault::Stale));
+        let selected = CapturedOwner(old.clone());
+        assert_eq!(selected.confirmed_receiver_digest(), None);
+        assert!(!selected.arm_receiver_revoke(exact_digest, first.clone()));
+        old.receiver_confirmed("exact");
+        next.receiver_confirmed("exact");
+        assert_eq!(selected.confirmed_receiver_digest(), Some(exact_digest));
+        assert!(!selected.arm_receiver_revoke(Sha256::digest(b"other").into(), first.clone()));
+        assert!(selected.arm_receiver_revoke(exact_digest, first.clone()));
+        old.revoke();
+        assert_eq!(old.qualification_revoke_fault("other"), None);
+        assert_eq!(
+            old.qualification_revoke_fault("exact"),
+            Some(RevokeQualificationFault::Stale)
+        );
+        assert_eq!(next.qualification_revoke_fault("exact"), None);
+        drop(first);
+        let second = Arc::new(Fault(RevokeQualificationFault::Invalid));
+        assert!(CapturedOwner(next.clone()).arm_receiver_revoke(exact_digest, second.clone()));
+        assert_eq!(old.qualification_revoke_fault("exact"), None);
+        assert_eq!(
+            next.qualification_revoke_fault("exact"),
+            Some(RevokeQualificationFault::Invalid)
+        );
     }
 }

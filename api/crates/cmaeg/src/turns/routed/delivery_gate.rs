@@ -1,3 +1,4 @@
+use super::answer_dispatch::{AnswerDispatch, DispatchBoundary};
 use super::live_scope::Scope;
 use super::{dispatcher::current_target, Authority, ExecutionError, Journal, Lease};
 use crate::{
@@ -5,10 +6,7 @@ use crate::{
     ingress::routing_store::{AdmittedPlan, StoredTarget},
 };
 use futures_util::future::BoxFuture;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use tokio::time::{Duration, Instant};
 
 pub(super) const SEND_WINDOW: Duration = Duration::from_secs(20);
@@ -22,8 +20,9 @@ pub(super) struct DeliveryGate {
     destination: Option<super::DefaultDestination>,
     origin_webhook: Option<crate::delivery::destination::WebhookDestination>,
     deadline: Instant,
-    cancelled: AtomicBool,
+    boundary: DispatchBoundary,
     scope: Option<Arc<Scope>>,
+    acknowledgement_attempt: Option<AcknowledgementAttempt>,
 }
 impl DeliveryGate {
     pub fn new(
@@ -45,8 +44,9 @@ impl DeliveryGate {
             destination,
             origin_webhook: None,
             deadline: Instant::now() + SEND_WINDOW,
-            cancelled: AtomicBool::new(false),
+            boundary: DispatchBoundary::default(),
             scope: None,
+            acknowledgement_attempt: None,
         })
     }
     pub fn with_origin_webhook(
@@ -63,6 +63,23 @@ impl DeliveryGate {
         Arc::get_mut(&mut self).expect("unshared gate").scope = Some(scope);
         self
     }
+    pub(super) fn with_acknowledgement_attempt(
+        mut self: Arc<Self>,
+        id: String,
+        kind: &'static str,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("unshared gate")
+            .acknowledgement_attempt = Some(AcknowledgementAttempt {
+            id,
+            kind,
+            claimed: tokio::sync::OnceCell::new(),
+        });
+        self
+    }
+    pub(super) fn close_dispatch(&self) -> AnswerDispatch {
+        self.boundary.close()
+    }
     fn live(&self) -> bool {
         let lease = self
             .scope
@@ -70,7 +87,7 @@ impl DeliveryGate {
             .map(|s| s.execution())
             .unwrap_or_else(|| self.lease.clone());
         let now = (self.journal.clock)();
-        !self.cancelled.load(Ordering::SeqCst)
+        !self.boundary.is_closed()
             && self.scope.as_ref().is_none_or(|s| s.live())
             && Instant::now() < self.deadline
             && lease.state.ownership.until > now
@@ -126,13 +143,51 @@ impl SendGate for DeliveryGate {
     fn attempt<'a>(&'a self) -> BoxFuture<'a, Result<AttemptPermit, GateRefusal>> {
         Box::pin(async move {
             self.check().await?;
+            if let Some(attempt) = &self.acknowledgement_attempt {
+                attempt
+                    .claimed
+                    .get_or_try_init(|| async {
+                        // A fresh nonce distinguishes a lost write receipt
+                        // from a marker already claimed by another worker.
+                        self.journal
+                            .write_fenced(
+                                &self.lease.partition,
+                                &attempt.id,
+                                &self.plan.identity.owner,
+                                self.plan.retained_until,
+                                &(attempt.kind, uuid::Uuid::new_v4()),
+                                None,
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| {
+                                tracing::debug!(
+                                    ?error,
+                                    "readiness acknowledgement attempt unavailable"
+                                );
+                                refused()
+                            })
+                    })
+                    .await?;
+            }
             Ok(AttemptPermit::empty())
         })
     }
     fn commit(&self) -> bool {
         self.live()
+            && self
+                .acknowledgement_attempt
+                .as_ref()
+                .is_none_or(|attempt| attempt.claimed.initialized())
+            && self.boundary.commit()
     }
     fn progress(&self) {}
+}
+
+struct AcknowledgementAttempt {
+    id: String,
+    kind: &'static str,
+    claimed: tokio::sync::OnceCell<()>,
 }
 fn refused() -> GateRefusal {
     GateRefusal {
@@ -144,6 +199,6 @@ fn refused() -> GateRefusal {
 pub(super) struct CancelSend(pub Arc<DeliveryGate>);
 impl Drop for CancelSend {
     fn drop(&mut self) {
-        self.0.cancelled.store(true, Ordering::SeqCst);
+        self.0.close_dispatch();
     }
 }

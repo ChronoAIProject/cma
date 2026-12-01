@@ -35,11 +35,22 @@ it('requires Bot authority and a bound client for both navigation and direct rou
     expect(canManageBots(user, client)).toBe(false);
     const view = render(<Entry user={user} client={client} />);
     expect(screen.getByText('Bot management unavailable')).toBeInTheDocument();
+    expect(
+      screen.getByText('Ask your CMA administrator if you need access to manage Bots.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Return to Agent Manager' })).toHaveAttribute(
+      'href',
+      '/',
+    );
     view.unmount();
   }
   expect(canManageBots(owner, unavailableClient)).toBe(false);
   render(<Entry client={unavailableClient} />);
   expect(screen.getByText('Bot management unavailable')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Return to Agent Manager' })).toHaveAttribute(
+    'href',
+    '/',
+  );
   expect(bots.bots.list).not.toHaveBeenCalled();
 });
 it('clears protected records on viewer and client change and ignores late previous reads', async () => {

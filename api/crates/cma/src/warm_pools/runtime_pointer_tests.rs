@@ -98,6 +98,7 @@ impl Replica {
 }
 
 struct Fixture {
+    contain_documents: bool,
     mongo: ClientOptions,
     database: Database,
     provider: Provider,
@@ -123,6 +124,7 @@ impl Fixture {
             uuid::Uuid::new_v4().simple()
         ));
         Self {
+            contain_documents: false,
             mongo,
             database,
             provider: Provider::default(),
@@ -137,16 +139,20 @@ impl Fixture {
     }
 
     async fn replica_pinned_to(&self, release: char) -> Replica {
+        self.replica_with_capacity(release, capacity()).await
+    }
+
+    async fn replica_with_capacity(&self, release: char, capacity: SandboxCapacity) -> Replica {
         let mut options = self.mongo.clone();
         let mongo_app_name = format!("pointer-replica-{}", uuid::Uuid::new_v4().simple());
         options.app_name = Some(mongo_app_name.clone());
         let client = Client::with_options(options).unwrap();
         let database = client.database(self.database.name());
-        let store = Arc::new(
-            crate::store::open_pointer_fixture_pool_store(&database, DEPLOYMENT)
-                .await
-                .unwrap(),
-        );
+        let mut store = crate::store::open_pointer_fixture_pool_store(&database, DEPLOYMENT)
+            .await
+            .unwrap();
+        store.set_startup_document_containment(self.contain_documents);
+        let store = Arc::new(store);
         let provider = self.provider.for_replica();
         let backend = resize::PoolBackend(provider.clone());
         let adapter = CodexAdapter::with_backend(backend, CodexSandboxSpec::default());
@@ -156,7 +162,7 @@ impl Fixture {
             Arc::new(adapter),
             image(Lane::Agent, release),
             Some(home_policy()),
-            capacity(),
+            capacity,
             TARGET,
             Some((image(Lane::Machine, '1'), TARGET)),
         )
@@ -200,6 +206,9 @@ impl Fixture {
 
 #[path = "runtime_pointer_tests/mongo.rs"]
 mod mongo;
+
+#[path = "runtime_pointer_tests/fixed_startup.rs"]
+mod fixed_startup;
 
 #[path = "runtime_pointer_tests/released_source.rs"]
 pub(crate) mod released_source;

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 
@@ -17,6 +17,7 @@ export function fileNameIssue(name: string): string | undefined {
 
 export function FileCreateForm({
   kind,
+  renameFrom,
   name,
   busy,
   onName,
@@ -24,35 +25,43 @@ export function FileCreateForm({
   onCreate,
 }: {
   readonly kind: 'file' | 'directory';
+  readonly renameFrom?: string;
   readonly name: string;
   readonly busy: boolean;
   readonly onName: (name: string) => void;
   readonly onCancel: () => void;
   readonly onCreate: () => void;
 }) {
-  const label = kind === 'directory' ? 'Folder name' : 'File name';
+  const renaming = renameFrom !== undefined;
+  const label = renaming ? 'New file name' : kind === 'directory' ? 'Folder name' : 'File name';
   const errorId = useId();
-  const issue = fileNameIssue(name);
+  const input = useRef<HTMLInputElement>(null);
+  const issue =
+    fileNameIssue(name) ??
+    (renaming && /[\u007f-\u009f]/u.test(name)
+      ? 'Enter a name without control characters.'
+      : undefined);
+  const unchanged = renaming && name === renameFrom;
   return (
     <form
       className="agent-files__create"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy) return;
-        if (issue) {
-          event.currentTarget.querySelector('input')?.focus();
-          return;
-        }
-        onCreate();
+        if (busy || unchanged) return;
+        if (issue || renaming) input.current?.focus();
+        if (!issue) onCreate();
       }}
     >
       <label>
         {label}
         <Input
+          ref={input}
+          autoFocus={renaming}
           aria-label={label}
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? errorId : undefined}
           value={name}
+          readOnly={renaming && busy}
           onChange={(event) => onName(event.target.value)}
         />
       </label>
@@ -60,8 +69,8 @@ export function FileCreateForm({
       <Button size="sm" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
-      <Button size="sm" variant="primary" type="submit" disabled={busy || !!issue}>
-        Create
+      <Button size="sm" variant="primary" type="submit" disabled={busy || !!issue || unchanged}>
+        {renaming ? 'Rename' : 'Create'}
       </Button>
     </form>
   );

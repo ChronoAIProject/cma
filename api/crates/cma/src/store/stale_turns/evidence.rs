@@ -2,8 +2,8 @@ use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
-        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
-        store::AgentMessageSnapshot,
+        agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
+        store::{AgentMessageSnapshot, StaleTurnSettlement},
         AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
         SandboxWorkStep,
     },
@@ -192,7 +192,7 @@ impl StaleTurnStore {
         let conversation = &agent.conversation;
         if conversation.active_turn != Some(candidate.turn)
             || conversation.runtime_generation != Some(candidate.generation)
-            || !matches!(&envelope.owner, AgentOwner::Person { subject } if *subject == agent.owner)
+            || !StaleTurnSettlement::owner_matches(&envelope.owner, &agent)
         {
             return Ok(Observation::Hold("identity_changed"));
         }
@@ -201,11 +201,31 @@ impl StaleTurnStore {
         }
         if agent.status != AgentStatus::Working
             || conversation.operation.as_ref().is_some_and(|operation| {
-                operation.turn_sequence != candidate.turn
-                    || operation.sequence != dispatch.operation_sequence
-                    || operation.runtime_generation != candidate.generation
+                StaleTurnSettlement::operation_blocks(
+                    operation,
+                    dispatch,
+                    candidate.turn,
+                    candidate.generation,
+                )
             })
         {
+            return Ok(Observation::Hold("agent_control_pending"));
+        }
+        let pending_control = self
+            .store
+            .agent_commands
+            .find_one(doc! {
+                "agent_id": candidate.agent.as_str(),
+                "_id": {"$ne": candidate.command.as_str()},
+                "status": {"$in": ["queued", "in_progress", "waiting_action"]},
+                "record.receipt.envelope.command.type": {"$ne": "message"},
+            })
+            .projection(doc! {"_id": 0, "found": {"$literal": true}})
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut snapshot)
+            .max_time(QUERY_DEADLINE)
+            .await?;
+        if pending_control.is_some() {
             return Ok(Observation::Hold("agent_control_pending"));
         }
         let Some(conversation_id) = &conversation.conversation_id else {

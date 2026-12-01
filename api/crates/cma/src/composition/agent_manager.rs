@@ -68,11 +68,17 @@ pub(super) fn relay(
     relay.install_public_access(crate::agent_manager::relay::PublicAccess::new(
         auth, reads, access, adapter,
     ))?;
+    relay.install_observation_policy(config.runtime_policy());
     if config.features.agent_settings_owner_relay {
         relay.enable_settings_owner_routing();
     }
     if config.features.agent_file_write_handoff {
         relay.enable_file_write_handoff();
+    }
+    if config.features.agent_file_single_exchange
+        && config.features.agent_file_preview_peer_identity
+    {
+        relay.enable_file_preview_peer_identity();
     }
     relay.install_controls(stores.clone(), controls);
     relay.install_reopen(lifecycle.reopen_worker.clone(), stores);

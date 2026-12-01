@@ -1,9 +1,12 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AgentInventory } from './AgentInventory';
+import { AgentInventoryRefreshProvider } from './AgentInventoryRefresh';
+import { SharedAgentNavigation } from './SharedAgentNavigation';
 import { chooseOption } from '../test/select';
+import { WIRE_AGENT } from '../test/rest';
 
 const access = {
   owner: { kind: 'person', is_current_person: true },
@@ -21,6 +24,64 @@ const row = {
   creation_origin: 'manual',
   channel_usage: { active: true, has_history: true, first_used_at: null, last_used_at: null },
 };
+
+it('retries both Shared Agent queries from the inventory error and leaves other scopes alone', async () => {
+  let available = false;
+  const reads: URLSearchParams[] = [];
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/'))
+        return Response.json({ ...access, owner: { kind: 'person', is_current_person: false } });
+      if (url.pathname.endsWith('/organizations')) return Response.json({ items: [] });
+      if (url.pathname.endsWith(`/agents/${row.agent_id}`))
+        return Response.json({ ...WIRE_AGENT, id: row.agent_id, title: row.title });
+      if (!url.pathname.endsWith('/agents/provenance'))
+        throw new Error(`Unexpected fixture request ${url.pathname}`);
+      reads.push(url.searchParams);
+      return available
+        ? Response.json({ items: [{ ...row, status: 'ready' }] })
+        : Response.json({ code: 'unavailable' }, { status: 503 });
+    },
+  });
+  const onNavigate = vi.fn();
+  render(
+    <AgentInventoryRefreshProvider>
+      <div aria-label="Shared navigation" role="region">
+        <SharedAgentNavigation client={client} statusFilter="not_started" onNavigate={onNavigate} />
+      </div>
+      <div aria-label="Organization navigation" role="region">
+        <SharedAgentNavigation
+          client={client}
+          shared={false}
+          organization="shared"
+          onNavigate={onNavigate}
+        />
+      </div>
+      <AgentInventory client={client} shared onNavigate={onNavigate} />
+    </AgentInventoryRefreshProvider>,
+  );
+  const inventory = within(screen.getByRole('region', { name: /^Agents$/ }));
+  const sidebar = within(screen.getByRole('region', { name: 'Shared navigation' }));
+  const organization = within(screen.getByRole('region', { name: 'Organization navigation' }));
+  const error = await inventory.findByRole('alert');
+  await sidebar.findByRole('alert');
+  await organization.findByRole('alert');
+
+  reads.length = 0;
+  available = true;
+  await userEvent.setup().click(within(error).getByRole('button', { name: 'Try again' }));
+  await inventory.findByRole('link', { name: row.title });
+  await sidebar.findByRole('treeitem', { name: new RegExp(row.title) });
+  expect(inventory.queryByRole('alert')).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(organization.getByRole('alert')).toBeInTheDocument();
+  expect(reads.map((query) => query.get('shared'))).toEqual(['true', 'true']);
+  expect(reads.map((query) => query.get('task_status'))).toEqual(
+    expect.arrayContaining(['not_started', null]),
+  );
+});
 
 it('continues through an empty filtered page, preserves the filter, and opens a retained Agent', async () => {
   const queries: URLSearchParams[] = [];
@@ -182,4 +243,175 @@ it('uses the shared aggregate for filters and fresh exports and keeps organizati
   view.rerender(<AgentInventory client={client} organization="shared" onNavigate={navigate} />);
   await chooseOption(user, 'Resource scope', 'Shared');
   expect(navigate).toHaveBeenLastCalledWith({ kind: 'inventory', shared: true });
+});
+
+it('shows pending access instead of unavailable while enrichment settles after scope and filter changes', async () => {
+  const pendingAccess: ((response: Response) => void)[] = [];
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/')) {
+        return new Promise<Response>((resolve) => {
+          pendingAccess.push(resolve);
+        });
+      }
+      if (url.pathname.endsWith('/organizations'))
+        return Response.json({
+          items: [{ id: 'org_research', display_name: 'Research', role: 'viewer' }],
+        });
+      return Response.json({ items: [{ ...row, status: 'paused' }] });
+    },
+  });
+  const navigate = vi.fn();
+  const view = render(<AgentInventory client={client} shared onNavigate={navigate} />);
+
+  // Shared scope: inventory page resolves before resourceAccess.effective.
+  await screen.findByRole('link', { name: row.title });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Checking Agent access…');
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) =>
+      resolve(
+        Response.json({
+          owner: { kind: 'person', is_current_person: false },
+          capabilities: ['view_details'],
+          revalidate_at: null,
+          policy_revision: 1,
+        }),
+      ),
+    ),
+  );
+  expect(
+    await screen.findByText('Owner: Personal owner · Your access: View only'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+    'aria-busy',
+  );
+  expect(screen.queryByText('Checking access…')).not.toBeInTheDocument();
+
+  // Scope switch: Shared -> Personal resets cleanly into pending without leaking old owner or Unavailable.
+  view.rerender(<AgentInventory client={client} onNavigate={navigate} />);
+  await screen.findByRole('link', { name: row.title });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(screen.queryByText(/Personal owner/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) => resolve(Response.json(access))),
+  );
+  expect(await screen.findByText('Owner: You · Your access: Owner')).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+    'aria-busy',
+  );
+
+  // Filter switches (Creation origin + Agent status) returning the same Agent ID re-enter pending cleanly.
+  const user = userEvent.setup();
+  await chooseOption(user, 'Creation origin', 'Created manually');
+  await screen.findByRole('link', { name: row.title });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(screen.queryByText(/Owner: You/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) => resolve(Response.json(access))),
+  );
+  expect(await screen.findByText('Owner: You · Your access: Owner')).toBeInTheDocument();
+
+  await chooseOption(user, 'Agent status', 'Paused');
+  await screen.findByRole('link', { name: row.title });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(screen.queryByText(/Owner: You/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) => resolve(Response.json(access))),
+  );
+  expect(await screen.findByText('Owner: You · Your access: Owner')).toBeInTheDocument();
+
+  // Scope switch: Personal -> Organization keeps access pending until org metadata resolves.
+  view.rerender(
+    <AgentInventory client={client} organization="org_research" onNavigate={navigate} />,
+  );
+  await screen.findByRole('link', { name: row.title });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(screen.queryByText(/Owner: You/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+  expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) =>
+      resolve(
+        Response.json({
+          owner: { kind: 'organization', organization_id: 'org_research' },
+          capabilities: ['view_details', 'interact'],
+          revalidate_at: null,
+          policy_revision: 1,
+        }),
+      ),
+    ),
+  );
+  expect(
+    await screen.findByText('Owner: Research · Your access: Can interact'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+    'aria-busy',
+  );
+});
+
+it('renders unavailable only after access enrichment completes with a failure or denial', async () => {
+  const second = { ...row, agent_id: 'agt_2', title: 'Denied investigation' };
+  const pending = new Map<string, (outcome: Response | Error) => void>();
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/')) {
+        const id = url.pathname.split('/').at(-1)!;
+        return new Promise<Response>((resolve, reject) => {
+          pending.set(id, (outcome) =>
+            outcome instanceof Error ? reject(outcome) : resolve(outcome),
+          );
+        });
+      }
+      if (url.pathname.endsWith('/organizations')) return Response.json({ items: [] });
+      return Response.json({ items: [row, second] });
+    },
+  });
+  render(<AgentInventory client={client} onNavigate={vi.fn()} />);
+  const okCard = (await screen.findByRole('link', { name: row.title })).closest('li')!;
+  const deniedCard = screen.getByRole('link', { name: second.title }).closest('li')!;
+  await waitFor(() => expect(pending.size).toBe(2));
+
+  expect(within(okCard).getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(within(deniedCard).getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+
+  await act(async () => {
+    pending.get('agt_1')?.(Response.json(access));
+    pending.get('agt_2')?.(
+      Response.json({ code: 'resource_not_found', detail: 'Access removed' }, { status: 404 }),
+    );
+  });
+
+  await waitFor(() =>
+    expect(within(okCard).getByText('Owner: You · Your access: Owner')).toBeInTheDocument(),
+  );
+  expect(
+    within(deniedCard).getByText('Owner: Unavailable · Your access: Unavailable'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+    'aria-busy',
+  );
 });

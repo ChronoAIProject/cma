@@ -173,7 +173,14 @@ impl AgentWorker {
             self.drain_connection_output(agent, restoring, &mut receiver)
                 .await?
         } else {
-            restoring.await?
+            tokio::time::timeout(self.config.open_timeout, restoring)
+                .await
+                .map_err(|_| {
+                    WorkerFailure::retryable(
+                        "agent_conversation_open_timeout",
+                        "conversation reattachment timed out",
+                    )
+                })??
         };
         let conversation_id = valid_conversation_id(channel.conversation_id)?;
         if conversation_id != target.conversation_id {
@@ -347,11 +354,7 @@ pub(in super::super) fn validated_open_request(
     agent: &Agent,
     context: &AgentContext,
 ) -> Result<AgentOpenRequest, WorkerFailure> {
-    let request = AgentOpenRequest::new(
-        format!("agent:{}:open:v1", agent.id),
-        runtime_options(agent, &context.sandbox, &context.worktree),
-        None,
-    );
+    let request = initial_open_request(agent, context);
     if agent
         .work
         .receipts
@@ -370,3 +373,7 @@ pub(in super::super) fn validated_open_request(
     }
     Ok(request)
 }
+
+#[cfg(test)]
+#[path = "startup_attachment_tests.rs"]
+mod tests;

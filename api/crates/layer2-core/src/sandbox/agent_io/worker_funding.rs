@@ -55,6 +55,9 @@ impl AgentCommandWorker {
             tracing::warn!("Pending model funding discovery returned an invalid page");
             return ordinary;
         }
+        // Advance only as far as both sources were examined. A sparse ledger
+        // page may have an advancing cursor without any decoded commands.
+        let frontier = ordinary.next.into_iter().chain(pending.next).min();
         let mut items: BTreeMap<_, _> = ordinary
             .items
             .into_iter()
@@ -65,17 +68,21 @@ impl AgentCommandWorker {
                 .entry(id.to_string())
                 .or_insert_with(|| ScheduledAgentCommand {
                     id,
+                    turn_wait_agent: None,
                     dispatched: false,
                     reconcile_current: false,
                 });
             item.reconcile_current = false;
         }
-        let has_more = ordinary.next.is_some() || pending.next.is_some() || items.len() > limit;
-        let items: Vec<_> = items.into_values().take(limit).collect();
-        let next = if has_more {
+        let mut examined = items
+            .into_iter()
+            .take_while(|(id, _)| frontier.as_ref().is_none_or(|end| id <= end))
+            .map(|(_, item)| item);
+        let items: Vec<_> = examined.by_ref().take(limit).collect();
+        let next = if examined.next().is_some() {
             items.last().map(|item| item.id.to_string())
         } else {
-            None
+            frontier
         };
         Page { items, next }
     }

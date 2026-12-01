@@ -1,11 +1,108 @@
 //! Persist independently pinned agent and desktop pool defaults.
-use super::*;
+use super::{startup::WarmPoolStartup, *};
+use crate::startup::Admission;
 
 impl NativeWarmPools {
+    pub(crate) async fn await_fixed_default_ready(
+        &self,
+        admission: Option<&Admission>,
+    ) -> Result<WarmPoolStartup, WarmPoolError> {
+        match self.await_default_ready_until(admission).await {
+            Err(WarmPoolError::Conflict)
+                if self
+                    .hold_conflicting_pin(&self.released_images().agent, false)
+                    .await? =>
+            {
+                Ok(WarmPoolStartup::ConfigurationDrift)
+            }
+            result => result,
+        }
+    }
+
+    /// Fixed pins can lag the durable release after a control-plane rollback.
+    pub(crate) async fn ensure_fixed_defaults(&self) -> Result<bool, WarmPoolError> {
+        let released = self.released_images();
+        let mut qualified = Vec::new();
+        if let Some(target) = self
+            .ensure_fixed_lane(&released.agent, self.default_target, false)
+            .await?
+        {
+            qualified.push(target);
+        }
+        if let Some((image, target)) = released.machine {
+            if let Some(target) = self.ensure_fixed_lane(&image, target, true).await? {
+                qualified.push(target);
+            }
+        }
+        if let Some(generation) = self
+            .fixed_prewarm_generation
+            .filter(|_| !qualified.is_empty())
+        {
+            let provider = self
+                .adapter
+                .native_pools()
+                .ok_or(WarmPoolError::Unavailable)?;
+            self.store
+                .activate_fixed_pools(&qualified, provider, self.target_fencing, generation)
+                .await?;
+        }
+        Ok(self.default_holds.lane(false) || self.default_holds.lane(true))
+    }
+
+    pub(super) async fn ensure_fixed_image(
+        &self,
+        image: &RuntimeImage,
+        replicas: u32,
+        machine: bool,
+    ) -> Result<(), WarmPoolError> {
+        match self.ensure_image(image, replicas, machine).await {
+            Err(WarmPoolError::Conflict) if self.hold_conflicting_pin(image, machine).await? => {
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    pub(crate) async fn hold_conflicting_pin(
+        &self,
+        image: &RuntimeImage,
+        machine: bool,
+    ) -> Result<bool, WarmPoolError> {
+        let plan = self.default_plan(image)?;
+        if !self.store.default_pin_conflicts(&plan, machine).await? {
+            return Ok(false);
+        }
+        self.default_holds.hold(machine, image.uri.clone());
+        tracing::warn!(target: "cma_warm_pool_startup", parent: None,
+            reason = "durable_default_conflict", machine, config_sha256 = %plan.config_sha256,
+            "Agent Manager will serve with the native pool lane held until restart");
+        Ok(true)
+    }
+
+    pub(crate) async fn hold_corrupt_default_target(
+        &self,
+        image: &str,
+        machine: bool,
+    ) -> Result<bool, WarmPoolError> {
+        let Ok(plan) = self.default_plan(&deployment_image(image.into())) else {
+            return Ok(false);
+        };
+        if !self.store.corrupt_default_target(&plan).await? {
+            return Ok(false);
+        }
+        self.default_holds.hold(machine, image.into());
+        Ok(true)
+    }
+
+    pub(crate) fn default_held(&self, machine: bool) -> bool {
+        self.default_holds.lane(machine)
+    }
+
     /// Persist the deployment-owned default target before the reconciler starts.
     /// The target is keyed by the exact immutable plan, so a runtime image or
     /// Pod-policy change creates a new pool identity and never mutates a claimed
     /// pool. Provider resources are still created only by the normal reconciler.
+    #[cfg(test)]
     pub async fn ensure_default(&self) -> Result<(), WarmPoolError> {
         let released = self.released_images();
         self.ensure_image(&released.agent, self.default_target, false)
@@ -16,12 +113,76 @@ impl NativeWarmPools {
         Ok(())
     }
 
+    pub(crate) async fn ensure_released_image(
+        &self,
+        image: &str,
+        machine: bool,
+    ) -> Result<(), WarmPoolError> {
+        let target = if machine {
+            self.machine_target
+        } else {
+            self.default_target
+        };
+        self.ensure_image(&deployment_image(image.into()), target, machine)
+            .await
+    }
+
+    /// Machine can retain an existing selection while Agent publication is
+    /// held, but this path cannot establish a new release or sizing plan.
+    pub(crate) async fn retain_selected_machine(&self, image: &str) -> Result<(), WarmPoolError> {
+        let plan = self.default_plan(&deployment_image(image.into()))?;
+        let targets = self.store.list().await?;
+        let selected = targets.iter().any(|target| {
+            target.machine
+                && target.plan == plan
+                && !target.retiring
+                && !target.retired
+                && target.activated_at.is_some()
+                && target.machine_plan_activated_at.is_some()
+        });
+        if selected && !self.store.default_pin_conflicts(&plan, true).await? {
+            return Ok(());
+        }
+        self.default_holds.hold(true, image.into());
+        tracing::warn!(target: "cma_warm_pool_startup", parent: None,
+            reason = "agent_pointer_required_for_machine_selection",
+            config_sha256 = %plan.config_sha256,
+            "Agent Manager will retain the existing Machine pool authority");
+        Ok(())
+    }
+
+    /// A first pointer publishes the prepared target in its own transaction.
+    /// Preparation alone must never change the effective release order.
+    pub(crate) async fn prepare_released_image(
+        &self,
+        image: &str,
+        machine: bool,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        let replicas = if machine {
+            self.machine_target
+        } else {
+            self.default_target
+        };
+        self.prepare_image(&deployment_image(image.into()), replicas, machine)
+            .await
+    }
+
     async fn ensure_image(
         &self,
         image: &RuntimeImage,
         replicas: u32,
         machine: bool,
     ) -> Result<(), WarmPoolError> {
+        let target = self.prepare_image(image, replicas, machine).await?;
+        self.store.activate(&target.id).await
+    }
+
+    async fn prepare_image(
+        &self,
+        image: &RuntimeImage,
+        replicas: u32,
+        machine: bool,
+    ) -> Result<PoolTarget, WarmPoolError> {
         let plan = self.default_plan(image)?;
         let targets = self.store.list().await?;
         // An operator may already have configured this exact immutable plan
@@ -34,7 +195,7 @@ impl NativeWarmPools {
             if existing.machine != machine {
                 return Err(WarmPoolError::Conflict);
             }
-            return self.store.activate(&existing.id).await;
+            return Ok(existing.clone());
         }
         // Machine images change far more often than the deployment does. A new
         // machine release keeps the operator's desired count; the deployment
@@ -56,8 +217,7 @@ impl NativeWarmPools {
             target.operator_replicas = operator_replicas;
         }
         // Concurrent starters derive the same id; the store keeps one insert.
-        let target = self.store.insert(target).await?;
-        self.store.activate(&target.id).await
+        self.insert_target(target).await
     }
 
     fn default_plan(&self, image: &RuntimeImage) -> Result<NativePoolConfiguration, WarmPoolError> {

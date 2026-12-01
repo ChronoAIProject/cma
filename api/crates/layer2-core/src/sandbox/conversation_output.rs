@@ -5,25 +5,55 @@ use crate::sandbox::store::{
     AgentReopenGuard, SandboxStoreError,
 };
 use crate::sandbox::{Agent, AgentConversationError, AgentUpdateOutcome};
+use layer3_adapter::{ConversationUpdate, SessionUpdate};
 use sha2::{Digest, Sha256};
+
+/// A fresh process loads the retained conversation before the owner can send
+/// another turn. Commit those transport receipts without replaying the history
+/// into the Agent log. Live turn evidence still requires a published attachment.
+pub(super) fn owner_restart_effect(
+    update: Option<&ConversationUpdate>,
+) -> Result<Option<&ConversationUpdate>, AgentConversationError> {
+    match update {
+        None | Some(ConversationUpdate::Metadata(_)) => Ok(update),
+        Some(ConversationUpdate::Said(
+            SessionUpdate::UserMessageChunk(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::Plan(_)
+            | SessionUpdate::UsageUpdate(_)
+            | SessionUpdate::SessionInfoUpdate(_)
+            | SessionUpdate::AvailableCommandsUpdate(_)
+            | SessionUpdate::ConfigOptionUpdate(_)
+            | SessionUpdate::CurrentModeUpdate(_),
+        ))
+        | Some(ConversationUpdate::Usage(_)) => Ok(None),
+        Some(ConversationUpdate::WithoutPromptEvidence(update))
+            if matches!(
+                update.effect(),
+                ConversationUpdate::Said(
+                    SessionUpdate::AgentMessageChunk(_)
+                        | SessionUpdate::ToolCall(_)
+                        | SessionUpdate::ToolCallUpdate(_)
+                )
+            ) =>
+        {
+            Ok(None)
+        }
+        _ => Err(AgentConversationError::ReopenOutputDiscontinuity),
+    }
+}
 
 pub(super) fn update_parts(
     update: &layer3_adapter::ConversationUpdate,
 ) -> (
     Option<&layer3_adapter::RuntimeOutputSource>,
     Option<&layer3_adapter::ConversationUpdate>,
-    bool,
 ) {
-    use layer3_adapter::ConversationUpdate;
-    let retained_effect = matches!(update, ConversationUpdate::RetainedEffect(_));
-    match update.effect() {
-        ConversationUpdate::RuntimeOutput { receipt, update } => (
-            Some(&receipt.source),
-            update.as_deref().map(ConversationUpdate::effect),
-            update.as_ref().is_some_and(|update| update.is_shared()),
-        ),
-        update => (None, Some(update), retained_effect),
-    }
+    let delivery = update.delivery();
+    (
+        delivery.receipt.map(|receipt| &receipt.source),
+        delivery.effect,
+    )
 }
 
 impl DurableAgentUpdateRecorder {
@@ -169,8 +199,8 @@ pub(super) fn is_identity_terminal_for_current(
     update: Option<&layer3_adapter::ConversationUpdate>,
 ) -> bool {
     let Some(update) = update else { return false };
-    let update = match update {
-        layer3_adapter::ConversationUpdate::WithoutPromptEvidence(update) => update.as_ref(),
+    let update = match update.effect() {
+        layer3_adapter::ConversationUpdate::WithoutPromptEvidence(update) => update.effect(),
         update => update,
     };
     let prompt_id = match update {

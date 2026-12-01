@@ -160,16 +160,27 @@ impl Sandbox {
             )
     }
 
-    /// An automatic repair cannot supersede an owner's queued or started update.
+    /// Discovery and transactional admission share the same pinned target.
     pub(super) fn automatic_unpublished_recovery_target(&self) -> Option<&str> {
-        self.runtime_update_request()
-            .filter(|request| request.completed_at.is_none())
-            .map(|request| request.target_version.as_str())
-            .or_else(|| self.admitted_runtime_update_target())
-            .or_else(|| {
-                self.unpublished_recovery_binding()
-                    .map(|binding| binding.runtime_version.as_str())
+        if self.lifecycle.unpublished_recovery_attempted
+            || self.lifecycle.unpublished_recovery.is_some()
+        {
+            return None;
+        }
+        let source = self
+            .unpublished_recovery_binding()?
+            .runtime_version
+            .as_str();
+        let target = self.admitted_runtime_update_target().unwrap_or(source);
+        if !super::runtime_update::valid_version(source)
+            || !super::runtime_update::valid_version(target)
+            || self.runtime_update_request().is_some_and(|request| {
+                request.completed_at.is_none() && request.target_version != target
             })
+        {
+            return None;
+        }
+        Some(target)
     }
 
     /// Cheap preselection only; complete child and native proof is still required.
@@ -429,52 +440,8 @@ impl SandboxUnpublishedRecoveryProof {
     }
 }
 
-/// Store implementations must read/fence the complete child sets and compare the
-/// current snapshot with the verified one in the same transaction as this write.
-pub fn apply_unpublished_runtime_recovery(
-    current: &SandboxUnpublishedRecoverySnapshot,
-    request: &SandboxUnpublishedRecoveryRequest,
-) -> Result<SandboxUnpublishedRecoveryMutation, SandboxStoreError> {
-    if current != &request.snapshot {
-        return Err(SandboxStoreError::Conflict);
-    }
-    request.proof.validate_for(current)?;
-    if request.automatic
-        && (current.sandbox.legacy_unpublished_allocation()
-            || current.sandbox.lifecycle.unpublished_recovery_attempted
-            || current.sandbox.lifecycle.unpublished_recovery.is_some()
-            || current.sandbox.automatic_unpublished_recovery_target()
-                != Some(request.target_runtime_version.as_str()))
-    {
-        return Err(refused());
-    }
-    let now = crate::seconds_from_rfc3339(&request.requested_at).ok_or_else(refused)?;
-    if crate::seconds_from_rfc3339(&current.sandbox.updated_at).is_none_or(|at| at > now)
-        || request.target_runtime_version.trim().is_empty()
-        || request.target_runtime_version.len() > 512
-        || request.target_runtime_version.chars().any(char::is_control)
-    {
-        return Err(refused());
-    }
-    let sandbox = current
-        .sandbox
-        .begin_unpublished_runtime_recovery(
-            &current.agents,
-            &request.proof,
-            &request.target_runtime_version,
-            request.automatic,
-            &request.requested_at,
-        )
-        .map_err(|_| refused())?;
-    Ok(SandboxUnpublishedRecoveryMutation {
-        sandbox,
-        event: SandboxEventKind::RuntimeRecoveryAdmitted {
-            previous_status: current.sandbox.status,
-            target_runtime_version: request.target_runtime_version.clone(),
-            proof: Box::new(request.proof.clone()),
-        },
-    })
-}
+mod admission;
+pub use admission::apply_unpublished_runtime_recovery;
 
 fn hex(value: &str, size: usize) -> bool {
     value.len() == size

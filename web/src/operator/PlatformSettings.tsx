@@ -7,13 +7,19 @@ import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
-import { reviewSettingsDraft } from './settingsDraft';
-import { IdleThresholdFields, NumberField } from './SettingsFields';
-import { SpendControls } from './SpendControls';
+import {
+  SETTING_FIELD_PATHS,
+  revertSettingDraft,
+  reviewSettingsDraft,
+  validateSettingsNumericFields,
+} from './settingsDraft';
+import { spendEditors, type CancelableSpendSection } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
-import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
+import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
 import { validateSpendBudget, type SpendErrors } from './spendValidation';
-import { SettingsAudit } from './SettingsAudit';
+import { SettingCard, SettingsOverview } from './SettingCard';
+import { settingsInventory } from './settingsInventory';
+import { settingEditors } from './settingsEditors';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
 
@@ -28,6 +34,7 @@ export function PlatformSettings({
     {},
   );
   const [reload, setReload] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     client.admin.readSettings({ signal: controller.signal }).then(
@@ -42,7 +49,9 @@ export function PlatformSettings({
   }, [client, reload]);
   return (
     <section className="operator-settings" aria-label="Platform settings">
-      <h2>Platform settings</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Platform settings
+      </h2>
       <FailureNotice failure={state.error} />
       {state.stored === undefined ? (
         <>
@@ -55,7 +64,10 @@ export function PlatformSettings({
           ) : (
             <Button
               icon={<IconRefreshOutline16 />}
-              onClick={() => {
+              onClick={({ currentTarget }) => {
+                if (currentTarget.ownerDocument.activeElement === currentTarget) {
+                  heading.current?.focus();
+                }
                 setState({});
                 setReload((value) => value + 1);
               }}
@@ -71,6 +83,26 @@ export function PlatformSettings({
   );
 }
 
+function clearSpendSectionErrors(
+  previous: SpendErrors,
+  section: CancelableSpendSection,
+  nextBudget: SpendBudget,
+): SpendErrors {
+  const entries = Object.entries(previous).filter(([key]) => {
+    if (section === 'spend_controls') return key !== 'enabled';
+    if (section === 'platform_period') return !key.startsWith('platform.');
+    if (section === 'owner_overrides') return key !== 'owners' && !key.startsWith('owners.');
+    return key !== 'request_models' && !key.startsWith('request_models.');
+  });
+  const next = Object.fromEntries(entries);
+  if (section === 'owner_overrides' && next.enabled) {
+    const enabledError = validateSpendBudget(nextBudget).enabled;
+    if (enabledError === undefined) delete next.enabled;
+    else next.enabled = enabledError;
+  }
+  return next;
+}
+
 function SettingsEditor({
   client,
   initial,
@@ -83,6 +115,7 @@ function SettingsEditor({
   const [draft, setDraft] = useState<Settings>(initial.settings);
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
+  const [changes, setChanges] = useState(initial.setting_changes);
   const [availability, setAvailability] = useState<SpendAvailability>(initial);
   const [current, setCurrent] = useState<StoredPlatformSettings>();
   const [failure, setFailure] = useState<OperatorFailure>();
@@ -91,12 +124,22 @@ function SettingsEditor({
   const [saved, setSaved] = useState(false);
   const [needsReview, setNeedsReview] = useState<'draft' | 'write'>();
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
+  const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const lastFocusedAttempt = useRef(0);
+  useEffect(() => {
+    if (validationAttempt === lastFocusedAttempt.current) return;
+    lastFocusedAttempt.current = validationAttempt;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
   const { edit: writesAvailable, save: canSave } = spendAvailability(availability, effectiveBudget);
   const spendSaveBlocked = !canSave;
+  const numericErrors = validateSettingsNumericFields(draft);
+  const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
     setDraft(value);
     setSaved(false);
@@ -128,6 +171,7 @@ function SettingsEditor({
         setDraft(latest.settings);
         setBase(latest.settings);
         setRevision(latest.revision);
+        setChanges(latest.setting_changes);
         setCurrent(undefined);
         setNeedsReview(undefined);
         setSpendErrors({});
@@ -142,11 +186,14 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked) return;
+    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      setValidationAttempt((value) => value + 1);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -159,6 +206,7 @@ function SettingsEditor({
       setDraft(stored.settings);
       setBase(stored.settings);
       setRevision(stored.revision);
+      setChanges(stored.setting_changes);
       setAvailability(stored);
       setCurrent(undefined);
       setSaved(true);
@@ -182,16 +230,66 @@ function SettingsEditor({
     spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
   const canReviewBudget = !current || !spendChanged || !!spendBudget(current.settings.model_budget);
   const fieldError = (path: string) =>
-    failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined;
+    numericErrors[path] ??
+    (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
+  const displayed = current ?? { revision, settings: base, setting_changes: changes };
+  const inventory = settingsInventory(displayed.settings);
+  const cancelScalar = (id: string) => {
+    const restored = revertSettingDraft(base, draft, id);
+    if (JSON.stringify(restored) !== JSON.stringify(draft)) update(restored);
+    const path = SETTING_FIELD_PATHS[id];
+    if (path && failure?.field?.replace(/^settings\./, '') === path) setFailure(undefined);
+  };
+  const editors = settingEditors(draft, disabled, fieldError, update, cancelScalar);
+  const spend = spendEditors({
+    value: draft.model_budget,
+    persisted: spendBudget(base.model_budget),
+    disabled: disabled || !writesAvailable,
+    writesAvailable,
+    requestWritesAvailable: availability.model_request_budget_writes_available === true,
+    platformWritesAvailable: availability.platform_spend_writes_available === true,
+    errors: spendErrors,
+    onChange: (model_budget) => {
+      update({ ...draft, model_budget });
+      setSpendErrors((previous) => {
+        const keys = Object.keys(previous);
+        if (keys.length === 0) return previous;
+        const next = validateSpendBudget(model_budget);
+        return Object.fromEntries(
+          keys.flatMap((key) => {
+            const message = next[key];
+            return message === undefined ? [] : [[key, message]];
+          }),
+        );
+      });
+    },
+    onCancelSection: (section, model_budget) => {
+      if (budgetChanged(draft.model_budget, model_budget)) {
+        update({ ...draft, model_budget });
+      }
+      setSpendErrors((previous) =>
+        Object.keys(previous).length === 0
+          ? previous
+          : clearSpendSectionErrors(previous, section, model_budget),
+      );
+    },
+  });
+  const hasSpendFieldAlert =
+    Object.keys(spendErrors).length > 0 &&
+    !spendErrors.enabled &&
+    !spendErrors.owners &&
+    !spendErrors.request_models;
   return (
     <form
+      ref={formRef}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
-      <p className="operator-notice">Revision {revision}</p>
-      <SettingsAudit key={revision} client={client} revision={revision} allowed={canReadAudit} />
+      <p className="operator-notice">Revision {displayed.revision}</p>
+      <SettingsOverview inventory={inventory} />
       <FailureNotice failure={failure} />
       <Presence>
         {needsReview ? (
@@ -210,6 +308,7 @@ function SettingsEditor({
                     setDraft(current.settings);
                     setBase(current.settings);
                     setRevision(current.revision);
+                    setChanges(current.setting_changes);
                     setAvailability(current);
                     setCurrent(undefined);
                     setNeedsReview(undefined);
@@ -227,6 +326,7 @@ function SettingsEditor({
                     setDraft(reviewSettingsDraft(base, draft, current.settings));
                     setBase(current.settings);
                     setRevision(current.revision);
+                    setChanges(current.setting_changes);
                     setAvailability(current);
                     setCurrent(undefined);
                     setNeedsReview(undefined);
@@ -262,19 +362,24 @@ function SettingsEditor({
           </div>
         ) : null}
       </Presence>
-      <SpendControls
-        value={draft.model_budget}
-        disabled={disabled || !writesAvailable}
-        writesAvailable={writesAvailable}
-        requestWritesAvailable={availability.model_request_budget_writes_available === true}
-        platformWritesAvailable={availability.platform_spend_writes_available === true}
-        errors={spendErrors}
-        onChange={(model_budget) => {
-          update({ ...draft, model_budget });
-          setSpendErrors({});
-        }}
-      />
-      <SpendStatus client={client} disabled={disabled} key={`spend-${revision}`} />
+      <div className="operator-setting-cards">
+        {inventory.map((setting) => {
+          const editor = spend[setting.id] ?? editors[setting.id];
+          return (
+            <SettingCard
+              key={setting.id}
+              setting={{ ...setting, readOnly: setting.readOnly ?? editor?.readOnly }}
+              change={displayed.setting_changes?.[setting.id]}
+              canReadAudit={canReadAudit}
+              disabled={disabled}
+              onCancel={editor?.onCancel}
+              showCancel={editor?.showCancel}
+            >
+              {editor?.editor}
+            </SettingCard>
+          );
+        })}
+      </div>
       {!writesAvailable ||
       availability.model_request_budget_writes_available !== true ||
       availability.platform_spend_writes_available !== true ? (
@@ -289,157 +394,21 @@ function SettingsEditor({
           ) : null}
         </div>
       ) : null}
-      <section>
-        <h3>Inactivity</h3>
-        <label className="operator-switch">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={draft.inactivity.auto_pause_enabled ?? false}
-            onChange={(event) =>
-              update({
-                ...draft,
-                inactivity: {
-                  ...draft.inactivity,
-                  auto_pause_enabled: event.target.checked,
-                },
-              })
-            }
-          />
-          Enable auto pause
-        </label>
-        {(draft.inactivity.auto_pause_enabled ?? false) ? (
-          <IdleThresholdFields
-            seconds={draft.inactivity.pause_after_seconds}
-            disabled={disabled}
-            onChange={(seconds) =>
-              update({
-                ...draft,
-                inactivity: { ...draft.inactivity, pause_after_seconds: seconds },
-              })
-            }
-          />
-        ) : (
-          <NumberField
-            label="Pause after (seconds)"
-            value={draft.inactivity.pause_after_seconds}
-            minimum={60}
-            maximum={86400}
-            disabled={disabled}
-            error={fieldError('inactivity.pause_after_seconds')}
-            onChange={(value) =>
-              update({
-                ...draft,
-                inactivity: { ...draft.inactivity, pause_after_seconds: value },
-              })
-            }
-          />
-        )}
+      <SpendStatus client={client} disabled={disabled} key={`spend-${revision}`} />
+      <section className="operator-settings-tools" aria-label="Idle Sandbox operations">
+        <h3>Idle Sandbox operations</h3>
         <AutoPauseControls client={client} disabled={disabled} key={revision} />
       </section>
-      <section>
-        <h3>Usage</h3>
-        <label className="operator-switch">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={draft.usage_reporting?.measured_visible === true}
-            onChange={(event) =>
-              update({
-                ...draft,
-                usage_reporting: {
-                  ...draft.usage_reporting,
-                  measured_visible: event.target.checked,
-                },
-              })
-            }
-          />
-          Show measured usage
-        </label>
-        <p className="operator-notice">
-          Show measured CPU, memory and disk alongside allocated resources when measurements are
-          available. Allocated resources remain visible when this setting is off.
+      {hasSpendFieldAlert ? (
+        <p role="alert" className="operator-failure">
+          Review the highlighted spend settings fields before saving.
         </p>
-      </section>
-      <section>
-        <h3>Retention</h3>
-        <div className="operator-settings-grid">
-          <NumberField
-            label="Agent log retention (days)"
-            value={draft.retention.agent_log_days}
-            error={fieldError('retention.agent_log_days')}
-            disabled={disabled}
-            onChange={(value) =>
-              update({ ...draft, retention: { ...draft.retention, agent_log_days: value } })
-            }
-          />
-        </div>
-      </section>
-      <section>
-        <h3>Limits</h3>
-        <div className="operator-settings-grid">
-          <NumberField
-            label="Sandboxes per user"
-            value={draft.limits.max_sandboxes_per_user}
-            error={fieldError('limits.max_sandboxes_per_user')}
-            disabled={disabled}
-            onChange={(value) =>
-              update({ ...draft, limits: { ...draft.limits, max_sandboxes_per_user: value } })
-            }
-          />
-          <NumberField
-            label="Visitor Sandboxes"
-            value={draft.limits.visitor_max_sandboxes}
-            error={fieldError('limits.visitor_max_sandboxes')}
-            disabled={disabled}
-            onChange={(value) =>
-              update({ ...draft, limits: { ...draft.limits, visitor_max_sandboxes: value } })
-            }
-          />
-          <NumberField
-            label="Visitor launches per day"
-            value={draft.limits.visitor_max_launches_per_day}
-            error={fieldError('limits.visitor_max_launches_per_day')}
-            disabled={disabled}
-            onChange={(value) =>
-              update({ ...draft, limits: { ...draft.limits, visitor_max_launches_per_day: value } })
-            }
-          />
-        </div>
-      </section>
-      <section>
-        <h3>Triggers</h3>
-        <label className="operator-switch">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={draft.triggers.enabled}
-            onChange={(event) =>
-              update({ ...draft, triggers: { ...draft.triggers, enabled: event.target.checked } })
-            }
-          />
-          Triggers enabled
-        </label>
-        <label className="operator-switch">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={draft.triggers.orchestration_paused}
-            onChange={(event) =>
-              update({
-                ...draft,
-                triggers: { ...draft.triggers, orchestration_paused: event.target.checked },
-              })
-            }
-          />
-          Orchestration paused
-        </label>
-      </section>
+      ) : null}
       <div className="operator-actions">
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked}
+          disabled={busy || needsReview !== undefined || spendSaveBlocked || hasNumericErrors}
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}

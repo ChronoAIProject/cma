@@ -4,6 +4,7 @@ import { MetricsDashboard } from './metrics/MetricsDashboard';
 import { useMeasuredUsage } from './metrics/useMeasuredUsage';
 import { useUsageSelection } from './metrics/selection';
 import { UsageAgentPicker } from './UsageAgentPicker';
+import { AccountLimits } from './AccountLimits';
 import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';
 
 export function UsageDialog({
@@ -20,10 +21,14 @@ export function UsageDialog({
   readonly appearanceNotice?: boolean;
 }) {
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
-  const [selection, onSelection] = useUsageSelection(false);
+  const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
     <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
-      <p className="usage-section-description">Usage only, not a bill</p>
+      {client?.accountQuotas ? (
+        <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
+      ) : (
+        <p className="usage-section-description">Usage only, not a bill</p>
+      )}
       {appearanceNotice && <p role="status">Appearance is now in your account menu.</p>}
       {client ? (
         <MetricsDashboard

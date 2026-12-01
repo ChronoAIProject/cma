@@ -5,10 +5,10 @@ use axum::http::HeaderValue;
 use super::{parse_canonical_https_origin, required};
 
 pub(crate) mod canary;
+mod pool_rollout;
+use pool_rollout::{parse_pinned_image, SHA256_SEPARATOR};
 
 const MAX_URL_LENGTH: usize = 2_048;
-const MAX_IMAGE_REFERENCE_LENGTH: usize = 2_048;
-const SHA256_SEPARATOR: &str = "@sha256:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Provider {
@@ -45,9 +45,14 @@ pub(crate) struct RuntimeConfig {
     pub migration: super::runtime_migration::RuntimeMigrationConfig,
     pub agent_sandbox: Option<layer3_adapter::agent_sandbox::AgentSandboxConfig>,
     pub agent_sandbox_connection: Option<layer3_adapter::agent_sandbox::RemoteKubernetesConfig>,
+    pub native_pool_audit_principal: Option<String>,
+    pub native_pool_dispatch_marker: bool,
     pub agent_sandbox_runtime_transport: layer3_adapter::hosted::NativeRuntimeTransport,
     pub legacy_receiver_image: Option<layer3_adapter::hosted::LegacyReceiverImage>,
     pub stale_turn_runtime_digest: Option<String>,
+    pub(crate) staging_sandbox: super::StagingSandboxControls,
+    pub(crate) inspection_refusal: Option<super::InspectionRefusalControl>,
+    pub(crate) suggestion_control: Option<super::suggestion_control::Target>,
     pub allocate_agent_sandbox: bool,
     pub native_prepared_target: u8,
     pub native_machine_prepared_target: u8,
@@ -65,6 +70,7 @@ pub(crate) struct RuntimeConfig {
     /// ordinary Agent creation from silently changing its runtime.
     pub machine_sandbox_image: Option<String>,
     pub runtime_pointer: Option<crate::runtime_pointer::RuntimePointerConfig>,
+    pub(crate) pool_rollout: pool_rollout::PoolRollout,
     pub(crate) runtime_canary_releases: canary::Catalog,
     pub(crate) runtime_canary_writes: canary::WriteScope,
     pub(crate) retained_runtime_writes: canary::WriteScope,
@@ -286,6 +292,8 @@ impl RuntimeConfig {
         }
 
         let legacy_receiver_image = super::agent_sandbox::legacy_receiver_image(lookup)?;
+        let (native_pool_audit_principal, native_pool_dispatch_marker) =
+            super::agent_sandbox::dispatch_recording(lookup, agent_sandbox.is_some())?;
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
         if let Some(digest) = &stale_turn_runtime_digest {
             if !digest
@@ -302,6 +310,11 @@ impl RuntimeConfig {
         if runtime_pointer.is_some() && (!allocate_agent_sandbox || agent_sandbox.is_none()) {
             return Err("runtime pointer following requires native allocation".into());
         }
+        let pool_rollout = pool_rollout::PoolRollout::from_lookup(
+            lookup,
+            runtime_pointer.is_none() && allocate_agent_sandbox && agent_sandbox.is_some(),
+            machine_sandbox_image.is_some(),
+        )?;
         if legacy_receiver_image.is_some()
             && (agent_sandbox.is_none()
                 || agent_sandbox_runtime_transport
@@ -328,9 +341,17 @@ impl RuntimeConfig {
             migration: super::runtime_migration::RuntimeMigrationConfig::from_lookup(lookup)?,
             agent_sandbox,
             agent_sandbox_connection,
+            native_pool_audit_principal,
+            native_pool_dispatch_marker,
             agent_sandbox_runtime_transport,
             legacy_receiver_image,
             stale_turn_runtime_digest,
+            staging_sandbox: super::StagingSandboxControls::from_lookup(lookup)?,
+            inspection_refusal: super::InspectionRefusalControl::from_lookup(
+                lookup,
+                std::time::SystemTime::now(),
+            )?,
+            suggestion_control: super::suggestion_control::from_lookup(lookup)?,
             allocate_agent_sandbox,
             native_prepared_target,
             native_machine_prepared_target,
@@ -343,6 +364,7 @@ impl RuntimeConfig {
             github_repository_runtime_images,
             machine_sandbox_image,
             runtime_pointer,
+            pool_rollout,
             runtime_canary_releases,
             runtime_canary_writes,
             retained_runtime_writes,
@@ -356,7 +378,7 @@ impl RuntimeConfig {
     }
 }
 
-pub(super) fn deployment_id_from_lookup(
+pub(crate) fn deployment_id_from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<String, String> {
     let value = required(lookup, "CHRONO_DEPLOYMENT_ID")?;
@@ -378,8 +400,8 @@ pub(super) fn deployment_id_from_lookup(
 }
 
 fn parse_canonical_http_origin(key: &str, raw: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(raw)
-        .map_err(|_| format!("{key} must be one canonical absolute HTTP(S) origin"))?;
+    let invalid = || format!("{key} must be one canonical absolute HTTP(S) origin");
+    let parsed = reqwest::Url::parse(raw).map_err(|_| invalid())?;
     let canonical = parsed.origin().ascii_serialization();
     if raw.len() > MAX_URL_LENGTH
         || !matches!(parsed.scheme(), "http" | "https")
@@ -391,9 +413,7 @@ fn parse_canonical_http_origin(key: &str, raw: &str) -> Result<String, String> {
         || parsed.fragment().is_some()
         || raw != canonical
     {
-        return Err(format!(
-            "{key} must be one canonical absolute HTTP(S) origin"
-        ));
+        return Err(invalid());
     }
     Ok(canonical)
 }
@@ -422,33 +442,6 @@ fn parse_canonical_https_base_url(key: &str, raw: &str) -> Result<String, String
         ));
     }
     Ok(canonical)
-}
-
-fn parse_pinned_image(key: &str, raw: &str) -> Result<String, String> {
-    let valid = raw
-        .rsplit_once(SHA256_SEPARATOR)
-        .is_some_and(|(image, digest)| {
-            raw.len() <= MAX_IMAGE_REFERENCE_LENGTH
-                && !image.is_empty()
-                && !image.contains('@')
-                && !image.contains("://")
-                && !image.starts_with(['.', '-', '_', '/', ':'])
-                && !image.ends_with(['.', '-', '_', '/', ':'])
-                && !image.contains("//")
-                && image.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
-                })
-                && digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        });
-    if !valid {
-        return Err(format!(
-            "{key} must be an immutable OCI image reference ending in @sha256: and 64 lowercase hexadecimal digits"
-        ));
-    }
-    Ok(raw.to_owned())
 }
 
 fn parse_sandbox_namespace(key: &str, raw: &str) -> Result<String, String> {

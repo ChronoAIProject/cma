@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import type { SandboxRuntimeUpdate as Update } from '../api/types';
+import type { SandboxDetail, SandboxRuntimeUpdate as Update } from '../api/types';
 import { agentClient } from '../test/agent';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 
 const latestVersion = 'registry.example/runtime:latest';
+const unconfirmedWarning = 'The current Desktop runtime could not be confirmed.';
 const update: Update = {
   currentVersion: 'registry.example/custom:pinned',
   latestVersion,
@@ -12,18 +13,19 @@ const update: Update = {
   updateAvailable: false,
   canUpdate: false,
   preservesHome: false,
+  automaticUpdateEligible: false,
   blockedReason:
     'This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.',
   schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
 };
 
-function view(runtimeUpdate: Update, status: 'active' | 'retired' = 'active', stale = false) {
+function view(runtimeUpdate: Update, status: SandboxDetail['status'] = 'active', stale = false) {
   return render(
     <SandboxRuntimeUpdate
       client={agentClient()}
       sandboxId="sbx_1"
       ownerId="owner"
-      revision={1}
+      observation={{ revision: 1, observedAt: '2026-09-05T00:00:00Z' }}
       update={runtimeUpdate}
       sandboxStatus={status}
       stale={stale}
@@ -65,7 +67,13 @@ it('does not invent a custom image when the retained managed home is unavailable
 });
 
 it('keeps current managed runtimes eligible for their ordinary comparison and schedule', () => {
-  view({ ...update, currentVersion: latestVersion, preservesHome: true, blockedReason: undefined });
+  view({
+    ...update,
+    currentVersion: latestVersion,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
   expect(screen.getByText('Runtime up to date')).toBeVisible();
   expect(screen.getByText('Latest runtime')).toBeVisible();
   expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
@@ -99,6 +107,32 @@ it('uses the observed older version for the managed Desktop update', () => {
   expect(screen.getByText('Managed Agent')).toBeVisible();
 });
 
+it.each(['managed_desktop', 'managed_machine'] as const)(
+  'recognizes a confirmed current version for a paused %s Sandbox',
+  (imageOrigin) => {
+    view(
+      {
+        ...update,
+        imageOrigin,
+        currentVersion: latestVersion,
+        currentVersionConfirmed: true,
+        preservesHome: true,
+        blockedReason: undefined,
+      },
+      'paused',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Runtime up to date');
+  },
+);
+
+it('keeps a paused runtime without confirmation unconfirmed', () => {
+  view(
+    { ...update, currentVersion: latestVersion, preservesHome: true, blockedReason: undefined },
+    'paused',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+});
+
 it.each([null, 'registry.example/runtime:last-seen'])(
   'keeps missing or stale Desktop observations (%s) distinct from an available update',
   (currentVersion) => {
@@ -115,3 +149,108 @@ it.each([null, 'registry.example/runtime:last-seen'])(
     expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
   },
 );
+
+it.each([false, undefined])(
+  'shows the Machine lane without assuming a daily schedule (%s)',
+  (eligible) => {
+    view({
+      ...update,
+      imageOrigin: 'managed_machine',
+      currentVersion: latestVersion,
+      currentVersionConfirmed: true,
+      preservesHome: true,
+      automaticUpdateEligible: eligible,
+      automaticUpdateBlockedReason:
+        eligible === false ? 'Updates are outside this rollout.' : undefined,
+      blockedReason: undefined,
+    });
+    expect(screen.getByText('Managed Machine')).toBeVisible();
+    expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+      eligible === false ? 'Updates are outside this rollout.' : 'Eligibility not confirmed',
+    );
+    expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+  },
+);
+
+it('keeps a failed Sandbox from showing a daily schedule from an older response', () => {
+  const failure = 'Runtime updates are blocked by the Sandbox failure.';
+  view(
+    {
+      ...update,
+      imageOrigin: 'managed_agent',
+      currentVersion: 'registry.example/runtime:older',
+      updateAvailable: true,
+      state: 'available',
+      preservesHome: true,
+      automaticUpdateEligible: true,
+      blockedReason: failure,
+    },
+    'failed',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update unavailable');
+  expect(screen.getByText(/Runtime updates are blocked by the Sandbox failure/)).toBeVisible();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable while the Sandbox needs attention',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it('waits for Desktop runtime confirmation before showing a schedule', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_desktop',
+    currentVersion: latestVersion,
+    currentVersionConfirmed: false,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable until the runtime version is confirmed',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for this Sandbox.'])(
+  'shows one warning while Shared desktop resumes with reason %s',
+  (blockedReason) => {
+    view(
+      {
+        ...update,
+        imageOrigin: 'managed_machine',
+        currentVersion: null,
+        currentVersionConfirmed: false,
+        preservesHome: true,
+        blockedReason,
+        automaticUpdateBlockedReason: unconfirmedWarning,
+      },
+      'reviving',
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+    expect(screen.getAllByText(unconfirmedWarning, { exact: true })).toHaveLength(1);
+    expect(screen.getByText(blockedReason, { exact: true })).toBeVisible();
+    expect(
+      screen.getByText('Your existing home disk, files and conversations are preserved.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
+  },
+);
+
+it('shows the current queued update while the Sandbox retains daily eligibility', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_agent',
+    state: 'queued',
+    updateAvailable: true,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update queued');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Waiting for the current runtime update',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});

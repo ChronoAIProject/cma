@@ -3,6 +3,73 @@ use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
+    let f = Fixture::new(500).await;
+    let failed = retry(&f.agent);
+    assert_eq!(failed.agent.status, f.agent.status);
+    assert_eq!(failed.agent.work.step, AgentWorkStep::CloseProcess);
+    let before = f.complete_reads.load(Ordering::SeqCst);
+    let bounded = scans::isolated_test(reads::isolated_test(async {
+        f.store.commit_agent_work(failed.clone()).await.unwrap();
+        assert_eq!(scans::snapshot(CALLER, true)[0], 0);
+        reads::snapshot(AGENT_LOG)
+    }))
+    .await;
+    assert_eq!(f.complete_reads.load(Ordering::SeqCst) - before, 0);
+    assert_eq!(bounded[2], 1, "only the proof tail is consumed");
+    assert_eq!(
+        f.store.get_agent(&f.agent.id).await.unwrap(),
+        Some(failed.agent)
+    );
+
+    let current = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    let mut changed = retry(&current);
+    changed.agent = current.clone();
+    changed.appended_at = TWO_MINUTES.into();
+    changed
+        .agent
+        .work
+        .advance(
+            "worker",
+            changed.fence,
+            AgentWorkStep::PublishStopped,
+            TWO_MINUTES.into(),
+        )
+        .unwrap();
+    changed.agent.work.receipts.push(AgentWorkReceipt {
+        step: AgentWorkStep::CloseProcess,
+        operation_id: format!("agent:{}:close:v1", current.id),
+        request_sha256: "b".repeat(64),
+        completed_at: TWO_MINUTES.into(),
+    });
+    changed.agent.revision += 1;
+    changed.agent.updated_at = TWO_MINUTES.into();
+    changed.agent.conversation.last_seq += 1;
+    changed.agent_logs = vec![AgentLogKind::WorkStepCompleted {
+        step: AgentWorkStep::CloseProcess,
+    }];
+    let before = f.complete_reads.load(Ordering::SeqCst);
+    let full = scans::isolated_test(reads::isolated_test(async {
+        f.store.commit_agent_work(changed.clone()).await.unwrap();
+        assert_eq!(scans::snapshot(CALLER, true)[0], 1);
+        reads::snapshot(AGENT_LOG)
+    }))
+    .await;
+    assert_eq!(f.complete_reads.load(Ordering::SeqCst) - before, 1);
+    assert!(full[2] >= current.conversation.last_seq);
+    assert_eq!(
+        f.store.get_agent(&f.agent.id).await.unwrap(),
+        Some(changed.agent)
+    );
+    eprintln!(
+        "close_retry unchanged scans=0 documents={} bytes={} changed scans=1 documents={} bytes={}",
+        bounded[2], bounded[3], full[2], full[3]
+    );
+    f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
     let f = Fixture::new(10_000).await;
     scans::isolated_test(async {

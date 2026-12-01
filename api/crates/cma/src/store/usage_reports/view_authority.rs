@@ -14,6 +14,9 @@ impl ReportingStore {
             .await
             .map_err(unavailable)?
             .ok_or(MetricsError::NotFound)?;
+        if job.contains_key(INVALIDATED_FIELD) {
+            return Err(MetricsError::Unavailable);
+        }
         if job.get_str("kind").ok() != Some(VIEW_KIND) {
             if job.contains_key("retain_until")
                 || job
@@ -48,29 +51,34 @@ impl ReportingStore {
         Ok(Some(job))
     }
     pub(super) async fn retained_counts(&self, report: &Report, job: &Document) -> Result<()> {
-        let expected = report
+        let sandbox_count = report
             .summary
             .as_ref()
             .ok_or(MetricsError::Unavailable)?
             .sandbox_count;
-        let rows = self
-            .collection(ROWS)
-            .count_documents(doc! {"report_id":&report.report_id})
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?;
-        let charts = self
-            .collection(CHARTS)
-            .count_documents(doc! {"report_id":&report.report_id})
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?;
-        if rows != expected
-            || i64::try_from(rows).ok() != job.get_i64("row_count").ok()
-            || i64::try_from(charts).ok() != job.get_i64("chart_count").ok()
-            || charts < rows.saturating_mul(3)
-        {
+        let rows = job.get_i64("row_count").map_err(unavailable)?;
+        let charts = job.get_i64("chart_count").map_err(unavailable)?;
+        if u64::try_from(rows).ok() != Some(sandbox_count) || charts < rows.saturating_mul(3) {
             return Err(MetricsError::Unavailable);
+        }
+
+        // One extra match distinguishes the published count from any surplus.
+        // MongoDB encodes the limit as a signed 64-bit integer.
+        let row_limit = rows.checked_add(1).ok_or(MetricsError::Unavailable)?;
+        let chart_limit = charts.checked_add(1).ok_or(MetricsError::Unavailable)?;
+        for (collection, expected, limit) in
+            [(ROWS, rows, row_limit), (CHARTS, charts, chart_limit)]
+        {
+            let count = self
+                .collection(collection)
+                .count_documents(doc! {"report_id":&report.report_id})
+                .limit(limit as u64)
+                .max_time(DB_DEADLINE)
+                .await
+                .map_err(unavailable)?;
+            if count != expected as u64 {
+                return Err(MetricsError::Unavailable);
+            }
         }
         Ok(())
     }

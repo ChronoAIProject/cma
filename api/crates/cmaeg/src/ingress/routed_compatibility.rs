@@ -47,6 +47,7 @@ impl RoutedIngress {
             Some(plan) => plan,
             None => {
                 validate_legacy_command(request)?;
+                self.require_sync_delivery(request)?;
                 if !self.admission_enabled || !self.schedule.accepting() {
                     return Err(Problem::new(
                         ProblemCode::ProviderUnavailable,
@@ -78,18 +79,7 @@ impl RoutedIngress {
                     ));
                 }
                 custom::validate_media(request, &preview, &self.custom_media_providers)?;
-                validate_routed_delivery_with_sync(
-                    &request.channel,
-                    &preview,
-                    self.sync_delivery_enabled,
-                )
-                .map_err(|_| {
-                    Problem::new(
-                        ProblemCode::AdmissionRefused,
-                        422,
-                        "routed_delivery_unsupported",
-                    )
-                })?;
+                self.validate_delivery(request, &preview)?;
                 candidate.profile_admission = assignment;
                 self.plans
                     .admit_compatibility(&candidate, request)

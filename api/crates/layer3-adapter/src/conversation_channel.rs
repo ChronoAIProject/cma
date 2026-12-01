@@ -237,6 +237,11 @@ impl ConversationInputSender {
         }
     }
 
+    /// Whether the ordered input writer has stopped accepting work.
+    pub fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
     /// Wait for the local writer to confirm the operation was written.
     pub async fn send(&self, input: ConversationInput) -> crate::Result<()> {
         match self.send_classified(input).await {

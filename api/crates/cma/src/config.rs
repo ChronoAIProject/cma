@@ -12,6 +12,7 @@ use crate::{auth::AuthMode, store::AuthEncryptionKey};
 
 mod access_migration;
 mod access_origins;
+pub(crate) use access_origins::retained as parse_agent_access_retained_origins;
 mod access_snapshot;
 mod activity;
 mod lifecycle_failure;
@@ -31,7 +32,7 @@ mod global_admission;
 mod http_connections;
 mod provider_tool_relay;
 mod public_owner_sandbox_limit;
-pub(crate) use access_migration::AgentAccessMigration;
+pub(crate) use access_migration::{parse as parse_agent_access_migration, AgentAccessMigration};
 #[cfg(test)]
 pub(crate) use anonymous_public::AnonymousPublicConfig;
 pub(crate) use provider_tool_relay::ProviderToolRelay;
@@ -47,23 +48,31 @@ mod public_streams;
 mod rate_default_lease;
 mod rate_limits;
 pub use rate_limits::RateLimitConfig;
+mod inspection_refusal;
+pub(crate) use inspection_refusal::InspectionRefusalControl;
 mod relay_capacity;
+mod repository_runtime_images;
 mod runtime;
+mod staging_sandbox;
+mod startup_failure_fixture;
+pub(crate) mod suggestion_control;
+pub(crate) use runtime::deployment_id_from_lookup;
+pub(crate) use staging_sandbox::StagingSandboxControls;
 mod runtime_capacity;
 mod runtime_migration;
 mod shell_settings;
 pub(crate) use relay_capacity::RelayCapacityConfig;
-pub(crate) use shell_settings::BackendFreeConfig;
+pub(crate) use shell_settings::{BackendFreeConfig, StartupConfig};
 
+mod feature_switches;
 mod features;
 mod quiet_output;
 pub(crate) mod task_audit;
 mod task_experience;
+pub(crate) use cma_am_auth::service_config::ServiceAuthorizationConfig;
 pub(crate) use features::home_backup::HomeBackupConfig;
-pub(crate) use features::FeatureFlags;
-mod service_authorization;
+pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;
-pub(crate) use service_authorization::ServiceAuthorizationConfig;
 mod bot_father;
 mod browser_session;
 mod documents;
@@ -88,6 +97,7 @@ const DEFAULT_PUBLIC_URL: &str = "http://localhost:8080";
 const DEFAULT_CORS_ORIGIN: &str = "http://localhost:5173";
 const DEFAULT_DATABASE: &str = "chrono_bot";
 pub(crate) const MONGO_DIAGNOSTICS_ENABLED: &str = "CHRONO_MONGO_DIAGNOSTICS_ENABLED";
+pub(crate) const OBSERVATION_OPEN_TRACE_ENABLED: &str = "CHRONO_OBSERVATION_OPEN_TRACE_ENABLED";
 const DEFAULT_ACTIVITY_RETENTION_DAYS: u64 = 90;
 pub(crate) const REQUIRED_BASELINE_SERVICES: &[&str] = &["chrono-llm-public", "ornn-api"];
 const DEFAULT_BASELINE_SERVICES: &str = "chrono-llm-public,ornn-api";
@@ -154,12 +164,17 @@ impl TrustedProxyConfig {
 /// Complete process configuration for the temporary discovery boundary.
 #[derive(Clone)]
 pub struct Config {
+    pub(crate) runtime_policy:
+        std::sync::Arc<std::sync::OnceLock<std::sync::Arc<cma_runtime_policy::SnapshotCell>>>,
+    pub(crate) runtime_switch_source: cma_runtime_policy::SourceMode,
+    pub(crate) runtime_switch_writes: bool,
     pub(crate) creation_outcomes: Option<CreationOutcomesConfig>,
     pub(crate) creation_writer_epoch: Option<String>,
     pub(crate) account_deletion_enabled: bool,
     /// Published terms and privacy notice; `None` records no consent.
     pub(crate) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     pub(crate) retain_legal_consents: bool,
+    pub(crate) account_erasure_sandbox_claims: bool,
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
@@ -174,9 +189,6 @@ pub struct Config {
     pub agent_access_retained_origins: Vec<String>,
     pub(crate) agent_access_transport_migration: Option<AgentAccessMigration>,
     pub(crate) provider_tool_relay: Option<ProviderToolRelay>,
-    /// Base URL for the independently deployed Image Manager service.  CMA
-    /// only uses it with the request's delegated user credential.
-    pub image_manager_base_url: String,
     pub nyxid_public_url: Option<String>,
     pub nyxid_service_id: Option<String>,
     pub nyxid_oauth_api_resource: Option<String>,
@@ -188,12 +200,16 @@ pub struct Config {
     pub(crate) control_admission: ControlAdmissionConfig,
     pub(crate) public_stream_limit: usize,
     pub(crate) relay_capacity: RelayCapacityConfig,
+    pub(crate) observation_open_trace: bool,
+    pub(crate) terminal_observation: bool,
     pub trusted_proxies: TrustedProxyConfig,
     pub mongodb_uri: String,
     pub mongodb_database: String,
     pub mongodb_authority: cma_service_auth::mongodb_authority::MongoAuthorityMode,
     pub deployment_id: String,
     pub runtime: RuntimeConfig,
+    pub(crate) staging_startup_failure:
+        Option<layer3_adapter::runtime_bootstrap::StagingStartupFailure>,
     pub execution: layer2_core::sandbox::ProvisioningExecution,
     pub baseline_services: Vec<ServiceId>,
     pub auth_encryption_key: AuthEncryptionKey,
@@ -202,6 +218,8 @@ pub struct Config {
     pub lifecycle_failure_metadata_enabled: bool,
     pub activity_async_enabled: bool,
     pub activity_operational_read_sampling_enabled: bool,
+    pub activity_ingress_audit_enabled: bool,
+    pub activity_gateway_audit_subject: Option<layer2_core::SubjectId>,
     pub default_profiles: DefaultProfileConfig,
     pub agent_manager_sandbox_capacity: layer3_adapter::SandboxCapacity,
     pub desktop_verified_runtime_image: Option<String>,
@@ -220,31 +238,10 @@ pub struct Config {
     pub(crate) usage_capture: Option<UsageCaptureConfig>,
     pub(crate) usage_export: Option<UsageExportConfig>,
     pub(crate) usage_metrics: MetricsConfig,
+    pub(crate) usage_measured: bool,
     pub sandbox_billing: Option<SandboxBillingConfig>,
     pub bot_father: Option<BotFatherConfig>,
     pub document_storage: Option<DocumentStorageConfig>,
-}
-
-pub(crate) enum StartupConfig {
-    Execution(Box<Config>),
-    BackendFree(Box<BackendFreeConfig>),
-}
-
-impl StartupConfig {
-    pub(crate) fn from_env() -> Result<Self, String> {
-        Self::from_lookup(strict_env)
-    }
-
-    pub(crate) fn from_lookup(
-        mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-    ) -> Result<Self, String> {
-        match runtime::RuntimeMode::from_lookup(&mut lookup)? {
-            runtime::RuntimeMode::Execution(provider) => Config::with_provider(lookup, provider)
-                .map(|config| Self::Execution(Box::new(config))),
-            runtime::RuntimeMode::BackendFree => BackendFreeConfig::from_lookup(lookup)
-                .map(|config| Self::BackendFree(Box::new(config))),
-        }
-    }
 }
 
 fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String>, String> {
@@ -264,28 +261,11 @@ fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String
 }
 
 impl Config {
-    /// Read and validate configuration exactly once at process startup.
-    #[cfg(test)]
-    pub fn from_env() -> Result<Self, String> {
-        Self::from_lookup(strict_env)
-    }
-
-    #[cfg(test)]
-    fn from_lookup(
-        mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-    ) -> Result<Self, String> {
-        let runtime::RuntimeMode::Execution(provider) =
-            runtime::RuntimeMode::from_lookup(&mut lookup)?
-        else {
-            return Err("an execution backend is required for runtime configuration".into());
-        };
-        Self::with_provider(lookup, provider)
-    }
-
     fn with_provider(
-        mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         provider: runtime::Provider,
     ) -> Result<Self, String> {
+        let mut lookup = repository_runtime_images::with_bundle(lookup)?;
         let shell_settings::ServerSettings {
             bind,
             metrics_bind,
@@ -303,14 +283,6 @@ impl Config {
         {
             return Err("CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION origin must match CHRONO_SERVER_PUBLIC_URL".into());
         }
-        let image_manager_base_url = parse_service_base_url(
-            "CHRONO_IMAGE_MANAGER_BASE_URL",
-            &value_or(
-                &mut lookup,
-                "CHRONO_IMAGE_MANAGER_BASE_URL",
-                &format!("{}/api/image-manager", public_url.trim_end_matches('/')),
-            )?,
-        )?;
         let features = FeatureFlags::from_lookup(&mut lookup)?;
         if features.home_backup_expiry_enabled {
             return Err("CHRONO_HOME_BACKUP_EXPIRY_ENABLED requires a qualified deletion provider; retention preparation cannot be enabled".into());
@@ -322,7 +294,6 @@ impl Config {
         let legal_terms = legal_terms::from_lookup(&mut lookup)?;
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;
         let creation_writer_epoch = CreationOutcomesConfig::writer_epoch(&mut lookup)?;
-        let retain_legal_consents = account_deletion::retain_legal_consents(&mut lookup)?;
         let account_erasure_transaction_drain_seconds =
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
@@ -372,17 +343,30 @@ impl Config {
             );
         }
         let agent_manager_replicas = AgentManagerReplicas::from_lookup(&mut lookup)?;
+        if runtime.pool_rollout.fixed_prewarm_generation.is_some()
+            && agent_manager_replicas.is_none()
+        {
+            return Err("fixed-pin prewarm requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED for provider target fencing".into());
+        }
         if features.agent_shared_observation && agent_manager_replicas.is_none() {
             return Err("CHRONO_AGENT_SHARED_OBSERVATION_ENABLED requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED".into());
         }
+        let runtime_switch_source =
+            crate::runtime_policy::source_mode(lookup("CHRONO_RUNTIME_SWITCH_SOURCE")?.as_deref())?;
+        let runtime_switch_writes =
+            features::flag(&mut lookup, "CHRONO_RUNTIME_SWITCH_WRITES_ENABLED")?;
         Ok(Self {
+            runtime_policy: Default::default(),
+            runtime_switch_source,
+            runtime_switch_writes,
             global_sandbox_limit,
             public_owner_sandbox_limit,
             account_deletion_enabled,
             legal_terms,
             creation_outcomes,
             creation_writer_epoch,
-            retain_legal_consents,
+            retain_legal_consents: account_deletion::retain_legal_consents(&mut lookup)?,
+            account_erasure_sandbox_claims: account_deletion::sandbox_claims(&mut lookup)?,
             account_erasure_transaction_drain_seconds,
             bind,
             http_connection_max_age: http_connections::max_age(&mut lookup)?,
@@ -390,11 +374,15 @@ impl Config {
             task_audit: task_audit::Selection::from_lookup(&mut lookup)?,
             public_stream_limit: public_streams::from_lookup(&mut lookup)?,
             relay_capacity: RelayCapacityConfig::from_lookup(&mut lookup)?,
+            observation_open_trace: features::flag(&mut lookup, OBSERVATION_OPEN_TRACE_ENABLED)?,
+            terminal_observation: features::flag(
+                &mut lookup,
+                "CHRONO_TERMINAL_OBSERVATION_ENABLED",
+            )?,
             public_url,
             agent_access_retained_origins,
             agent_access_transport_migration,
             provider_tool_relay,
-            image_manager_base_url,
             nyxid_public_url,
             nyxid_service_id: lookup("CHRONO_NYXID_SERVICE_ID")?.filter(|id| !id.trim().is_empty()),
             nyxid_oauth_api_resource: oauth_resource::parse(lookup(
@@ -412,6 +400,10 @@ impl Config {
             mongodb_authority,
             deployment_id,
             runtime,
+            staging_startup_failure: startup_failure_fixture::from_lookup(
+                &mut lookup,
+                std::time::SystemTime::now(),
+            )?,
             execution,
             baseline_services,
             auth_encryption_key,
@@ -420,6 +412,8 @@ impl Config {
             lifecycle_failure_metadata_enabled: lifecycle_failure::enabled(&mut lookup)?,
             activity_async_enabled: activity::enabled(&mut lookup)?,
             activity_operational_read_sampling_enabled: activity::sampling_enabled(&mut lookup)?,
+            activity_ingress_audit_enabled: activity::ingress_audit_enabled(&mut lookup)?,
+            activity_gateway_audit_subject: activity::gateway_audit_subject(&mut lookup)?,
             default_profiles,
             agent_manager_sandbox_capacity,
             desktop_verified_runtime_image: lookup("CHRONO_DESKTOP_VERIFIED_RUNTIME_IMAGE")?
@@ -445,6 +439,7 @@ impl Config {
             usage_capture: UsageCaptureConfig::from_lookup(&mut lookup)?,
             usage_export: UsageExportConfig::from_lookup(&mut lookup)?,
             usage_metrics: MetricsConfig::from_lookup(&mut lookup)?,
+            usage_measured: sandbox_usage_export::measured_enabled(&mut lookup)?,
             sandbox_billing: SandboxBillingConfig::from_lookup(&mut lookup)?,
             bot_father: BotFatherConfig::from_lookup(&mut lookup)?,
             document_storage,
@@ -455,13 +450,19 @@ impl Config {
 #[path = "config_validation.rs"]
 mod validation;
 use validation::{
-    parse_canonical_https_origin, parse_networks, parse_service_base_url, parse_service_ids,
-    parse_u64, parse_usize, positive_u32, required, strict_env, validate_cloudflare_networks,
-    validate_mongodb_uri, validate_origin, value_or,
+    parse_canonical_https_origin, parse_networks, parse_service_ids, parse_u64, parse_usize,
+    positive_u32, required, strict_env, validate_cloudflare_networks, validate_mongodb_uri,
+    validate_origin, value_or,
 };
 
 #[cfg(test)]
+mod interface_feature_tests;
+#[cfg(test)]
+pub(crate) mod test_fixture;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use test_fixture::configured as configured_fixture;
 #[cfg(test)]
 pub(crate) use tests::{desktop_canary_config, retained_runtime_config};
 

@@ -21,7 +21,7 @@ pub(in crate::sandbox) fn complete_step(
         }
         Err(error) => {
             // Readiness is not retirement authority during initial preparation.
-            // Preserve the separate Ready maintenance policy for unhealthy spares.
+            // Ready maintenance exhausts its retry inside the original claim.
             let retry = matches!(
                 error,
                 AdapterError::RuntimeStartupHold(_)

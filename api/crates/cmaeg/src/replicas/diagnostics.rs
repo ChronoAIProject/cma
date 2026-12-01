@@ -118,6 +118,13 @@ impl LogLimit {
         } else {
             error.stage.as_str().into()
         };
+        self.allow_key(key)
+    }
+    pub(crate) fn allow_bounded(&mut self, key: String) -> bool {
+        self.prune();
+        self.0.len() < 4096 && self.allow_key(key)
+    }
+    fn allow_key(&mut self, key: String) -> bool {
         let now = Instant::now();
         if self
             .0

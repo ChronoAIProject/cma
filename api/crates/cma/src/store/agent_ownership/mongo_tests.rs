@@ -11,6 +11,8 @@ mod effects;
 mod failure;
 #[path = "mongo_heartbeat_tests.rs"]
 mod heartbeat;
+#[path = "membership_heartbeat_tests.rs"]
+mod heartbeat_deadline;
 #[path = "mongo_renewal_tests.rs"]
 mod renewal;
 #[path = "mongo_two_manager_tests.rs"]
@@ -119,6 +121,8 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
         .await
         .unwrap()
         .unwrap();
+    let lifetime = store.live_lease_remaining_ms(&first.token).await.unwrap();
+    assert!((1..=DEFAULT_LEASE_MS).contains(&lifetime));
     store
         .heartbeat(&first.token.instance_id, true)
         .await
@@ -129,6 +133,10 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
     assert!(store.acquire(&agent, &next).await.unwrap().is_none());
     assert_eq!(store.renew(&first.token).await, Err(OwnershipError::Stale));
     assert_eq!(store.check(&first.token).await, Err(OwnershipError::Stale));
+    assert_eq!(
+        store.live_lease_remaining_ms(&first.token).await,
+        Err(OwnershipError::Stale)
+    );
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
@@ -139,6 +147,12 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
     expire(&store, &first.token).await;
     let second = store.acquire(&agent, &next).await.unwrap().unwrap();
     assert_eq!(second.token.epoch, first.token.epoch + 1);
+    let mut stale_epoch = second.token.clone();
+    stale_epoch.epoch = first.token.epoch;
+    assert_eq!(
+        store.live_lease_remaining_ms(&stale_epoch).await,
+        Err(OwnershipError::Stale)
+    );
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
         store.fence_transaction(&first.token, &mut session).await,
@@ -216,3 +230,46 @@ async fn capacity_is_bounded_and_expired_members_cannot_resurrect() {
 
 #[path = "fence_mongo_tests.rs"]
 mod transaction_fence;
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_keeps_healthy_members_and_the_protocol_fence() {
+    let mut store = fixture().await;
+    store.register(member("healthy")).await.unwrap();
+    store.register(member("corrupt")).await.unwrap();
+    let key = doc! {"_id":"corrupt"};
+    store
+        .members
+        .update_one(key.clone(), doc! {"$set":{"relay_address":false}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.membership().await,
+        Err(OwnershipError::Invalid(_))
+    ));
+    store.startup_document_containment = true;
+    let members = store.membership().await.unwrap().members;
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].instance_id, "healthy");
+    assert!(!store
+        .members
+        .find_one(key.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .get_bool("relay_address")
+        .unwrap());
+    store
+        .members
+        .update_one(
+            key,
+            doc! {"$set":{"protocol":i64::from(PROTOCOL_VERSION) + 1}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.membership().await,
+        Err(OwnershipError::IncompatibleProtocol)
+    );
+    store.database.drop().await.unwrap();
+}

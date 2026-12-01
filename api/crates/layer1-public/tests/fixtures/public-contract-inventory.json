@@ -1,7 +1,26 @@
 {
   "version": 1,
-  "openapi_operations": 339,
+  "openapi_operations": 354,
   "operations": {
+    "GET /api/v2/agents/{agent_id}/command-reviews": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/responses/v2/command_review.rs # Read authorized command review rows from the Agent ledger.",
+      "required_problems": [
+        "authentication_required",
+        "invalid_command_review_page",
+        "response_not_found"
+      ]
+    },
+    "POST /auth/logout": {
+      "classification": "supplemental_auth",
+      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+      "non_problem_statuses": {
+        "403": "api/crates/cma-am-auth/src/auth/session_routes.rs# The logout handler requires same-origin intent."
+      },
+      "required_problems": [
+        "store_failed"
+      ]
+    },
     "POST /api/v1/admin/sandboxes/{id}/runtime-migration": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin/runtime_migration.rs# Independent operator capabilities, strict identity guards and typed migration or observation outcomes define this route.",
@@ -161,7 +180,8 @@
         "forbidden",
         "invalid_profile_authoring_query",
         "not_authenticated",
-        "profile_skills_unavailable"
+        "profile_skills_unavailable",
+        "skill_catalog_authorization_required"
       ]
     },
     "POST /api/v1/profile-authoring/repositories/resolve": {
@@ -972,25 +992,18 @@
         "store_failed"
       ],
       "non_problem_statuses": {
-        "400": "api/crates/cma/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
+        "400": "api/crates/cma-am-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
       }
-    },
-    "GET /auth/logout": {
-      "classification": "supplemental_auth",
-      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
-      "required_problems": [
-        "store_failed"
-      ]
     },
     "GET /auth/session": {
       "classification": "supplemental_auth",
-      "source": "api/crates/cma/src/auth/middleware.rs# Session identity outages return identity_unavailable with Retry-After; only GET /auth/session may use bounded recent browser identity evidence. Other operations remain fail closed.",
+      "source": "api/crates/cma-am-auth/src/auth/middleware.rs# Session identity outages return identity_unavailable with Retry-After; only GET /auth/session may use bounded recent browser identity evidence. Other operations remain fail closed.",
       "required_problems": [
         "store_failed",
         "identity_unavailable"
       ],
       "non_problem_statuses": {
-        "401": "api/crates/cma/src/auth/session_routes.rs# Unsigned browser session is an authentication-state response with authenticated false, not a problem document."
+        "401": "api/crates/cma-am-auth/src/auth/session_routes.rs# Unsigned browser session is an authentication-state response with authenticated false, not a problem document."
       }
     },
     "GET /auth/signup-options": {
@@ -1243,6 +1256,8 @@
       "source": "api/crates/layer1-public/src/rest/owner_agent_restart.rs# Owner restart returns the retained Agent and Worktree IDs and the exact admission receipt.",
       "required_problems": [
         "agent_not_found",
+        "agent_restart_runtime_unsupported",
+        "agent_restart_turn_unsettled",
         "forbidden",
         "invalid_idempotency_key",
         "missing_idempotency_key",
@@ -2215,6 +2230,16 @@
         "agent_turn_failed"
       ]
     },
+    "POST /api/v2/responses/{response_id}/cancel": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/responses/v2/cancel.rs# SDK cancellation returns a typed refusal after checking current response history access.",
+      "required_problems": [
+        "authentication_required",
+        "response_not_found",
+        "response_cancel_unsupported"
+      ],
+      "unsupported_success": "api/crates/layer1-public/src/responses/v2/cancel.rs# This method only returns refusals. The advertised CMA control admits cancellation."
+    },
     "GET /api/v2/responses/{response_id}/events": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
@@ -2226,7 +2251,8 @@
       "required_protocol_failures": [
         "agent_command_authority_revoked",
         "agent_log_capacity_exceeded",
-        "agent_turn_failed"
+        "agent_turn_failed",
+        "invalid_replay_cursor"
       ]
     },
     "GET /api/v2/conversations/{conversation_id}": {
@@ -2389,6 +2415,16 @@
         "invalid_control_observation",
         "invalid_idempotency_key",
         "invalid_json"
+      ]
+    },
+    "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/responses/v2/control_receipt.rs# Cancellation receipt observation uses the original intent and current resource authorization.",
+      "required_problems": [
+        "authentication_required",
+        "response_not_found",
+        "invalid_idempotency_key",
+        "invalid_control_request"
       ]
     },
     "GET /api/v2/commands/{command_id}": {
@@ -2875,6 +2911,18 @@
         "operator_service_unavailable"
       ]
     },
+    "POST /api/v1/admin/warm-pools/{id}/reconcile": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/warm_pools.rs# Authenticated native pool handlers and typed service errors define the wire contract.",
+      "required_problems": [
+        "forbidden",
+        "invalid_admin_request",
+        "not_authenticated",
+        "operator_conflict",
+        "operator_resource_not_found",
+        "operator_service_unavailable"
+      ]
+    },
     "GET /api/v1/agents/{id}/settings": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/agent_settings.rs# Owner settings projection and durable absolute runtime configuration.",
@@ -3243,6 +3291,17 @@
         "runtime_request_capacity_exhausted"
       ]
     },
+    "POST /api/v1/agents/{id}/files/rename": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Same-directory file rename, gated by the Agent file mutation policy.",
+      "required_problems": [
+        "file_name_taken",
+        "file_rename_disabled",
+        "invalid_file_request",
+        "resource_forbidden",
+        "resource_not_found"
+      ]
+    },
     "GET /api/v2/agents/{agent_id}/events/head": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/agent_v2/head.rs# Current Agent head reads at most one active turn and revalidates held history authority before publication.",
@@ -3279,6 +3338,17 @@
         "not_authenticated"
       ]
     },
+    "GET /api/v1/documents/quota": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/documents/quota.rs# Authenticated account quota and optional owned deletion status.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "document_not_found",
+        "document_unavailable",
+        "invalid_document_request",
+        "not_authenticated"
+      ]
+    },
     "GET /api/v1/documents/{id}": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/documents/reads.rs# Authenticated persistent document operation, bounded policy and source access.",
@@ -3305,6 +3375,26 @@
         "missing_idempotency_key",
         "not_authenticated"
       ]
+    },
+    "DELETE /api/v1/documents/{id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/documents/writes.rs# Authenticated persistent document operation, bounded policy and source access.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "document_capacity",
+        "document_not_found",
+        "document_revision_conflict",
+        "document_unavailable",
+        "idempotency_key_reused",
+        "invalid_idempotency_key",
+        "invalid_json",
+        "json_content_type_required",
+        "missing_idempotency_key",
+        "not_authenticated"
+      ],
+      "unreachable_problems": {
+        "invalid_document_request": "api/crates/layer1-public/src/rest/documents/writes.rs# The required key extractor and typed revision body reject invalid input before the service; revision mismatches return a conflict."
+      }
     },
     "GET /api/v1/documents/{id}/source": {
       "classification": "openapi",
@@ -4245,6 +4335,32 @@
         "report_view_disabled"
       ]
     },
+    "GET /api/v1/usage/metrics/receipts/sandboxes/{sandbox}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Receipt reads authorize the requested Sandbox and honor the reporting budget and rollout gate.",
+      "required_problems": [
+        "not_authenticated",
+        "forbidden",
+        "not_found",
+        "invalid_query",
+        "reporting_budget_exceeded",
+        "usage_unavailable",
+        "usage_receipts_disabled"
+      ]
+    },
+    "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Receipt reads authorize the requested Sandbox and honor the reporting budget and rollout gate.",
+      "required_problems": [
+        "not_authenticated",
+        "forbidden",
+        "not_found",
+        "invalid_query",
+        "reporting_budget_exceeded",
+        "usage_unavailable",
+        "usage_receipts_disabled"
+      ]
+    },
     "GET /api/v1/agents/{id}/retained-output": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/agent_retained_output.rs# async fn read(",
@@ -4331,6 +4447,14 @@
         "account_deletion_requires_owner_session",
         "account_deletion_not_found",
         "store_failed"
+      ]
+    },
+    "GET /api/v1/account/quota": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/account_quota.rs# Read personal quota for the verified account only.",
+      "required_problems": [
+        "not_authenticated",
+        "account_quota_requires_owner_session"
       ]
     },
     "POST /api/v1/admin/admission/pending-homes/reconcile": {
@@ -4531,6 +4655,69 @@
         "command_subject_condition_invalid",
         "command_subject_mismatch"
       ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible",
+        "runtime_switch_uninitialized"
+      ]
+    },
+    "PATCH /api/v1/admin/settings/runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "runtime_switch_version_conflict",
+        "runtime_switch_operation_conflict",
+        "runtime_switch_writes_disabled",
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_request_too_large",
+        "runtime_switch_outcome_unknown",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible",
+        "runtime_switch_uninitialized"
+      ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_receipt_unconfirmed",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible"
+      ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches/changes": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible"
+      ]
+    },
+    "GET /api/v1/cmaeg/platform-runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "runtime_switch_auth_required",
+        "runtime_switch_uninitialized"
+      ],
+      "unreachable_problems": {
+        "runtime_switch_forbidden": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # The service authentication middleware refuses unbound authority before the handler.",
+        "runtime_switch_unavailable": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # Verification failure is emitted by the outer service authentication middleware."
+      }
     }
   },
   "shared_capacity_problems": [

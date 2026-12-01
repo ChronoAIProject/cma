@@ -100,6 +100,52 @@ async fn working(
     (store, agent, command, execution)
 }
 
+async fn publish_terminal(
+    store: &Arc<MongoSandboxStore>,
+    agent: &Agent,
+    command: &AdmittedAgentCommand,
+) {
+    // At normal capacity, native completion needs the exact prompt identity and
+    // durable output receipt before it can use the existing stop reserve.
+    let dispatch = command.work.dispatch.as_ref().unwrap();
+    let terminal = layer3_adapter::ConversationUpdate::TurnEndedForPrompt {
+        prompt_id: layer3_adapter::PromptIdentity::new(
+            agent.conversation.conversation_id.as_deref().unwrap(),
+            dispatch.runtime_generation,
+            dispatch.turn_sequence,
+        ),
+        response: layer3_adapter::PromptResponse::new(layer3_adapter::TurnStopReason::EndTurn),
+    };
+    let (acks, mut received) = tokio::sync::mpsc::channel(1);
+    let terminal = layer3_adapter::ConversationUpdate::RuntimeOutput {
+        receipt: layer3_adapter::RuntimeOutputReceipt::new(
+            layer3_adapter::RuntimeOutputSource {
+                stream_id: uuid::Uuid::new_v4().to_string(),
+                cursor: 1,
+                native_conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                payload_sha256: "a".repeat(64),
+            },
+            acks,
+        ),
+        update: Some(Box::new(terminal).into()),
+    };
+    let outcome = DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &agent.id,
+            1,
+            &mut AgentMessageAssembly::default(),
+            &terminal,
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    assert!(outcome.turn_closed);
+    assert!(
+        received.try_recv().is_err(),
+        "the recorder does not ACK for its caller"
+    );
+}
+
 async fn measure(count: u64, enabled: bool) -> (u64, u64) {
     let (client, values) = measured_client().await;
     let name = format!("cma_reconcile_profile_{}", uuid::Uuid::new_v4().simple());
@@ -176,46 +222,8 @@ async fn measure(count: u64, enabled: bool) -> (u64, u64) {
             "the measurement must include discovery cycles after the first fold"
         );
     }
-    // At normal capacity, native completion needs the exact prompt identity and
-    // durable output receipt before it can use the existing stop reserve.
-    let dispatch = command.work.dispatch.as_ref().unwrap();
-    let terminal = layer3_adapter::ConversationUpdate::TurnEndedForPrompt {
-        prompt_id: layer3_adapter::PromptIdentity::new(
-            agent.conversation.conversation_id.as_deref().unwrap(),
-            dispatch.runtime_generation,
-            dispatch.turn_sequence,
-        ),
-        response: layer3_adapter::PromptResponse::new(layer3_adapter::TurnStopReason::EndTurn),
-    };
-    let (acks, mut received) = tokio::sync::mpsc::channel(1);
-    let terminal = layer3_adapter::ConversationUpdate::RuntimeOutput {
-        receipt: layer3_adapter::RuntimeOutputReceipt::new(
-            layer3_adapter::RuntimeOutputSource {
-                stream_id: uuid::Uuid::new_v4().to_string(),
-                cursor: 1,
-                native_conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                payload_sha256: "a".repeat(64),
-            },
-            acks,
-        ),
-        update: Some(Box::new(terminal).into()),
-    };
     let terminal_started = std::time::Instant::now();
-    let outcome = DurableAgentUpdateRecorder::new(store.clone())
-        .record_update(
-            &agent.id,
-            1,
-            &mut AgentMessageAssembly::default(),
-            terminal,
-            layer2_core::now_rfc3339(),
-        )
-        .await
-        .unwrap();
-    assert!(outcome.turn_closed);
-    assert!(
-        received.try_recv().is_err(),
-        "the recorder does not ACK for its caller"
-    );
+    publish_terminal(&store, &agent, &command).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             scheduler.poll().await;
@@ -270,3 +278,6 @@ async fn unchanged_ten_thousand_row_log_has_one_scan_with_pacing() {
 
 #[path = "reconcile_pacing_fallback_tests.rs"]
 mod fallback;
+
+#[path = "reconcile_disposition_tests.rs"]
+mod disposition;

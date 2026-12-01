@@ -119,13 +119,17 @@ impl Key {
     }
 }
 
-fn eligible(agent: &Agent, parent: &Sandbox) -> bool {
+fn eligible_agent(agent: &Agent) -> bool {
     matches!(
         agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
     ) && agent.work.step == AgentWorkStep::PublishConnection
         && agent.requested_stop_reason.is_none()
         && agent.deleted_at.is_none()
+}
+
+fn eligible(agent: &Agent, parent: &Sandbox) -> bool {
+    eligible_agent(agent)
         && agent.sandbox_id == parent.id
         && agent.owner == parent.owner
         && parent.status == SandboxStatus::Active
@@ -358,7 +362,10 @@ impl OwnershipRetryHints for MongoSandboxStore {
         claimed: &Agent,
         owner: &OwnershipToken,
     ) -> Option<Arc<dyn CapturedOwnershipProbe>> {
-        if !self.ownership_retry_hints_active() || owner.agent_id != claimed.id {
+        if !self.ownership_retry_hints_active()
+            || owner.agent_id != claimed.id
+            || !eligible_agent(claimed)
+        {
             return None;
         }
         match tokio::time::timeout(BUDGET, record::capture(self, claimed, owner)).await {

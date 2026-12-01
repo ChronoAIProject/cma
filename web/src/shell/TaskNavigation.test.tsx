@@ -109,6 +109,48 @@ it('opens Sandbox management through Tasks filters and returns to the selected f
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
 });
 
+it('announces zero, one and multiple filtered Tasks while returning focus to the filter', async () => {
+  const user = userEvent.setup();
+  const items = navigationFixture().map((item) => ({
+    ...item,
+    workspaces: item.workspaces.map((workspace) => {
+      const agent = workspace.agents[0]!;
+      return {
+        ...workspace,
+        agents: [
+          { ...agent, status: 'failed' as const },
+          { ...agent, id: 'agt_working_first', taskStatus: 'working' as const },
+          { ...agent, id: 'agt_working_second', taskStatus: 'working' as const },
+        ],
+      };
+    }),
+  }));
+  render(
+    <ManagerNavigation
+      {...taskNavigationProps}
+      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+    />,
+  );
+  const announcement = screen.getByRole('status');
+  expect(announcement).toBeEmptyDOMElement();
+  await expandNavigationFilters(user);
+  const picker = screen.getByRole('button', { name: 'Agent status filter' });
+  for (const [option, message] of [
+    ['Status unavailable', 'Status unavailable: 0 matching agents.'],
+    ['Failed', 'Failed: 1 matching agent.'],
+    ['Working', 'Working: 2 matching agents.'],
+    ['Status unavailable', 'Status unavailable: 0 matching agents.'],
+  ]) {
+    await chooseOption(user, 'Agent status filter', option!);
+    expect(announcement).toHaveTextContent(message!);
+    expect(picker).toHaveFocus();
+  }
+  expect(screen.getByText('No agents match these filters.')).toBeVisible();
+  screen.getByRole('button', { name: 'Show all' }).focus();
+  await user.keyboard('{Enter}');
+  expect(announcement).toBeEmptyDOMElement();
+});
+
 it('uses human task titles and keeps an owner title ahead of runtime and configured titles', () => {
   const items = navigationFixture().map((item) => ({
     ...item,

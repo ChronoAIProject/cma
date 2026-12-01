@@ -95,18 +95,19 @@ pub(crate) struct Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) fn stale_turn_seal_enabled(&self) -> bool {
+        self.config
+            .process_env
+            .get(crate::bridge::STALE_TURN_SEAL_FLAG)
+            .is_some_and(|value| value == "1")
+    }
+
     pub(crate) async fn stale_turn_bridge(
         &self,
         target: &layer3_adapter::stale_turn::StaleTurnTarget,
     ) -> std::result::Result<Arc<Bridge>, layer3_adapter::stale_turn::StaleTurnHold> {
         use layer3_adapter::stale_turn::StaleTurnHold;
-        if self
-            .config
-            .process_env
-            .get(crate::bridge::STALE_TURN_SEAL_FLAG)
-            .map(String::as_str)
-            != Some("1")
-        {
+        if !self.stale_turn_seal_enabled() {
             return Err(StaleTurnHold::Unsupported);
         }
         if !target.is_valid()
@@ -126,6 +127,16 @@ impl Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) fn boot_id(&self) -> &str {
+        &self.boot_id
+    }
+
+    pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
+        self.desktop_process
+            .as_ref()
+            .map(crate::desktop_process::DesktopSession::status)
+    }
+
     pub(crate) fn desktop_generation(
         &self,
     ) -> Option<
@@ -261,6 +272,12 @@ impl Supervisor {
         if let RequestFrame::ProveAgentProcessClosed(proof) = request {
             return match self.prove_agent_process_closed(proof).await {
                 Ok(proof) => ResponseFrame::ProveAgentProcessClosed(proof),
+                Err(error) => error.response(operation),
+            };
+        }
+        if let RequestFrame::CloseConfirmedAgentOpen(request) = request {
+            return match self.close_confirmed_agent_open(request).await {
+                Ok(receipt) => receipt,
                 Err(error) => error.response(operation),
             };
         }

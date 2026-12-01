@@ -1,7 +1,7 @@
 use super::*;
-use crate::agent_lifecycle::{ImageManagerResolver, InlineAgentLifecycle};
+use crate::agent_lifecycle::{InlineAgentLifecycle, RetiredImageResolver};
 use crate::store::{MongoAgentLifecycleStore, MongoProfileStore, MongoSandboxStore};
-use authority::{task_experience_policy, PersonalAuthority};
+use authority::{authenticate_task_owner, task_experience_policy, PersonalAuthority};
 use axum::body::{to_bytes, Body};
 use layer2_core::profiles::ProfileCapacityBounds;
 use layer2_core::resource_access::{
@@ -16,6 +16,7 @@ mod desktop;
 mod desktop_native;
 mod environment;
 mod environment_workers;
+mod first_task;
 mod integrated_tests;
 mod machine_policy;
 mod receipt_output;
@@ -192,7 +193,7 @@ async fn fixture_with_support(
         store.clone(),
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         profiles,
-        ImageManagerResolver::new("http://127.0.0.1:1".into(), false).unwrap(),
+        Arc::new(RetiredImageResolver),
         ProfileCapacityBounds {
             min_cpu_millis: 100,
             max_cpu_millis: 8000,
@@ -244,39 +245,6 @@ async fn fixture_with_support(
         )),
         lifecycle,
     )
-}
-
-async fn authenticate_task_owner(
-    axum::extract::State((owner, can_create)): axum::extract::State<(SubjectId, bool)>,
-    mut request: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    if request
-        .headers()
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        != Some(TEST_BEARER)
-    {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    let mut capabilities = vec![Capability::UseOwnSandboxes];
-    if can_create {
-        capabilities.push(Capability::CreateSandbox);
-    }
-    let authorization = Authorization::new(capabilities);
-    let mut context = v2_tests::context(&owner);
-    context.caller = layer2_core::Caller::new(owner.clone(), authorization.clone());
-    request
-        .extensions_mut()
-        .insert(layer1_public::AuthenticatedSubject(owner));
-    request.extensions_mut().insert(context);
-    request
-        .extensions_mut()
-        .insert(layer1_public::DelegatedCredential::new(
-            "local-task-owner".into(),
-        ));
-    request.extensions_mut().insert(authorization);
-    Ok(next.run(request).await)
 }
 
 async fn create(router: &Router, body: &Value, key: &str) -> (StatusCode, Value) {
@@ -400,12 +368,15 @@ async fn initial_task_public_receipt_survives_lost_response_and_reopened_service
     .await
     .unwrap();
     assert_ne!(agent_id, receipt["id"].as_str().unwrap());
+    let agent_id = AgentId(agent_id);
+    let command = first_task::BoundFirstTask::open(&harness, &agent_id, "task-reopened").await;
     for _attempt in 0..200 {
         harness
             .worker
-            .run_one(&AgentId(agent_id.clone()), SystemTime::now())
+            .run_one(&agent_id, SystemTime::now())
             .await
             .unwrap();
+        command.run().await;
         let progress: Value = serde_json::from_str(
             &cross_interface_tests::read(
                 &restarted,

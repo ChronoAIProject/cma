@@ -8,6 +8,37 @@ use mongodb::{
 };
 use std::time::{Duration, Instant};
 
+#[tokio::test]
+async fn a_stopped_read_only_terminal_command_joins_its_cleanup() {
+    use tokio::sync::{oneshot, watch};
+
+    struct CleanupOnCancel(Option<oneshot::Receiver<()>>);
+    impl Drop for CleanupOnCancel {
+        fn drop(&mut self) {
+            let release = self.0.take().unwrap();
+            super::track_cleanup(tokio::spawn(async { release.await.unwrap() }));
+        }
+    }
+
+    let (stop, shutdown) = watch::channel(false);
+    let (started, active) = oneshot::channel();
+    let (release, cleanup) = oneshot::channel();
+    let worker = tokio::spawn(async move {
+        crate::store::contention::finish_discovery(Some(&shutdown), async {
+            let _cleanup = CleanupOnCancel(Some(cleanup));
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        })
+        .await
+    });
+    active.await.unwrap();
+    stop.send_replace(true);
+    tokio::task::yield_now().await;
+    assert!(!worker.is_finished());
+    release.send(()).unwrap();
+    assert_eq!(worker.await.unwrap(), None);
+}
+
 struct Fixture {
     admin: Client,
     client: Client,

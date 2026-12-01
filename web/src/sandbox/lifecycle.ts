@@ -20,6 +20,19 @@ export function sandboxRetirementDuringRevive(sandbox: SandboxSummary): boolean 
   );
 }
 
+export function sandboxPauseResult(sandbox: SandboxSummary) {
+  const { operation, result } = sandbox.lifecycle ?? {};
+  if (operation?.purpose === 'pause' && result?.startedAt === operation.startedAt) return result;
+  return undefined;
+}
+
+export function sandboxPauseWaitExceeded(sandbox: SandboxSummary) {
+  const result = sandboxPauseResult(sandbox);
+  return result?.state === 'recoverable_pending' && result.code === 'lifecycle_wait_exceeded'
+    ? result
+    : undefined;
+}
+
 export interface SandboxRetirementObservation {
   readonly status?: SandboxSummary['status'];
   readonly lifecycle?: {
@@ -37,6 +50,16 @@ export function sandboxRetirementWaitExceeded(sandbox: SandboxRetirementObservat
     result?.state === 'recoverable_pending' &&
     result.code === 'lifecycle_wait_exceeded' &&
     result.continuing
+  );
+}
+
+export function sandboxRetirementFailed(sandbox: SandboxRetirementObservation): boolean {
+  const result = sandbox.lifecycle?.result;
+  return (
+    sandbox.status === 'retiring' &&
+    result?.state === 'failed' &&
+    result.code === 'retirement_retry_exhausted' &&
+    !result.continuing
   );
 }
 

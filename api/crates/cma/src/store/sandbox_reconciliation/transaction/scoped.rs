@@ -78,14 +78,15 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     let mut published = Vec::new();
     let mut logs = Vec::new();
     let mut receipts = Vec::new();
-    for (current, source) in segmented {
+    for (agent, source) in segmented {
         let change = mutation
             .agents
             .iter()
-            .find(|change| change.agent.id == current.id);
-        let result =
-            agents::scoped::publish_agent(store, &current, &source, change, request, &mut scope)
-                .await?;
+            .find(|change| change.agent.id == agent.id);
+        let result = agents::scoped::publish_agent(
+            store, &current, &agent, &source, change, request, &mut scope,
+        )
+        .await?;
         published.push(result.agent);
         logs.extend(result.logs);
         receipts.extend(result.recorded);
@@ -96,7 +97,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     let legacy = validate_agents(store, legacy, session).await?;
     let (legacy, legacy_logs) = measure(
         "agent_writes",
-        publish_agents(store, legacy, &mutation.agents, request, session),
+        publish_agents(store, &current, legacy, &mutation.agents, request, session),
     )
     .await?;
     published.extend(legacy);

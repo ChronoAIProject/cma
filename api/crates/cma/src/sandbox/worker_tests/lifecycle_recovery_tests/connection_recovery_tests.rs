@@ -4,7 +4,7 @@ use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver
 
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
 use layer2_core::sandbox::store::WorkspaceStore;
-use layer2_core::sandbox::{AgentWorkReceipt, SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxRevivePhase};
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -112,30 +112,6 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     harness
         .store
         .create_workspace(creation_revival::workspace_for(&agent, now))
-        .await
-        .unwrap();
-    let worktree = harness
-        .store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let open = AgentOpenRequest::new(
-        format!("agent:{}:open:v1", agent.id),
-        runtime_options(&agent, &active, &worktree),
-        None,
-    );
-    let revision = agent.revision;
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id,
-        request_sha256: open.request_sha256,
-        completed_at: rfc3339_at(now),
-    });
-    agent.revision += 1;
-    harness
-        .store
-        .save_agent(revision, agent.clone())
         .await
         .unwrap();
     if pending_skill {

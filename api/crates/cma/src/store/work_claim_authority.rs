@@ -21,22 +21,33 @@ pub(super) fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
         .and_then(|millis| i64::try_from(millis).ok())
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
-    Ok(doc! {
+    Ok(availability_filter(Some(until)))
+}
+
+pub(super) fn due_unleased() -> Document {
+    availability_filter(None)
+}
+
+fn availability_filter(until: Option<DateTime>) -> Document {
+    let mut conditions = vec![
+        due("work_ready_at"),
+        doc! {"$or":[
+            {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
+            due("work_lease_expires_at"),
+        ]},
+    ];
+    if let Some(until) = until {
+        conditions.push(doc! {"$gt":[until,"$$NOW"]});
+    }
+    doc! {
         "work_pending":true,
         "work_ready_at":{"$regex":CANONICAL_TIME},
         "$or":[
             {"work_lease_expires_at":Bson::Null},
             {"work_lease_expires_at":{"$regex":CANONICAL_TIME}},
         ],
-        "$expr":{"$and":[
-            due("work_ready_at"),
-            {"$or":[
-                {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
-                due("work_lease_expires_at"),
-            ]},
-            {"$gt":[until,"$$NOW"]},
-        ]},
-    })
+        "$expr":{"$and":conditions},
+    }
 }
 
 pub(super) const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";

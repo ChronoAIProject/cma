@@ -11,7 +11,7 @@ use layer2_core::{
     },
     AgentId,
 };
-use layer3_adapter::{AdapterError, AgentOpenRequest};
+use layer3_adapter::{reopen_diagnostics as timing, AdapterError, AgentOpenRequest};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Weak},
@@ -38,6 +38,14 @@ impl SandboxWorker {
         id: &AgentId,
         call: &crate::agent_manager::relay::ReopenCall,
     ) -> layer3_adapter::Result<AgentWorkReceipt> {
+        timing::measure("owner_reopen", self.reopen_at_owner_inner(id, call)).await
+    }
+
+    async fn reopen_at_owner_inner(
+        self: &Arc<Self>,
+        id: &AgentId,
+        call: &crate::agent_manager::relay::ReopenCall,
+    ) -> layer3_adapter::Result<AgentWorkReceipt> {
         let gate = {
             let mut gates = self.reopen_gates.lock().unwrap();
             gates.retain(|_, gate| gate.strong_count() != 0);
@@ -47,7 +55,9 @@ impl SandboxWorker {
                 gate
             })
         };
+        let phase = timing::phase("owner_gate");
         let _serial = gate.lock().await;
+        phase.finish("ok");
         let agents = self
             .reopen_agents
             .get()
@@ -87,6 +97,15 @@ impl SandboxWorker {
             .as_ref()
             .and_then(|runtime| runtime.provision_generation)
             .ok_or_else(|| refuse_at(id, "runtime_generation"))?;
+        if let Some(trace) = timing::current() {
+            tracing::info!(
+                attempt_id = %trace.attempt(), agent_id = %id, sandbox_id = %sandbox.id,
+                parent_revision = call.revision, parent_fence = call.lease.fence,
+                owner_epoch = authority.token.epoch, runtime_generation = generation,
+                operation_id = sandbox.lifecycle.operation.as_ref().map(|op| op.authority().operation_id.as_str()),
+                "Retained runtime reopen authority observed"
+            );
+        }
         let conversation = agent
             .conversation
             .conversation_id
@@ -147,10 +166,13 @@ impl SandboxWorker {
         let mut claim = Claim::new(self, &guard.sandbox, &sandbox)?;
         let channel = tokio::time::timeout_at(deadline, async {
             claim
-                .follow(crate::sandbox::runtime_attachment::adopt_bound_runtime(
-                    self.dependencies.adapter.as_ref(),
-                    &sandbox,
-                    &self.config.deployment_id,
+                .follow(timing::measure(
+                    "adopt_runtime",
+                    crate::sandbox::runtime_attachment::adopt_bound_runtime_for_owner_reopen(
+                        self.dependencies.adapter.as_ref(),
+                        &sandbox,
+                        &self.config.deployment_id,
+                    ),
                 ))
                 .await
                 .map_err(reopen_failed(id, "adopt_runtime"))?;
@@ -158,19 +180,22 @@ impl SandboxWorker {
                 return Err(refuse_at(id, "reconnect_authority"));
             }
             let reconnect = claim
-                .follow(drain(
-                    self.dependencies.adapter.reconnect_agent(
-                        &runtime,
-                        agent.work.next_fence,
-                        &request,
-                        &conversation,
-                        updates,
+                .follow(timing::measure(
+                    "reconnect",
+                    drain(
+                        self.dependencies.adapter.reconnect_agent(
+                            &runtime,
+                            agent.work.next_fence,
+                            &request,
+                            &conversation,
+                            updates,
+                        ),
+                        &mut receiver,
+                        self.dependencies.updates.as_ref(),
+                        id,
+                        &guard,
+                        self.reopen_output_refusal_enabled(&sandbox),
                     ),
-                    &mut receiver,
-                    self.dependencies.updates.as_ref(),
-                    id,
-                    &guard,
-                    self.reopen_output_refusal_enabled(&sandbox),
                 ))
                 .await;
             if reconnect.as_ref().is_err_and(output_refused) {
@@ -308,7 +333,7 @@ impl SandboxWorker {
                             return Err(refused());
                         }
                         claim.observe(&parent)?;
-                        tokio::time::sleep_until((Instant::now() + delay).min(claim.expires()))
+                        tokio::time::sleep_until(claim.next_read_at(delay).min(claim.expires()))
                             .await;
                         delay = (delay * 2).min(Duration::from_secs(2));
                     }

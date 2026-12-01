@@ -1,6 +1,22 @@
 use super::FeatureFlags;
 
 #[test]
+fn native_home_readiness_recheck_is_strict_and_default_off() {
+    const KEY: &str = "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok((key == KEY).then_some(value).flatten().map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.native_home_readiness_recheck_enabled, expected);
+        assert!(!flags.native_create_retry_enabled);
+    }
+    assert!(
+        FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".to_owned()))).is_err()
+    );
+}
+
+#[test]
 fn native_create_retry_is_strict_independent_and_default_off() {
     const KEY: &str = "CHRONO_SANDBOX_NATIVE_CREATE_RETRY_ENABLED";
     for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {

@@ -27,7 +27,7 @@ impl SandboxResourceReader for MissingResourceAccess {
     }
 }
 
-async fn share(f: &Fixture) -> ResourceShare {
+pub(super) async fn share(f: &Fixture) -> ResourceShare {
     f.access
         .change_share(
             &context("owner-a"),
@@ -197,12 +197,12 @@ async fn live_fragments_require_exact_runtime_turn_and_caught_up_anchor() {
             _ => unreachable!(),
         }
         open.held = Some(value.into());
-        open.queue_live();
+        open.queue_live(false);
         assert!(open.pending.is_empty(), "{fault}");
         assert_eq!(open.held.is_some(), fault == "future");
     }
     open.held = Some(valid.into());
-    open.queue_live();
+    open.queue_live(false);
     assert_eq!(open.pending.len(), 1);
     assert!(open.pending[0].live);
 }
@@ -218,6 +218,7 @@ async fn turn_change_does_not_drop_a_held_fragment_for_the_new_turn() {
         event: Event::default().event("cma.agent.live").data("{}"),
         live: true,
         fragment: Some(fragment(&open).into()),
+        terminal: None,
     });
     open.live_batch_needs_validation = true;
     let frame = open.pending.pop_front().unwrap();
@@ -232,7 +233,7 @@ async fn live_observation_time_is_real_and_negotiated_without_changing_old_frame
         open.live_timestamps = preferred;
         let before = layer2_core::now_rfc3339();
         open.held = Some(fragment(&open).into());
-        open.queue_live();
+        open.queue_live(false);
         let after = layer2_core::now_rfc3339();
         let mut body = response(open).into_body().into_data_stream();
         let bytes = body.next().await.unwrap().unwrap();
@@ -266,7 +267,7 @@ async fn live_observation_time_is_real_and_negotiated_without_changing_old_frame
 async fn buffered_live_text_survives_a_commit_and_follows_durable_catch_up() {
     let (mut open, f) = following().await;
     open.held = Some(fragment(&open).into());
-    open.queue_live();
+    open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
     append(
         &f.store,
@@ -318,6 +319,7 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
             }
             .into(),
         ),
+        terminal: None,
     };
     open.pending.extend([
         frame("first", "reply", "text_delta"),
@@ -358,7 +360,7 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
 async fn deferred_fill_failure_reaches_the_typed_stream_error() {
     let (mut open, f) = following().await;
     open.held = Some(fragment(&open).into());
-    open.queue_live();
+    open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
     append(
         &f.store,
@@ -378,7 +380,7 @@ async fn deferred_fill_failure_reaches_the_typed_stream_error() {
 
 async fn defer_live(open: &mut Following, f: &Fixture) {
     open.held = Some(fragment(open).into());
-    open.queue_live();
+    open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
     append(
         &f.store,
@@ -458,7 +460,7 @@ async fn deferred_live_rechecks_committed_messages_and_preserves_remaining_order
         value.delta = delta.into();
         value.kind = AgentLiveFragmentKind::Thought;
         open.held = Some(value.into());
-        open.queue_live();
+        open.queue_live(false);
         open.deferred_live.extend(std::mem::take(&mut open.pending));
     }
     append(
@@ -483,139 +485,10 @@ mod lag;
 #[path = "stream_wake_tests.rs"]
 mod wake;
 
+#[path = "stream_wake_probe.rs"]
+pub(super) mod probe;
+
 #[path = "stream_observation_tests.rs"]
 mod observation_tests;
-#[tokio::test]
-async fn agent_v2_buffered_frames_recheck_deleting_recipient_and_owner() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-        let mut f = fixture(true, true).await;
-        share(&f).await;
-        let standing = Arc::new(ChangingStanding::default());
-        let access = Arc::new(
-            f.access
-                .as_ref()
-                .clone()
-                .with_account_standing(standing.clone()),
-        );
-        f.state.reads = f.state.reads.with_resource_access(access);
-        let router = crate::agent_v2::router(f.state);
-        let response = router
-            .oneshot(request(
-                Method::GET,
-                &format!("{EVENTS}?follow=false"),
-                "reader",
-                None,
-                None,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.into_body().into_data_stream();
-        assert!(body.next().await.unwrap().is_ok());
-        *standing.0.lock().unwrap() = Some(deleting);
-        let next = body.next().await;
-        if deleting == "unrelated" {
-            assert!(next.unwrap().is_ok());
-        } else {
-            assert!(next.is_none(), "a buffered frame escaped after {deleting}");
-        }
-    }
-}
-
-#[tokio::test]
-async fn agent_v2_live_batch_rechecks_standing_between_frames() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-        let mut f = fixture(true, true).await;
-        share(&f).await;
-        let standing = Arc::new(ChangingStanding::default());
-        let access = Arc::new(
-            f.access
-                .as_ref()
-                .clone()
-                .with_account_standing(standing.clone()),
-        );
-        f.state.reads = f.state.reads.with_resource_access(access);
-        let auth = AuthenticatedResourceCaller {
-            context: context("reader"),
-            credential: Some(crate::DelegatedCredential::new("fixture-credential".into())),
-        };
-        let mut open = open(
-            f.state,
-            auth,
-            AgentId("agt_fixture".into()),
-            None,
-            HeaderMap::new(),
-        )
-        .await
-        .unwrap();
-        open.pending.clear();
-        let source = fragment(&open);
-        let frame = Frame {
-            event: Event::default().event("cma.agent.live").data("{}"),
-            live: true,
-            fragment: Some(source.into()),
-        };
-        open.live_batch_needs_validation = true;
-        assert!(open.release(&frame).await);
-        *standing.0.lock().unwrap() = Some(deleting);
-        assert_eq!(open.release(&frame).await, deleting == "unrelated");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn agent_v2_live_revocation_closes_without_waiting_for_fallback() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for event_wake in [false, true] {
-        for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-            let mut f = fixture(true, true).await;
-            share(&f).await;
-            let standing = Arc::new(ChangingStanding::default());
-            let access = Arc::new(
-                f.access
-                    .as_ref()
-                    .clone()
-                    .with_account_standing(standing.clone()),
-            );
-            f.state.reads = f.state.reads.with_resource_access(access);
-            let auth = AuthenticatedResourceCaller {
-                context: context("reader"),
-                credential: Some(crate::DelegatedCredential::new("fixture-credential".into())),
-            };
-            let mut open = open(
-                f.state.with_event_wake(event_wake, Duration::from_secs(1)),
-                auth,
-                AgentId("agt_fixture".into()),
-                None,
-                HeaderMap::new(),
-            )
-            .await
-            .unwrap();
-            open.pending.clear();
-            open.initial_gap = false;
-            let frame = Frame {
-                event: Event::default().event("cma.agent.live").data("{}"),
-                live: true,
-                fragment: Some(fragment(&open).into()),
-            };
-            open.pending.extend([frame.clone(), frame]);
-            open.live_batch_needs_validation = true;
-            let mut body = response(open).into_body().into_data_stream();
-            assert!(body.next().await.unwrap().is_ok());
-            *standing.0.lock().unwrap() = Some(deleting);
-            let start = tokio::time::Instant::now();
-            let next = body.next().await;
-            if deleting == "unrelated" {
-                assert!(next.unwrap().is_ok());
-            } else {
-                assert!(next.is_none(), "a live frame escaped after {deleting}");
-            }
-            assert_eq!(
-                start.elapsed(),
-                Duration::ZERO,
-                "event_wake={event_wake}, standing={deleting}"
-            );
-        }
-    }
-}
+#[path = "stream_standing_tests.rs"]
+mod standing;

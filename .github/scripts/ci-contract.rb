@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-require "yaml"
+require_relative "workflow-yaml"
 require_relative "backend-ci-contract"
 require_relative "ledger-ci-contract"
+require_relative "staging-desktop-fixture-contract"
 
 module CIContract
   ROOT = File.expand_path("../..", __dir__)
@@ -14,7 +15,7 @@ module CIContract
 
   def self.load_inputs
     Dir.glob(File.join(ROOT, ".github/workflows/*.{yml,yaml}")).to_h do |path|
-      [File.basename(path, File.extname(path)), YAML.safe_load(File.read(path), aliases: false)]
+      [File.basename(path, File.extname(path)), WorkflowYAML.load_file(path)]
     end
   end
 
@@ -202,10 +203,15 @@ module CIContract
       end
     end
     publications = %w[web am eg runtime runtime_omarchy].map { |component| "release_#{component}" }
-    allowed = %w[publish:images staging-release:publish omarchy-package-bundle:bundle] + publications.map { |id| "staging-cd:#{id}" }
+    allowed = %w[publish:images staging-release:publish omarchy-package-bundle:bundle web-prepare-publish:publish staging-cd:protected_web
+      staging-web-continuity:protected staging-web-continuity-epoch:release staging-cd:release_journey_probe
+      staging-desktop-fixture-publish:publish] +
+      publications.map { |id| "staging-cd:#{id}" }
     require!(grants.sort == allowed.sort,
       "only the reviewed release entry points may grant package write")
     omarchy_package_bundle_authority(inputs.fetch("omarchy-package-bundle"))
+    check_web_prepare_publication_authority(inputs.fetch("web-prepare-publish"))
+    StagingDesktopFixtureContract.check(inputs.fetch("staging-desktop-fixture-publish"), method(:require!))
     staging = inputs.fetch("staging-cd")
     staging_events = staging["on"] || staging[true]
     require!(staging_events == { "push" => { "branches" => ["develop"] } },
@@ -214,10 +220,84 @@ module CIContract
       require!(staging.dig("jobs", id, "uses") == "./.github/workflows/staging-release.yml",
         "staging package authority must delegate to the reviewed publisher")
     end
-    writer = inputs.fetch("staging-release").fetch("jobs").fetch("publish")
+    check_journey_publication_authority(staging.fetch("jobs").fetch("release_journey_probe"))
+    check_web_publication_authority(inputs)
+    release = inputs.fetch("staging-release").fetch("jobs")
+    writer = release.fetch("publish")
     require!(writer["permissions"] == { "contents" => "read", "pull-requests" => "read", "actions" => "read", "packages" => "write" } &&
-      writer["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'",
+      writer["needs"] == "native" &&
+      writer["if"] == "!cancelled() && (needs.native.result == 'success' || needs.native.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'",
       "staging publisher authority changed")
+    native = release.fetch("native")
+    producer = inputs.fetch("staging-native-image")
+    permissions = { "contents" => "read", "actions" => "read" }
+    require!(native["uses"] == "./.github/workflows/staging-native-image.yml" && native["permissions"] == permissions &&
+      !native.key?("secrets") && (producer["on"] || producer[true]).keys == ["workflow_call"] &&
+      producer["permissions"] == permissions && producer.fetch("jobs").keys == ["build"] &&
+      !producer.dig("jobs", "build").key?("environment") && !producer.dig("jobs", "build").key?("permissions"),
+      "native image producer must retain read-only release authority")
+  end
+
+  def self.check_web_prepare_publication_authority(workflow)
+    events = workflow["on"] || workflow[true]
+    require!(events.keys == ["workflow_dispatch"] &&
+      events.dig("workflow_dispatch", "inputs").keys.sort == %w[candidate incumbent] &&
+      workflow["permissions"] == {} && workflow.fetch("jobs").keys == ["publish"],
+      "Web prepare publication must be manually dispatched")
+    writer = workflow.fetch("jobs").fetch("publish")
+    require!(writer["if"] == "github.repository == 'ChronoAIProject/cma' && github.ref == 'refs/heads/develop'" &&
+      writer["permissions"] == { "contents" => "read", "packages" => "write" } &&
+      writer["runs-on"] == "ubuntu-24.04" && writer["timeout-minutes"] == 30 &&
+      (writer.keys - %w[if runs-on timeout-minutes permissions steps]).empty?,
+      "Web prepare publication must use the bounded develop publisher")
+    require!(writer.fetch("steps") == [
+      { "uses" => "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+        "with" => { "persist-credentials" => false } },
+      { "name" => "Ensure registry transport", "env" => { "CD_COMPONENT" => "web" },
+        "run" => "bash .github/scripts/staging_cd_transport.sh" },
+      { "name" => "Install pinned credential scan backend",
+        "run" => "bash .github/scripts/install-image-gitleaks.sh" },
+      { "name" => "Build, scan and publish the Web prepare image",
+        "env" => { "INCUMBENT" => "${{ inputs.incumbent }}", "CANDIDATE" => "${{ inputs.candidate }}",
+                   "REGISTRY_TOKEN" => "${{ secrets.GITHUB_TOKEN }}" },
+        "run" => "python3 -B .github/scripts/staging_cd_web_prepare_publish.py" },
+    ], "Web prepare package authority must stay with the reviewed publisher")
+  end
+
+  def self.check_journey_publication_authority(job)
+    require!(job["permissions"] == { "contents" => "read", "packages" => "write" } &&
+      job["if"] == "github.repository == 'ChronoAIProject/cma' && github.event_name == 'push' && github.ref == 'refs/heads/develop'" &&
+      !job.key?("uses") && !job.key?("env") && !job.key?("environment") && !job.key?("secrets"),
+      "journey publisher authority changed")
+    steps = job.fetch("steps")
+    publication = steps.find { |row| row["id"] == "publish" }
+    require!(publication && publication["env"] == { "GH_TOKEN" => "${{ github.token }}" } &&
+      publication["run"] == "python3 -B .github/scripts/staging_cd_journey_probe.py publish" &&
+      publication["if"] == "steps.select.outputs.changed == 'true'" &&
+      !publication.key?("continue-on-error") &&
+      steps.none? { |row| row != publication && row["env"].to_s.include?("github.token") },
+      "journey registry credential must go only to the reviewed publisher")
+  end
+
+  def self.check_web_publication_authority(inputs)
+    staging = inputs.fetch("staging-cd").fetch("jobs")
+    entry = staging.fetch("protected_web")
+    wrapper = inputs.fetch("staging-web-continuity")
+    epoch = inputs.fetch("staging-web-continuity-epoch")
+    [wrapper, epoch].each do |workflow|
+      require!((workflow["on"] || workflow[true]).keys == ["workflow_call"], "protected Web cannot run directly")
+    end
+    parent = wrapper.dig("jobs", "protected")
+    release = epoch.dig("jobs", "release")
+    require!(entry["uses"] == "./.github/workflows/staging-web-continuity.yml" && entry["name"] == "Publish protected Web" &&
+      entry["if"].start_with?("vars.CMA_STAGING_WEB_CONTINUITY == 'true' && ") && !entry.key?("concurrency") &&
+      %w[release_web promote_web].all? { |id| staging[id]["if"].start_with?("vars.CMA_STAGING_WEB_CONTINUITY != 'true' && ") } &&
+      parent["uses"] == "./.github/workflows/staging-web-continuity-epoch.yml" &&
+      parent["concurrency"] == { "group" => "cma-staging-deploy-set", "queue" => "max", "cancel-in-progress" => false } &&
+      parent["needs"] == %w[raw verify_controller] && release["needs"] == "observe" &&
+      release["uses"] == "./.github/workflows/staging-release.yml" &&
+      release.dig("with", "component") == "web" && release.dig("with", "protected_web") == true &&
+      !release.key?("secrets"), "protected Web package authority must delegate inside its writer lock")
   end
 
   BUNDLE_ABSENT = 'python3 -B .github/scripts/omarchy-package-bundle.py absent --repository "$REPOSITORY" --tag "$TAG"'
@@ -307,7 +387,7 @@ module CIContract
       "Provider contract mutation regressions" => "ruby .github/scripts/ci-contract-tests.rb provider",
       "Backend capacity preparation regressions" => "python3 .github/scripts/backend-capacity-tests.py",
       "Staging authority and evidence regressions" => "node --test .github/scripts/staging-authority.test.mjs .github/scripts/deployment-observer.test.mjs .github/scripts/mongo-contract-tests.test.mjs",
-      "Authenticated Mongo startup regressions" => "node --test .github/scripts/authenticated-mongo-readiness.test.mjs .github/scripts/image-manager-mongo-contract.test.mjs",
+      "Authenticated Mongo startup regressions" => "node --test .github/scripts/authenticated-mongo-readiness.test.mjs .github/scripts/authenticated-mongo-contract.test.mjs",
       "Typecheck every harness entry point" => "npm run e2e:typecheck",
       "Exact remote campaign inventory remains mandatory" => "node .github/scripts/staging-authority.mjs inventory",
       "Fail-closed fixtures and cleanup mechanics" => "npm run test -- e2e/environment.test.ts e2e/owner-mechanics.test.ts",

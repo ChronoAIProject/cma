@@ -13,6 +13,7 @@ pub(super) async fn connection_options(
     // Replica ownership changes authority, not the deployment's connection
     // budget. Preserve explicit URI options and driver defaults in both modes.
     super::super::mongo_latency::observe(&mut options);
+    crate::startup::Dependency::attach(&mut options);
     #[cfg(test)]
     if let Ok(handler) = STARTUP_COMMANDS.try_with(Clone::clone) {
         options.command_event_handler = Some(handler);

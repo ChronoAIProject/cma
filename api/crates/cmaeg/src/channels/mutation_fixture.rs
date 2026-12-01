@@ -31,6 +31,8 @@ use tokio::sync::Notify;
 #[derive(Clone, Default)]
 pub(super) struct Peer {
     pub pause: Arc<AtomicBool>,
+    /// Hold the next binding PUT response after applying its provider effect.
+    pub hold_bind_reply: Arc<AtomicBool>,
     pub started: Arc<Notify>,
     pub resume: Arc<Notify>,
     pub finished: Arc<Notify>,
@@ -187,7 +189,11 @@ async fn provider(
         return (status, Json(json!({"code": "invalid_binding"}))).into_response();
     }
     let value = body.map(|Json(value)| value).unwrap_or(Value::Null);
-    if peer.pause.swap(false, Ordering::SeqCst) {
+    if method == Method::PUT && peer.hold_bind_reply.swap(false, Ordering::SeqCst) {
+        apply(&peer, &id, &method, value);
+        peer.started.notify_one();
+        peer.resume.notified().await;
+    } else if peer.pause.swap(false, Ordering::SeqCst) {
         let (done, wait) = tokio::sync::oneshot::channel();
         let remote = peer.clone();
         let effect_id = id.clone();

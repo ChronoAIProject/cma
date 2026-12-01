@@ -2,8 +2,8 @@
 mod desktop;
 mod runtime_migration_guard;
 pub use desktop::{
-    DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError, DesktopFrame,
-    DesktopService,
+    has_desktop, DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError,
+    DesktopFrame, DesktopService,
 };
 pub use runtime_migration_guard::{
     runtime_desktop_activity_snapshot, runtime_desktop_process_incarnation,
@@ -13,9 +13,12 @@ pub use runtime_migration_guard::{
 mod admin;
 mod auto_pause_operator;
 pub use auto_pause_operator::{
-    AutoPauseBatch, SandboxAutoPauseService, AUTO_PAUSE_BATCH_LIMIT, AUTO_PAUSE_MAX_BATCH,
+    AutoPauseBatch, AutoPauseSandboxRefusal, SandboxAutoPauseService, AUTO_PAUSE_BATCH_LIMIT,
+    AUTO_PAUSE_MAX_BATCH,
 };
 mod agent;
+pub mod agent_access;
+pub mod agent_access_tool;
 pub mod agent_artifacts;
 pub mod agent_attachments;
 pub mod agent_browser_control;
@@ -55,6 +58,7 @@ mod agent_read_types;
 mod agent_reply_preview;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
+pub mod agent_event_read_diagnostics;
 mod agent_reads;
 pub use admission_checkpoint::AgentLogCheckpoint;
 mod agent_log_projection;
@@ -152,15 +156,15 @@ pub use home_restore::{
 };
 mod idle_evidence;
 mod inactivity;
-pub use idle_evidence::agentless_idle_with_children;
+pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
 mod lifecycle;
 mod lifecycle_result;
 pub use lifecycle_result::{
-    SandboxLifecycleAction, SandboxLifecycleAdmission, SandboxLifecycleResult,
-    SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
+    runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
+    SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
 };
 mod lifecycle_execution;
 mod lifecycle_execution_support;
@@ -236,7 +240,7 @@ pub use unpublished_recovery_state::{
 mod capacity;
 #[allow(clippy::module_inception)]
 mod sandbox;
-pub use capacity::{OwnerSandboxCapacity, SandboxCapacitySnapshot};
+pub use capacity::{OwnerSandboxCapacity, SandboxCapacitySnapshot, SandboxQuotaUsage};
 mod service;
 mod service_access;
 mod service_access_service;
@@ -260,18 +264,17 @@ pub use title_effect::{
 mod title_store;
 mod warmup;
 mod workspace;
+mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;
 mod workspace_work;
+pub use workspace_prepare_observations::{
+    WorkspacePrepareObservation, WorkspacePrepareObservations,
+};
 pub use workspace_prepare_recovery::{
     WorkspacePrepareRecovery, WorkspacePrepareRecoveryAttempt, WorkspacePrepareRecoveryCompletion,
 };
 mod worktree;
-pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
-pub use warmup::{
-    WarmAgent, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspace, WarmWorkspacePlan,
-};
-
 pub use admin::{
     AgentAdminSummary, OperatorError, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary,
     SandboxAdminView, SandboxOperatorService, SandboxRetirement, SandboxRetirementResult,
@@ -295,15 +298,15 @@ pub use agent_read_types::{
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome, AgentUsage,
     AgentUsageReading, SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading,
 };
-pub use agent_reads::privacy_export;
 pub use agent_reads::{
-    AgentBufferedEventRequest, AgentConfigurationRead, AgentDetailReading,
+    privacy_export, AgentBufferedEventRequest, AgentConfigurationRead, AgentDetailReading,
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentEventStreamSnapshot,
-    AgentHistoryCursor, AgentHistoryReading, AgentOriginalRequest, AgentOutputObservation,
-    AgentReadService, AgentReplayEntry, AgentReplayWindow, AgentResponseBinding,
-    AgentResponseObservation, AgentRetainedOutput, AgentRetainedOutputAvailability,
-    AgentRetainedOutputPage, AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry,
-    SharedAgentDetail, SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentHistoryCursor, AgentHistoryReading, AgentInventoryItem, AgentOriginalRequest,
+    AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
+    AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
+    AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail,
+    SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
@@ -331,9 +334,9 @@ pub use conversation::{
     AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
 pub use conversation_recorder::{
-    AgentHeadSubscription, AgentLiveDelivery, AgentLiveError, AgentLiveFragment,
-    AgentLiveFragmentKind, AgentLivePublisher, AgentLiveSource, AgentLiveSubscription,
-    AgentOutputCoalescePolicy, DurableAgentUpdateRecorder,
+    AgentHeadSubscription, AgentLiveDelivery, AgentLiveError, AgentLiveEvent, AgentLiveFragment,
+    AgentLiveFragmentKind, AgentLiveInterruption, AgentLivePublisher, AgentLiveSource,
+    AgentLiveSubscription, AgentOutputCoalescePolicy, DurableAgentUpdateRecorder,
 };
 pub use credential::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
@@ -366,11 +369,12 @@ pub use hierarchy::{
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
 };
 pub use home::SandboxHome;
+pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
 pub use inactivity::{
     has_open_desktop_session, inactivity_pause_notice, is_inactivity_pause_candidate,
     is_platform_stop_pause_candidate, is_quiet_pause_candidate, register_open_desktop_session,
-    unregister_open_desktop_session, SandboxAgentActivity, SandboxAgentLogActivity,
-    PLATFORM_SPEND_PAUSE_NOTICE,
+    unregister_open_desktop_session, InactivityPauseRefusal, SandboxAgentActivity,
+    SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
 pub use lifecycle::{
@@ -380,7 +384,7 @@ pub use lifecycle::{
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
 pub use pending_approvals::PendingAgentApprovals;
-pub use provision::{SandboxWorkLease, SandboxWorkState, SandboxWorkStep};
+pub use provision::*;
 pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
@@ -419,6 +423,9 @@ pub use title_store::{
     AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleStore,
     AgentTitleStoreError, InMemoryAgentTitleStore, SetAgentTitleOutcome, StoredAgentTitle,
 };
+pub use warmup::{
+    WarmAgent, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspace, WarmWorkspacePlan,
+};
 pub use workspace::{Workspace, WorkspaceOrigin, WorkspaceSource};
 pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
@@ -426,7 +433,6 @@ pub use workspace_service::{
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
 pub use worktree::Worktree;
-
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]
@@ -435,6 +441,8 @@ mod agent_operation_tests;
 mod agent_reads_tests;
 #[cfg(test)]
 mod agent_service_tests;
+#[cfg(test)]
+mod always_on_tests;
 #[cfg(test)]
 mod checkpoint_tests;
 #[cfg(test)]
@@ -457,13 +465,23 @@ mod lifecycle_tests;
 mod revive_tests;
 #[cfg(test)]
 mod rotate_tests;
+mod runtime_capacity;
 #[cfg(test)]
 mod runtime_generation_tests;
+#[cfg(test)]
+mod runtime_update_lifecycle_tests;
+#[cfg(test)]
+mod runtime_update_resume_tests;
+#[cfg(test)]
+mod runtime_update_test_support;
+#[cfg(test)]
+mod runtime_update_tests;
 #[cfg(test)]
 #[path = "../sandbox_usage_tests.rs"]
 mod sandbox_usage_tests;
 #[cfg(test)]
 mod service_tests;
+mod suspended_runtime;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -478,22 +496,5 @@ mod title_store_tests;
 mod title_value_tests;
 #[cfg(test)]
 mod workspace_service_tests;
-
-pub mod agent_access;
-pub mod agent_access_tool;
-#[cfg(test)]
-mod runtime_update_lifecycle_tests;
-#[cfg(test)]
-mod runtime_update_resume_tests;
-#[cfg(test)]
-mod runtime_update_test_support;
-#[cfg(test)]
-mod runtime_update_tests;
-mod suspended_runtime;
-
-#[cfg(test)]
-mod always_on_tests;
-
-mod runtime_capacity;
 pub use runtime_capacity::RuntimeCapacityError;
 pub mod model_credit;

@@ -153,3 +153,54 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
         [first.agent, latest.agent],
     );
 }
+
+#[tokio::test]
+async fn repository_qualified_default_agent_preserves_admitted_digest_through_first_allocation() {
+    use layer2_core::released_runtime::ReleasedLane;
+
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let created = harness.create().await;
+    assert_eq!(created.profile.content.runtime_image, None);
+    assert_eq!(created.lifecycle.runtime_image_origin, None);
+
+    let qualified = release(1, 'a');
+    let advanced = release(2, 'b');
+    // The active Agent release already moved to `advanced`, while repository
+    // preflight qualified this operation against `qualified`.
+    harness.store.set_admitted_runtime_release(
+        created.id.clone(),
+        ReleasedRuntime {
+            revision: 0,
+            lane_revisions: None,
+            agent: qualified.agent.clone(),
+            machine: None,
+        },
+    );
+    let source = Arc::new(ControlledSource::new(advanced.clone()));
+    let pools = recording_pools(&harness, &[]);
+    let worker = released_worker(&harness, "worker-repo", pools.clone(), source.clone());
+
+    assert!(worker
+        .run_one(&created.id, start_time(&created))
+        .await
+        .unwrap());
+    let provisioned = harness.stored(&created.id).await;
+    assert_pin(&provisioned, &qualified);
+    assert_eq!(provisioned.profile.content.runtime_image, None);
+    assert_eq!(provisioned.lifecycle.runtime_image_origin, None);
+    assert_eq!(
+        provisioned.managed_runtime_lane(),
+        Some(ReleasedLane::Agent)
+    );
+    assert!(provisioned.has_managed_runtime_image());
+    assert!(!provisioned.has_managed_desktop_image());
+    assert_eq!(
+        *pools.released_selections.as_ref().unwrap().lock().unwrap(),
+        [qualified.agent],
+    );
+    // Home reservation used the admitted release directly without fencing against `advanced`.
+    assert!(!source
+        .take_calls()
+        .iter()
+        .any(|call| matches!(call, Call::RequireCurrent(_, _))));
+}
