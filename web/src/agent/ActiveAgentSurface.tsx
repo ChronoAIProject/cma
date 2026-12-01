@@ -87,7 +87,8 @@ export function ActiveAgentSurface({
   const readOnly =
     accessUncertain ||
     (viewerId !== undefined && sandboxOwner !== undefined && viewerId !== sandboxOwner);
-  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && state.status === 'ready');
+  const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
+  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && cursor !== undefined, cursor);
   const connection = useAgentConnectionReadiness(
     agentId,
     viewerId,

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{
     store::SandboxStoreError, SandboxHierarchyRecord, WorkspaceHierarchyRecord,
@@ -48,6 +50,15 @@ impl From<mongodb::error::Error> for Error {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn with_runtime_policy(
+        mut self,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_sandbox_agent_projection(mut self, enabled: bool) -> Self {
         self.sandbox_agent_projection = enabled;
         self

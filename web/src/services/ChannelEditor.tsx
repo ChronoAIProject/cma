@@ -15,6 +15,7 @@ import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentif
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
 import { revealInvalidField } from './channelForm/AdvancedFields';
+import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/ChannelSaveFeedback';
 import { ValidationError } from './channelForm/ValidationError';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
@@ -41,6 +42,7 @@ import {
   newChannelDraft,
   object,
   records,
+  routingProjection,
   selectedDraft,
   text,
   validChannelModel,
@@ -51,17 +53,7 @@ import { customExecutionRequest, customExecutionWaiting } from './channelForm/cu
 export type { EditorSection } from './channelForm/model';
 import { hasChannelAddress, type Channel, type ChannelListItem } from './channelTypes';
 export { hasChannelAddress, type Channel, type ChannelListItem } from './channelTypes';
-interface Pending {
-  uncertain?: boolean;
-  key: string;
-  body: string;
-  record: string;
-  path: string;
-  method: 'POST' | 'PUT';
-  section: EditorSection;
-  kind: 'channel' | 'routing';
-  credentialKeys: readonly string[];
-}
+export { DeleteChannel } from './DeleteChannel';
 export function ChannelEditor({
   channel,
   active = true,
@@ -95,13 +87,15 @@ export function ChannelEditor({
     channel?.definition.routing ? object(channel.definition.routing) : initialRouting(),
   );
   const [credentials, setCredentials] = useState<Fields>({});
-  const [pending, setPending] = useState<Pending>();
+  const [pending, setPending] = useState<PendingChannelSave>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [savedProducer, setSavedProducer] = useState<{ index: number; version: number }>();
   const [busy, setBusy] = useState(false);
   const [edited, setEdited] = useState(false);
   const create = !baseline;
   const canWrite = useChannelWriteGuard(create || writable);
+  const isMounted = useChannelWriteGuard(true);
   const profile = object(draft.profile);
   const model = object(profile.model);
   const provider = object(draft.provider);
@@ -136,6 +130,7 @@ export function ChannelEditor({
     if (!canWrite() || pending || busy) return;
     setEdited(true);
     setError(undefined);
+    setSavedProducer(undefined);
     setDraft(next);
     if (create && recoverDraft)
       writeNewChannelDraft(
@@ -167,18 +162,25 @@ export function ChannelEditor({
       (Object.values(limitErrors).some(Boolean) || hasInvalidRouting(routing))) ||
     (section.kind === 'consumer' &&
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
-  async function send(request: Pending) {
+  async function send(request: PendingChannelSave) {
     if (!canWrite() || busy) return;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
+    setSavedProducer(undefined);
     try {
       const value = await serviceRequest<ChannelListItem>('event-gateway', request.path, {
         method: request.method,
         body: request.body,
         headers: { 'Idempotency-Key': request.key },
       });
-      if (baseline && hasChannelAddress(value) && !channelResponseMatches(baseline, value))
+      if (!canWrite()) return;
+      if (
+        baseline &&
+        (hasChannelAddress(value)
+          ? !channelResponseMatches(baseline, value)
+          : request.section.kind === 'producer')
+      )
         throw new Error(
           'The saved channel identity or version could not be confirmed. Keep the original request and refresh.',
         );
@@ -187,6 +189,8 @@ export function ChannelEditor({
       if (create && recoverDraft) clearNewChannelDraft(ownerSubject, request.record);
       if (hasChannelAddress(value)) {
         setBaseline(value);
+        if (request.section.kind === 'producer')
+          setSavedProducer({ index: request.section.index, version: value.version });
         if (request.kind === 'channel') {
           setDraft((current) =>
             confirmedDraft(
@@ -213,6 +217,7 @@ export function ChannelEditor({
       );
       onDone(hasChannelAddress(value) ? value : undefined);
     } catch (e) {
+      if (!canWrite()) return;
       if (e instanceof ServiceError && [401, 403].includes(e.status)) denied(e.status);
       if (
         e instanceof ServiceError &&
@@ -226,7 +231,12 @@ export function ChannelEditor({
         // draft editable; an uncertain write or version conflict keeps its key.
         setPending(undefined);
         if (create && recoverDraft) releaseNewChannelDraft(ownerSubject, request.record);
-      } else setPending({ ...request, uncertain: true });
+      } else
+        setPending({
+          ...request,
+          uncertain: true,
+          versionConflict: e instanceof ServiceError && e.status === 409 && e.code === 'conflict',
+        });
       setError(
         e instanceof Error
           ? e.message
@@ -286,7 +296,7 @@ export function ChannelEditor({
               ...channelRequest(projected, selectedCredentials, baseline, record),
               ...(!baseline ? customExecutionRequest(discovery, projected) : {}),
             };
-      const request: Pending = {
+      const request: PendingChannelSave = {
         key: crypto.randomUUID(),
         body: JSON.stringify(body),
         record,
@@ -316,12 +326,14 @@ export function ChannelEditor({
         'event-gateway',
         `/v1/channel-records/${segment(pending.record)}`,
       );
+      if (!isMounted()) return;
       setError(
         baseline && current.version > baseline.version
           ? 'The channel has changed. Keep this draft and retry the original request to confirm its result.'
           : 'The original record was found. Retry the same request to confirm completion.',
       );
     } catch (e) {
+      if (!isMounted()) return;
       if (e instanceof ServiceError && [401, 403].includes(e.status)) denied(e.status);
       setError(
         e instanceof Error ? e.message : 'Recovery is unavailable. Keep this request for retry.',
@@ -464,33 +476,23 @@ export function ChannelEditor({
         </form>
       ) : null}
       {error ? <ValidationError error={error} canEdit={!pending && !busy} root={editor} /> : null}
-      {notice ? (
-        <p role="status">{notice}</p>
-      ) : baseline?.native_discord_activation ? (
-        <p role="status">{baseline.native_discord_activation.detail}</p>
-      ) : null}
-      {pending ? (
-        <div className="service-actions">
-          <Button variant="primary" disabled={!writable || busy} onClick={() => void send(pending)}>
-            {busy ? 'Submitting…' : 'Retry same request'}
-          </Button>
-          <Button disabled={busy} onClick={() => void recover()}>
-            Check original channel
-          </Button>
-        </div>
-      ) : null}
+      <ChannelSaveFeedback
+        notice={notice}
+        activation={baseline?.native_discord_activation?.detail}
+        pending={pending !== undefined}
+        busy={busy}
+        writable={writable}
+        producerPending={pending?.section.kind === 'producer' ? pending : undefined}
+        producerVersion={
+          section.kind === 'producer' && savedProducer?.index === section.index
+            ? savedProducer.version
+            : undefined
+        }
+        onRetry={() => {
+          if (pending) void send(pending);
+        }}
+        onCheck={() => void recover()}
+      />
     </div>
   );
 }
-function routingProjection(base: Fields, draft: Fields, section: EditorSection): Fields {
-  if (section.kind === 'channel')
-    return { ...draft, default_consumer: base.default_consumer, consumers: base.consumers };
-  if (section.kind !== 'consumer') return base;
-  if (section.id === 'default') return { ...base, default_consumer: draft.default_consumer };
-  const next = records(draft.consumers).find((v) => v.id === section.id);
-  return {
-    ...base,
-    consumers: records(base.consumers).map((v) => (v.id === section.id && next ? next : v)),
-  };
-}
-export { DeleteChannel } from './DeleteChannel';

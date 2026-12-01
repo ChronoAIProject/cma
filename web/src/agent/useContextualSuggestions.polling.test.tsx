@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { SuggestedReplyReading } from '@cma/client';
+import { TimeoutError, type SuggestedReplyReading } from '@cma/client';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { CmaClientProvider } from '../api/context';
 import type { ConversationState } from './conversation';
@@ -77,6 +77,22 @@ function mount(read: Read) {
 }
 const sameScope = { conversation: { ...answer }, viewer: 'owner', agent: 'agent', enabled: true };
 
+it('recovers a ready result after the initial read times out', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const read = vi
+    .fn<Read>()
+    .mockRejectedValueOnce(new TimeoutError(5000))
+    .mockResolvedValueOnce(running)
+    .mockResolvedValue(ready);
+  const view = mount(read);
+  await advance(1000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.result.current).toBeUndefined();
+  await advance(1500);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(view.result.current).toEqual(ready.set);
+});
+
 it('keeps the same observer polling past the claim deadline until a delayed ready result', async () => {
   // A completed result is held past its original 70s claim deadline, then
   // published before this observer's independent count and time budgets end.
@@ -116,40 +132,43 @@ it('keeps the same observer polling past the claim deadline until a delayed read
   expect(view.result.current).toEqual(ready.set);
 });
 
-it('stops on durable failure despite unchanged scope and foreground hints until recreated', async () => {
-  const failed: SuggestedReplyReading = {
-    status: 'failed',
-    set: null,
-    observation: {
-      elapsed_ms: 70_000,
-      failure: 'interrupted',
-      usage: {
-        model: null,
-        input_tokens: null,
-        cached_input_tokens: null,
-        output_tokens: null,
-        cost: null,
+it.each(['interrupted', 'timeout'] as const)(
+  'stops on durable %s failure despite unchanged scope and foreground hints until recreated',
+  async (failure) => {
+    const failed: SuggestedReplyReading = {
+      status: 'failed',
+      set: null,
+      observation: {
+        elapsed_ms: 70_000,
+        failure,
+        usage: {
+          model: null,
+          input_tokens: null,
+          cached_input_tokens: null,
+          output_tokens: null,
+          cost: null,
+        },
       },
-    },
-  };
-  const read = vi.fn<Read>().mockResolvedValueOnce(running).mockResolvedValue(failed);
-  const view = mount(read);
-  await advance(1500);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(view.result.current).toBeUndefined();
-  view.rerender(sameScope);
-  foreground();
-  await advance(60_000);
-  expect(read).toHaveBeenCalledTimes(2);
-  view.unmount();
-  const reopened = mount(read);
-  await advance(0);
-  expect(read).toHaveBeenCalledTimes(3);
-  expect(reopened.result.current).toBeUndefined();
-  foreground();
-  await advance(10_000);
-  expect(read).toHaveBeenCalledTimes(3);
-});
+    };
+    const read = vi.fn<Read>().mockResolvedValueOnce(running).mockResolvedValue(failed);
+    const view = mount(read);
+    await advance(1500);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(view.result.current).toBeUndefined();
+    view.rerender(sameScope);
+    foreground();
+    await advance(60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    view.unmount();
+    const reopened = mount(read);
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(reopened.result.current).toBeUndefined();
+    foreground();
+    await advance(10_000);
+    expect(read).toHaveBeenCalledTimes(3);
+  },
+);
 
 it('stops at fifty reads even when running could later become ready', async () => {
   // The first retry takes one second, leaving time for an erroneous 51st read

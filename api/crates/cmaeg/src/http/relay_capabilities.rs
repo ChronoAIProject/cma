@@ -196,7 +196,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
             state.native_whatsapp_admission_enabled && state.multi_consumer_writes_enabled,
         ),
         dynamic_sources_writes_enabled: state.dynamic_sources_writes_enabled,
-        outbound_messages_writes_enabled: Some(state.outbound_messages_writes_enabled),
+        outbound_messages_writes_enabled: Some(state.outbound_admission().is_ok()),
         native_media_writes_enabled: Some(
             state
                 .outbound_relay

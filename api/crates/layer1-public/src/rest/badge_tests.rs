@@ -41,25 +41,27 @@ fn availability_cases() -> [(BadgeAvailability, &'static str); 2] {
 }
 
 #[test]
-fn etag_is_the_sha256_of_the_resolved_revision_label_theme_and_availability() {
+fn etag_includes_the_revision_selection_and_rendered_svg() {
     let spec = BadgeSpec {
         label: BadgeLabel::Trigger(ButtonLabel::RunWithCma),
         theme: Theme::Dark,
         availability: BadgeAvailability::Unavailable,
     };
-    let tuple = b"revision-digest\0run_with_cma\0dark\0unavailable\0";
-    assert_eq!(
-        badge_etag("revision-digest", spec),
-        format!("\"{:x}\"", Sha256::digest(tuple))
-    );
+    let svg = render_badge(spec);
+    let mut expected = Sha256::new();
+    expected.update(b"revision-digest\0run_with_cma\0dark\0unavailable\0");
+    expected.update(svg.as_bytes());
+    let original = badge_etag("revision-digest", spec, &svg);
+    assert_eq!(original, format!("\"{:x}\"", expected.finalize()));
     for changed in [
-        badge_etag("another-revision", spec),
+        badge_etag("another-revision", spec, &svg),
         badge_etag(
             "revision-digest",
             BadgeSpec {
                 label: BadgeLabel::Trigger(ButtonLabel::TryIt),
                 ..spec
             },
+            &svg,
         ),
         badge_etag(
             "revision-digest",
@@ -67,6 +69,7 @@ fn etag_is_the_sha256_of_the_resolved_revision_label_theme_and_availability() {
                 theme: Theme::Light,
                 ..spec
             },
+            &svg,
         ),
         badge_etag(
             "revision-digest",
@@ -74,9 +77,11 @@ fn etag_is_the_sha256_of_the_resolved_revision_label_theme_and_availability() {
                 availability: BadgeAvailability::Available,
                 ..spec
             },
+            &svg,
         ),
+        badge_etag("revision-digest", spec, &format!("{svg}\n")),
     ] {
-        assert_ne!(changed, badge_etag("revision-digest", spec));
+        assert_ne!(changed, original);
     }
 }
 
@@ -118,6 +123,57 @@ fn every_label_theme_and_availability_has_an_exact_svg_golden() {
                 }
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn generic_badges_replace_the_old_cached_mark_in_every_theme() {
+    let fixture_dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trigger-badges");
+    let update = std::env::var_os("UPDATE_BADGE_GOLDENS").is_some();
+    let app = Fixture::published().router();
+    for (_, theme) in theme_cases() {
+        let path = format!("/api/v1/triggers/public/pub_missing/badge.svg?theme={theme}");
+        let old_tag = format!(
+            "\"{:x}\"",
+            Sha256::digest(format!("unknown\0cma\0{theme}\0generic\0"))
+        );
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(&path)
+                    .header(header::IF_NONE_MATCH, &old_tag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let tag = response.headers()[header::ETAG].clone();
+        assert_ne!(tag, old_tag);
+        let svg = body(response).await;
+        assert!(svg.contains("M9 4h14v3h4v4h3v14"));
+        assert!(!svg.contains("M71 71 A30 30"));
+        let golden = fixture_dir.join(format!("cma-{theme}-generic.svg"));
+        if update {
+            std::fs::write(&golden, &svg).expect("golden SVG is writable");
+        }
+        assert_eq!(
+            svg,
+            std::fs::read_to_string(&golden).expect("read generic golden SVG")
+        );
+        let unchanged = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header(header::IF_NONE_MATCH, tag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+        assert!(body(unchanged).await.is_empty());
     }
 }
 

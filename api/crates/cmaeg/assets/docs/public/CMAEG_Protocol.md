@@ -918,7 +918,12 @@ Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
 `answer_response_id` matches the consumer's `response_id`. Use `produced_at`
 for exact-time metrics. Buffering, failed and uncorrelated receipts provide no
-production bound.
+production bound. Side-message delivery facts have a stable `effect_id` even
+when a send outcome is unknown. Delivery facts may also include
+`confirmed_part_ids` for accepted message parts. In a single consumer's
+Activity record, use the exact platform message ID and destination to associate
+authenticated feedback with its send. Feedback for an accepted part does not
+confirm the outcome of the whole message. Historical records omit these fields.
 
 PUT replaces policy, not a merge patch. Omitted/null `credentials` retains all
 credentials. A supplied patch has optional `agent_key`, `channel_key` and
@@ -2687,7 +2692,8 @@ Send a side message with `POST /v1/events/{event_ref}/side-messages`, a body
 of `{"text":"I’m checking that now."}`, and one 1–128 visible ASCII byte
 `Idempotency-Key`. Use it for progress or other text that should leave the
 automatic answer and failure notice eligible for delivery. The Gateway keeps
-the original chat and thread and uses a separate delivery receipt. Retry with
+the original chat and thread, labels the outgoing text as progress, and uses a
+separate delivery receipt. Retry with
 the exact key and body. A changed body under the same key returns 409. A
 pending or unknown delivery retains that key without retrying the platform send.
 
@@ -2726,13 +2732,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each
