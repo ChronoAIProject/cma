@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::Agent;
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) mod composed;

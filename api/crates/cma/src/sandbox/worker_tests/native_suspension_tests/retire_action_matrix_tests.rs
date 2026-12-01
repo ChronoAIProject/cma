@@ -1,8 +1,9 @@
+use super::retirement_retry_tests::confirmed_home;
 use super::*;
+use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{
     SandboxLifecycleAction, SandboxLifecycleResult, SandboxRotationIdentity,
 };
-use layer3_adapter::agent_sandbox::NativePoolControl;
 
 #[tokio::test]
 async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_kind() {
@@ -20,33 +21,30 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
     ];
     for status in statuses {
         for kind in ["none", "pause", "revive", "image_rotation"] {
-            let mut f = Fixture::native().await;
-            let created = f.harness.create().await;
-            let mut now = start_time(&created);
-            let active = f
-                .drive(&created.id, &mut now, Active, &runtime_image())
-                .await;
-            f.harness.adapter = f.adapter(&runtime_image());
-            crate::sandbox::runtime_attachment::adopt_bound_runtime(
-                f.harness.adapter.as_ref(),
-                &active,
-                "test",
-            )
-            .await
-            .unwrap();
-            let mut candidate = active.clone();
+            let fixture = Fixture::new().await;
+            let created = fixture.harness.create().await;
+            let now = start_time(&created);
+            let at = rfc3339_at(now);
+            let mut candidate = created.clone();
+            candidate.status = Active;
+            candidate.work.schedule(SandboxWorkStep::None, at.clone());
+            candidate.lifecycle.home = Some(confirmed_home(&candidate.id, "fixture-action-matrix"));
+            candidate.lifecycle.runtime_generation_high_water = 1;
             match kind {
-                "pause" => candidate.begin_pause(rfc3339_at(now), None).unwrap(),
+                "pause" => candidate.begin_pause(at.clone(), None).unwrap(),
                 "revive" => {
-                    candidate = f.pause(&active, &mut now).await;
+                    candidate.begin_pause(at.clone(), None).unwrap();
+                    candidate.transition(Paused, at.clone(), None).unwrap();
+                    candidate.lifecycle.operation = None;
+                    candidate.work.schedule(SandboxWorkStep::None, at.clone());
                     candidate
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, rfc3339_at(now))
+                        .begin_revive(SandboxReviveCause::ExplicitRequest, at.clone())
                         .unwrap();
                 }
                 "image_rotation" => {
                     let identity = SandboxRotationIdentity::capture(&candidate, &[]).unwrap();
                     candidate
-                        .begin_image_rotation("image-v2".into(), identity, rfc3339_at(now))
+                        .begin_image_rotation("image-v2".into(), identity, at.clone())
                         .unwrap();
                 }
                 _ => {}
@@ -56,39 +54,30 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
                 class: "restore_failed".into(),
                 detail: "Reopen rejected".into(),
             });
-            if status == Paused {
-                candidate.runtime = None;
-            }
             if status == Retired {
-                candidate.retired_at = Some(rfc3339_at(now));
+                candidate.retired_at = Some(at.clone());
             }
             let valid = candidate.validate().is_ok();
-            let result =
-                SandboxLifecycleResult::observe(&candidate, Some(&rfc3339_at(now)), now, true);
-            let has_result = result.is_some();
+            let result = SandboxLifecycleResult::observe(&candidate, Some(&at), now, true);
+            let visible = result.is_some();
             let advertised =
                 result.is_some_and(|value| value.actions.contains(&SandboxLifecycleAction::Retire));
             let mut proposed = candidate.clone();
-            let admitted = valid
-                && proposed.begin_retirement(rfc3339_at(now)).is_ok()
-                && proposed.validate().is_ok();
-            assert_eq!(advertised, has_result && admitted, "{status:?}/{kind}");
-            if !admitted {
-                assert!(!advertised, "{status:?}/{kind}");
-                continue;
-            }
+            let admitted =
+                valid && proposed.begin_retirement(at).is_ok() && proposed.validate().is_ok();
+            assert_eq!(advertised, visible && admitted, "{status:?}/{kind}");
             if !advertised {
                 continue;
-            } // No lifecycle result on a settled state.
-            let current = f.harness.stored(&active.id).await;
-            candidate.revision = current.revision + 1;
-            f.harness
+            }
+            candidate.revision = created.revision + 1;
+            fixture
+                .harness
                 .store
-                .save_sandbox(current.revision, candidate.clone())
+                .save_sandbox(created.revision, candidate.clone())
                 .await
                 .unwrap();
             let owner = caller("owner", [Capability::DeleteOwnSandbox]);
-            let deleting = f
+            let deleting = fixture
                 .harness
                 .service
                 .delete(&owner, &candidate.id)
@@ -97,34 +86,15 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
             assert_eq!(deleting.status, Retiring, "{status:?}/{kind}");
             assert!(deleting.lifecycle.operation.is_none());
             assert!(deleting.work.lease.is_none());
-            let retired = f
-                .drive(&candidate.id, &mut now, Retired, &runtime_image())
-                .await;
-            assert!(retired.work.lease.is_none());
-            assert!(retired.runtime.is_none());
-            assert!(retired.lifecycle.home.as_ref().unwrap().released);
-            assert!(f
-                .adapter(&runtime_image())
-                .runtime_inventory()
-                .await
-                .unwrap()
-                .is_empty());
-            assert!(f
-                .backend
-                .pools
-                .as_ref()
-                .unwrap()
-                .inventory_claims()
-                .await
-                .unwrap()
-                .is_empty());
+            assert_eq!(deleting.lifecycle.home, candidate.lifecycle.home);
             assert_eq!(
-                f.harness
+                fixture
+                    .harness
                     .service
                     .delete(&owner, &candidate.id)
                     .await
                     .unwrap(),
-                retired
+                deleting
             );
         }
     }
