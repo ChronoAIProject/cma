@@ -101,16 +101,10 @@ pub(super) mod launch_grant_repair {
         if &expected != next {
             return Err(conflict());
         }
-        let epoch = match row.get("owner_epoch") {
-            None | Some(Bson::Null) => 0,
-            Some(Bson::Int32(value)) if *value > 0 => i64::from(*value),
-            Some(Bson::Int64(value)) if *value > 0 => *value,
-            _ => {
-                return Err(SandboxStoreError::Corrupt(
-                    "invalid Sandbox receiver epoch".into(),
-                ))
-            }
-        };
+        let epoch = super::super::readback::launch_repair_epoch(
+            row.get("owner_epoch"),
+            current.operation_lease().is_some(),
+        )?;
         let generation = signed(
             current.lifecycle.runtime_generation_high_water,
             "runtime_generation",
@@ -123,7 +117,7 @@ pub(super) mod launch_grant_repair {
             bson::serialize_to_document(lease).map_err(serialize)?,
         );
         fields.insert("shard_id", i32::from(sandbox_shard_id(next.id.as_str())));
-        fields.insert("owner_epoch", epoch.checked_add(1).ok_or_else(conflict)?);
+        fields.insert("owner_epoch", epoch);
         fields.insert("runtime_generation", generation);
         fields.insert(
             "op_quiescence_target",
