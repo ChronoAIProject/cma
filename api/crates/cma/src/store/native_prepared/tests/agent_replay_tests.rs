@@ -1,3 +1,4 @@
+use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
 use super::*;
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
 
@@ -48,7 +49,6 @@ pub(super) async fn hierarchy_with_claims(
         // Lifecycle Workspace claims wait for the ordinary parent installation
         // and credential boundary, including when the runtime was prepared.
         let previous = parent.revision;
-        parent.status = SandboxStatus::Installing;
         parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
         parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
         parent.revision += 1;
@@ -90,12 +90,7 @@ pub(super) async fn hierarchy_with_claims(
             .unwrap()
             .unwrap();
     }
-    if parent.status != SandboxStatus::Installing {
-        let previous = parent.revision;
-        parent.status = SandboxStatus::Installing;
-        parent.revision += 1;
-        store.save_sandbox(previous, parent.clone()).await.unwrap();
-    }
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
@@ -111,9 +106,7 @@ pub(super) async fn hierarchy_with_claims(
     parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
     parent.credential.reaches = record.payload.plan.reaches.clone();
     parent.work.execution = Some(record.payload.plan.execution);
-    parent
-        .work
-        .schedule(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    parent.work.schedule(SandboxWorkStep::None, NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
@@ -122,16 +115,7 @@ pub(super) async fn hierarchy_with_claims(
     input.origin = AgentOrigin::Lifecycle { operation_id };
     input.creation_key = format!("lifecycle:{}", content_digest(&input.origin).unwrap());
     let admitted = store.admit_agent(input).await.unwrap();
-    let agent = store
-        .claim_agent_work(
-            &admitted.creation().agent.id,
-            "pair-worker",
-            NOW.into(),
-            EXPIRED.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let agent = seed_retained_claim(store, admitted.creation().agent.clone(), "pair-worker").await;
     let tree = store
         .get_worktree(&agent.worktree_id)
         .await
@@ -219,12 +203,8 @@ pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
         appended_at: NOW.into(),
         sandbox_event: None,
         agent_logs: vec![
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::AddWorktree,
-            },
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::MaterializeHome,
-            },
+            retained_step_completed("add_worktree"),
+            retained_step_completed("materialize_home"),
         ],
     }
 }
@@ -260,12 +240,18 @@ async fn native_prepared_agent_pair_publishes_exact_receipts_and_transactional_p
         Err(SandboxStoreError::Conflict)
     ));
     let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
-    assert_eq!(
-        logs.iter()
-            .filter(|entry| matches!(entry.kind, AgentLogKind::WorkStepCompleted { .. }))
-            .count(),
-        2
-    );
+    let completed = logs
+        .into_iter()
+        .filter_map(|entry| match entry.kind {
+            AgentLogKind::Historical { payload, .. }
+                if payload["type"] == "work_step_completed" =>
+            {
+                Some(payload["step"].as_str().unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(completed, ["add_worktree", "materialize_home"]);
     client.database(&name).drop().await.unwrap();
 }
 

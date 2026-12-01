@@ -1,6 +1,7 @@
 use super::super::{workspace_proof, NativePreparedWorkspaceProof};
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 fn prepared_record() -> Record {
     let plan = plan();
@@ -120,6 +121,20 @@ fn workspace_completion_rejects_each_changed_receipt_and_contract_identity() {
     }
 }
 
+fn prepared_claim(parent: &Sandbox) -> ActiveOpLease {
+    let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
+        panic!("prepared lifecycle admission");
+    };
+    ActiveOpLease::successor(
+        None,
+        operation_id.clone(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "proof-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap()
+}
+
 fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     let (sandbox_profile, workspace_profile) = actual_profiles(&record.plan);
     let mut parent = crate::store::agent_access_fixtures::sandbox("workspace-proof");
@@ -130,7 +145,9 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     parent.profile = sandbox_profile.clone();
     parent.runtime = record.payload.runtime.clone();
     parent.lifecycle.home = record.payload.home.clone();
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
+    let lease = prepared_claim(&parent);
+    parent.hydrate_operation_lease(Some(lease));
     parent.credential.delivered = true;
     record.payload.state = WarmSandboxState::Claimed;
     record.ownership = Some(super::super::model::Ownership {
@@ -170,7 +187,7 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
             .unwrap()
             .is_some()
     );
-    for case in 0..16 {
+    for case in 0..17 {
         let (mut parent, mut workspace) = (parent.clone(), workspace.clone());
         match case {
             0 => parent.owner = SubjectId("another".into()),
@@ -201,8 +218,13 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
             11 => workspace.profile.revision += 1,
             12 => workspace.work.execution.as_mut().unwrap().clone_depth += 1,
             13 => workspace.work.lease = None,
-            14 => workspace.work.step = WorkspaceWorkStep::Setup,
-            _ => workspace.resolved_commit = Some("b".repeat(40)),
+            14 => {
+                let mut lease = parent.operation_lease().unwrap().clone();
+                lease.phase = OpExecPhase::FencingRollback;
+                parent.hydrate_operation_lease(Some(lease));
+            }
+            15 => workspace.resolved_commit = Some("b".repeat(40)),
+            _ => parent.hydrate_operation_lease(None),
         }
         assert!(
             super::super::adoption::workspace_completion(&record, &proof, &parent, &workspace)
@@ -259,11 +281,30 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .is_some());
     let mut parent = parent;
     let previous = parent.revision;
-    parent.status = SandboxStatus::Installing;
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent.credential = crate::store::agent_access_fixtures::sandbox("proof").credential;
     parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
+    let lease = prepared_claim(&parent);
+    let seeded = store
+        .sandboxes
+        .update_one(
+            doc! {
+                "_id": parent.id.as_str(),
+                "revision": i64::try_from(parent.revision).unwrap(),
+                "status": "provisioning",
+                "op_lease": {"$exists": false},
+            },
+            doc! {"$set": {
+                "op_fence": i64::try_from(lease.op_fence).unwrap(),
+                "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(seeded.matched_count, 1);
+    parent.hydrate_operation_lease(Some(lease));
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "proof");
     candidate.profile = actual_profiles(&plan).1;
     candidate.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
