@@ -323,7 +323,7 @@ pub(super) async fn apply_with_runtime_generation(
 pub(super) async fn exercise_observed_use(
     store: &MongoSandboxStore,
     request: &ChannelUsageMutation,
-) {
+) -> layer2_core::sandbox::Agent {
     let id = &request.creation.agent_id;
     let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
     store.sandboxes.update_one(doc! {"_id":request.creation.sandbox_id.as_str()}, doc! {"$set":{
@@ -391,10 +391,8 @@ pub(super) async fn exercise_observed_use(
         Err(UsageError::Domain(SandboxStoreError::Conflict))
     ));
     session.abort_transaction().await.unwrap();
-    assert_eq!(
-        store.agent_channel_usage_snapshot(id).await.unwrap().state,
-        snapshot.state
-    );
+    let replacement = store.agent_channel_usage_snapshot(id).await.unwrap();
+    assert_eq!(replacement.state, snapshot.state);
     assert_eq!(
         store
             .channel_usage_events
@@ -410,4 +408,5 @@ pub(super) async fn exercise_observed_use(
         .unwrap();
     assert!(!replay);
     session.commit_transaction().await.unwrap();
+    replacement.provenance.resource.lineage.agent.unwrap()
 }
