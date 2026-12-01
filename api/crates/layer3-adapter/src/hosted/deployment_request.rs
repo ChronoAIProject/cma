@@ -1,8 +1,8 @@
 //! New work renders the release it was admitted against.
 use super::{
     deployment::{
-        RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
-        SPEC_FINGERPRINT_METADATA,
+        NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL, RUNTIME_CONTRACT_METADATA,
+        RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA, SPEC_FINGERPRINT_METADATA,
     },
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     HostedDeployment,
@@ -17,6 +17,22 @@ pub(crate) const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVER
 const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
+const SERVICE_PROXY_ENV_NAME: &str = "NYXID_URL";
+const SERVICE_CREDENTIAL_ENV_NAME: &str = "NYXID_ACCESS_TOKEN";
+
+/// Runtime-owned service credential settings that profiles may not override.
+pub const SERVICE_CREDENTIAL_ENVIRONMENT_NAMES: &[&str] =
+    &[SERVICE_PROXY_ENV_NAME, SERVICE_CREDENTIAL_ENV_NAME];
+
+pub(super) fn service_credential_environment() -> [(String, String); 2] {
+    [
+        (SERVICE_PROXY_ENV_NAME.into(), NYXID_PROXY_BASE_URL.into()),
+        (
+            SERVICE_CREDENTIAL_ENV_NAME.into(),
+            PLACEHOLDER_CREDENTIAL.into(),
+        ),
+    ]
+}
 
 impl RuntimeProvisionRequest {
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
