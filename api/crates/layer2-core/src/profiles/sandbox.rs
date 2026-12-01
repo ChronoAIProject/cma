@@ -88,6 +88,11 @@ pub struct SandboxProfileContent {
 }
 
 impl SandboxProfileContent {
+    /// The exact service scopes configured in this revision.
+    pub fn service_scopes(&self) -> &[ServiceId] {
+        &self.nyxid_services
+    }
+
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
         if !(bounds.min_cpu_millis..=bounds.max_cpu_millis).contains(&self.cpu_millis) {
             return Err(ProfileError::new("cpu_out_of_bounds", "cpu_millis"));

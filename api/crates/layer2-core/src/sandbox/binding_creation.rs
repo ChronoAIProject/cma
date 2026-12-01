@@ -35,7 +35,7 @@ impl SandboxService {
                 source: binding.credential_source(),
                 service_grants: vec![],
                 service_scope: None,
-                reaches: content.nyxid_services.clone(),
+                reaches: content.service_scopes().to_vec(),
                 key_generation: 0,
                 delivered: false,
                 current: None,
