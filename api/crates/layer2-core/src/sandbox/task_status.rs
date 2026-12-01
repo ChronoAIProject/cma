@@ -196,7 +196,13 @@ mod tests {
     #[test]
     fn service_credential_refresh_preserves_task_progress() {
         let mut value = sandbox();
-        value.status = StoredSandboxStatus::CredentialRotating;
+        assert_eq!(value.status, StoredSandboxStatus::Active);
+        let mut pending = value.credential.current.clone().unwrap();
+        pending.generation = value.credential.next_generation().unwrap();
+        pending.provider_key_id = "pending-key".into();
+        value.credential.key_generation = pending.generation;
+        value.credential.pending = Some(pending);
+        assert!(value.credential.validate());
         for status in [AgentTaskStatus::Working, AgentTaskStatus::Completed] {
             assert_eq!(status.in_sandbox(&value), status);
         }
