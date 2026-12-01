@@ -21,6 +21,7 @@ pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
 pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
 pub const SERVICE: &str = "cma-agent-manager";
+const MIGRATOR_ROLE: &str = "cma_am_lifecycle_migrator";
 /// The older Agent Manager ledger uses a different receipt and lock format.
 pub const LEDGER: &str = "agent_manager_lifecycle_migrations";
 
@@ -52,7 +53,7 @@ pub fn role(database: &str, apply: bool) -> Document {
         }
         doc! {"resource": {"db": database, "collection": collection}, "actions": actions}
     }));
-    doc! {"createRole": "cma_am_lifecycle_migrator", "privileges": privileges, "roles": []}
+    doc! {"createRole": MIGRATOR_ROLE, "privileges": privileges, "roles": []}
 }
 
 pub async fn runner(db: &Database) -> Result<Runner> {

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::SandboxWorkState;
 
 use super::*;
 use crate::store::agent_access_requests::tests::approved_fixture;
@@ -58,7 +58,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
     paused.lifecycle.operation = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     paused.revision += 1;
     store
         .save_sandbox(pausing.revision, paused.clone())
