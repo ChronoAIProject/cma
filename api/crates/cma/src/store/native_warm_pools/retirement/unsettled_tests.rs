@@ -8,7 +8,7 @@ use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
     SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence, SandboxHomeRestoreEvidenceKind,
     SandboxReviveFailureClass, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxSupersededHome, TypedFailure,
+    SandboxSupersededHome, SandboxWorkLease, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -373,7 +373,11 @@ fn parked_failed_runtime_update_unblocks_other_target_pool_while_protecting_own_
     ));
 
     let mut still_leased = sandbox;
-    still_leased.status = SandboxStatus::Reviving;
+    still_leased.work.lease = Some(SandboxWorkLease {
+        holder: "fixture-worker".into(),
+        fence: 1,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+    });
     assert!(matches!(
         owned_home(&still_leased, &pool_p2, &current_image).unwrap(),
         Owned::Blocked

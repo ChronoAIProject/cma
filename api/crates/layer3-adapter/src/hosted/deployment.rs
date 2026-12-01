@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
 
+pub use super::deployment_request::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
 use crate::provider::{ProviderImage, ProviderSandboxRequest};
 use crate::{
     AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
@@ -12,11 +13,6 @@ use crate::{
 pub const PLACEHOLDER_CREDENTIAL: &str = "local-proxy-no-credential-needed";
 pub const MODEL_PROXY_BASE_URL: &str = "http://127.0.0.1:9091";
 pub const NYXID_PROXY_BASE_URL: &str = "http://127.0.0.2:9092";
-const SERVICE_PROXY_ENV_NAME: &str = "NYXID_URL";
-const SERVICE_CREDENTIAL_ENV_NAME: &str = "NYXID_ACCESS_TOKEN";
-/// Runtime-owned service credential settings that profiles may not override.
-pub const SERVICE_CREDENTIAL_ENVIRONMENT_NAMES: &[&str] =
-    &[SERVICE_PROXY_ENV_NAME, SERVICE_CREDENTIAL_ENV_NAME];
 const MODEL_PROXY_BIND: &str = "127.0.0.1:9091";
 const NYXID_PROXY_BIND: &str = "127.0.0.2:9092";
 pub(super) const SANDBOX_METADATA: &str = "cma/sandbox";
@@ -167,15 +163,8 @@ impl HostedDeployment {
                 "CHRONO_PLATFORM_PROXY_BIND".to_string(),
                 NYXID_PROXY_BIND.to_string(),
             ),
-            (
-                SERVICE_PROXY_ENV_NAME.to_string(),
-                NYXID_PROXY_BASE_URL.to_string(),
-            ),
-            (
-                SERVICE_CREDENTIAL_ENV_NAME.to_string(),
-                PLACEHOLDER_CREDENTIAL.to_string(),
-            ),
         ]);
+        env.extend(super::deployment_request::service_credential_environment());
         if spec.home_volume.is_some() {
             env.insert("TMPDIR".into(), super::home::TRANSFER_ROOT.into());
         }
