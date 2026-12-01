@@ -36,6 +36,7 @@ impl AgentWorker {
         self.scoped_operations
             .get()
             .ok_or_else(scoped_store_unavailable)?
+            .effects
             .reconcile_in(scope, now)
             .await
     }
@@ -53,6 +54,7 @@ impl AgentWorker {
         self.scoped_operations
             .get()
             .ok_or_else(scoped_store_unavailable)?
+            .effects
             .reconcile_slice_in(scope, now, sweep)
             .await
     }

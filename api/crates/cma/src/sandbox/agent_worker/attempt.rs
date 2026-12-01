@@ -49,7 +49,10 @@ impl AgentWorker {
             Some(coordinator) => coordinator.background_cleanup_holds().await,
             None => Default::default(),
         };
-        let mut due = operations.due_control_in(scope, now, limit, &holds).await?;
+        let mut due = operations
+            .effects
+            .due_control_in(scope, now, limit, &holds)
+            .await?;
         let used = u16::try_from(due.len()).map_err(|_| {
             SandboxStoreError::InvalidTransaction("Agent discovery exceeded the page limit")
         })?;
@@ -152,6 +155,7 @@ impl AgentWorker {
                             .map_err(|error| attempt.store(Origin::Claim, error))?,
                     ),
                     None if scope_is_current() => operations
+                        .effects
                         .claim_control_in(&scope, candidate, now, attempt.workspace_wait_revision())
                         .await
                         .map_err(|error| attempt.store(Origin::Claim, error))?,
@@ -183,7 +187,7 @@ impl AgentWorker {
                 }
                 use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
                 let outcome = claim
-                    .execute(self, operations.as_ref(), &scope_is_current)
+                    .execute(self, operations, &scope_is_current)
                     .await
                     .map_err(|error| {
                         let error = match error {

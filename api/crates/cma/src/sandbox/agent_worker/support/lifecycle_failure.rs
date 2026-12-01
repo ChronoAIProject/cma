@@ -7,14 +7,247 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use cma_am_mongo_primitives::transactions::{
+    commit_with, CommitFailure, CommitOperation, CommitResolution,
+};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
     PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
 };
+use mongodb::bson::{doc, serialize_to_bson, Document};
+use mongodb::options::{ReadConcern, WriteConcern};
+use mongodb::{Client, ClientSession, Collection};
+
+/// The receiver owner row and its guarded Agent mutation use the same session.
+#[async_trait::async_trait]
+pub(crate) trait AgentStartupWriteCustody: Send + Sync {
+    async fn fence_receiver(
+        &self,
+        claim: &AgentStartupClaim,
+        session: &mut ClientSession,
+    ) -> Result<bool, SandboxStoreError>;
+
+    /// Settle the Worktree, original command and hold, and return the Agent
+    /// projection for Failed publication. All writes use the supplied session.
+    async fn settle_failed_startup(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &QuiescenceProof,
+        failure: TypedFailure,
+        session: &mut ClientSession,
+    ) -> Result<Option<Document>, SandboxStoreError>;
+}
+
+pub(crate) struct AgentStartupWrites {
+    client: Client,
+    agents: Collection<Document>,
+    custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
+}
+
+impl AgentStartupWrites {
+    pub(crate) fn new(
+        client: Client,
+        agents: Collection<Document>,
+        custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
+    ) -> Self {
+        Self {
+            client,
+            agents,
+            custody,
+        }
+    }
+
+    async fn begin(&self) -> Result<ClientSession, SandboxStoreError> {
+        let mut session = self
+            .client
+            .start_session()
+            .await
+            .map_err(write_unavailable)?;
+        session
+            .start_transaction()
+            .read_concern(ReadConcern::snapshot())
+            .write_concern(WriteConcern::majority())
+            .await
+            .map_err(write_unavailable)?;
+        Ok(session)
+    }
+}
+
+fn write_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+fn write_guard_error(error: GuardedWriteError) -> SandboxStoreError {
+    match error {
+        GuardedWriteError::Mongo(error) => write_unavailable(error),
+        GuardedWriteError::Invalid(error) => SandboxStoreError::Corrupt(error),
+    }
+}
+
+struct StartupCommit<'a>(&'a mut ClientSession);
+
+impl CommitOperation for StartupCommit<'_> {
+    type Error = mongodb::error::Error;
+
+    async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
+        self.0.commit_transaction().await.map_err(Into::into)
+    }
+}
 
 pub(super) struct ScopedTimeout<'a> {
-    pub(super) operations: &'a dyn ScopedAgentOperations,
+    pub(super) writes: &'a AgentStartupWrites,
+    pub(super) claim: &'a AgentStartupClaim,
     pub(super) scope_is_current: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl ScopedTimeout<'_> {
+    fn filter(&self, phase: OpExecPhase) -> Result<Document, SandboxStoreError> {
+        let claim = self.claim;
+        let phase = serialize_to_bson(&phase)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let epoch = serialize_to_bson(&claim.receiver_epoch)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(doc! {
+            "_id": claim.agent.id.as_str(),
+            "status": "starting",
+            "owner": claim.agent.owner.as_str(),
+            "sandbox_id": claim.sandbox.id.as_str(),
+            "workspace_id": claim.workspace.id.as_str(),
+            "worktree_id": claim.worktree.id.as_str(),
+            "op_lease.op_id": &claim.lease.op_id,
+            "op_lease.owner_member": &claim.lease.owner_member,
+            "op_lease.phase": phase,
+            "op_lease.deadline_at_ms": claim.lease.deadline_at_ms,
+            "startup_receiver_epoch": epoch,
+            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        })
+    }
+
+    async fn check(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let claim = self.claim;
+        if !(self.scope_is_current)()
+            || ctx.resource_id() != claim.agent.id.as_str()
+            || ctx.lease.op_fence != claim.lease.op_fence
+            || ctx.lease.op_id != claim.lease.op_id
+            || Some(ctx.owner_epoch) != claim.receiver_epoch
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        match check_fence(
+            &self.writes.agents,
+            session,
+            ctx.resource_id(),
+            ctx.lease.op_fence,
+        )
+        .await
+        .map_err(write_guard_error)?
+        {
+            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            FenceCheck::Current => {}
+        }
+        Ok(
+            if self.writes.custody.fence_receiver(claim, session).await? {
+                Confirmed::Applied(())
+            } else {
+                Confirmed::Superseded
+            },
+        )
+    }
+
+    async fn update(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+        mutation: Document,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        if !(self.scope_is_current)() {
+            return Ok(Confirmed::Superseded);
+        }
+        let outcome = cma_am_mongo_primitives::guarded_update!(
+            &self.writes.agents,
+            session,
+            ctx.resource_id(),
+            ctx.lease.op_fence,
+            "starting",
+            mutation,
+        )
+        .await
+        .map_err(write_guard_error)?;
+        let confirmed: Confirmed<()> = outcome.into();
+        if confirmed == Confirmed::Applied(()) {
+            match commit_with(&mut StartupCommit(session)).await {
+                CommitResolution::Committed => {}
+                CommitResolution::Unknown(error)
+                | CommitResolution::Retry(error)
+                | CommitResolution::Failed(error) => return Err(write_unavailable(error)),
+            }
+        }
+        Ok(confirmed)
+    }
+
+    pub(super) async fn publish_failed(
+        &self,
+        context: &OperationContext,
+        proof: QuiescenceProof,
+        cause: RollbackCause,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        if !proof.matches(context) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent rollback proof changed before publication",
+            ));
+        }
+        if !(self.scope_is_current)() {
+            return Ok(Confirmed::Superseded);
+        }
+        let mut session = self.writes.begin().await?;
+        let confirmed = self.check(context, &mut session).await?;
+        if confirmed != Confirmed::Applied(()) {
+            return Ok(confirmed);
+        }
+        let mut filter = self.filter(OpExecPhase::FencingRollback)?;
+        filter.insert(
+            "op_rollback_cause",
+            serialize_to_bson(&cause)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        );
+        if self
+            .writes
+            .agents
+            .find_one(filter)
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+            .is_none()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let failure = match cause {
+            RollbackCause::Deadline => TypedFailure {
+                class: "agent_startup_timeout".into(),
+                detail: "Agent did not open before its admitted deadline".into(),
+            },
+            RollbackCause::EffectRefused => TypedFailure {
+                class: "agent_startup_refused".into(),
+                detail: "Runtime refused the admitted Agent open".into(),
+            },
+        };
+        let mutation = self
+            .writes
+            .custody
+            .settle_failed_startup(self.claim, &proof, failure, &mut session)
+            .await?;
+        let Some(mutation) = mutation else {
+            return Ok(Confirmed::Superseded);
+        };
+        self.update(context, &mut session, mutation).await
+    }
 }
 
 #[async_trait::async_trait]
@@ -27,7 +260,65 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        self.operations.mark_fencing_rollback(context, cause).await
+        let mut session = self.writes.begin().await?;
+        match self.check(context, &mut session).await? {
+            Confirmed::StaleFence => return Ok(Confirmed::StaleFence),
+            Confirmed::Superseded => return Ok(Confirmed::Superseded),
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+        }
+        let agents = &self.writes.agents;
+        if let Some(row) = agents
+            .find_one(self.filter(OpExecPhase::FencingRollback)?)
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+        {
+            let previous = row.get("op_rollback_cause").cloned().ok_or_else(|| {
+                SandboxStoreError::Corrupt("Agent rollback cause is absent".into())
+            })?;
+            return mongodb::bson::deserialize_from_bson(previous)
+                .map(Confirmed::Replayed)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()));
+        }
+        let Some(cause) = cause else {
+            return Ok(Confirmed::Superseded);
+        };
+        let mut executing = self.filter(OpExecPhase::Executing)?;
+        if cause == RollbackCause::Deadline {
+            executing.insert(
+                "$and",
+                [doc! {
+                    "$expr": {"$gte": [{"$toLong": "$$NOW"}, context.lease.deadline_at_ms]}
+                }],
+            );
+        }
+        if agents
+            .find_one(executing)
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+            .is_none()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let encoded = serialize_to_bson(&cause)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let outcome = self
+            .update(
+                context,
+                &mut session,
+                doc! {"$set": {
+                    "op_lease.phase": "fencing_rollback",
+                    "op_rollback_cause": encoded,
+                }},
+            )
+            .await?;
+        Ok(match outcome {
+            Confirmed::Applied(()) => Confirmed::Applied(cause),
+            Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+            Confirmed::StaleFence => Confirmed::StaleFence,
+            Confirmed::Superseded => Confirmed::Superseded,
+        })
     }
 
     async fn schedule_retry(
@@ -38,7 +329,43 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        self.operations.schedule_retry(context, ready_at_ms).await
+        if ready_at_ms > context.lease.deadline_at_ms {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent retry exceeds deadline",
+            ));
+        }
+        let mut session = self.writes.begin().await?;
+        let checked = self.check(context, &mut session).await?;
+        if checked != Confirmed::Applied(()) {
+            return Ok(checked);
+        }
+        let mut filter = self.filter(OpExecPhase::Executing)?;
+        filter.insert("record.work.attempts", i64::from(context.attempt));
+        if self
+            .writes
+            .agents
+            .find_one(filter)
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+            .is_none()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let ready_at = chrono::DateTime::from_timestamp_millis(ready_at_ms)
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "Invalid Agent retry date",
+            ))?
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.update(
+            context,
+            &mut session,
+            doc! {
+                "$set": {"work_ready_at": &ready_at, "record.work.ready_at": &ready_at},
+                "$inc": {"record.work.attempts": 1_i64},
+            },
+        )
+        .await
     }
 }
 

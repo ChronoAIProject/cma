@@ -26,10 +26,10 @@ use layer3_adapter::{AdapterError, RuntimeHandle};
 #[cfg(test)]
 use super::claimed_fence;
 use super::{lifecycle_failure::ScopedTimeout, RequestEvidence};
-use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep};
+use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep, RegisteredAgentOperations};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
-    PhaseBError, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    PhaseBError, QuiescenceTarget,
 };
 
 pub(crate) struct AgentOperationClaim {
@@ -97,7 +97,7 @@ impl VerifiedAgentOpen {
 /// The durable store owns guarded writes. The receiver operations use the
 /// authenticated target in the claim and run outside MongoDB transactions.
 #[async_trait::async_trait]
-pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
+pub(crate) trait ScopedAgentOperations: Send + Sync {
     async fn due_control_in(
         &self,
         scope: &WorkScope<'_>,
@@ -151,14 +151,6 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
         claim: &AgentOperationClaim,
         receipt: &AgentStartupReady,
     ) -> Result<(), SandboxStoreError>;
-
-    async fn publish_failed(
-        &self,
-        claim: &AgentOperationClaim,
-        rollback: &OperationContext,
-        proof: QuiescenceProof,
-        cause: RollbackCause,
-    ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn run_control(&self, claim: &AgentOperationClaim) -> Result<Outcome, ExecError>;
 }
@@ -221,10 +213,11 @@ impl AgentOperationClaim {
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
-        operations: &dyn ScopedAgentOperations,
+        registered: &RegisteredAgentOperations,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Outcome, ExecError> {
         let context = &self.context;
+        let operations = registered.effects.as_ref();
         let store = worker.dependencies.store.as_ref();
         match (context.lease.op_kind, self.status) {
             (MajorOpKind::StartAgent, AgentStatus::Starting)
@@ -283,7 +276,8 @@ impl AgentOperationClaim {
         let refusal = OnceLock::new();
         let may_act = || scope_is_current() && refusal.get().is_none();
         let persistence = ScopedTimeout {
-            operations,
+            writes: &registered.startup_writes,
+            claim: startup,
             scope_is_current: &may_act,
         };
         let timeout = FencedTimeoutGuard::new(&persistence, &clock);
@@ -340,9 +334,7 @@ impl AgentOperationClaim {
                 }
                 let mut rollback = context.clone();
                 rollback.lease.phase = OpExecPhase::FencingRollback;
-                operations
-                    .publish_failed(self, &rollback, proof, cause)
-                    .await
+                persistence.publish_failed(&rollback, proof, cause).await
             },
         );
         let renew = async {

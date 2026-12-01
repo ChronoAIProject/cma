@@ -85,6 +85,7 @@ mod startup_wait;
 use startup_wait::WorkspaceWaitOutcome;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
+pub(crate) use support::lifecycle_failure::{AgentStartupWriteCustody, AgentStartupWrites};
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
 
@@ -271,7 +272,7 @@ impl From<WorkspaceWaitOutcome> for WorkExecution {
 pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
-    scoped_operations: OnceLock<Arc<dyn ScopedAgentOperations>>,
+    scoped_operations: OnceLock<RegisteredAgentOperations>,
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
@@ -282,6 +283,11 @@ pub(crate) struct AgentWorker {
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
     completion_admission_lookup: Mutex<Option<CompletionAdmissionLookup>>,
+}
+
+struct RegisteredAgentOperations {
+    effects: Arc<dyn ScopedAgentOperations>,
+    startup_writes: AgentStartupWrites,
 }
 
 impl AgentWorker {
@@ -318,11 +324,19 @@ impl AgentWorker {
     )]
     pub(crate) fn install_scoped_operations(
         &self,
-        operations: Arc<dyn ScopedAgentOperations>,
+        effects: Arc<dyn ScopedAgentOperations>,
+        mongo_client: mongodb::Client,
+        agents: mongodb::Collection<mongodb::bson::Document>,
+        startup_custody: Arc<dyn AgentStartupWriteCustody>,
     ) -> Result<(), SandboxStoreError> {
-        self.scoped_operations.set(operations).map_err(|_| {
-            SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
-        })
+        self.scoped_operations
+            .set(RegisteredAgentOperations {
+                effects,
+                startup_writes: AgentStartupWrites::new(mongo_client, agents, startup_custody),
+            })
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
+            })
     }
 
     #[cfg(test)]
