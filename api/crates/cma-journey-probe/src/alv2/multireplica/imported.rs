@@ -5,6 +5,7 @@ use std::{
 
 use super::super::{
     evidence::{sample_latency, verify_artifact, Error},
+    idempotency::{self, Issue, Trial},
     reconcile::scope_complete,
     types::{
         Artifact, AttemptOutcome, CaseClass, CaseSpec, Clock, Execution, FaultStatus, ImageRole,
@@ -91,6 +92,12 @@ pub(crate) fn validate_imported(
         projection.sample_id == sample.sample_id.as_str(),
         "multi_replica_projection_scope",
     )?;
+    if workload == super::Workload::Roll5k {
+        let Observations::Readiness(input) = &projection.observations else {
+            return Err(CheckError::Failed("incorrect_workload_evidence"));
+        };
+        check_rolling_stream(directory, result, input)?;
+    }
     check_candidate(directory, manifest, &projection.observations)?;
     let clocks = clocks(&manifest.clocks, &sample.observed_clocks)?;
     check_projected_measurements(
@@ -101,6 +108,32 @@ pub(crate) fn validate_imported(
         &projection.observations,
     )?;
     validate(workload, projection.observations)
+}
+
+fn check_rolling_stream(
+    directory: &Path,
+    result: &OperationResult,
+    input: &super::readiness::Evidence<'_>,
+) -> Checked<()> {
+    let issue = |issue| match issue {
+        Issue::Missing(reason) => CheckError::Blocked(reason),
+        Issue::Contradiction(reason) => CheckError::Failed(reason),
+    };
+    let bytes = idempotency::read_projection(directory, result).map_err(issue)?;
+    let projection = idempotency::project_trial(result, &bytes).map_err(issue)?;
+    let Trial::Streaming(stream) = &projection.trial else {
+        return Err(CheckError::Failed("rollout_projection_must_observe_stream"));
+    };
+    idempotency::observe_handoff(result.sample.sample_id.as_str(), stream).map_err(issue)?;
+    let witness = &stream.handoff.value;
+    require(
+        input.handoffs.iter().any(|handoff| {
+            handoff.turn.parse::<u64>() == Ok(witness.original_turn)
+                && handoff.from.incarnation == witness.drained_replica
+                && handoff.to.incarnation == witness.serving_replica
+        }),
+        "rollout_stream_disagrees_with_handoff",
+    )
 }
 
 fn check_candidate(
