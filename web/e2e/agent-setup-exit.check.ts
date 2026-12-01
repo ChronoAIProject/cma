@@ -55,6 +55,14 @@ for (const scenario of [
     const taskRow = page
       .locator(`[data-node-id="agent:${boundary.agent.id}"]`)
       .filter({ visible: true });
+    await expect(taskRow).toContainText(scenario.before);
+    await expect(taskRow).toHaveAccessibleName(new RegExp(`${title}, ${scenario.before}`));
+    await expect(page.getByRole('group', { name: 'Active', exact: true })).toContainText(title);
+    const filterToggle = page.getByRole('button', { name: 'Filter', exact: true });
+    if ((await filterToggle.getAttribute('aria-expanded')) !== 'true') await filterToggle.click();
+    await choose(page, 'Agent status filter', 'Preparing');
+    await expect(taskRow).toHaveCount(0);
+    await choose(page, 'Agent status filter', scenario.before);
     await expect(taskRow).toBeVisible();
     const surface = page.locator('.agent-surface');
     const mounted = await surface.elementHandle();
@@ -72,17 +80,113 @@ for (const scenario of [
       ]),
     });
     await expect(toolbarStatus).toContainText(scenario.after);
+    await expect(taskRow).toHaveCount(0);
     if (scenario.filter !== undefined) {
-      await expect(taskRow).toContainText(scenario.filter);
-      const filterToggle = page.getByRole('button', { name: 'Filter', exact: true });
-      if ((await filterToggle.getAttribute('aria-expanded')) !== 'true') await filterToggle.click();
       await choose(page, 'Agent status filter', scenario.filter);
-      await expect(taskRow).toBeVisible();
+      await expect(taskRow).toContainText(scenario.filter);
     } else {
+      await choose(page, 'Agent status filter', 'All statuses');
       await expect(taskRow).toHaveCount(0);
     }
     expect(await surface.evaluate((node, original) => node === original, mounted)).toBe(true);
     await expect(page).toHaveURL(path);
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  });
+}
+
+for (const scope of ['Shared', 'Synthetic research (Organization)']) {
+  test(`LOCAL ${scope} Tasks filter uses the current Agent lifecycle`, async ({
+    page,
+    baseURL,
+  }) => {
+    const boundary = new LocalStartup();
+    const statuses = ['deleting', 'restarting', 'stopping'] as const;
+    const rows = statuses.map((status) => ({
+      agent_id: `agt_scoped_${status}`,
+      title: `Scoped ${status} task`,
+      status,
+      task_status: 'starting',
+      created_at: boundary.agent.created_at,
+      updated_at: boundary.agent.updated_at,
+      creation_origin: 'manual',
+    }));
+    const requests: URL[] = [];
+    await boundary.route(page, baseURL!);
+    await page.route('**/api/v1/organizations', (route) =>
+      route.fulfill({
+        json: { items: [{ id: 'research', display_name: 'Synthetic research', role: 'member' }] },
+      }),
+    );
+    await page.route(
+      (url) => url.pathname === '/api/v1/agents/provenance',
+      (route) => {
+        const url = new URL(route.request().url());
+        requests.push(url);
+        const status = url.searchParams.get('status');
+        const taskStatus = url.searchParams.get('task_status');
+        return route.fulfill({
+          json: {
+            items: rows.filter(
+              (row) =>
+                (status === null || row.status === status) &&
+                (taskStatus === null || row.task_status === taskStatus),
+            ),
+          },
+        });
+      },
+    );
+    await page.route(
+      (url) => url.pathname.startsWith('/api/v1/agents/agt_scoped_'),
+      (route) => {
+        const row = rows.find((item) => route.request().url().includes(item.agent_id));
+        return route.fulfill({
+          json: { ...row, id: row?.agent_id, access: 'shared' },
+        });
+      },
+    );
+    await page.route('**/api/v1/resource-access/agent/agt_scoped_*', (route) =>
+      route.fulfill({
+        json: {
+          owner: { kind: 'person', is_current_person: false },
+          capabilities: ['view_details'],
+          revalidate_at: null,
+          policy_revision: 1,
+        },
+      }),
+    );
+    await page.goto('/agent-manager');
+    const filterToggle = page.getByRole('button', { name: 'Filter', exact: true });
+    if ((await filterToggle.getAttribute('aria-expanded')) !== 'true') await filterToggle.click();
+    await choose(page, 'Navigation scope', scope);
+    const tree = page.getByRole('tree', {
+      name: scope === 'Shared' ? 'Shared Agents' : 'Organization Agents',
+    });
+    await expect(tree.getByRole('treeitem')).toHaveCount(3);
+
+    for (const [status, label] of [
+      ['deleting', 'Deleting'],
+      ['restarting', 'Restarting'],
+      ['stopping', 'Stopping'],
+    ] as const) {
+      await choose(page, 'Agent status filter', label);
+      await expect(tree.getByRole('treeitem')).toHaveCount(1);
+      await expect(tree.getByRole('treeitem')).toContainText(`Scoped ${status} task`);
+      await expect(tree.locator('.tree-row__state')).toHaveText(label);
+      await expect(tree.locator('.tree-row__state')).toHaveAttribute('data-tone', 'active');
+      const query = requests.at(-1)!.searchParams;
+      expect(query.get('status')).toBe(status);
+      expect(query.has('task_status')).toBe(false);
+      expect(query.get('shared')).toBe(scope === 'Shared' ? 'true' : 'false');
+      expect(query.get('organization')).toBe(scope === 'Shared' ? null : 'research');
+    }
+    await choose(page, 'Agent status filter', 'Preparing');
+    await expect(
+      page.getByText('No Agents match this scope and status on this page.'),
+    ).toBeVisible();
+    expect(requests.at(-1)?.searchParams.get('task_status')).toBe('starting');
+    expect(requests.at(-1)?.searchParams.has('status')).toBe(false);
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

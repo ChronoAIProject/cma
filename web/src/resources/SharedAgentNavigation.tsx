@@ -13,7 +13,7 @@ import { creationLabels } from '../agent/provenance';
 import { TreeRow } from '../shell/TreeRow';
 import '../shell/Tree.css';
 import { keyboardNavigation } from '../shell/treePresentation';
-import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
+import { isLifecycleActionStatus, taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import { IconAgentPresetOutline16 } from '../ui/icons';
 import { channelLabel } from './channelLabels';
@@ -41,10 +41,13 @@ export function SharedAgentNavigation({
     () => async (signal: AbortSignal) => {
       // Leave time to commit the authorized inventory before its 15-second read deadline.
       const deadline = performance.now() + 12_000;
+      const lifecycleFilter = isLifecycleActionStatus(statusFilter);
       const page = await client.agents.provenanceInventory({
         shared,
         organization,
-        taskStatus: statusFilter === 'all' ? undefined : (statusFilter as AgentTaskStatus),
+        status: lifecycleFilter ? statusFilter : undefined,
+        taskStatus:
+          statusFilter === 'all' || lifecycleFilter ? undefined : (statusFilter as AgentTaskStatus),
         cursor,
         limit: 50,
         signal,
@@ -60,6 +63,11 @@ export function SharedAgentNavigation({
           throw new Error('Shared Agent order changed. Refresh this scope.');
         previous = row.agent_id;
       }
+      // The inventory's task outcome is separate from the in-flight Agent lifecycle.
+      const items =
+        lifecycleFilter || statusFilter === 'all'
+          ? page.items
+          : page.items.filter((row) => !isLifecycleActionStatus(row.status));
       // The provenance projection can retain the creation placeholder while
       // the authorized point read contains the current title.
       const titles = new Map<string, string>();
@@ -70,7 +78,7 @@ export function SharedAgentNavigation({
           signal.throwIfAborted();
           const remaining = Math.floor(deadline - performance.now());
           if (remaining <= 0) return;
-          const row = page.items[next++]!;
+          const row = items[next++]!;
           try {
             const detail = await client.agents.readAccessible(row.agent_id, {
               signal,
@@ -85,9 +93,9 @@ export function SharedAgentNavigation({
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(4, page.items.length) }, worker));
+      await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
       return {
-        value: { ...page, items: page.items.filter((row) => !refused.has(row.agent_id)), titles },
+        value: { ...page, items: items.filter((row) => !refused.has(row.agent_id)), titles },
       };
     },
     [client, cursor, organization, shared, statusFilter],
