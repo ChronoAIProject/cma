@@ -55,7 +55,7 @@ mod lifecycle_mongo {
         AgentOperationClaim, AgentPurgePlan, ScopedAgentOperations,
     };
     use crate::sandbox::agent_worker::support::lifecycle_failure::{
-        AgentStartupWriteCustody, AgentStartupWrites,
+        AgentStartupWriteCustody, AgentStartupWrites, StartupTiming,
     };
     use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
@@ -64,6 +64,7 @@ mod lifecycle_mongo {
     };
     use crate::store::agent_ownership::MongoAgentOwnership;
     use crate::store::MongoSandboxStore;
+    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
         ScopedCandidate, WorkScope, PROTOCOL_VERSION,
@@ -252,6 +253,105 @@ mod lifecycle_mongo {
     }
 
     const MEMBER: &str = "fixture-member";
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_agent_startup_mutation_rechecks_database_time() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("C3 MongoDB replica set fixture is required");
+        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        let database = client.database(&format!("c3_timing_{}", uuid::Uuid::new_v4().simple()));
+        let agents = database.collection::<Document>("agents");
+        let now = database
+            .run_command(doc! {"hello": 1})
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+            .timestamp_millis();
+        agents
+            .insert_many([
+                doc! {"_id": "lease-expires", "status": "starting", "op_lease": {
+                    "op_fence": 1_i64, "lease_until_ms": now + 2_000, "deadline_at_ms": i64::MAX,
+                }},
+                doc! {"_id": "execution-expired", "status": "starting", "op_lease": {
+                    "op_fence": 1_i64, "lease_until_ms": i64::MAX, "deadline_at_ms": now - 1,
+                }},
+            ])
+            .await
+            .unwrap();
+        let mut session = client.start_session().await.unwrap();
+        session.start_transaction().await.unwrap();
+        let mut prior_read = StartupTiming::Executing.clock_filter();
+        prior_read.insert("_id", "lease-expires");
+        assert!(agents
+            .find_one(prior_read)
+            .session(&mut session)
+            .await
+            .unwrap()
+            .is_some());
+        tokio::time::sleep(Duration::from_millis(2_000)).await;
+        for id in ["lease-expires", "execution-expired"] {
+            assert_eq!(
+                transition_with_fence_where(
+                    &agents,
+                    &mut session,
+                    id,
+                    1,
+                    "starting",
+                    StartupTiming::Executing.clock_filter(),
+                    doc! {"$set": {"startup_open_payload": "fixture"}},
+                )
+                .await
+                .unwrap(),
+                TransitionOutcome::Superseded
+            );
+        }
+        assert_eq!(
+            transition_with_fence_where(
+                &agents,
+                &mut session,
+                "execution-expired",
+                1,
+                "starting",
+                StartupTiming::ExecutionExpired.clock_filter(),
+                doc! {"$set": {"op_lease.phase": "fencing_rollback"}},
+            )
+            .await
+            .unwrap(),
+            TransitionOutcome::Applied
+        );
+        assert_eq!(
+            transition_with_fence_where(
+                &agents,
+                &mut session,
+                "execution-expired",
+                1,
+                "starting",
+                StartupTiming::RollingBack.clock_filter(),
+                doc! {"$set": {"status": "failed"}},
+            )
+            .await
+            .unwrap(),
+            TransitionOutcome::Applied
+        );
+        session.commit_transaction().await.unwrap();
+        assert_eq!(
+            agents
+                .count_documents(doc! {"startup_open_payload": {"$exists": true}})
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            agents
+                .count_documents(doc! {"op_lease.op_fence": 1_i64})
+                .await
+                .unwrap(),
+            2
+        );
+        database.drop().await.unwrap();
+    }
 
     #[derive(Default)]
     struct HeldSkillResolution {

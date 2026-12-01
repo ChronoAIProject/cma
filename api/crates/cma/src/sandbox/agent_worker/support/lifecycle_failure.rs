@@ -9,7 +9,9 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
+};
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
@@ -198,16 +200,40 @@ pub(super) struct StartupOpenMaterial {
     pub(super) payload: Option<OpenAgentCompletePayload>,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::sandbox) enum StartupTiming {
+    Executing,
+    ExecutionExpired,
+    RollingBack,
+}
+
+impl StartupTiming {
+    pub(in crate::sandbox) fn clock_filter(self) -> Document {
+        let now = doc! {"$toLong": "$$NOW"};
+        let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
+        match self {
+            Self::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
+            Self::ExecutionExpired => clock.push(doc! {"$gte": [&now, "$op_lease.deadline_at_ms"]}),
+            Self::RollingBack => {}
+        }
+        doc! {"$expr": {"$and": clock}}
+    }
+}
+
 impl ScopedTimeout<'_> {
-    fn filter(&self, phase: OpExecPhase) -> Result<Document, SandboxStoreError> {
+    fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
         let claim = self.claim;
+        let phase = match timing {
+            StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
+            StartupTiming::RollingBack => OpExecPhase::FencingRollback,
+        };
         let phase = serialize_to_bson(&phase)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let epoch = serialize_to_bson(&claim.receiver_epoch)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let revision = i64::try_from(claim.agent.revision)
             .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Agent revision".into()))?;
-        Ok(doc! {
+        let mut predicate = doc! {
             "_id": claim.agent.id.as_str(),
             "status": "starting",
             "owner": claim.agent.owner.as_str(),
@@ -216,14 +242,16 @@ impl ScopedTimeout<'_> {
             "worktree_id": claim.worktree.id.as_str(),
             "revision": revision,
             "op_lease.op_id": &claim.lease.op_id,
+            "op_lease.op_kind": "start_agent",
             "op_lease.op_fence": i64::try_from(claim.lease.op_fence)
                 .map_err(|_| SandboxStoreError::Corrupt("Invalid startup fence".into()))?,
             "op_lease.owner_member": &claim.lease.owner_member,
             "op_lease.phase": phase,
             "op_lease.deadline_at_ms": claim.lease.deadline_at_ms,
             "startup_receiver_epoch": epoch,
-            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-        })
+        };
+        predicate.extend(timing.clock_filter());
+        Ok(predicate)
     }
 
     async fn check(
@@ -280,9 +308,12 @@ impl ScopedTimeout<'_> {
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
+        predicate: Document,
         mutation: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let confirmed = self.write(ctx, session, "starting", mutation).await?;
+        let confirmed = self
+            .write(ctx, session, "starting", predicate, mutation)
+            .await?;
         if confirmed == Confirmed::Applied(()) {
             self.commit(session).await?;
         }
@@ -294,17 +325,19 @@ impl ScopedTimeout<'_> {
         ctx: &OperationContext,
         session: &mut ClientSession,
         status: &str,
+        predicate: Document,
         mutation: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        cma_am_mongo_primitives::guarded_update!(
+        transition_with_fence_where(
             &self.writes.agents,
             session,
             ctx.resource_id(),
             ctx.lease.op_fence,
             status,
+            predicate,
             mutation,
         )
         .await
@@ -328,7 +361,7 @@ impl ScopedTimeout<'_> {
         let row = self
             .writes
             .agents
-            .find_one(self.filter(OpExecPhase::Executing)?)
+            .find_one(self.filter(StartupTiming::Executing)?)
             .projection(doc! {"op_lease": 1, "startup_open_payload": 1})
             .await
             .map_err(write_unavailable)?;
@@ -370,10 +403,11 @@ impl ScopedTimeout<'_> {
         }
         let encoded = serialize_to_bson(payload)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut predicate = self.filter(StartupTiming::Executing)?;
         let Some(row) = self
             .writes
             .agents
-            .find_one(self.filter(OpExecPhase::Executing)?)
+            .find_one(predicate.clone())
             .projection(doc! {"startup_open_payload": 1})
             .session(&mut session)
             .await
@@ -388,9 +422,11 @@ impl ScopedTimeout<'_> {
                 Err(SandboxStoreError::Conflict)
             };
         }
+        predicate.insert("startup_open_payload", doc! {"$exists": false});
         self.update(
             context,
             &mut session,
+            predicate,
             doc! {"$set": {"startup_open_payload": encoded}},
         )
         .await
@@ -415,7 +451,7 @@ impl ScopedTimeout<'_> {
         if confirmed != Confirmed::Applied(()) {
             return Ok(confirmed);
         }
-        let mut filter = self.filter(OpExecPhase::FencingRollback)?;
+        let mut filter = self.filter(StartupTiming::RollingBack)?;
         filter.insert(
             "op_rollback_cause",
             serialize_to_bson(&cause)
@@ -424,7 +460,7 @@ impl ScopedTimeout<'_> {
         if self
             .writes
             .agents
-            .find_one(filter)
+            .find_one(filter.clone())
             .session(&mut session)
             .await
             .map_err(write_unavailable)?
@@ -451,7 +487,7 @@ impl ScopedTimeout<'_> {
             return Ok(Confirmed::Superseded);
         };
         let applied = self
-            .write(context, &mut session, "starting", mutation)
+            .write(context, &mut session, "starting", filter.clone(), mutation)
             .await?;
         if applied != Confirmed::Applied(()) {
             return Ok(applied);
@@ -489,11 +525,14 @@ impl ScopedTimeout<'_> {
         }
         let observation = serialize_to_bson(proof.observation())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        filter.insert("status", "failed");
+        filter.remove("revision");
         let cleared = self
             .write(
                 context,
                 &mut session,
                 "failed",
+                filter,
                 doc! {
                     "$set": {"startup_failure_proof": observation},
                     "$unset": {
@@ -535,7 +574,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         }
         let agents = &self.writes.agents;
         if let Some(row) = agents
-            .find_one(self.filter(OpExecPhase::FencingRollback)?)
+            .find_one(self.filter(StartupTiming::RollingBack)?)
             .session(&mut session)
             .await
             .map_err(write_unavailable)?
@@ -550,30 +589,17 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
         };
-        let mut executing = self.filter(OpExecPhase::Executing)?;
-        if cause == RollbackCause::Deadline {
-            executing.insert(
-                "$and",
-                [doc! {
-                    "$expr": {"$gte": [{"$toLong": "$$NOW"}, context.lease.deadline_at_ms]}
-                }],
-            );
-        }
-        if agents
-            .find_one(executing)
-            .session(&mut session)
-            .await
-            .map_err(write_unavailable)?
-            .is_none()
-        {
-            return Ok(Confirmed::Superseded);
-        }
+        let timing = match cause {
+            RollbackCause::Deadline => StartupTiming::ExecutionExpired,
+            RollbackCause::EffectRefused => StartupTiming::Executing,
+        };
         let encoded = serialize_to_bson(&cause)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let outcome = self
             .update(
                 context,
                 &mut session,
+                self.filter(timing)?,
                 doc! {"$set": {
                     "op_lease.phase": "fencing_rollback",
                     "op_rollback_cause": encoded,
@@ -606,19 +632,8 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         if checked != Confirmed::Applied(()) {
             return Ok(checked);
         }
-        let mut filter = self.filter(OpExecPhase::Executing)?;
+        let mut filter = self.filter(StartupTiming::Executing)?;
         filter.insert("record.work.attempts", i64::from(context.attempt));
-        if self
-            .writes
-            .agents
-            .find_one(filter)
-            .session(&mut session)
-            .await
-            .map_err(write_unavailable)?
-            .is_none()
-        {
-            return Ok(Confirmed::Superseded);
-        }
         let ready_at = chrono::DateTime::from_timestamp_millis(ready_at_ms)
             .ok_or(SandboxStoreError::InvalidTransaction(
                 "Invalid Agent retry date",
@@ -629,6 +644,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         self.update(
             context,
             &mut session,
+            filter,
             doc! {
                 "$set": {"work_ready_at": &ready_at, "record.work.ready_at": &ready_at},
                 "$min": {"op_lease.lease_until_ms": ready_at_ms},
