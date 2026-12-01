@@ -117,11 +117,19 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     session: &mut ClientSession,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
-    let admitted_at_ms = store
-        .sandbox_phases("active")
-        .server_time_ms()
-        .await
-        .map_err(ApplyError::Domain)?;
+    let admitted_at_ms = match request {
+        MaintenanceRequest::Inactivity(_)
+        | MaintenanceRequest::Rotation(_)
+        | MaintenanceRequest::FleetRotation(_, _)
+        | MaintenanceRequest::RetainedTransition { .. } => Some(
+            store
+                .sandbox_phases("active")
+                .server_time_ms()
+                .await
+                .map_err(ApplyError::Domain)?,
+        ),
+        _ => None,
+    };
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -136,7 +144,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         request,
         sources: sources.as_ref(),
         failure_policy,
-        admitted_at_ms: Some(admitted_at_ms),
+        admitted_at_ms,
     };
     scope
         .prepare_sandbox_maintenance(store, preparation)

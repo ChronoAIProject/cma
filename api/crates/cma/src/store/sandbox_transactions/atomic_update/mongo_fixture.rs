@@ -363,6 +363,7 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         assert_eq!(result.matched_count, 1);
+        agent.hydrate_operation_lease(Some(ctx.lease.clone()));
         agent
     }
 
