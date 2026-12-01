@@ -7,7 +7,7 @@ use layer2_core::sandbox::binding::{
     BindingCredentialCustody, BindingState, BindingWork, ProvidedCredential,
 };
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{RuntimeBinding, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{RuntimeBinding, SandboxStatus, SandboxWorkState};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::sync::Arc;
 
@@ -47,14 +47,14 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
     let mut sandbox = super::admission_tests::sandbox(&binding);
     sandbox.status = SandboxStatus::Active;
     sandbox.runtime = Some(RuntimeBinding {
-        runtime_id: "fixture-runtime".into(),
-        runtime_version: "fixture-version".into(),
+        runtime_id: "binding-rotation-runtime".into(),
+        runtime_version: "test".into(),
         provision_generation: Some(1),
-        boot_id: None,
+        boot_id: Some("a".repeat(32)),
         bound_at: NOW.into(),
     });
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.credential.current = Some(
         ManagedSandboxCredentials::binding_material(&binding, &original)
             .unwrap()
@@ -81,12 +81,28 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
 
     // A busy runtime refuses admission without retaining an orphan replacement.
     let mut busy = sandbox.clone();
-    busy.work.schedule(SandboxWorkStep::Activate, NOW.into());
+    busy.status = SandboxStatus::Pausing;
+    let operation = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        None,
+        "binding-rotation-pause".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    busy.hydrate_operation_lease(Some(operation));
     busy.revision += 1;
-    store
-        .save_sandbox(sandbox.revision, busy.clone())
+    let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&busy).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&busy.operation_lease()).unwrap(),
+    );
+    let staged = store
+        .sandboxes
+        .update_one(doc! {"_id": busy.id.as_str()}, doc! {"$set": fields})
         .await
         .unwrap();
+    assert_eq!(staged.matched_count, 1);
     assert!(controller
         .rotate_binding(&binding, &replacement)
         .await
@@ -101,10 +117,18 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
         Some(busy.clone())
     );
     sandbox.revision = busy.revision + 1;
-    store
-        .save_sandbox(busy.revision, sandbox.clone())
+    let restored = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {
+                "$set": crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap(),
+                "$unset": {"op_lease": ""},
+            },
+        )
         .await
         .unwrap();
+    assert_eq!(restored.matched_count, 1);
 
     let rotated = controller
         .rotate_binding(&binding, &replacement)
@@ -127,7 +151,7 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
         .unwrap();
     assert_eq!(stored.status, SandboxStatus::Active);
     assert_eq!(stored.runtime, sandbox.runtime);
-    assert_eq!(stored.work, sandbox.work);
+    assert_eq!(stored.operation_lease(), sandbox.operation_lease());
     assert_eq!(stored.credential.key_generation, 2);
     assert!(stored.credential.delivered);
     assert_eq!(stored.credential.current, sandbox.credential.current);

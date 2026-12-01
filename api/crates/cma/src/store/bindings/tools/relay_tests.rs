@@ -2,13 +2,44 @@ use super::*;
 use crate::auth::persistence::SecretValue;
 use crate::config::ProviderToolRelay;
 use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
-use crate::store::agent_access_tools::tests::write_open_fence;
 use crate::store::bindings::mongo_tests;
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use base64::Engine as _;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::*;
+use layer2_core::sandbox::Agent;
 use layer2_core::sandbox::*;
 use sha2::{Digest, Sha256};
+
+pub(in crate::store) fn startup_lease(agent: &Agent, member: &str) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        None,
+        crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        ),
+        MajorOpKind::StartAgent,
+        member.to_owned(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap()
+}
+
+pub(in crate::store) async fn write_open_fence(store: &MongoSandboxStore, agent: &Agent) {
+    let custody = agent.operation_lease().map_or_else(
+        || doc! {"op_fence": i64::try_from(agent.operation_fence()).unwrap()},
+        |lease| mongodb::bson::serialize_to_document(lease).unwrap(),
+    );
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease": custody}},
+        )
+        .await
+        .unwrap();
+}
 
 #[path = "relay_reconnect_tests.rs"]
 mod reconnect;

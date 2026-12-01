@@ -1,5 +1,5 @@
+use super::relay_tests::{startup_lease, write_open_fence};
 use super::*;
-use crate::store::agent_access_tools::tests::{startup_lease, write_open_fence};
 use crate::store::bindings::{admission_tests, mongo_tests};
 use base64::Engine as _;
 use layer2_core::profiles::{content_digest, AgentProfileSnapshot};
@@ -83,7 +83,7 @@ pub(super) async fn setup_with_key(
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(mongo_tests::NOW.into());
-    workspace.work = WorkspaceWorkState::settled(mongo_tests::NOW.into());
+    workspace.work = WorkspaceWorkState::new(mongo_tests::NOW.into());
     workspace.revision += 1;
     store.save_workspace(1, workspace.clone()).await.unwrap();
     binding.state = BindingState::Ready;

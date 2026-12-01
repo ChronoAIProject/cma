@@ -148,7 +148,7 @@ pub(super) async fn renew_current_scope(
     }
     if !previous.phase.terminal()
         || sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.in_flight_operation().is_some()
         || previous.requester.creation != next.requester.creation
         || previous.requester.conversation != next.requester.conversation
         || next.requester.runtime.provision_generation.is_none()

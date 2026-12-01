@@ -90,7 +90,7 @@ pub(super) fn workspace(value: &ProviderBinding) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -199,7 +199,7 @@ where
     child.status = WorkspaceStatus::Ready;
     child.resolved_commit = Some("a".repeat(40));
     child.ready_at = Some(NOW.into());
-    child.work = WorkspaceWorkState::settled(NOW.into());
+    child.work = WorkspaceWorkState::new(NOW.into());
     child.revision += 1;
     store.save_workspace(1, child.clone()).await.unwrap();
     advance(store, &mut value, BindingState::Ready, BindingWork::Idle).await;

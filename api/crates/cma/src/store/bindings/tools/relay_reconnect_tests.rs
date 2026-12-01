@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::agent_access_tools::tests::{startup_lease, write_open_fence};
+use super::{startup_lease, write_open_fence};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -25,14 +25,6 @@ async fn mongo_provider_relay_predecessor_matches_opaque_open_identity() {
     .supervisor_operation_key("restart_agent");
     record.request =
         AgentOpenRequest::new(key.to_string(), record.request.options, Some(NATIVE.into()));
-    record.request.restart_runtime = Some(layer3_adapter::AgentRestartRuntime {
-        boot_id: boot.clone(),
-        runtime: layer3_adapter::RuntimeStatusRequest {
-            sandbox_id: f.binding.sandbox_id.to_string(),
-            generation: 1,
-            home_identity: "a".repeat(64),
-        },
-    });
     record.scope.numbered_open = Some(key.to_string());
     record.scope.request_sha256 = record.request.request_sha256.clone();
     record.scope.runtime.boot_id = Some(boot);
@@ -40,37 +32,29 @@ async fn mongo_provider_relay_predecessor_matches_opaque_open_identity() {
     assert!(f.source.save_relay(&record, &mut session).await.is_ok());
     assert!(matches!(
         f.source
-            .confirmed_relay_predecessor(
-                &record.scope,
-                key.as_str(),
-                &record.request.request_sha256,
-                Some(NATIVE),
-                &mut session,
-            )
+            .has_confirmed_relay_open(&record.scope, &record.request, Some(NATIVE), &mut session,)
             .await,
         Ok(true)
     ));
     assert!(matches!(
         f.source
-            .confirmed_relay_predecessor(
+            .has_confirmed_relay_open(
                 &record.scope,
-                key.as_str(),
-                &record.request.request_sha256,
+                &record.request,
                 Some("unrelated-native"),
                 &mut session,
             )
             .await,
         Ok(false)
     ));
+    let foreign = AgentOpenRequest::new(
+        "unrelated-open-operation".into(),
+        record.request.options.clone(),
+        Some(NATIVE.into()),
+    );
     assert!(matches!(
         f.source
-            .confirmed_relay_predecessor(
-                &record.scope,
-                "unrelated-open-operation",
-                &record.request.request_sha256,
-                Some(NATIVE),
-                &mut session,
-            )
+            .has_confirmed_relay_open(&record.scope, &foreign, Some(NATIVE), &mut session,)
             .await,
         Ok(false)
     ));
