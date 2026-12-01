@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn reject_wrong_delete_authority(
-    fixture: &super::observations::ScopedDeleteFixture,
+    fixture: &super::ScopedDeleteFixture,
     deleting: &Agent,
 ) {
     use layer2_core::sandbox::store::SandboxStoreError;
@@ -108,7 +108,7 @@ pub(super) async fn assert_delete_route_debt(
 }
 
 pub(super) async fn assert_active_delete_finality(
-    fixture: &super::observations::ScopedDeleteFixture,
+    fixture: &super::ScopedDeleteFixture,
     agent: &Agent,
     sibling: &Agent,
 ) {
@@ -141,7 +141,7 @@ pub(super) async fn assert_active_delete_finality(
 }
 
 pub(super) async fn assert_paused_tombstones(
-    fixture: &super::observations::ScopedDeleteFixture,
+    fixture: &super::ScopedDeleteFixture,
     agent: &Agent,
     home: &str,
 ) {
@@ -185,7 +185,7 @@ pub(super) async fn assert_paused_tombstones(
 }
 
 pub(super) async fn seed_delete_route(
-    fixture: &super::observations::ScopedDeleteFixture,
+    fixture: &super::ScopedDeleteFixture,
     agent: &Agent,
     binding_id: &str,
 ) {
@@ -270,7 +270,7 @@ pub(super) async fn seed_delete_route(
 }
 
 pub(super) async fn seed_paused_delete_parent(
-    fixture: &super::observations::ScopedDeleteFixture,
+    fixture: &super::ScopedDeleteFixture,
     agent: &Agent,
 ) -> String {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};

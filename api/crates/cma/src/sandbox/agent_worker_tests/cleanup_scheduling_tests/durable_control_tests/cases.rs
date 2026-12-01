@@ -7,7 +7,7 @@ async fn c5_delete_active_and_paused_unbind_once() {
         assert_active_delete_finality, assert_delete_route_debt, assert_paused_tombstones,
         reject_wrong_delete_authority, seed_delete_route, seed_paused_delete_parent,
     };
-    use super::observations::ScopedDeleteFixture;
+    use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use layer2_core::sandbox::store::AgentStopRequest;
     use mongodb::bson::Document;
@@ -110,7 +110,7 @@ async fn c5_delete_active_and_paused_unbind_once() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c5b_delete_during_starting_fences_late_open() {
-    use super::observations::ScopedDeleteFixture;
+    use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use mongodb::bson::Document;

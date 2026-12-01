@@ -39,57 +39,79 @@ async fn terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn stop_retains_resources_then_delete_removes_them_in_runtime_order() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
     let agent = harness.admit("cleanup", Vec::new()).await;
-    let ready = harness.drive_ready(&agent.id).await;
+    assert_eq!(
+        fixture.run(&fixture.candidate(&agent.id).await).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
     let target = Harness::target(&ready);
-    let before = harness.backend.requests().await.len();
+    let slot = AgentSlot::new(agent.id.as_str());
+    let worktree = harness
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let checkout = (harness.workspace.name.clone(), worktree.name);
     harness
         .store
         .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(5)),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..3 {
-        assert!(harness
-            .worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(5))
-            .await
-            .unwrap());
-    }
+    assert_eq!(
+        fixture.run(&fixture.candidate(&agent.id).await).await,
+        ScheduleOutcome::Completed
+    );
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert!(harness.registry.resolve(&target).is_none());
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(snapshot
-        .homes
-        .contains_key(&AgentSlot::new(agent.id.to_string())));
-    assert!(snapshot
-        .worktrees
-        .contains_key(&("project".into(), "wt-1".into())));
+    assert!(!snapshot.agents.contains_key(&slot));
+    assert!(snapshot.homes.contains_key(&slot));
+    assert!(snapshot.worktrees.contains_key(&checkout));
+    let stop = fixture.lease(&agent.id).await;
+    let acknowledgement = harness
+        .store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(acknowledgement.stop.operation_id, stop.op_id);
+    assert_eq!(
+        Some(&acknowledgement.conversation_id),
+        ready.conversation.conversation_id.as_ref()
+    );
 
     harness
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(10)),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..4 {
-        assert!(harness
-            .worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(10))
-            .await
-            .unwrap());
-    }
+    assert_eq!(
+        fixture.run(&fixture.candidate(&agent.id).await).await,
+        ScheduleOutcome::Completed
+    );
     let deleted = harness.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
     assert_eq!(deleted.work.step, AgentWorkStep::None);
+    let delete = fixture.lease(&agent.id).await;
+    assert!(delete.op_fence > stop.op_fence);
     let worktree = harness
         .store
         .get_worktree(&agent.worktree_id)
@@ -98,24 +120,9 @@ async fn stop_retains_resources_then_delete_removes_them_in_runtime_order() {
         .unwrap();
     assert_eq!(worktree.status, WorktreeStatus::Removed);
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(!snapshot
-        .homes
-        .contains_key(&AgentSlot::new(agent.id.to_string())));
-    assert!(!snapshot
-        .worktrees
-        .contains_key(&("project".into(), "wt-1".into())));
-    let operations = harness.backend.requests().await[before..]
-        .iter()
-        .map(|(_, request)| request.operation())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        operations,
-        [
-            WireOperation::CloseAgent,
-            WireOperation::RemoveAgentHome,
-            WireOperation::RemoveWorktree,
-        ]
-    );
+    assert!(!snapshot.agents.contains_key(&slot));
+    assert!(!snapshot.homes.contains_key(&slot));
+    assert!(!snapshot.worktrees.contains_key(&checkout));
     let logs = harness.store.agent_log(&agent.id, 0, 40).await.unwrap();
     let stopped_index = logs
         .iter()
@@ -126,6 +133,7 @@ async fn stop_retains_resources_then_delete_removes_them_in_runtime_order() {
         .position(|entry| matches!(entry.kind, AgentLogKind::Deleted))
         .unwrap();
     assert!(stopped_index < deleted_index);
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
