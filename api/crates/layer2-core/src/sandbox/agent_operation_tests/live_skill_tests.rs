@@ -166,7 +166,7 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
     let mut next = ready.clone();
     next.work
         .live_skills
-        .push(AgentSkillInstallation::new(reference()));
+        .push(agent_live_skills::admitted_intent(&ready, reference()));
     next.work
         .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
     assert!(agent_live_skills::is_install_admission(&ready, &next));
