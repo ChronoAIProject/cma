@@ -16,7 +16,8 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
 
 use super::indexed_tests::fixture::{
-    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
+    commands, fenced_v4, receipt, restart_after_ledger_release, retained_config, submit,
+    test_credential, workspace_plan,
 };
 use super::{RuntimeConfig, Supervisor, SupervisorBoundary};
 
@@ -183,9 +184,8 @@ async fn persistent_restart_preserves_installation_and_files_but_requires_new_cr
         "after installation",
     )
     .unwrap();
-    drop(supervisor);
 
-    let restarted = fixture.start().await;
+    let restarted = restart_after_ledger_release(supervisor).await;
     let observed = status(restarted.dispatch(fixture.status()).await);
     assert_ne!(observed.boot_id, initial.boot_id);
     assert!(observed.installation_ready && !observed.credential_ready && !observed.restore_pending);
@@ -216,9 +216,8 @@ async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
     bootstrap_home(&supervisor, Vec::new()).await;
     std::fs::write(fixture.config.home.join("changed"), "prior user work").unwrap();
     std::fs::write(fixture.config.home.join("deleted"), "prior user work").unwrap();
-    drop(supervisor);
 
-    let restarted = fixture.start().await;
+    let restarted = restart_after_ledger_release(supervisor).await;
     let observed = status(restarted.dispatch(fixture.status()).await);
     assert!(observed.installation_ready && !observed.restore_pending && !observed.credential_ready);
 
@@ -273,9 +272,8 @@ async fn invalid_reopen_request_cannot_publish_credential_or_touch_foreign_files
     let outside = fixture.root.join("foreign-home");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("file"), b"foreign data").unwrap();
-    drop(supervisor);
 
-    let restarted = fixture.start().await;
+    let restarted = restart_after_ledger_release(supervisor).await;
     let before = status(restarted.dispatch(fixture.status()).await);
     assert!(before.installation_ready);
     assert!(!before.credential_ready);

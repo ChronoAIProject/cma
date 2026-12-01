@@ -156,9 +156,8 @@ async fn confirmed_initial_open_purge_checks_correlation_and_replays() {
     assert!(supervisor.bridge(SLOT).await.is_none());
     fixture.assert_slot_absent();
     assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, first);
-    drop(supervisor);
 
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
     assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, first);
     fixture.assert_slot_absent();
     assert!(supervisor.bridge(SLOT).await.is_none());

@@ -113,6 +113,28 @@ pub(in crate::supervisor) fn retained_config(root: &std::path::Path) -> RuntimeC
     config
 }
 
+pub(in crate::supervisor) async fn restart_after_ledger_release(
+    supervisor: Arc<Supervisor>,
+) -> Arc<Supervisor> {
+    use std::time::Duration;
+
+    let config = supervisor.config.clone();
+    drop(supervisor);
+    // The old SQLite worker releases writer custody after closing its connection.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
+                Err(error) if error.code == "mutation_ledger_writer_held" => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                result => return result.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the previous runtime ledger writer released custody")
+}
+
 pub(super) struct RuntimeFixture {
     pub(super) config: RuntimeConfig,
     root: std::path::PathBuf,

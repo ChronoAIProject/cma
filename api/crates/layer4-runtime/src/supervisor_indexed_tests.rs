@@ -146,9 +146,8 @@ async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
     assert_eq!(stopped(stop_agent(&supervisor, 4, 4, 13).await), result);
     assert!(bridge.is_ended());
     assert!(supervisor.bridge(SLOT).await.is_none());
-    drop(supervisor);
 
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
     let wrong_boot = restart_agent(&supervisor, 4, 3, 12, &opened, &base).await;
     assert_eq!(wrong_boot.1["code"], "runtime_mutation_runtime_changed");
     let old_stop = stop_agent(&supervisor, 4, 4, 13).await;
@@ -190,9 +189,8 @@ async fn indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_o
     assert_eq!(dead_bridge.1["code"], "agent_process_not_live");
     let removed = purge_slot(&supervisor, 2, 2, 11).await;
     fixture.assert_slot_absent();
-    drop(supervisor);
 
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
     assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, removed);
     fixture.assert_slot_absent();
 }
@@ -212,9 +210,8 @@ async fn indexed_started_open_recreation_is_indeterminate_and_never_spawns() {
         ledger.begin_mutation(&permit).await.unwrap().unwrap(),
         MutationEntry::New
     ));
-    drop(supervisor);
 
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
     let interrupted =
         slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, request.clone()).await;
     assert_ne!(interrupted.0, StatusCode::OK);
