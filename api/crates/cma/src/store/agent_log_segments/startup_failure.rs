@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};

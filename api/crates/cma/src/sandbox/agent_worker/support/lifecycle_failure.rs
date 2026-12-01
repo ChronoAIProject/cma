@@ -563,11 +563,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         }
         let mut filter = self.filter(StartupTiming::Executing)?;
         filter.insert("record.work.attempts", i64::from(context.attempt));
-        let ready_at = chrono::DateTime::from_timestamp_millis(ready_at_ms)
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Invalid Agent retry date",
-            ))?
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let ready_at = mongodb::bson::DateTime::from_millis(ready_at_ms)
+            .try_to_rfc3339_string()
+            .map_err(|_| SandboxStoreError::InvalidTransaction("Invalid Agent retry date"))?;
         // The effect attempt has ended. Let the next claim advance the fence
         // at the persisted retry time without extending the incumbent lease.
         self.update(

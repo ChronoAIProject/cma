@@ -1,12 +1,9 @@
-#[cfg(test)]
 use std::collections::HashMap;
 #[cfg(test)]
 use std::future::Future;
 #[cfg(test)]
 use std::pin::Pin;
-#[cfg(test)]
-use std::sync::Mutex;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
