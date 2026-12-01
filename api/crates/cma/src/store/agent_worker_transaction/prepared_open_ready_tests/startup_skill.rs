@@ -78,6 +78,8 @@ async fn assert_ready_skill_claim(store: &MongoSandboxStore, id: &AgentId, scope
     assert_eq!(retained.len(), 1);
     let mut malformed = row.clone();
     malformed.insert("_id", "000-malformed-fixture");
+    malformed.insert("creation_key", "malformed-fixture");
+    malformed.insert("worktree_id", "wt_malformed_fixture");
     let wrong_sandbox = (0..)
         .map(|index| format!("other-skill-parent-{index}"))
         .find(|value| {
