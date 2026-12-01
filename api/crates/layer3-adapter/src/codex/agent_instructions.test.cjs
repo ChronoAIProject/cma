@@ -84,7 +84,14 @@ function config(directory, provider, origin) {
 
 
 function legacyInstructions(installed) {
-    const oldMethod = method.replace(`    const mcpServers = session.cmaInstructionMcpServers;
+    const historicalMethod = method
+      .replace(/    const operation = process.env.CMA_SLOT_OPERATION[\s\S]*?    const file =/, "    const file =")
+      .replace(/    \(function publishInstructions[\s\S]*?\)\(home, expectedHome, params.systemPrompt, operation, receiver\);/, `    const temporary = path.join(home, ".cma-instructions-" + crypto.randomUUID());
+    try {
+      fs.writeFileSync(temporary, params.systemPrompt, { flag: "wx", mode: 0o600 });
+      fs.renameSync(temporary, file);
+    } finally { try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; } }`);
+    const oldMethod = historicalMethod.replace(`    const mcpServers = session.cmaInstructionMcpServers;
     if (!Array.isArray(mcpServers))
       throw RequestError.invalidRequest("Reload the Agent session before updating instructions");
 `, "").replace("additionalDirectories: session.additionalDirectories, mcpServers\n",
@@ -128,7 +135,9 @@ for (const legacy of [false, true]) test(
     writeFileSync(program, source);
   }
   const bridge = processRpc(process.execPath, [program], {
-    cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
+    cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary,
+      CMA_BRIDGE_STREAM_ID: "11111111-1111-4111-8111-111111111111",
+      CMA_SLOT_OPERATION: "1".padStart(64, "0") },
   });
   const mcpServers = [{ type: "http", name: "cma_access", url: fixture.origin + "/mcp",
     headers: [{ name: "Authorization", value: "Bearer instructions-fixture" }] }];

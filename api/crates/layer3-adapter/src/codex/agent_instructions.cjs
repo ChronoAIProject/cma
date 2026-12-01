@@ -3,6 +3,57 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 const sourceSha256 = "b2676ef9a4a57a5bedf15c0b576b96f2c67c45e53880f08b4b8ba80f2f8ce8d9";
+
+// Embedded in the bridge beside the instructions handler.
+function publishInstructions(home, expectedHome, instructions, operation, receiver) {
+  const fs = require("node:fs"), path = require("node:path");
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  const same = (left, right) => left.dev === right.dev && left.ino === right.ino;
+  const stat = name => fs.lstatSync(name, { bigint: true });
+  const held = fd => fs.fstatSync(fd, { bigint: true });
+  const directory = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
+  const anchored = (fd, fallback) => process.platform === "linux" ? `/proc/self/fd/${fd}` : fallback;
+  const homeFd = fs.openSync(home, directory);
+  try {
+    if (!same(expectedHome, held(homeFd))) throw new Error("Agent home changed during instruction update");
+    const root = anchored(homeFd, home);
+    // A successor can retry without claiming an interrupted predecessor's data.
+    const stage = path.join(root, `.cma-instructions-${operation}-${receiver}`);
+    fs.mkdirSync(stage, { mode: 0o700 });
+    const stageFd = fs.openSync(stage, directory);
+    try {
+      const pending = path.join(anchored(stageFd, stage), "AGENTS.md.pending");
+      const fileFd = fs.openSync(pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600);
+      let published = false;
+      try {
+        fs.writeFileSync(fileFd, instructions);
+        fs.fsyncSync(fileFd);
+        if (!same(expectedHome, stat(home)) || !same(held(stageFd), stat(stage)) ||
+            !same(held(fileFd), stat(pending))) throw new Error("Agent instruction staging changed");
+        fs.renameSync(pending, path.join(root, "AGENTS.md"));
+        published = true;
+        fs.fsyncSync(stageFd);
+        fs.fsyncSync(homeFd);
+      } finally {
+        try {
+          if (!published && same(held(fileFd), stat(pending))) fs.unlinkSync(pending);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        } finally { fs.closeSync(fileFd); }
+      }
+    } finally {
+      try {
+        if (same(held(stageFd), stat(stage))) {
+          fs.rmdirSync(stage);
+          fs.fsyncSync(homeFd);
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") throw error;
+      } finally { fs.closeSync(stageFd); }
+    }
+  } finally { fs.closeSync(homeFd); }
+}
+
 const method = `  async cmaAgentInstructions(params) {
     if (params.action === "support") return { supported: true, version: 1 };
     if (params.action !== "apply" || typeof params.sessionId !== "string" ||
@@ -15,6 +66,12 @@ const method = `  async cmaAgentInstructions(params) {
     const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
     const home = process.env.CODEX_HOME;
     if (!home || !path.isAbsolute(home)) throw RequestError.invalidRequest("Agent home unavailable");
+    const operation = process.env.CMA_SLOT_OPERATION, receiver = process.env.CMA_BRIDGE_STREAM_ID;
+    if (!/^[0-9a-f]{64}$/.test(operation) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receiver))
+      throw RequestError.invalidRequest("Authenticated Agent instruction operation is unavailable");
+    const expectedHome = fs.lstatSync(home, { bigint: true });
+    if (!expectedHome.isDirectory()) throw RequestError.invalidRequest("Agent home unavailable");
     const file = path.join(home, "AGENTS.md");
     const hash = value => crypto.createHash("sha256").update(value).digest("hex");
     const desired = hash(params.systemPrompt);
@@ -32,11 +89,7 @@ const method = `  async cmaAgentInstructions(params) {
     const snapshot = await this.codexAcpClient.codexClient.threadRead({ threadId: params.sessionId, includeTurns: false });
     if (snapshot.thread.status?.type !== "idle")
       throw RequestError.invalidRequest("Wait for the native Agent to become idle before updating instructions");
-    const temporary = path.join(home, ".cma-instructions-" + crypto.randomUUID());
-    try {
-      fs.writeFileSync(temporary, params.systemPrompt, { flag: "wx", mode: 0o600 });
-      fs.renameSync(temporary, file);
-    } finally { try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+    (${publishInstructions.toString()})(home, expectedHome, params.systemPrompt, operation, receiver);
     // Only the settled native thread is unsubscribed. The bridge process,
     // Agent home and persisted thread identity remain exactly the same.
     await this.codexAcpClient.closeSession(params.sessionId);
