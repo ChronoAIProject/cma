@@ -1,6 +1,7 @@
 mod clocks;
 mod distributed;
 mod inputs;
+mod replica_limits;
 mod rollback;
 
 use super::{coverage, timing};
