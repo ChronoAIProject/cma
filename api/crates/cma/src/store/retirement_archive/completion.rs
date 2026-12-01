@@ -1,10 +1,57 @@
 //! The release admission is guarded by the original exclusion and database time.
 use super::*;
 use crate::retirement_archive::Verification;
-use crate::sandbox::native_retire::RetireTarget;
+use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+use crate::store::sandbox_transactions::atomic_retire::{publish_in_transaction, Seal};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::SandboxHome;
+use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
+use mongodb::options::ReadConcern;
+
+impl MongoSandboxStore {
+    pub(crate) async fn publish_retirement(
+        &self,
+        target: &RetireTarget<'_>,
+        now_ms: i64,
+        retention: std::time::Duration,
+    ) -> std::result::Result<RetirementPublication, SandboxStoreError> {
+        self.retirement_transaction(
+            async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
+            async |result| {
+                let RetirementPublication::Retired { purge_after } = &result else {
+                    return Ok(None);
+                };
+                let row = self.sandboxes.find_one(doc! {
+                    "_id": target.sandbox_id.as_str(),
+                    "owner": target.owner.as_str(),
+                    "status": "retired",
+                    "op_lease.op_id": target.op_id,
+                    "op_lease.op_fence": signed(target.write_fence, "retirement publication fence")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                    "purge_after": purge_after,
+                })
+                .read_concern(ReadConcern::majority())
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                let Some(row) = row else { return Ok(None) };
+                let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
+                if sandbox.id != *target.sandbox_id
+                    || sandbox.owner != *target.owner
+                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
+                    || sandbox.purge_after.as_deref() != Some(purge_after)
+                    || lease.op_id != target.op_id
+                    || lease.op_fence != target.write_fence
+                {
+                    return Err(SandboxStoreError::Corrupt(
+                        "retirement publication disagrees with the committed parent".into(),
+                    ));
+                }
+                Ok(Some(result))
+            },
+        )
+        .await
+    }
+}
 
 impl ArchiveStore {
     /// Retain the exact verification bytes that the custody reader authenticated.

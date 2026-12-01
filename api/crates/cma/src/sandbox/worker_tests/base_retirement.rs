@@ -284,32 +284,32 @@ async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_g
 
 pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandboxStore) {
     use crate::agent_manager::shard_router::DispatchRouting;
-    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+    use crate::sandbox::native_retire::RetirementOutcome;
 
-    let store = Arc::new(store);
+    let member = "live-policy-worker";
+    let store = Arc::new(store.enable_agent_ownership(member.into()).await.unwrap());
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let now = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
     store.create_sandbox(created.clone()).await.unwrap();
-    let outcome = store
-        .seal_retirement(&RetireRequest {
-            sandbox_id: &created.id,
-            owner: &created.owner,
-            op_id: "retire-policy-fixture",
-            member: "live-policy-worker",
-            now_ms,
+    let sealed = store
+        .retire_owner_sandbox(&created, &layer2_core::rfc3339_at(now), |id, outcome| {
+            assert_eq!(id, &created.id);
+            assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
         })
         .await
         .unwrap();
-    assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
-    let sealed = store.get_sandbox(&created.id).await.unwrap().unwrap();
+    assert_eq!(
+        store.get_sandbox(&created.id).await.unwrap().unwrap(),
+        sealed
+    );
     assert_eq!(sealed.status, SandboxStatus::Retiring);
     assert!(sealed.purge_after.is_none());
 
     let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
     let worker = harness.worker_with_policy_source(
-        "live-policy-worker",
+        member,
         harness.credentials.clone(),
         Duration::from_secs(60),
         source.clone(),
