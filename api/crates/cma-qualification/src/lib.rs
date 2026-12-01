@@ -1,8 +1,11 @@
 //! Local qualification checkpoints selected by immutable operation digests.
 
 use layer2_core::{
-    agent_ownership::CapturedOwner,
-    qualification::{ControlCheckpoint, ControlContext, ControlSchedule},
+    agent_ownership::{CapturedOwner, OwnershipToken},
+    qualification::{
+        ControlCheckpoint, ControlContext, ControlOperation, ControlSchedule,
+        QualificationObservation, QualificationScope,
+    },
 };
 use std::{
     collections::HashMap,
@@ -13,6 +16,8 @@ use tokio::{
     sync::oneshot,
     time::{timeout_at, Instant},
 };
+
+pub mod lifecycle_evidence;
 
 #[cfg(unix)]
 pub mod transport;
@@ -39,8 +44,13 @@ struct Entry {
 }
 
 struct Checkpoint {
-    reached: oneshot::Sender<ControlSchedule>,
+    reached: oneshot::Sender<ControlArrival>,
     release: oneshot::Receiver<()>,
+}
+
+struct ControlArrival {
+    schedule: ControlSchedule,
+    observed: Option<(ControlOperation, Option<OwnershipToken>)>,
 }
 
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
@@ -135,17 +145,45 @@ impl Registry {
             entry.expires_at,
         ))
     }
+
+    async fn reach(&self, context: ControlContext, arrival: ControlArrival) {
+        let Some((checkpoint, _registration, expires_at)) = self.take_checkpoint(context) else {
+            return;
+        };
+        if checkpoint.reached.send(arrival).is_ok() {
+            let _ = timeout_at(expires_at, checkpoint.release).await;
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl ControlCheckpoint for Registry {
     async fn after_schedule(&self, context: ControlContext, outcome: ControlSchedule) {
-        let Some((checkpoint, _registration, expires_at)) = self.take_checkpoint(context) else {
-            return;
-        };
-        if checkpoint.reached.send(outcome).is_ok() {
-            let _ = timeout_at(expires_at, checkpoint.release).await;
-        }
+        self.reach(
+            context,
+            ControlArrival {
+                schedule: outcome,
+                observed: None,
+            },
+        )
+        .await;
+    }
+
+    async fn after_durable_schedule(
+        &self,
+        operation: ControlOperation,
+        context: ControlContext,
+        outcome: ControlSchedule,
+        owner: Option<&OwnershipToken>,
+    ) {
+        self.reach(
+            context,
+            ControlArrival {
+                schedule: outcome,
+                observed: Some((operation, owner.cloned())),
+            },
+        )
+        .await;
     }
 }
 
@@ -175,7 +213,7 @@ impl Drop for Registration {
 /// resumes the original handler if it is already waiting.
 pub struct ArmedControl {
     registration: Registration,
-    reached: Option<oneshot::Receiver<ControlSchedule>>,
+    reached: Option<oneshot::Receiver<ControlArrival>>,
     captured_owner: Option<CapturedOwner>,
     release: oneshot::Sender<()>,
     expires_at: Instant,
@@ -184,7 +222,20 @@ pub struct ArmedControl {
 /// Proof that the exact associated request reached this arm's barrier.
 pub struct ReachedControl {
     generation: Arc<()>,
+    context: ControlContext,
+    observed: Option<(ControlOperation, Option<OwnershipToken>)>,
     pub schedule: ControlSchedule,
+}
+
+impl ReachedControl {
+    /// Project a captured typed arrival under the caller's build-checked scope.
+    pub fn qualification_observation(
+        &self,
+        scope: &QualificationScope,
+    ) -> Option<QualificationObservation> {
+        let (operation, owner) = self.observed.as_ref()?;
+        scope.observe_schedule(*operation, self.context, self.schedule, owner.as_ref())
+    }
 }
 
 impl ArmedControl {
@@ -196,13 +247,15 @@ impl ArmedControl {
         }
         let outcome = timeout_at(self.expires_at, receiver).await;
         self.reached = None;
-        let schedule = outcome.ok()?.ok()?;
+        let arrival = outcome.ok()?.ok()?;
         if Instant::now() >= self.expires_at {
             return None;
         }
         Some(ReachedControl {
             generation: self.registration.generation.clone(),
-            schedule,
+            context: self.registration.context,
+            observed: arrival.observed,
+            schedule: arrival.schedule,
         })
     }
 
