@@ -293,7 +293,7 @@ async fn http_failure_survives_cancelled_worker_and_failed_cleanup() {
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+    let transport = ProviderHostedControlTransport::for_retained_provider(SandboxClient::new(
         format!("http://{address}"),
         "fixture-key",
     ))

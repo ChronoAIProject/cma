@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::{agent_ownership::OwnershipError, sandbox::AgentWorkStep};
+use layer2_core::{agent_ownership::OwnershipError, sandbox::AgentStatus};
 
 impl AgentManager {
     // Control-only ownership of retired Agents must not consume capacity forever.
@@ -24,7 +24,10 @@ impl AgentManager {
             .await;
             let retired = match observed {
                 Ok(Ok(agent)) => agent.is_none_or(|agent| {
-                    !agent.status.is_live() && agent.work.step == AgentWorkStep::None
+                    matches!(
+                        agent.status,
+                        AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted
+                    ) && agent.operation_lease().is_none()
                 }),
                 _ => continue,
             };
