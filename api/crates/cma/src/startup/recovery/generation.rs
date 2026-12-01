@@ -8,14 +8,13 @@ use std::sync::Arc;
 
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const SCHEMA_DEADLINE: Duration = Duration::from_secs(2);
+const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
+
 pub(super) struct Attempt {
     pub check: crate::health::CompletedCheck,
     pub number: u64,
     pub started: Instant,
 }
-
-const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
-
 pub(super) enum Outcome {
     Stopped,
     Retry,
@@ -185,6 +184,7 @@ pub(super) async fn serve(
                     let pointer = composition.runtime_pointer.clone();
                     let pools = composition.native_warm_pools.clone();
                     start_workers(composition, &mut shutdown);
+                    crate::store::runtime_routing::MongoRuntimeRouting::start_reconciliation(config, &mut shutdown);
                     let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);
                     tokio::pin!(failed);
                     let result = {
