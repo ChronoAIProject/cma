@@ -7,7 +7,8 @@ use layer2_core::sandbox::{
     store::{SandboxStore, WorkspaceStore, WorktreeStore},
     *,
 };
-use mongodb::bson::doc;
+use layer2_core::SandboxId;
+use mongodb::bson::{doc, Document};
 
 const NOW: &str = "2026-09-05T00:30:00Z";
 
@@ -146,6 +147,50 @@ pub(in crate::store) async fn reopen_fixture(
         snapshot,
         proof,
         key_sha256: "e".repeat(64),
+        requested_at: NOW.into(),
+    }
+}
+
+pub(super) async fn row(store: &MongoSandboxStore, id: &SandboxId) -> Document {
+    store
+        .sandboxes
+        .find_one(doc! {"_id":id.as_str()})
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+pub(super) fn legacy_request(
+    snapshot: RetainedReopenSnapshot,
+    key: String,
+) -> RetainedReopenRequest {
+    let plan = serde_json::json!({"synthetic":"idle-reopen"});
+    let source = snapshot.retained.source().unwrap();
+    let proof = RetainedReopenProof {
+        expected_runtime: source.binding.clone(),
+        observed_boot: "d".repeat(32),
+        home_identity: source.home_identity,
+        provider_plan_sha256:
+            layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan)
+                .unwrap(),
+        provider_plan: plan,
+        histories: snapshot
+            .retained
+            .agents
+            .iter()
+            .map(|agent| layer3_adapter::RecoveryConversationHistory {
+                agent_id: agent.id.to_string(),
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                history_sha256: "e".repeat(64),
+            })
+            .collect(),
+    };
+    proof.validate(&snapshot).unwrap();
+    RetainedReopenRequest {
+        repeat_authorized: false,
+        snapshot,
+        proof,
+        key_sha256: key,
         requested_at: NOW.into(),
     }
 }
