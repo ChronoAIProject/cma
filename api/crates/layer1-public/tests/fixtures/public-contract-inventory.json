@@ -2822,7 +2822,7 @@
     },
     "POST /api/v1/agents": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/rest/agents.rs# Typed lifecycle migration handlers preserve authenticated admission and owner-visible recovery.",
+      "source": "api/crates/layer1-public/src/rest/agents.rs# Typed lifecycle migration handlers preserve authenticated admission and owner-visible recovery. Malformed repository refs return invalid_request.",
       "required_problems": [
         "connection_required",
         "forbidden",

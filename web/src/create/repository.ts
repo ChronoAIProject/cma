@@ -53,17 +53,23 @@ export function parseRepository(value: string): string | undefined {
 }
 
 export function validRepositoryRef(value: string): boolean {
+  if (!value) return true; // The empty field selects the repository's default branch.
   return (
     new TextEncoder().encode(value).length <= 255 &&
+    value !== '@' &&
     !value.startsWith('-') &&
-    ![...value].some(
-      (character) =>
-        character.charCodeAt(0) < 33 ||
-        character.charCodeAt(0) === 127 ||
-        /\s/.test(character) ||
-        '~^:?*[\\'.includes(character),
-    ) &&
+    !value.endsWith('.') &&
     !value.includes('..') &&
-    !value.includes('@{')
+    !value.includes('@{') &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock')) &&
+    ![...value].some((character) => {
+      const code = character.charCodeAt(0);
+      return (
+        code <= 32 ||
+        (code >= 127 && code <= 159) ||
+        /\s/.test(character) ||
+        '~^:?*[\\'.includes(character)
+      );
+    })
   );
 }

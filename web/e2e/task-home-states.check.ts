@@ -377,3 +377,75 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL repository ref validation ${width}px ${theme}`, async ({ page, baseURL }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      await page.route('**/api/v2/ui/task-experience', (route) =>
+        route.fulfill({
+          json: {
+            object: 'cma.ui.task_experience',
+            schema_version: 1,
+            account_id: 'local-owner',
+            capabilities: {
+              task_home_admission: true,
+              desktop_enable: false,
+              suggested_followup_admission: false,
+              browser_takeover: false,
+              replay_presentation: false,
+            },
+          },
+        }),
+      );
+      await page.goto('/');
+      await settle(page, width);
+      if (theme === 'dark') {
+        await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
+      } else {
+        await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
+      }
+      const task = page.getByLabel('Your task');
+      await task.fill('Keep my draft while choosing a branch.');
+      await page.getByRole('button', { name: 'Add git repo' }).press('Enter');
+      const dialog = page.getByRole('dialog', { name: 'Add git repo' });
+      const ref = dialog.getByLabel('Repository ref');
+      const save = dialog.getByRole('button', { name: 'Add repo' });
+      await dialog.getByLabel('GitHub repository').fill('owner/project');
+
+      const rejectRef = async (invalid: string) => {
+        await ref.fill(invalid);
+        await expect(ref).toHaveAttribute('aria-invalid', 'true');
+        await expect(ref).toHaveAccessibleDescription(/Enter a valid repository ref/);
+        await expect(dialog.getByRole('alert')).toBeVisible();
+        await expect(save).toBeDisabled();
+        await ref.press('Enter');
+        await expect(dialog).toBeVisible();
+        await expect(ref).toBeFocused();
+      };
+
+      await rejectRef('dev//main');
+      await ref.fill('feature/qa-test');
+      await expect(ref).toHaveAttribute('aria-invalid', 'false');
+      await expect(save).toBeEnabled();
+      await ref.press('Enter');
+      const chip = page.getByRole('button', { name: 'owner/project' });
+      await expect(dialog).toHaveCount(0);
+      await expect(chip).toBeFocused();
+      await chip.press('Enter');
+      await rejectRef('feature/test.lock');
+      await ref.press('Escape');
+      await expect(chip).toBeFocused();
+      await chip.press('Enter');
+      await expect(ref).toHaveValue('feature/qa-test');
+      await ref.press('Escape');
+      await expect(task).toHaveValue('Keep my draft while choosing a branch.');
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+    });
+  }
+}

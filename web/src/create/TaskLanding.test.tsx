@@ -55,11 +55,20 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.clear(repo);
   await actor.type(repo, 'github.com/owner/repo.git/');
   expect(add).toBeEnabled();
-  await actor.type(within(dialog).getByLabelText('Repository ref'), 'bad..ref');
-  expect(add).toBeDisabled();
-  expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter a valid repository ref.');
-  await actor.clear(within(dialog).getByLabelText('Repository ref'));
-  await actor.type(within(dialog).getByLabelText('Repository ref'), 'feature/demo{Enter}');
+  const reference = within(dialog).getByLabelText('Repository ref');
+  for (const invalid of ['dev//main', 'feature/test.lock', 'branch..bad']) {
+    await actor.clear(reference);
+    await actor.type(reference, invalid);
+    expect(add).toBeDisabled();
+    expect(reference).toHaveAttribute('aria-invalid', 'true');
+    expect(reference).toHaveAccessibleDescription(/Enter a valid repository ref/);
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/Avoid repeated slashes/);
+    await actor.keyboard('{Enter}');
+    expect(dialog).toBeVisible();
+    expect(reference).toHaveFocus();
+  }
+  await actor.clear(reference);
+  await actor.type(reference, 'feature/demo{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
   expect(screen.getByText('feature/demo')).toBeVisible();

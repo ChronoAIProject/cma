@@ -62,6 +62,70 @@ fn contextual_requests_inherit_image_and_only_existing_key_scope() {
 }
 
 #[test]
+fn agent_creation_validates_repository_refs() {
+    let create = |reference: &str, message: Option<&str>| {
+        request(json!({
+            "name": "Repository task",
+            "initial_message": message,
+            "repository": {"url": "https://github.com/example/project", "ref": reference}
+        }))
+    };
+    for message in [Some("Read the repository"), None] {
+        for valid in [
+            "main",
+            "feature/qa-test",
+            "refs/tags/v1.2.3",
+            "feature.locked/next",
+            "release./next",
+        ] {
+            assert!(validate_request(&create(valid, message)).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "",
+            "dev//main",
+            "feature/test.lock",
+            "feature.lock/test",
+            "/main",
+            "feature/",
+            ".hidden/main",
+            "feature/.hidden",
+            "release.",
+            "@",
+            "branch..bad",
+            "-main",
+            "a@{b",
+            "a~b",
+            "a^b",
+            "a:b",
+            "a?b",
+            "a*b",
+            "a[b",
+            "a\\b",
+            "has space",
+            "\u{1}",
+            "\u{7f}",
+            "\u{85}",
+            "\u{a0}",
+            "\u{feff}",
+            &"a".repeat(256),
+            &"你".repeat(86),
+        ] {
+            let error = validate_request(&create(invalid, message)).unwrap_err();
+            assert!(
+                matches!(error, AgentLifecycleProvisioningError::Invalid(ref reason) if reason == "repository ref is invalid"),
+                "{invalid:?}: {error:?}"
+            );
+        }
+    }
+    let default = request(json!({
+        "name": "Repository task",
+        "initial_message": "Read the repository",
+        "repository": {"url": "https://github.com/example/project"}
+    }));
+    validate_request(&default).unwrap();
+}
+
+#[test]
 fn contextual_permission_and_readiness_errors_do_not_retry_forever() {
     use layer2_core::sandbox::AgentServiceError;
     assert!(matches!(

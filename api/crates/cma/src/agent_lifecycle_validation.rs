@@ -121,24 +121,36 @@ pub(super) fn validate_request(
                 "repository must be an HTTPS GitHub URL".into(),
             ));
         }
-        if repository.reference.as_ref().is_some_and(|reference| {
-            reference.is_empty()
-                || reference.len() > 255
-                || reference.chars().any(char::is_control)
-                || (request.initial_message.is_some()
-                    && (reference.starts_with('-')
-                        || reference.chars().any(|character| {
-                            character.is_whitespace() || "~^:?*[\\".contains(character)
-                        })
-                        || reference.contains("..")
-                        || reference.contains("@{")))
-        }) {
+        if repository
+            .reference
+            .as_deref()
+            .is_some_and(|reference| !valid_repository_ref(reference))
+        {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "repository ref is invalid".into(),
             ));
         }
     }
     Ok(())
+}
+
+// Accept literal ref names, including single-component branches and tags.
+fn valid_repository_ref(reference: &str) -> bool {
+    reference.len() <= 255
+        && reference != "@"
+        && !reference.starts_with('-')
+        && !reference.ends_with('.')
+        && !reference.contains("..")
+        && !reference.contains("@{")
+        && reference
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+        && !reference.chars().any(|character| {
+            character.is_control()
+                || character.is_whitespace()
+                || character == '\u{feff}'
+                || "~^:?*[\\".contains(character)
+        })
 }
 
 pub(super) fn agent_content(
