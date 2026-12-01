@@ -75,10 +75,17 @@ pub(super) async fn conversation(
                 && requests_ack
                 && query.capacity_recovery_challenge.is_none() =>
         {
+            let slot = AgentSlot::new(agent_id.clone());
+            let Some(launch_operation) = supervisor
+                .slot_attachment_launch_key(&slot, operation)
+                .await
+            else {
+                return reattachment_failure("operation has no confirmed attachment for this slot");
+            };
             match bridge
                 .reattach_output(
-                    operation,
-                    &AgentSlot::new(agent_id.clone()),
+                    &launch_operation,
+                    &slot,
                     conversation,
                     query.stream_id,
                     &authority,

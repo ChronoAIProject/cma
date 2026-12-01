@@ -147,6 +147,11 @@ fn workspace_posts_preserve_setup_publication_and_removal_scope() {
     assert_receipt::<InitializeWorkspaceResponse>(json!({
         "rt_op_id": OP, "workspace": published_workspace(), "setup_commands": []
     }));
+    assert_shape::<InitializeWorkspaceFailureResponse>(json!({
+        "code": "workspace_initialize_discarded",
+        "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "authority_fence": FENCE,
+        "reason": "workspace setup failed"
+    }));
     assert_request::<RemoveWorkspaceRequest>(json!({
         "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "agent_slots": ["agent-1"]
     }));
@@ -192,11 +197,24 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
     let mut broken = reopen();
     broken["agent_id"] = json!("agent-2");
     broken["conversation_id"] = json!("conversation-2");
+    let tombstone = json!({
+        "home_identity": "retained-home-1",
+        "incarnation_id": "retired-workspace-1",
+        "path": "/fixture/old-repo"
+    });
     assert_request::<RestoreAndReopenBatchRequest>(json!({
         "rt_op_id": OP, "credential": credential(),
-        "pending_dir_tombstones": ["/fixture/old-repo", "/fixture/agent-3"],
+        "pending_dir_tombstones": [tombstone],
         "agents": [reopen(), broken]
     }));
+    for field in ["home_identity", "incarnation_id", "path"] {
+        let mut incomplete = tombstone.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<RetainedDirectoryTombstone>(incomplete).is_err());
+    }
+    assert!(
+        serde_json::from_value::<RetainedDirectoryTombstone>(json!("/fixture/old-repo")).is_err()
+    );
     assert_receipt::<RestoreAndReopenBatchResponse>(json!({
         "rt_op_id": OP,
         "agents": [
@@ -226,9 +244,16 @@ fn fast_prepare_and_restart_use_the_same_envelope() {
         "t": "prepare_agent_resources_v4",
         "d": {"authority_fence": FENCE, "request": prepared}
     }));
-    assert_receipt::<PrepareAgentResourcesResponse>(json!({
-        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
-    }));
+    let mut prepare_receipt = json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1",
+        "output_stream_id": "12345678-1234-4234-8234-123456789abc"
+    });
+    assert_receipt::<PrepareAgentResourcesResponse>(prepare_receipt.clone());
+    prepare_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("output_stream_id");
+    assert!(serde_json::from_value::<PrepareAgentResourcesReceipt>(prepare_receipt).is_err());
     assert_request::<RestartAgentRequest>(json!({"rt_op_id": OP, "agent": reopen()}));
     assert_receipt::<RestartAgentResponse>(json!({
         "rt_op_id": OP, "reopened": {"agent_id": "agent-1", "conversation_id": "conversation-1"}

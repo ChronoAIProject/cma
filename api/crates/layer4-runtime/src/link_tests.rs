@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame, WireOperation};
 use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, InstallRequest,
-    RuntimeCredential, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential,
+    WorkspaceRequest, WorkspaceSource, WorktreeRequest,
 };
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
@@ -105,19 +105,15 @@ fn credential() -> RequestFrame {
     })
 }
 
+async fn prepare_test_installation(supervisor: &Supervisor, operation: &str) {
+    supervisor
+        .prepare_installation_for_test(&crate::install::InstallIntent::new(operation, Vec::new()))
+        .await
+        .unwrap();
+}
+
 async fn install_and_credential(supervisor: &Supervisor) {
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
-            "install-link",
-            Vec::new(),
-            5,
-            1024,
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+    prepare_test_installation(supervisor, "install-link").await;
     let credentialed = supervisor.dispatch(credential()).await;
     assert!(
         matches!(credentialed, ResponseFrame::Credential(_)),

@@ -3,7 +3,7 @@ use std::{io, sync::Arc};
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::post,
     Json, Router,
 };
@@ -84,12 +84,13 @@ async fn initialize(
     headers: HeaderMap,
     Json(request): Json<InitializeWorkspaceRequest>,
 ) -> Response {
-    let target = Target::Workspace(
-        request.request.workspace.workspace_id.clone(),
-        request.request.workspace.name.clone(),
-    );
+    let workspace_id = request.request.workspace.workspace_id.clone();
+    let name = request.request.workspace.name.clone();
+    let rt_op_id = request.request.rt_op_id.clone();
+    let authority_fence = request.authority_fence;
+    let target = Target::Workspace(workspace_id.clone(), name.clone());
     let fingerprint = fingerprint(&request.request);
-    direct(
+    let result = dispatch(
         supervisor,
         headers,
         request,
@@ -102,7 +103,23 @@ async fn initialize(
             initialize_workspace_effect
         ),
     )
-    .await
+    .await;
+    match result {
+        Err(error) if !error.retryable && error.code == "workspace_initialize_discarded" => (
+            INITIALIZE_WORKSPACE_DISCARDED_STATUS,
+            Json(InitializeWorkspaceFailureResponse::Discarded(
+                InitializeWorkspaceFailureEvidence {
+                    rt_op_id,
+                    workspace_id,
+                    name,
+                    authority_fence,
+                    reason: error.detail,
+                },
+            )),
+        )
+            .into_response(),
+        other => respond(other, std::convert::identity),
+    }
 }
 
 async fn remove(
