@@ -142,7 +142,7 @@ impl AgentWorker {
             {
                 super::cleanup_retry::same_cleanup_claim(claimed, &current, &self.config.holder, at)
             } else {
-                same_capacity_claim(claimed, &current, &self.config.holder)
+                same_capacity_claim(claimed, &current, &self.config.holder, at)
             };
             if !claim_matches {
                 return Err(SandboxStoreError::Conflict);
@@ -238,7 +238,7 @@ impl AgentWorker {
     }
 }
 
-fn same_capacity_claim(claimed: &Agent, current: &Agent, holder: &str) -> bool {
+fn same_capacity_claim(claimed: &Agent, current: &Agent, holder: &str, at: SystemTime) -> bool {
     current.revision >= claimed.revision
         && current.conversation.last_seq >= claimed.conversation.last_seq
         && current.id == claimed.id
@@ -261,6 +261,12 @@ fn same_capacity_claim(claimed: &Agent, current: &Agent, holder: &str) -> bool {
             lease.owner_member == holder
                 && lease.op_fence > 0
                 && lease.phase == OpExecPhase::Executing
+                && u64::try_from(lease.lease_until_ms)
+                    .ok()
+                    .and_then(|expires| {
+                        SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(expires))
+                    })
+                    .is_some_and(|expires| at < expires)
                 && (current.status == claimed.status
                     || lease.op_kind == MajorOpKind::Turn
                         && current.status.is_live()
