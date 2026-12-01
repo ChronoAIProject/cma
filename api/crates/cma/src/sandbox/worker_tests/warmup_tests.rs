@@ -411,21 +411,43 @@ async fn restarted_warm_process_is_retired_even_when_provider_handle_is_still_ru
 
 #[tokio::test]
 async fn credentialed_warm_process_is_never_republished_as_available() {
+    use layer2_core::operation_keys::DeterministicKeyTree;
+    use layer3_adapter::wire::v4::{
+        CredentialPlan, MutationProvenance, RotateCredentialPayload, RuntimeIdentity,
+    };
+    use layer3_adapter::wire::FencedRequest;
+
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let (adapter, ready) = persistent_warm(&harness).await;
-    let handle = RuntimeHandle::new(&ready.runtime.as_ref().unwrap().runtime_id);
-    adapter
-        .deliver_credential(
-            &handle,
-            layer3_adapter::CredentialFrame {
-                operation_id: "fixture-contamination".into(),
+    let runtime = ready.runtime.as_ref().unwrap();
+    let handle = RuntimeHandle::new(&runtime.runtime_id);
+    let home = ready.home.as_ref().unwrap().attachment().unwrap();
+    let fence = 1;
+    let rt_op_id = DeterministicKeyTree::new(ready.id.as_str(), "fixture-contamination", fence)
+        .supervisor_operation_key("rotate_credential")
+        .to_string();
+    let request = FencedRequest::new_v4(
+        fence,
+        RotateCredentialPayload {
+            rt_op_id,
+            credential: CredentialPlan {
                 value: layer3_adapter::RuntimeCredential::new("opaque-warm-fixture"),
                 custody_generation: Some(1),
                 github_route: None,
             },
-        )
-        .await
-        .unwrap();
+        },
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: ready.id.to_string(),
+                generation: runtime.provision_generation.unwrap(),
+                home_identity: home.identity().unwrap(),
+                boot_id: runtime.boot_id.clone().unwrap(),
+            },
+            workspace_id: None,
+        },
+    );
+    adapter.rotate_credential(&handle, &request).await.unwrap();
     let checked = prepare_environment(adapter.as_ref(), "test", &ready, None)
         .await
         .unwrap();
