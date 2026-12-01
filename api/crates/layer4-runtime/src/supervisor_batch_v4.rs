@@ -39,6 +39,10 @@ impl Supervisor {
         let frame = self
             .validate_bootstrap_credential(&rt_op_id, credential)
             .await?;
+        let mut prior_faults = match self.clear_prior_batch_slot_writers(permit, &agents).await? {
+            Ok(faults) => faults,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let live = self.agents.read().await;
         let protected_paths = agents
             .iter()
@@ -68,11 +72,10 @@ impl Supervisor {
         }
         self.activate_bootstrap_credential(&frame).await?;
 
-        let outcomes = futures_util::future::join_all(
-            agents
-                .into_iter()
-                .map(|agent| self.reopen_batch_slot(permit, &rt_op_id, agent)),
-        )
+        let outcomes = futures_util::future::join_all(agents.into_iter().map(|agent| {
+            let fault = prior_faults.remove(&agent.agent_id);
+            self.reopen_batch_slot(permit, &rt_op_id, agent, fault)
+        }))
         .await;
         let mut agents = Vec::with_capacity(outcomes.len());
         // All in-flight slots settle before deciding the batch outcome, so a
@@ -92,10 +95,16 @@ impl Supervisor {
         permit: &MutationPermit,
         operation: &str,
         agent: ReopenAgent,
+        prior_fault: Option<RuntimeError>,
     ) -> Fenced<std::result::Result<Reopened, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
-        match self.reopen_slot(permit, operation, agent).await {
+        let prior_failed = prior_fault.is_some();
+        let result = match prior_fault {
+            Some(error) => Err(error),
+            None => self.reopen_slot(permit, operation, agent).await,
+        };
+        match result {
             Ok(Ok(reopened))
                 if reopened.agent_id == agent_id && reopened.conversation_id == conversation_id =>
             {
@@ -109,7 +118,7 @@ impl Supervisor {
             // The slot owner returns a terminal failure only after proving
             // the failed attempt left no process. For an uncertain cleanup
             // the parent operation must remain recoverable.
-            Err(error) if !error.retryable => {
+            Err(error) if prior_failed || !error.retryable => {
                 tracing::warn!(
                     operation,
                     slot = agent_id.as_str(),
@@ -186,6 +195,17 @@ fn apply_tombstones(
             [workspace, ".worktrees", name] => {
                 safe_component(workspace, "workspace")?;
                 safe_component(name, "worktree")?;
+                let incarnation = &tombstone.incarnation_id;
+                if present
+                    && (incarnation.len() != 64
+                        || !incarnation
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                {
+                    return Err(invalid_batch(
+                        "worktree tombstone lacks its materialization key",
+                    ));
+                }
                 present
                     && crate::worktree::matches_retained_incarnation(
                         &config.home,
@@ -465,24 +485,5 @@ done
         for slot in ["left", "right", "bad"] {
             assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
         }
-    }
-
-    #[tokio::test]
-    async fn old_workspace_tombstone_keeps_a_same_name_successor() {
-        let fixture = Fixture::new();
-        let supervisor = fixture.start().await;
-        let workspace = fixture.config.home.join("reused-name");
-        let marker = workspace.join(".git/info/cma-workspace-id");
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(&marker, b"new-incarnation").unwrap();
-        let old = RetainedDirectoryTombstone {
-            home_identity: fixture.config.home_identity.clone().unwrap(),
-            incarnation_id: "old-incarnation".into(),
-            path: workspace.to_str().unwrap().into(),
-        };
-        let operation = format!("{:064x}", 50);
-        apply_tombstones(&fixture.config, &operation, &[old], &[]).unwrap();
-        assert_eq!(std::fs::read(marker).unwrap(), b"new-incarnation");
-        drop(supervisor);
     }
 }

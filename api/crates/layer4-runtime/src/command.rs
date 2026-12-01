@@ -1,15 +1,18 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
+use futures_util::FutureExt as _;
+use layer3_adapter::CommandReceipt;
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use tokio::io::AsyncReadExt as _;
 
 use crate::failure::{Result, RuntimeError};
+pub(crate) use crate::install::{join_workspace_setup, run_workspace_setup};
 use crate::writer_fence::ManagedSpawnPermit;
 
 pub(crate) const MAX_COMMANDS: usize = 64;
@@ -65,98 +68,7 @@ struct StreamDigest {
     sha256: String,
 }
 
-pub(crate) async fn run_workspace_setup(
-    config: &crate::config::RuntimeConfig,
-    operation: &str,
-    cwd: &Path,
-    plan: &CommandPlan,
-) -> Result<Vec<CommandReceipt>> {
-    validate_setup_directory(config, operation, cwd)?;
-    if !crate::paths::path_is_directory(cwd) {
-        return Err(RuntimeError::rejected(
-            "workspace_setup_path_invalid",
-            "workspace setup checkout is absent or unsafe",
-        ));
-    }
-    run_shell_commands(
-        &plan.commands,
-        cwd,
-        &config.process_env,
-        CommandLimits::install(
-            plan.timeout_seconds,
-            plan.total_timeout_seconds,
-            plan.output_limit_bytes,
-        )?,
-    )
-    .await
-}
-
-pub(crate) async fn join_workspace_setup(
-    config: &crate::config::RuntimeConfig,
-    operation: &str,
-    cwd: &Path,
-) -> Result<()> {
-    validate_setup_directory(config, operation, cwd)?;
-    #[cfg(target_os = "linux")]
-    {
-        let cwd = cwd.to_owned();
-        tokio::task::spawn_blocking(move || require_setup_writer_absent(&cwd))
-            .await
-            .map_err(|_| command_join_error())??;
-    }
-    Ok(())
-}
-
-fn validate_setup_directory(
-    config: &crate::config::RuntimeConfig,
-    operation: &str,
-    cwd: &Path,
-) -> Result<()> {
-    let checkout = config
-        .home
-        .join(".cma/staging")
-        .join(operation)
-        .join("checkout");
-    let name = cwd.file_name().and_then(|name| name.to_str());
-    if operation.len() != 64
-        || !operation
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        || cwd.parent() != Some(checkout.as_path())
-        || name.is_none_or(|name| crate::paths::safe_component(name, "workspace name").is_err())
-    {
-        return Err(RuntimeError::rejected(
-            "workspace_setup_path_invalid",
-            "workspace setup must use the admitted staging checkout",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn require_setup_writer_absent(cwd: &Path) -> Result<()> {
-    let processes = crate::writer_process::process_table().map_err(|error| {
-        tracing::warn!(%error, "could not inspect workspace setup writers");
-        command_join_error()
-    })?;
-    for (pid, process) in processes {
-        if matches!(process.state, 'Z' | 'X') {
-            continue;
-        }
-        match std::fs::read_link(format!("/proc/{pid}/cwd")) {
-            Ok(path) if path.starts_with(cwd) => return Err(command_join_error()),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(pid, %error, "could not inspect a process working directory");
-                return Err(command_join_error());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn command_join_error() -> RuntimeError {
+pub(crate) fn command_join_error() -> RuntimeError {
     RuntimeError::unavailable(
         "command_writer_unconfirmed",
         "the runtime could not confirm command process finality",
@@ -169,12 +81,25 @@ pub(crate) async fn run_shell_commands(
     env: &BTreeMap<String, String>,
     limits: CommandLimits,
 ) -> Result<Vec<CommandReceipt>> {
+    run_shell_commands_until(commands, cwd, env, limits, std::future::pending()).await
+}
+
+pub(crate) async fn run_shell_commands_until(
+    commands: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    limits: CommandLimits,
+    mut cancelled: impl Future<Output = ()> + Unpin + Send,
+) -> Result<Vec<CommandReceipt>> {
     validate_commands(commands)?;
     let started = tokio::time::Instant::now();
     let total_deadline = started + limits.total_timeout;
     let mut receipts = Vec::with_capacity(commands.len());
 
     for (index, command) in commands.iter().enumerate() {
+        if (&mut cancelled).now_or_never().is_some() {
+            return Err(command_cancelled(index));
+        }
         let now = tokio::time::Instant::now();
         if now >= total_deadline {
             return Err(RuntimeError::rejected(
@@ -186,7 +111,18 @@ pub(crate) async fn run_shell_commands(
             ));
         }
         let deadline = std::cmp::min(now + limits.timeout, total_deadline);
-        receipts.push(run_one(index, command, cwd, env, limits.output_limit, deadline).await?);
+        receipts.push(
+            run_one(
+                index,
+                command,
+                cwd,
+                env,
+                limits.output_limit,
+                deadline,
+                &mut cancelled,
+            )
+            .await?,
+        );
     }
     Ok(receipts)
 }
@@ -216,6 +152,7 @@ async fn run_one(
     env: &BTreeMap<String, String>,
     output_limit: usize,
     deadline: tokio::time::Instant,
+    cancelled: &mut (impl Future<Output = ()> + Unpin + Send),
 ) -> Result<CommandReceipt> {
     let mut command = tokio::process::Command::new("/bin/bash");
     command
@@ -263,23 +200,31 @@ async fn run_one(
     let mut stderr_task = tokio::spawn(digest_stream(stderr, output_limit, "stderr", overflow_tx));
 
     let mut timed_out = false;
+    let mut interrupted = false;
     let mut overflowed = None;
     let status = tokio::select! {
+        biased;
+        () = cancelled => {
+            interrupted = true;
+            stop_command(&mut child, session).await?
+        }
         status = child.wait() => status,
         _ = tokio::time::sleep_until(deadline) => {
             timed_out = true;
-            terminate_session(session, libc::SIGKILL)?;
-            child.wait().await
+            stop_command(&mut child, session).await?
         }
         stream = overflow_rx.recv() => {
             overflowed = stream;
-            terminate_session(session, libc::SIGKILL)?;
-            child.wait().await
+            stop_command(&mut child, session).await?
         }
     };
     drop(overflow_guard);
-    let remaining = terminate_session(session, libc::SIGKILL)?;
-    confirm_command_joined(session).await?;
+    let remaining = if interrupted || timed_out || overflowed.is_some() {
+        false
+    } else {
+        terminate_session(session, libc::SIGKILL)?
+    };
+    confirm_command_joined(session, interrupted).await?;
     drop(managed);
     let status = status.map_err(|error| {
         RuntimeError::unavailable(
@@ -303,13 +248,13 @@ async fn run_one(
         Err(_) => {
             stdout_task.abort();
             stderr_task.abort();
-            return Err(RuntimeError::rejected(
-                "command_left_processes",
-                format!("command {index} left a process holding its output streams"),
-            ));
+            return Err(command_join_error());
         }
     };
 
+    if interrupted {
+        return Err(command_cancelled(index));
+    }
     if timed_out {
         return Err(RuntimeError::rejected(
             "command_timeout",
@@ -346,6 +291,13 @@ async fn run_one(
         stdout_sha256: stdout.sha256,
         stderr_sha256: stderr.sha256,
     })
+}
+
+fn command_cancelled(index: usize) -> RuntimeError {
+    RuntimeError::rejected(
+        "command_cancelled",
+        format!("command {index} was cancelled and joined"),
+    )
 }
 
 async fn digest_stream<R: tokio::io::AsyncRead + Unpin>(
@@ -408,7 +360,7 @@ fn terminate_session(_session: Option<i32>, _signal: i32) -> Result<bool> {
     Err(command_join_error())
 }
 
-async fn confirm_command_joined(session: Option<i32>) -> Result<()> {
+async fn confirm_command_joined(session: Option<i32>, wait_for_reap: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         let session = session.ok_or_else(command_join_error)?;
@@ -423,7 +375,8 @@ async fn confirm_command_joined(session: Option<i32>) -> Result<()> {
                         })?
                         .values()
                         .any(|process| {
-                            process.session == session && !matches!(process.state, 'Z' | 'X')
+                            process.session == session
+                                && (wait_for_reap || !matches!(process.state, 'Z' | 'X'))
                         }),
                 )
             })
@@ -440,9 +393,26 @@ async fn confirm_command_joined(session: Option<i32>) -> Result<()> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = session;
+        let _ = (session, wait_for_reap);
         Ok(())
     }
+}
+
+async fn stop_command(
+    child: &mut tokio::process::Child,
+    session: Option<i32>,
+) -> Result<std::io::Result<std::process::ExitStatus>> {
+    if let Err(error) = terminate_session(session, libc::SIGKILL) {
+        // An exiting macOS group may refuse the signal until its leader has
+        // been reaped. Recheck the group only after the child wait succeeds.
+        let Ok(Ok(status)) = tokio::time::timeout(Duration::from_millis(250), child.wait()).await
+        else {
+            return Err(error);
+        };
+        terminate_session(session, libc::SIGKILL)?;
+        return Ok(Ok(status));
+    }
+    Ok(child.wait().await)
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
