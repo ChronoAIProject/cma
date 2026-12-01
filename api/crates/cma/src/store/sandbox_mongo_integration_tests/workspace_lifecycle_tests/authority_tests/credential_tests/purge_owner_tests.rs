@@ -1,5 +1,13 @@
 use super::*;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::sandbox::IssuanceIdentity;
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, WriteDisposition,
+};
 use layer2_core::sandbox::SandboxPolicy;
+use layer2_core::OutboxStatus;
 
 struct ProviderKey {
     id: String,
@@ -42,51 +50,111 @@ async fn lost_issuance_reply_retains_discoverable_owner_beyond_retention_grace()
         policy.retention_grace,
         Duration::from_secs(7 * 24 * 60 * 60)
     );
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &intent.identity
+    else {
+        panic!("the uncertain mint must retain the exact issuer request");
+    };
     let later = started + policy.retention_grace + Duration::from_secs(60);
-    let (worker, _) =
-        retirement_fixture::begin_with_policy(&f, Arc::new(peer(&f.name).await), policy).await;
-    for _ in 0..2 {
-        assert!(f
-            .store
-            .due_sandbox_work(&at(0), 10)
-            .await
+    let later_ms = i64::try_from(
+        later
+            .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .contains(&f.claim.id));
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
-            .await
-            .unwrap());
-    }
-    let mut blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(blocked.status, SandboxStatus::Retiring);
-    assert_eq!(
-        blocked.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
-    );
-    assert!(blocked.purge_after.is_none());
-    let previous_fence = blocked.work.next_fence;
-    let revision = blocked.revision;
-    // Make the committed retry due on Mongo's clock. Lifecycle and issuance
-    // remain untouched; the next worker uses a later application clock and a
-    // newly acquired server-capped lease, never a lease carried across days.
-    blocked.work.ready_at = at(-1);
-    blocked.revision += 1;
-    f.store.save_sandbox(revision, blocked).await.unwrap();
-    assert!(worker.run_one(&f.claim.id, later).await.unwrap());
-    let held = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(held.status, SandboxStatus::Retiring);
-    assert_eq!(held.work.step, SandboxWorkStep::RevokeRetirementCredentials);
-    assert!(held.purge_after.is_none());
-    assert!(held.work.next_fence > previous_fence);
-    assert!(held.work.lease.is_none());
-    assert_eq!(f.custody.issuance(&held).await.unwrap(), Some(intent));
-    assert!(f.custody.list(&held.id).await.unwrap().is_empty());
-    assert!(f
+            .as_millis(),
+    )
+    .unwrap();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-unknown-issuer-result",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
         .store
-        .due_sandbox_work(&held.work.ready_at, 10)
+        .seal_retirement_with_wake(&request, |_, _| {})
         .await
         .unwrap()
-        .contains(&held.id));
+    else {
+        panic!("retirement must seal while issuance remains unresolved");
+    };
+    let blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(blocked.status, SandboxStatus::Retiring);
+    assert!(blocked.purge_after.is_none());
+    let shard = layer2_core::sandbox_shard_id(blocked.id.as_str());
+    let outbox = f.store.outbox_debts();
+    let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [debt] = due.as_slice() else {
+        panic!("the seal must retain one original mint debt");
+    };
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(debt, "fixture-first-worker", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("worker must claim the original mint debt");
+    };
+    assert_eq!(
+        outbox
+            .finish_claim(
+                &claim,
+                AttemptResult::Retry {
+                    next_attempt_at_ms: now_ms + 60_000,
+                    error: AttemptError::ProofUnavailable,
+                },
+                now_ms,
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Pending)
+    );
+    assert!(outbox
+        .due_in(&[shard], now_ms, 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let reopened = peer(&f.name).await;
+    let target = RetireTarget {
+        sandbox_id: request.sandbox_id,
+        owner: request.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        reopened
+            .publish_retirement(&target, later_ms, policy.retention_grace)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    let held = reopened.get_sandbox(&blocked.id).await.unwrap().unwrap();
+    assert_eq!(held, blocked);
+    let due = reopened
+        .outbox_debts()
+        .due_in(&[shard], later_ms, 10)
+        .await
+        .unwrap();
+    let [pending] = due.as_slice() else {
+        panic!("a missing issuer receipt must leave a discoverable debt");
+    };
+    assert_eq!(pending.debt_key, claim.debt_key);
+    assert_eq!(pending.owner_id, held.owner);
+    assert_eq!(pending.claim_revision, Some(claim.revision));
+    assert_eq!(pending.next_attempt_at_ms, now_ms + 60_000);
+    assert_eq!(
+        pending.payload,
+        DebtPayload::Credentials(vec![CredentialTarget::Mint {
+            mint_op_id: intent.operation_id.clone(),
+            provider_identity: provider_identity.clone(),
+            request_digest: request_digest.clone(),
+        }])
+    );
+    assert_eq!(f.custody.issuance(&held).await.unwrap(), Some(intent));
+    assert!(f.custody.list(&held.id).await.unwrap().is_empty());
     assert_eq!(f.peer.count_route("POST", "/api/v1/api-keys"), 1);
     assert_eq!(
         f.peer.count(),

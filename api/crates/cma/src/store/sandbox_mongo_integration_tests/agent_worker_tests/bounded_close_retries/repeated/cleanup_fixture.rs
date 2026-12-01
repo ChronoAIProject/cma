@@ -1,88 +1,67 @@
 use super::*;
 
-fn advance(agent: &Agent, step: AgentWorkStep) -> AgentWorkMutation {
-    let mut result = retry(agent);
-    result.agent = agent.clone();
-    result
-        .agent
-        .work
-        .advance("worker", result.fence, step, MINUTE.into())
-        .unwrap();
-    result.agent.revision += 1;
-    result.agent.updated_at = MINUTE.into();
-    result.agent_logs.clear();
-    result
-}
-
-pub(super) async fn position(f: &mut Fixture, step: AgentWorkStep) {
-    if step == AgentWorkStep::CloseProcess {
+pub(super) async fn position(f: &mut Fixture, operation: MajorOpKind, effect: AgentEffect) {
+    if operation == MajorOpKind::StopAgent {
+        assert_eq!(effect, AgentEffect::CloseProcess);
+        assert_eq!(f.agent.status, AgentStatus::Stopping);
         return;
     }
-    let mut closed = advance(&f.agent, AgentWorkStep::PublishStopped);
-    closed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", f.agent.id),
-        request_sha256: "b".repeat(64),
-        completed_at: MINUTE.into(),
-    });
-    f.store.commit_agent_work(closed).await.unwrap();
-    let current = claim(&f.store, &f.agent.id, MINUTE).await;
-    let mut stopped = advance(&current, AgentWorkStep::None);
-    stopped.agent.revision -= 1;
+
+    assert_eq!(operation, MajorOpKind::DeleteAgent);
+    let mut stopped = fixture::stop_publication(&f.agent, MINUTE);
     stopped
         .agent
-        .transition(
-            AgentStatus::Stopped,
-            MINUTE.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    stopped.agent.conversation.last_seq += 1;
-    stopped.agent_logs = vec![AgentLogKind::Stopped {
-        reason: "owner".into(),
-    }];
-    stopped.sandbox_event = Some(SandboxEventKind::AgentStatusChanged {
-        agent_id: f.agent.id.clone(),
-        from: current.status,
-        to: AgentStatus::Stopped,
-    });
+        .work
+        .receipts
+        .push(fixture::close_receipt(&f.agent, MINUTE));
     f.store.commit_agent_work(stopped.clone()).await.unwrap();
-    f.store
+    let deleting = f
+        .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped.agent),
             requested_at: MINUTE.into(),
         })
         .await
-        .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, MINUTE).await;
-    if step == AgentWorkStep::EnsureProcessClosed {
+        .unwrap()
+        .into_agent();
+    f.agent = claim(&f.store, &deleting.id, MINUTE).await;
+    assert_eq!(f.agent.status, AgentStatus::Deleting);
+    assert_eq!(
+        f.agent.operation_lease().unwrap().op_kind,
+        MajorOpKind::DeleteAgent
+    );
+    if effect == AgentEffect::CloseProcess {
         return;
     }
-    let mut removing = advance(&f.agent, AgentWorkStep::RemoveHome);
+
     let mut worktree = f
         .store
         .get_worktree(&f.agent.worktree_id)
         .await
         .unwrap()
         .unwrap();
-    let revision = worktree.revision;
     worktree.transition(WorktreeStatus::Removing).unwrap();
-    removing.worktree = Some(VersionedWorktree {
-        expected_revision: revision,
-        worktree,
-    });
-    f.store.commit_agent_work(removing).await.unwrap();
-    f.agent = claim(&f.store, &f.agent.id, MINUTE).await;
-    if step == AgentWorkStep::RemoveHome {
+    replace_worktree_fixture(&f.store, &worktree).await;
+    if effect == AgentEffect::RemoveHome {
+        assert!(!f
+            .agent
+            .work
+            .receipts
+            .iter()
+            .any(|receipt| receipt.effect == AgentEffect::RemoveHome));
         return;
     }
-    let mut removed = advance(&f.agent, AgentWorkStep::RemoveWorktree);
-    removed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::RemoveHome,
-        operation_id: format!("agent:{}:home:remove:v1", f.agent.id),
+
+    assert_eq!(effect, AgentEffect::RemoveWorktree);
+    let lease = f.agent.operation_lease().unwrap();
+    f.agent.work.receipts.push(AgentWorkReceipt {
+        effect: AgentEffect::RemoveHome,
+        operation_id: lease
+            .effect_keys(f.agent.id.as_str())
+            .supervisor_operation_key("remove_home")
+            .to_string(),
         request_sha256: "b".repeat(64),
         completed_at: MINUTE.into(),
     });
-    f.store.commit_agent_work(removed).await.unwrap();
-    f.agent = claim(&f.store, &f.agent.id, MINUTE).await;
+    replace_agent_fixture(&f.store, &f.agent).await;
 }

@@ -73,7 +73,7 @@ async fn repeated_failure_policy_keeps_first_and_changed_class_full_audits() {
             Some(&marker),
             class,
             "worker",
-            f.agent.work.lease.as_ref().unwrap().fence,
+            f.agent.operation_lease().unwrap().op_fence,
             at,
             due,
         )
@@ -121,7 +121,7 @@ async fn repeated_failure_at_capacity_audits_once_and_preserves_reserve() {
             &current,
             marker.as_ref(),
             "worker",
-            current.work.lease.as_ref().unwrap().fence,
+            current.operation_lease().unwrap().op_fence,
             &at,
             &due,
         )
@@ -159,31 +159,16 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
         .await
         .unwrap();
     f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
-    let mut done = retry(&f.agent);
-    done.agent = f.agent.clone();
-    done.appended_at = "2026-09-05T00:03:00Z".into();
-    done.agent
-        .work
-        .advance(
-            "worker",
-            done.fence,
-            AgentWorkStep::PublishStopped,
-            done.appended_at.clone(),
-        )
-        .unwrap();
-    done.agent.revision += 1;
-    done.agent.updated_at = done.appended_at.clone();
-    done.agent_logs.clear();
+    let at = "2026-09-05T00:03:00Z";
+    let mut done = fixture::stop_publication(&f.agent, at);
     assert_eq!(
         f.store.commit_agent_work(done.clone()).await,
         Err(SandboxStoreError::Conflict)
     );
-    done.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", f.agent.id),
-        request_sha256: "b".repeat(64),
-        completed_at: done.appended_at.clone(),
-    });
+    done.agent
+        .work
+        .receipts
+        .push(fixture::close_receipt(&f.agent, at));
     scans::isolated_test(async {
         f.store.commit_agent_work(done.clone()).await.unwrap();
         assert_eq!(scans::snapshot(CALLER, true)[0], 1);
@@ -191,7 +176,7 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
     .await;
     assert_eq!(
         f.store.get_agent(&f.agent.id).await.unwrap(),
-        Some(done.agent)
+        Some(done.agent.clone())
     );
     assert_eq!(
         f.store

@@ -4,11 +4,9 @@ use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkS
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentStartupClaim, AgentStartupPublication, AgentStartupReady,
-    AgentStore, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation, AgentWorkerStore, Page,
-    PageRequest, SandboxStoreError, StartupWorkFilter, MAX_PAGE_SIZE,
+    AgentConnectionRecoveryCandidate, AgentStartupClaim, AgentStartupPublication,
+    AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
+    AgentWorkerStore, Page, PageRequest, SandboxStoreError, StartupWorkFilter, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
@@ -18,7 +16,6 @@ use std::time::{Duration, SystemTime};
 use super::sandbox_mongo::MongoSandboxStore;
 
 mod claim;
-mod connection_recovery;
 mod creation_admission;
 mod skill_claim;
 
@@ -263,51 +260,6 @@ impl AgentWorkerStore for MongoSandboxStore {
                 after: AgentId(id),
             }),
         })
-    }
-
-    async fn schedule_agent_connection_recovery_in(
-        &self,
-        scope: &WorkScope<'_>,
-        candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        let observed = &candidate.id;
-        if !scope.accepts(candidate)
-            || observed.sandbox_id != candidate.sandbox_id
-            || request.agent_id != observed.agent_id
-            || request.expected_revision != observed.revision
-            || request.conversation_id != observed.conversation_id
-            || request.runtime_generation != observed.runtime_generation
-        {
-            return Ok(AgentConnectionRecoveryOutcome::Superseded);
-        }
-        let row = self
-            .agents
-            .find_one(doc! {
-                "_id": observed.agent_id.as_str(),
-                "sandbox_id": candidate.sandbox_id.as_str(),
-                "shard_id": i32::from(candidate.shard_id),
-            })
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let Some(row) = row else {
-            return Ok(AgentConnectionRecoveryOutcome::Superseded);
-        };
-        let agent = super::agents::read_agent(&row)?;
-        self.schedule_observed_agent_connection_recovery(request, agent)
-            .await
-    }
-
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        let current = self
-            .get_agent(&request.agent_id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        self.schedule_observed_agent_connection_recovery(request, current)
-            .await
     }
 
     async fn due_agent_work_filtered(

@@ -27,7 +27,7 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
             let at = rfc3339_at(now);
             let mut candidate = created.clone();
             candidate.status = Active;
-            candidate.work.schedule(SandboxWorkStep::None, at.clone());
+            settle_fixture_sandbox_work(at.clone(), &mut candidate);
             candidate.lifecycle.home = Some(confirmed_home(&candidate.id, "fixture-action-matrix"));
             candidate.lifecycle.runtime_generation_high_water = 1;
             match kind {
@@ -36,7 +36,7 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
                     candidate.begin_pause(at.clone(), None).unwrap();
                     candidate.transition(Paused, at.clone(), None).unwrap();
                     candidate.lifecycle.operation = None;
-                    candidate.work.schedule(SandboxWorkStep::None, at.clone());
+                    settle_fixture_sandbox_work(at.clone(), &mut candidate);
                     candidate
                         .begin_revive(SandboxReviveCause::ExplicitRequest, at.clone())
                         .unwrap();

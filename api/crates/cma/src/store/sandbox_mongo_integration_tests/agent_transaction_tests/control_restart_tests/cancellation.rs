@@ -28,8 +28,15 @@ pub(super) async fn exercise_dispatched_teardown(
         .await
         .unwrap()
         .into_agent();
-    assert_eq!(scheduled.status, AgentStatus::Starting);
-    assert_eq!(scheduled.work.step, AgentWorkStep::RestartTeardown);
+    assert_eq!(scheduled.status, AgentStatus::Restarting);
+    let restart = scheduled.operation_lease().unwrap();
+    assert_eq!(restart.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(restart.op_id, acceptance.operation_id);
+    assert_eq!(
+        restart.phase,
+        layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
+    );
+    assert_eq!(restart.op_fence, scheduled.operation_fence());
     assert_eq!(scheduled.work.cleanup_debt, armed.claimed.work.cleanup_debt);
     assert!(scheduled.work.lease.is_none());
     assert!(matches!(
@@ -218,7 +225,14 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
     let AgentControlResult::Scheduled(cancelled) = result.unwrap() else {
         panic!("the teardown must consume the restart atomically");
     };
-    assert_eq!(cancelled.status, AgentStatus::Stopped);
+    assert_eq!(
+        cancelled.status,
+        if delete {
+            AgentStatus::Deleting
+        } else {
+            AgentStatus::Stopped
+        }
+    );
     assert_eq!(cancelled.stopped_at, stopped.stopped_at);
     assert_eq!(cancelled.stop_reason, stopped.stop_reason);
     assert_eq!(cancelled.conversation, stopped.conversation);
@@ -227,14 +241,14 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
     assert_eq!(cancelled.work.next_fence, claimed.work.next_fence);
     assert!(cancelled.work.lease.is_none());
     assert_eq!(cancelled.revision, claimed.revision + 1);
-    assert_eq!(
-        cancelled.work.step,
-        if delete {
-            AgentWorkStep::EnsureProcessClosed
-        } else {
-            AgentWorkStep::None
-        }
-    );
+    if delete {
+        let lease = cancelled.operation_lease().unwrap();
+        assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+        assert_eq!(lease.op_fence, cancelled.operation_fence());
+        assert!(lease.op_fence > claimed.operation_fence());
+    } else {
+        assert!(cancelled.operation_lease().is_none());
+    }
     assert_eq!(
         store.prepare_agent_restart_dispatch(delayed_dispatch).await,
         Err(SandboxStoreError::Conflict)

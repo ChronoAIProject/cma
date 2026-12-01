@@ -6,7 +6,7 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
     MAX_SANDBOX_LIFECYCLE_AGENTS,
 };
-use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
 
 use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
@@ -85,10 +85,7 @@ impl SandboxWorker {
             && mutation.sandbox.credential == current.credential
             && mutation.sandbox.status == current.status
             && mutation.agents.is_empty()
-            && mutation
-                .events
-                .iter()
-                .all(|event| matches!(event, SandboxEventKind::WorkStepFailed { .. }));
+            && mutation.events.is_empty();
         if matches!(
             current.lifecycle.operation,
             Some(layer2_core::sandbox::SandboxLifecycleOperation::Revive { .. })
@@ -128,9 +125,7 @@ impl SandboxWorker {
             Vec::new(),
             SandboxLifecycleAgentScope::Touched,
             at,
-            vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            Vec::new(),
         )
         .await
     }
@@ -198,15 +193,17 @@ impl SandboxWorker {
             )
             .map_err(model_error)?
         };
-        let event = if sandbox.status != next.status && next.status == SandboxStatus::Failed {
-            SandboxEventKind::Failed {
-                failure: recorded_failure,
-            }
+        let events = if next.status == SandboxStatus::Failed {
+            vec![SandboxEventKind::Failed {
+                failure: next.failure.clone().unwrap_or(recorded_failure),
+            }]
+        } else if sandbox.status != next.status {
+            vec![SandboxEventKind::StatusChanged {
+                from: sandbox.status,
+                to: next.status,
+            }]
         } else {
-            SandboxEventKind::WorkStepFailed {
-                step: SandboxWorkStep::RunLifecycleOperation,
-                failure: recorded_failure,
-            }
+            Vec::new()
         };
         self.commit_lifecycle_phase(
             &sandbox,
@@ -214,7 +211,7 @@ impl SandboxWorker {
             Vec::new(),
             SandboxLifecycleAgentScope::Touched,
             stamp,
-            vec![event],
+            events,
         )
         .await?;
         if let Some(telemetry) = telemetry {

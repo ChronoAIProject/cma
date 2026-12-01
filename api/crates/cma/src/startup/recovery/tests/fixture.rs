@@ -1,6 +1,6 @@
 use super::*;
 use base64::Engine as _;
-use cma_service_migrations::{lifecycle_v2, Release};
+use cma_service_migrations::{atomic_lifecycle, Release};
 use dependency::profile;
 use mongodb::{
     bson::{Bson, Document},
@@ -53,7 +53,7 @@ pub(super) fn historical_sandbox(number: u32) -> Document {
     let null = mongodb::bson::Bson::Null;
     doc! {
         "_id": &id, "owner": owner, "name": &name, "document_schema_version": 1_i64, "status": status,
-        "shard_id": i32::from(lifecycle_v2::sandbox_shard_id(&id)), "origin_type": "manual",
+        "shard_id": i32::from(atomic_lifecycle::sandbox_shard_id(&id)), "origin_type": "manual",
         "origin_launch_id": &null, "origin_operation_id": &null,
         "admission_name": &null, "admission_fingerprint": &null, "runtime_version": &null,
         "retired_at": record.get("retired_at").unwrap_or(&null), "purge_after": &null,
@@ -126,8 +126,8 @@ impl Fixture {
             .await
             .unwrap()
             .database(self.db.name());
-        let ledger = self.db.collection::<Document>(lifecycle_v2::LEDGER);
-        let completion_id = format!("completed:{}", lifecycle_v2::MIGRATION_ID);
+        let ledger = self.db.collection::<Document>(atomic_lifecycle::LEDGER);
+        let completion_id = format!("completed:{}", atomic_lifecycle::MIGRATION_ID);
         let completion = ledger
             .find_one(doc! {"_id": &completion_id})
             .await
@@ -316,11 +316,11 @@ impl Fixture {
             &db,
             &uri,
             "fixture_operator",
-            cma_service_migrations::operator_role(db.name(), lifecycle_v2::LEDGER),
+            cma_service_migrations::operator_role(db.name(), atomic_lifecycle::LEDGER),
         )
         .await;
         let operator = Client::with_uri_str(operator_uri.as_str()).await.unwrap();
-        lifecycle_v2::runner(&operator.database(db.name()))
+        atomic_lifecycle::runner(&operator.database(db.name()))
             .await
             .unwrap()
             .activate("Disposable fixture with drained legacy writers")
@@ -331,19 +331,19 @@ impl Fixture {
             &db,
             &uri,
             "fixture_migrator",
-            lifecycle_v2::role(db.name(), true),
+            atomic_lifecycle::role(db.name(), true),
         )
         .await;
         let writer = Client::with_uri_str(writer_uri.as_str()).await.unwrap();
-        let runner = lifecycle_v2::runner(&writer.database(db.name()))
+        let runner = atomic_lifecycle::runner(&writer.database(db.name()))
             .await
             .unwrap();
-        let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
+        let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
         let image = format!(
             "ghcr.io/fixture/cma-agent-manager@sha256:{}",
             "b".repeat(64)
         );
-        lifecycle_v2::apply(
+        atomic_lifecycle::apply(
             &runner,
             &manifest.checksum(),
             Release {

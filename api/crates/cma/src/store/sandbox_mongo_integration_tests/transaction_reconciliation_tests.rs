@@ -31,7 +31,7 @@ async fn generic_transaction_receipts_reconcile_from_one_commit_time_snapshot() 
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(MINUTE.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, MINUTE.into());
+    workspace.work = WorkspaceWorkState::new(MINUTE.into());
     workspace.revision += 1;
     parent.begin_retirement(MINUTE.into()).unwrap();
     let transactions = [

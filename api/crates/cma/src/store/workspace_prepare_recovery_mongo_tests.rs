@@ -194,9 +194,7 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
         .unwrap();
     let mut proposed = workspace(&parent);
     proposed.status = WorkspaceStatus::Preparing;
-    proposed
-        .work
-        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    proposed.work.reset_schedule(NOW.into());
     proposed.ready_at = None;
     proposed.resolved_commit = None;
     store
@@ -445,9 +443,7 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
     ready_for_claim.status = WorkspaceStatus::Preparing;
     ready_for_claim.resolved_commit = None;
     ready_for_claim.ready_at = None;
-    ready_for_claim
-        .work
-        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    ready_for_claim.work.reset_schedule(NOW.into());
     for id in 0..3 {
         let name = format!("refused-{id}");
         let mut refused = ready_for_claim.clone();
@@ -931,9 +927,7 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
     proposed.status = WorkspaceStatus::Preparing;
     proposed.ready_at = None;
     proposed.resolved_commit = None;
-    proposed
-        .work
-        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    proposed.work.reset_schedule(NOW.into());
     store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -1270,7 +1264,7 @@ async fn workspace_effect_custody_refuses_changed_create_and_remove_bindings() {
             target.status = WorkspaceStatus::Preparing;
             target.ready_at = None;
             target.resolved_commit = None;
-            target.work.schedule(WorkspaceWorkStep::Prepare, at.clone());
+            target.work.reset_schedule(at.clone());
             store
                 .admit_workspace(WorkspaceAdmission {
                     binding: None,

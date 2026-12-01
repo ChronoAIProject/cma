@@ -70,6 +70,7 @@ pub(super) fn sandbox_claim(
     let filter = held(
         claimed.id.as_str(),
         claimed.owner.as_str(),
+        "record.work.step",
         mongodb::bson::serialize_to_bson(&claimed.work.step)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
         &lease.holder,
@@ -99,7 +100,8 @@ pub(super) fn workspace_claim(
     let filter = held(
         claimed.id.as_str(),
         claimed.owner.as_str(),
-        mongodb::bson::serialize_to_bson(&claimed.work.step)
+        "record.status",
+        mongodb::bson::serialize_to_bson(&claimed.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
         &lease.holder,
         lease.fence,
@@ -117,7 +119,8 @@ pub(super) fn workspace_claim(
 fn held(
     id: &str,
     owner: &str,
-    step: Bson,
+    phase_field: &str,
+    phase: Bson,
     holder: &str,
     fence: u64,
 ) -> Result<Document, SandboxStoreError> {
@@ -127,9 +130,9 @@ fn held(
     }
     let current = doc! {"$convert":{"input":"$work_lease_expires_at","to":"date",
     "onError":Bson::Null,"onNull":Bson::Null}};
-    Ok(doc! {
+    let mut filter = doc! {
         "_id":id,"owner":owner,"record.owner":owner,"work_pending":true,
-        "record.work.step":step.clone(),"record.work.lease.holder":holder,
+        "record.work.lease.holder":holder,
         "record.work.lease.fence":fence,
         "record.lifecycle.checkpoint_capture":Bson::Null,
         "$nor":[{"record.lifecycle.retirement_archive.verified":{"$type":"null"}}],
@@ -142,11 +145,13 @@ fn held(
             {"$eq":["$record.work.lease.holder",{"$literal":holder}]},
             {"$eq":["$record.work.lease.fence",fence]},
             {"$in":[{"$type":"$record.work.lease.fence"},["int","long"]]},
-            {"$eq":["$record.work.step",{"$literal":step}]},
+            {"$eq":[format!("${phase_field}"),{"$literal":phase.clone()}]},
             {"$eq":["$owner",{"$literal":owner}]},
             {"$eq":["$record.owner",{"$literal":owner}]},
             {"$eq":["$work_lease_expires_at","$record.work.lease.expires_at"]},
             {"$ne":[current.clone(),Bson::Null]}, {"$gt":[current,"$$NOW"]},
         ]},
-    })
+    };
+    filter.insert(phase_field, phase);
+    Ok(filter)
 }

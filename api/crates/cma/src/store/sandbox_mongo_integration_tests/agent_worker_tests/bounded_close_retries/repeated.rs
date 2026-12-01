@@ -2,26 +2,45 @@ use super::*;
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-const CLEANUP_CASES: [(AgentWorkStep, MajorOpKind); 4] = [
-    (AgentWorkStep::CloseProcess, MajorOpKind::StopAgent),
-    (AgentWorkStep::EnsureProcessClosed, MajorOpKind::DeleteAgent),
-    (AgentWorkStep::RemoveHome, MajorOpKind::DeleteAgent),
-    (AgentWorkStep::RemoveWorktree, MajorOpKind::DeleteAgent),
+use layer2_core::sandbox::AgentEffect;
+
+const STOP_CLOSE: (MajorOpKind, AgentEffect, &str) = (
+    MajorOpKind::StopAgent,
+    AgentEffect::CloseProcess,
+    "close_process",
+);
+const CLEANUP_CASES: [(MajorOpKind, AgentEffect, &str); 4] = [
+    STOP_CLOSE,
+    (
+        MajorOpKind::DeleteAgent,
+        AgentEffect::CloseProcess,
+        "ensure_process_closed",
+    ),
+    (
+        MajorOpKind::DeleteAgent,
+        AgentEffect::RemoveHome,
+        "remove_home",
+    ),
+    (
+        MajorOpKind::DeleteAgent,
+        AgentEffect::RemoveWorktree,
+        "remove_worktree",
+    ),
 ];
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn repeated_failure_scan_baseline() {
-    for (step, operation) in CLEANUP_CASES {
+    for (operation, effect, historical_label) in CLEANUP_CASES {
         for conflict in [false, true] {
             let mut f = Fixture::new(1_000).await;
-            position(&mut f, step).await;
-            if step != AgentWorkStep::CloseProcess {
+            position(&mut f, operation, effect).await;
+            if operation != MajorOpKind::StopAgent {
                 f.store
                     .append_agent_log(
                         &f.agent.id,
                         MINUTE.into(),
-                        fixture::retained_failure(step.operation_name(), "runtime_unavailable"),
+                        fixture::retained_failure(historical_label, "runtime_unavailable"),
                     )
                     .await
                     .unwrap();
@@ -93,7 +112,7 @@ async fn repeated_failure_scan_baseline() {
             latencies.sort_unstable();
             let p50_us = latencies[1];
             let p95_us = latencies[3];
-            eprintln!("retry_baseline step={step:?} conflict={conflict} repeated_publications=4 commands={commands} attempts={attempts} inferred_attempts={} scans={} documents={} bytes={} checkouts={checkouts} elapsed_us={elapsed} p50_us={p50_us} p95_us={p95_us} added_lines=0", totals[0], totals[0], totals[1], totals[2]);
+            eprintln!("retry_baseline operation={operation:?} effect={effect:?} conflict={conflict} repeated_publications=4 commands={commands} attempts={attempts} inferred_attempts={} scans={} documents={} bytes={} checkouts={checkouts} elapsed_us={elapsed} p50_us={p50_us} p95_us={p95_us} added_lines=0", totals[0], totals[0], totals[1], totals[2]);
             f.cleanup().await;
         }
     }

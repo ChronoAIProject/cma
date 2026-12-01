@@ -315,7 +315,7 @@ pub use agent_runtime::{
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
-    AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState, AgentWorkStep,
+    AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState,
     ResolvedAgentSkill,
 };
 pub use background_checkpoint::{

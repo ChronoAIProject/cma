@@ -291,7 +291,9 @@ pub(in crate::store) async fn verify_startup_source(
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
         ]},
     };
-    if current != claim.agent
+    // Compare the durable Agent fields here. The operation check below
+    // independently allows a renewal to extend the writer's lease expiry.
+    if record_bson(&current).map_err(invalid)? != record_bson(&claim.agent).map_err(invalid)?
         || current.requested_stop_reason.is_some()
         || store
             .agents

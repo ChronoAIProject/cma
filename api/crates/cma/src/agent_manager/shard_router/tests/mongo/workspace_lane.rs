@@ -202,7 +202,7 @@ pub(super) fn pending_workspace(parent: &Sandbox, id: &str, ready_at: &str) -> W
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(ready_at.into()),
+        work: WorkspaceWorkState::new(ready_at.into()),
         next_worktree_number: 1,
         created_at: ready_at.into(),
         ready_at: None,

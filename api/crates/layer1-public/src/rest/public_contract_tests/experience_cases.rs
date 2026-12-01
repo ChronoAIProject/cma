@@ -10,7 +10,7 @@ use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
     AgentService, AgentStatus, AgentStopReason, SandboxEventKind, SandboxPolicy, SandboxService,
-    SandboxWorkStep, TypedFailure, WorkspaceService, WorktreeStatus,
+    TypedFailure, WorkspaceService, WorktreeStatus,
 };
 use layer2_core::{
     Authorization, Capability, PlatformDefaults, RuntimeCapabilities, RuntimeCapability,
@@ -293,9 +293,10 @@ pub(super) async fn begin_checkpoint(store: &InMemorySandboxStore, id: &layer2_c
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: CAPTURE_AT.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: vec![SandboxEventKind::Historical(serde_json::json!({
+                "type": "work_step_completed",
+                "step": {"kind": "run_lifecycle_operation"},
+            }))],
         })
         .await
         .unwrap();

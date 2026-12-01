@@ -5,9 +5,41 @@ use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
 use crate::store::bindings::mongo_tests;
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use base64::Engine as _;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::*;
+use layer2_core::sandbox::Agent;
 use layer2_core::sandbox::*;
 use sha2::{Digest, Sha256};
+
+pub(in crate::store) fn startup_lease(agent: &Agent, member: &str) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        None,
+        crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        ),
+        MajorOpKind::StartAgent,
+        member.to_owned(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap()
+}
+
+pub(in crate::store) async fn write_open_fence(store: &MongoSandboxStore, agent: &Agent) {
+    let custody = agent.operation_lease().map_or_else(
+        || doc! {"op_fence": i64::try_from(agent.operation_fence()).unwrap()},
+        |lease| mongodb::bson::serialize_to_document(lease).unwrap(),
+    );
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease": custody}},
+        )
+        .await
+        .unwrap();
+}
 
 #[path = "relay_reconnect_tests.rs"]
 mod reconnect;
@@ -118,9 +150,8 @@ impl Fixture {
             .unwrap();
         let revision = agent.revision;
         agent.status = AgentStatus::Ready;
-        agent.work.step = AgentWorkStep::None;
-        agent.work.lease = None;
-        agent.work.next_fence = 2;
+        agent.hydrate_operation_lease(None);
+        agent.hydrate_operation_fence(1);
         agent.conversation.conversation_id = Some(NATIVE.into());
         agent.conversation.runtime_generation = Some(1);
         agent.revision += 1;
@@ -128,6 +159,7 @@ impl Fixture {
             .save_agent(revision, agent.clone())
             .await
             .unwrap();
+        write_open_fence(&self.store, &agent).await;
         agent
     }
 
@@ -178,6 +210,45 @@ async fn mongo_provider_relay_requires_confirmed_native_publication_and_fresh_cu
     );
     assert!(f.source.authenticate_relay(&bearer, false).await.is_err());
     f.source.confirm_open(&attachment, NATIVE).await.unwrap();
+    let relay_filter = doc! {"_id": attachment.provenance_sha256()};
+    let retained = f
+        .store
+        .bindings
+        .tool_relays
+        .find_one(relay_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let evidence = f.source.read_relay(&retained).unwrap();
+    assert_eq!(evidence.request, f.request);
+    assert_eq!(evidence.fence, attachment.scope().2);
+    assert_eq!(evidence.scope.binding_id, f.binding.binding_id);
+    assert_eq!(evidence.scope.binding_generation, f.binding.generation);
+    assert_eq!(evidence.scope.agent_id, f.conversation.agent_id);
+    assert_eq!(evidence.conversation.as_deref(), Some(NATIVE));
+    assert!(evidence.confirmed);
+    let reopened = f.open(&f.source).await;
+    assert_eq!(reopened.scope(), attachment.scope());
+    assert_eq!(f.capability(&reopened), bearer);
+    f.source.confirm_open(&reopened, NATIVE).await.unwrap();
+    assert!(f
+        .source
+        .resolve(
+            &RuntimeHandle("provider-runtime".into()),
+            &f.request,
+            evidence.fence + 1
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        f.store
+            .bindings
+            .tool_relays
+            .find_one(relay_filter)
+            .await
+            .unwrap(),
+        Some(retained)
+    );
     // Confirmed discovery can occur before PublishReady; real effects cannot.
     f.source.authenticate_relay(&bearer, true).await.unwrap();
     assert!(f.source.authenticate_relay(&bearer, false).await.is_err());

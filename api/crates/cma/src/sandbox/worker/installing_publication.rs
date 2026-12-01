@@ -96,7 +96,7 @@ impl ColdCreateReceipt {
             source,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::settled(at.to_owned()),
+            work: WorkspaceWorkState::new(at.to_owned()),
             next_worktree_number: 1,
             created_at: at.to_owned(),
             ready_at: Some(at.to_owned()),

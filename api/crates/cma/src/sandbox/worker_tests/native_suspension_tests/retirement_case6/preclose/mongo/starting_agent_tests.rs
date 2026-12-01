@@ -9,7 +9,7 @@ use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, SandboxStore, WorkspaceStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
-    AgentCleanupDebt, AgentLogKind, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
+    AgentCleanupDebt, AgentEffect, AgentLogKind, AgentStatus, SandboxStatus, WorkspaceStatus,
     Worktree, WorktreeStatus,
 };
 use mongodb::bson::{doc, DateTime, Document};
@@ -122,10 +122,7 @@ async fn exercise(segmented: bool, boundary: StartupBoundary) {
     fixture.child.conversation.conversation_id = None;
     fixture.child.conversation.runtime_generation = None;
     fixture.child.ready_at = None;
-    fixture
-        .child
-        .work
-        .schedule(AgentWorkStep::OpenConversation, rfc3339_at(now));
+    fixture.child.work.ready_at = rfc3339_at(now);
     if matches!(
         boundary,
         StartupBoundary::WorktreeIntent
@@ -133,13 +130,13 @@ async fn exercise(segmented: bool, boundary: StartupBoundary) {
             | StartupBoundary::MismatchedDigest
             | StartupBoundary::LostReply
     ) {
-        let step = if boundary == StartupBoundary::WorktreeIntent {
-            AgentWorkStep::AddWorktree
+        let effect = if boundary == StartupBoundary::WorktreeIntent {
+            AgentEffect::AddWorktree
         } else {
-            AgentWorkStep::OpenConversation
+            AgentEffect::OpenConversation
         };
         fixture.child.work.cleanup_debt.push(AgentCleanupDebt {
-            step,
+            effect,
             operation_id: format!("fixture-startup-{}-1", fixture.child.id),
             request_sha256: if boundary == StartupBoundary::MismatchedDigest {
                 "f".repeat(64)

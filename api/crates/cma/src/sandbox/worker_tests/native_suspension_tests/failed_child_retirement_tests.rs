@@ -8,8 +8,7 @@ use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, Writ
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, WorktreeStore};
 use layer2_core::sandbox::{
-    AgentWorkStep, FirstMessageRecord, SandboxEventKind, TypedFailure, WorkspaceStatus,
-    WorktreeStatus,
+    FirstMessageRecord, SandboxEventKind, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
@@ -105,7 +104,10 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
     if old_fence.is_some() {
         let mut before = child.clone();
         before.status = AgentStatus::Ready;
-        before.work.schedule(AgentWorkStep::None, rfc3339_at(now));
+        before.work.lease = None;
+        before.work.attempts = 0;
+        before.work.ready_at = rfc3339_at(now);
+        before.hydrate_operation_lease(None);
         store.seed_b5_claimed_start(&before).await;
         let command = store.seed_b5_startup_command(&parent, &before).await;
         child.conversation.first_message.clone_from(&first_message);
@@ -448,20 +450,7 @@ async fn seed_children(
         if index == count - 1 && matches!(boundary, Boundary::Starting | Boundary::NextPage) {
             child.status = AgentStatus::Starting;
             child.failure = None;
-            let now = rfc3339_at(at);
-            child
-                .work
-                .schedule(AgentWorkStep::OpenConversation, now.clone());
-            held = Some(
-                child
-                    .work
-                    .claim(
-                        "previous-worker".into(),
-                        &now,
-                        rfc3339_at(at + Duration::from_secs(10)),
-                    )
-                    .unwrap(),
-            );
+            child.work.ready_at = rfc3339_at(at);
         }
         let name = format!("wt-{}", index + 1);
         store
@@ -481,6 +470,9 @@ async fn seed_children(
             .await
             .unwrap();
         store.create_agent(child.clone()).await.unwrap();
+        if child.status == AgentStatus::Starting {
+            held = Some(store.seed_b5_claimed_start(&child).await);
+        }
     }
     (child, held)
 }

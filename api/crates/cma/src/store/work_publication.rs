@@ -19,7 +19,7 @@ pub(super) fn workspace_deadline(
             if claimed.id == workspace.id
                 && claimed.owner == workspace.owner
                 && claimed.sandbox_id == workspace.sandbox_id
-                && claimed.work.step == workspace.work.step
+                && claimed.status == workspace.status
                 && claimed.work.lease.as_ref().is_some_and(|lease| workspace.work.owns(&lease.holder, lease.fence)))
     }) {
         return Ok(None);

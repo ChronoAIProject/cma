@@ -122,9 +122,7 @@ async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_rep
         class: "fixture".into(),
         detail: "fixture".into(),
     });
-    early
-        .work
-        .schedule(SandboxWorkStep::None, early.updated_at.clone());
+    settle_fixture_sandbox_work(early.updated_at.clone(), &mut early);
     early.validate().unwrap();
     fixture
         .harness
