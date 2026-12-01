@@ -178,8 +178,7 @@ impl SandboxTransactionStore for MongoSandboxStore {
             if sandbox.work.lease.is_none() && sandbox.work.attempts == 0
                 && sandbox.work.is_due(event_at)
                 && matches!(sandbox.work.step,
-                    layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation
-                    | layer2_core::sandbox::SandboxWorkStep::StopAgents))
+                    layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation))
             || matches!(&transaction,
             SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
             if sandbox.work.lease.is_none()
@@ -210,24 +209,10 @@ impl SandboxTransactionStore for MongoSandboxStore {
             }
             _ => false,
         };
-        let child_stop_wake = self.missing_runtime_stop_enabled
-            && matches!(
-                &transaction,
-                SandboxTransaction::SaveSandboxAndAppend {
-                    event: layer2_core::sandbox::SandboxEventKind::StatusChanged {
-                        from: layer2_core::sandbox::SandboxStatus::Retiring,
-                        to: layer2_core::sandbox::SandboxStatus::Retiring,
-                    },
-                    ..
-                }
-            );
-        let (stop_wake, retirement) = self.commit_aggregate_transaction(transaction).await?;
-        if child_stop_wake {
-            self.agent_admitted.notify_one();
-        }
+        let retirement = self.commit_aggregate_transaction(transaction).await?;
         // The successful return includes positively reconciled ambiguous commits.
         // A hint grants no authority; discovery and claims still use durable state.
-        if wake || stop_wake || retirement.is_some() {
+        if wake || retirement.is_some() {
             self.sandbox_admitted.notify_one();
         }
         if parent_ready {
@@ -235,11 +220,7 @@ impl SandboxTransactionStore for MongoSandboxStore {
             self.agent_parent_ready.notify_waiters();
             self.access_admitted.notify_one();
         }
-        Ok(if stop_wake {
-            SandboxTransactionOutcome::RetirementMadeDue
-        } else {
-            SandboxTransactionOutcome::Applied
-        })
+        Ok(SandboxTransactionOutcome::Applied)
     }
 }
 
@@ -247,7 +228,7 @@ impl MongoSandboxStore {
     async fn commit_aggregate_transaction(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<(bool, Option<RetirementReceipt>), SandboxTransactionError> {
+    ) -> Result<Option<RetirementReceipt>, SandboxTransactionError> {
         validate_transaction(&transaction)?;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -291,7 +272,6 @@ impl MongoSandboxStore {
                 let _ = session.abort_guarded().await;
                 return Err(error.into());
             }
-            let stop_wake = matches!(&receipt, Receipt::SaveSandbox(_, _, _, Some(_)));
             let mut retirement = match &receipt {
                 Receipt::SaveWorkspace(_, Some(RetirementOutcome::Sealed(receipt))) => {
                     Some(receipt.clone())
@@ -299,7 +279,7 @@ impl MongoSandboxStore {
                 _ => None,
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok((stop_wake, retirement)),
+                CommitOutcome::Committed => return Ok(retirement),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
                     let snapshot_time = session.operation_time().ok_or_else(|| {
@@ -321,7 +301,7 @@ impl MongoSandboxStore {
                         .await
                         .map_err(|error| SandboxTransactionError::Unresolved(error.to_string()))?
                         {
-                            Ok((stop_wake, retirement))
+                            Ok(retirement)
                         } else {
                             Err(SandboxTransactionError::Unresolved(format!(
                                 "sandbox transaction commit remained unknown: {unresolved}"
