@@ -107,10 +107,7 @@ fn sandbox(id: &str, owner: &str, status: SandboxStatus, runtime_version: &str) 
             revoke_debt: Vec::new(),
             sign_in: super::super::SandboxSignInState::NotRequired,
         },
-        work: super::super::SandboxWorkState::new(
-            super::super::SandboxWorkStep::WaitForCredentialRotation,
-            NOW.into(),
-        ),
+        work: super::super::SandboxWorkState::settled(NOW.into()),
         limits: super::super::SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
