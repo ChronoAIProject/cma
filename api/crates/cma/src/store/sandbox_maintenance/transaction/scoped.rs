@@ -182,7 +182,7 @@ impl NumberedAdmission {
                     RetainedPauseCause::SpendStop
                 };
                 let (session, sandbox, _) = store
-                    .stage_retained_pause_with_agents(
+                    .stage_retained_pause_with_agents_at(
                         transaction.into_scope()?,
                         current,
                         RetainedPause {
@@ -193,6 +193,7 @@ impl NumberedAdmission {
                             cause,
                             notice: candidate.lifecycle.paused_notice,
                         },
+                        Some(admission.at_ms),
                     )
                     .await
                     .map_err(lifecycle_error)?;
