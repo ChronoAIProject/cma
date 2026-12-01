@@ -83,6 +83,20 @@ it('keeps each template independently when switching back and forth', async () =
   expect(view.create).not.toHaveBeenCalled();
 });
 
+it('moves focus into the replacement template and announces the switch', async () => {
+  const view = setup();
+  await waitFor(() => expect(screen.queryByText('Checking task creation…')).toBeNull());
+  click('Research a topic');
+  await waitFor(() => expect(screen.getByLabelText('Topic')).toHaveFocus());
+  click('Write a document');
+  await waitFor(() => expect(screen.getByLabelText('Document type')).toHaveFocus());
+  expect(screen.getByText('Template changed to Write a document.')).toHaveAttribute(
+    'aria-live',
+    'polite',
+  );
+  expect(view.create).not.toHaveBeenCalled();
+});
+
 it('converts complete fields exactly, retaining their original whitespace after reload', async () => {
   const view = setup();
   click('Write a document');

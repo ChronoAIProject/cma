@@ -84,7 +84,7 @@ async function fixture(page: Page, baseURL: string, supported = true) {
   });
   return { boundary, writes };
 }
-for (const theme of ['light', 'dark']) {
+for (const theme of ['light', 'dark'] as const) {
   for (const item of cases) {
     test(`LOCAL ${theme}: ${item.id} fields validate before one explicit task`, async ({
       page,
@@ -199,6 +199,46 @@ for (const theme of ['light', 'dark']) {
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);
+    });
+  }
+
+  for (const width of [390, 1600]) {
+    test(`LOCAL ${theme} ${width}: switching templates restores focus and announces the new fields`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { writes } = await fixture(page, baseURL!);
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.goto('/');
+      await settle(page);
+      await selectHomeTemplate(page, 'Research a topic');
+      await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
+      const switcher = page.getByRole('button', { name: 'Templates', exact: true });
+      for (const [item, field, next, offset] of [
+        ['Write a document', 'Document type', 'Subject', 2],
+        ['Research a topic', 'Topic', 'Templates', 0],
+        ['Build a website', 'Project', 'Templates', 3],
+      ] as const) {
+        await switcher.press('Enter');
+        await page.keyboard.press('Home');
+        for (let index = 0; index < offset; index++) await page.keyboard.press('ArrowDown');
+        await expect(page.getByRole('menuitem', { name: item, exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        const first = page.getByLabel(field, { exact: true });
+        await expect(first).toBeFocused();
+        await expect(first).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText(`Template changed to ${item}.`)).toHaveAttribute(
+          'aria-live',
+          'polite',
+        );
+        await page.keyboard.press('Tab');
+        await expect(next === 'Templates' ? switcher : page.getByLabel(next)).toBeFocused();
+      }
+      await expect(page.getByLabel('Project', { exact: true })).toHaveValue('');
+      await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
+      expect(writes).toEqual([]);
     });
   }
 }
