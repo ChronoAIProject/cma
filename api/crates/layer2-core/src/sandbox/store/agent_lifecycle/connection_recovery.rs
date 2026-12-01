@@ -1,4 +1,6 @@
-use super::{Agent, AgentId, AgentStatus, AgentWorkStep, SandboxId, SandboxStoreError};
+use super::{Agent, AgentId, SandboxStoreError};
+use crate::sandbox::{AgentStatus, AgentWorkStep};
+use crate::SandboxId;
 use crate::seconds_from_rfc3339;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
