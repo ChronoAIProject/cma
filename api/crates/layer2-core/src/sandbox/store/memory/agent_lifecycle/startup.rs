@@ -10,6 +10,12 @@ use crate::sandbox::FirstMessageRecord;
 use crate::sandbox::{SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod interruption;
+mod parents;
+pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
+pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
+use parents::same_parents;
+
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryAgentStartup {
     pub lease: Option<ActiveOpLease>,
@@ -26,6 +32,7 @@ pub(in crate::sandbox::store) struct MemoryStartupCommand {
     pub record: AdmittedAgentCommand,
     pub hold: Option<String>,
     pub release_fence: Option<u64>,
+    pub interruption: Option<MemoryStartupInterruption>,
 }
 
 #[derive(Clone)]
@@ -369,34 +376,6 @@ fn hierarchy<'a>(
     .then_some((sandbox, workspace, worktree))
 }
 
-pub(in crate::sandbox::store::memory) fn current_hierarchy(
-    state: &State,
-    claim: &AgentStartupClaim,
-) -> bool {
-    state.agents.get(&claim.agent.id) == Some(&claim.agent)
-        && claim.sandbox_fence.is_none()
-        && claim.workspace_fence.is_none()
-        && hierarchy(state, &claim.agent, WorktreeStatus::Creating).is_some_and(
-            |(sandbox, workspace, worktree)| {
-                same_parents(sandbox, workspace, claim) && worktree == &claim.worktree
-            },
-        )
-}
-
-fn same_parents(sandbox: &Sandbox, workspace: &Workspace, claim: &AgentStartupClaim) -> bool {
-    sandbox.id == claim.sandbox.id
-        && sandbox.created_at == claim.sandbox.created_at
-        && sandbox.runtime.is_some()
-        && sandbox.runtime == claim.sandbox.runtime
-        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
-        && sandbox.lifecycle.runtime_generation_high_water
-            == claim.sandbox.lifecycle.runtime_generation_high_water
-        && workspace.id == claim.workspace.id
-        && workspace.name == claim.workspace.name
-        && workspace.created_at == claim.workspace.created_at
-        && workspace.resolved_commit == claim.workspace.resolved_commit
-}
-
 fn published_matches(
     state: &State,
     claim: &AgentStartupClaim,
@@ -445,11 +424,14 @@ pub(in crate::sandbox::store::memory) fn lease_matches(
     current: &ActiveOpLease,
     claimed: &ActiveOpLease,
 ) -> bool {
+    current.phase == OpExecPhase::Executing && same_custody(current, claimed)
+}
+
+pub(super) fn same_custody(current: &ActiveOpLease, claimed: &ActiveOpLease) -> bool {
     current.op_id == claimed.op_id
         && current.op_kind == claimed.op_kind
         && current.op_fence == claimed.op_fence
         && current.owner_member == claimed.owner_member
-        && current.phase == OpExecPhase::Executing
         && current.phase == claimed.phase
         && current.effect_keys("") == claimed.effect_keys("")
         && current.deadline_at_ms == claimed.deadline_at_ms

@@ -74,7 +74,7 @@ impl HostedAdapter {
         Ok(status)
     }
 
-    pub(super) async fn validate_options(
+    pub(in crate::hosted) async fn validate_options(
         &self,
         handle: &RuntimeHandle,
         options: &crate::RuntimeOptions,

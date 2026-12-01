@@ -59,7 +59,7 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
                 handle: request.handle.clone(),
                 image_sha256: String::new(),
                 spec_fingerprint: String::new(),
-                runtime_contract: "v4".into(),
+                runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.into(),
                 lifecycle: layer3_adapter::RuntimeLifecycle {
                     state: "running".into(),
                     reason: None,

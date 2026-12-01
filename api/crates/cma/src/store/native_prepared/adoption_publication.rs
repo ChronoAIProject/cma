@@ -347,12 +347,14 @@ impl MongoSandboxStore {
         workspace
             .transition(WorkspaceStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
+        workspace.work.reset_schedule(at.to_owned());
         tree.transition(WorktreeStatus::Ready)
             .map_err(create_corrupt)?;
         tree.branch.clone_from(&provider.resources.branch);
         agent.conversation.conversation_id = Some(conversation.to_owned());
         agent.conversation.runtime_generation = Some(ctx.runtime_generation);
         agent.work.settle(at.to_owned());
+        agent.hydrate_operation_fence(lease.op_fence);
         agent
             .transition(AgentStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
@@ -383,6 +385,8 @@ impl MongoSandboxStore {
                 "stream_id": provider.output_stream_id.to_string(),
             },
         );
+        // Workspace removal derives its successor from the completed CreateWorkspace
+        // lease. Ready status and settled scheduling make the admitted pair inert.
         for (collection, row, fence, status, fields) in [
             (
                 &self.workspaces,
@@ -444,6 +448,27 @@ impl MongoSandboxStore {
                 }
                 crate::store::agent_commands::ApplyError::Domain(_) => conflict(),
             })?;
+        }
+        // Command release checks the executing StartAgent lease in this same
+        // transaction. Retain only its fence and completion witness afterward.
+        let fence = signed(lease.op_fence)?;
+        let revision = signed(agent.revision)?;
+        let finished = transition_with_fence_where(
+            &self.agents, session, agent.id.as_str(), lease.op_fence, "ready",
+            doc! {"revision": revision, "op_lease": agent_row.get_document("op_lease").map_err(create_corrupt)?},
+            doc! {"$set": {
+                (crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION): {
+                    "operation_id": &lease.op_id, "op_fence": fence, "observation_generation": revision,
+                }},
+                "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
+                    "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
+                    "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
+                    "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": ""}},
+        )
+        .await
+        .map_err(create_guarded_error)?;
+        if finished != TransitionOutcome::Applied {
+            return Err(conflict());
         }
         Ok(vec![
             SandboxEventKind::WorkspaceReady {

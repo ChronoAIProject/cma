@@ -21,6 +21,14 @@ hosted_backend! {
     install_skill(InstallSkillRequest) -> InstallSkillResponse as InstallSkill;
     rotate_credential(RotateCredentialRequest) -> RotateCredentialResponse as RotateCredential;
     {
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported("pre-Ready Open notices are unavailable".into()))
+    }
+
     async fn exchange_mutation(
         &self,
         _handle: &RuntimeHandle,
