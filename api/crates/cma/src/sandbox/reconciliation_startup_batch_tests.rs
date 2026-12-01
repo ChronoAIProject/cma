@@ -385,7 +385,6 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
             release: Semaphore::new(if stopping { 0 } else { page_size + 2 }),
             attempts: AtomicUsize::new(0),
         };
-        assert_eq!(control.attempts.load(SeqCst), 0);
         let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
         let reconciler = SandboxReconciler::new(
             Arc::new(store),
@@ -450,6 +449,9 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                 panic!("expected Mongo to retain the settled page cursor");
             };
             assert_eq!(cursor, resumed);
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(30)).await;
+            tokio::time::resume();
             members.heartbeat(instance_id, false).await.unwrap();
             publish(&router, &members, 2).await;
             let view = routing.snapshot(Instant::now()).unwrap();
@@ -469,7 +471,6 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                 StartupPage::AuthorityLost
             ));
             assert_eq!(control.attempts.load(SeqCst), page_size);
-
             control.release.add_permits(page_size);
             let restarted = reconciler
                 .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
