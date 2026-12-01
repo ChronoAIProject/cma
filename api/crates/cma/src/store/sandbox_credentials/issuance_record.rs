@@ -2,6 +2,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandbox_transactions::{ApplyError, ReviveIssuanceDisposition};
 use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::Sandbox;
@@ -66,6 +67,107 @@ fn corrupt() -> CredentialCustodyError {
 }
 
 impl MongoSandboxCredentialStore {
+    /// Read original issuance evidence in the caller's R3 transaction.
+    pub(crate) async fn revive_issuance_for_rollback(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        generation: u64,
+    ) -> Result<ReviveIssuanceDisposition, ApplyError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+        let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+        if ctx.sandbox_id != sandbox.id
+            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::FencingRollback
+            || sandbox.credential.next_generation() != Some(generation)
+            || !sandbox.credential.source.is_managed()
+        {
+            return Err(conflict());
+        }
+        let condition = revive_credential_condition(sandbox, generation)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        let phase = crate::store::work_schema::sandbox_phase_filter(
+            "reviving",
+            ctx,
+            OpExecPhase::FencingRollback,
+            true,
+        )
+        .map_err(ApplyError::Domain)?;
+        let parent = self
+            .sandboxes
+            .find_one(doc! { "$and": [phase, condition] })
+            .projection(doc! { "credential_issuance_fence": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        let row = self
+            .intents
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(row) = row else {
+            return match parent.get("credential_issuance_fence") {
+                None | Some(bson::Bson::Int64(0)) | Some(bson::Bson::Int32(0)) => {
+                    Ok(ReviveIssuanceDisposition::NoDispatch)
+                }
+                _ => Err(conflict()),
+            };
+        };
+        let intent = decode(row)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        if intent.owner != sandbox.owner || intent.sandbox_id != sandbox.id {
+            return Err(conflict());
+        }
+        if intent.generation < generation {
+            return Ok(ReviveIssuanceDisposition::NoDispatch);
+        }
+        let key = ctx.keys().credential_issuance_key();
+        if intent.generation != generation
+            || intent.operation_id != key.as_str()
+            || intent.original_fence != ctx.lease.originating_fence()
+        {
+            return Err(conflict());
+        }
+        let IssuanceIdentity::Prepared {
+            provider_identity,
+            request_digest,
+        } = intent.identity
+        else {
+            return Err(conflict());
+        };
+        match intent.state {
+            IssuanceState::Unknown => Ok(ReviveIssuanceDisposition::Unknown {
+                mint_op_id: intent.operation_id,
+                provider_identity,
+                request_digest,
+            }),
+            IssuanceState::Accepted => {
+                let material = self
+                    .collection
+                    .find_one(doc! { "_id": super::credential_id(&sandbox.id, generation) })
+                    .session(session)
+                    .await
+                    .map_err(ApplyError::Driver)?
+                    .ok_or_else(conflict)?;
+                if material.owner != sandbox.owner.as_str()
+                    || material.sandbox_id != sandbox.id.as_str()
+                    || material.generation != i64::try_from(generation).map_err(|_| conflict())?
+                    || material.source != sandbox.credential.source
+                    || !crate::auth::keys::valid_provider_key_id(&material.provider_key_id)
+                {
+                    return Err(conflict());
+                }
+                Ok(ReviveIssuanceDisposition::Accepted {
+                    provider_identity,
+                    provider_key_id: material.provider_key_id,
+                })
+            }
+        }
+    }
+
     pub(crate) async fn reserve_revive_issuance(
         &self,
         sandbox: &Sandbox,
@@ -187,29 +289,10 @@ impl MongoSandboxCredentialStore {
             true,
         )
         .map_err(unavailable)?;
-        let credential = &sandbox.credential;
-        let scope_sha256 = layer2_core::profiles::content_digest(&(
-            &credential.source,
-            credential.effective_reaches(),
-            credential.selected_connection(),
-            credential.service_access_generation_floor(),
-        ))
-        .map_err(unavailable)?;
-        let admitted = doc! {
-            "generation": i64::try_from(generation).map_err(unavailable)?,
-            "scope_sha256": scope_sha256,
-        };
         let predicate = doc! { "$and": [
             phase,
-            doc! {
-                "owner": sandbox.owner.as_str(),
-                "record.credential": bson::serialize_to_document(credential)
-                    .map_err(unavailable)?,
-                "$expr": { "$and": [
-                    { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
-                    { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
-                ]},
-            },
+            revive_credential_condition(sandbox, generation)?,
+            doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
         ] };
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
@@ -235,6 +318,29 @@ impl MongoSandboxCredentialStore {
             }
         }
     }
+}
+
+fn revive_credential_condition(
+    sandbox: &Sandbox,
+    generation: u64,
+) -> Result<Document, CredentialCustodyError> {
+    let credential = &sandbox.credential;
+    let scope_sha256 = layer2_core::profiles::content_digest(&(
+        &credential.source,
+        credential.effective_reaches(),
+        credential.selected_connection(),
+        credential.service_access_generation_floor(),
+    ))
+    .map_err(unavailable)?;
+    let admitted = doc! {
+        "generation": i64::try_from(generation).map_err(unavailable)?,
+        "scope_sha256": scope_sha256,
+    };
+    Ok(doc! {
+        "owner": sandbox.owner.as_str(),
+        "record.credential": bson::serialize_to_document(credential).map_err(unavailable)?,
+        "$expr": { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
+    })
 }
 
 fn validate_revive_issuance(
