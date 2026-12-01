@@ -251,7 +251,7 @@ async fn capacity_later_progress_recaptures_parent_and_publication_before_acknow
         let after = support::snapshot(&store, &completed).await;
         assert_eq!(after.carrier, before.carrier);
         assert_eq!(after.original_publication, before.original_publication);
-        assert_eq!(after.agent.work.step, AgentWorkStep::None);
+        assert!(after.agent.work.is_settled());
         assert_eq!(after.publications, before.publications + u64::from(!retire));
         client.database(&name).drop().await.unwrap();
     }

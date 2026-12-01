@@ -266,7 +266,7 @@ impl Fixture {
             .unwrap();
         let revision = sandbox.revision;
         sandbox.status = SandboxStatus::Active;
-        sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, crate::now_rfc3339());
+        sandbox.work = SandboxWorkState::settled(crate::now_rfc3339());
         sandbox.credential.key_generation = 1;
         sandbox.credential.delivered = true;
         sandbox.credential.current = Some(SandboxCredentialAuthority {
@@ -292,7 +292,7 @@ impl Fixture {
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
         workspace.ready_at = Some(crate::now_rfc3339());
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, crate::now_rfc3339());
+        workspace.work = WorkspaceWorkState::settled(crate::now_rfc3339());
         workspace.revision += 1;
         self.store
             .save_workspace(revision, workspace)

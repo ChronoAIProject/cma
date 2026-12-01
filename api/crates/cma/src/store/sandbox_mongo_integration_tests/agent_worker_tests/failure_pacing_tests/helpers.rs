@@ -12,9 +12,7 @@ pub(super) fn stamp(seconds: u64) -> String {
 
 pub(super) fn scans() -> u64 {
     crate::store::agent_log_telemetry::snapshot(
-        crate::store::agent_log_telemetry::ScanCaller::WorkerPublication(
-            AgentWorkStep::PublishConnection,
-        ),
+        crate::store::agent_log_telemetry::ScanCaller::ConversationPublication,
         true,
     )[0]
 }
