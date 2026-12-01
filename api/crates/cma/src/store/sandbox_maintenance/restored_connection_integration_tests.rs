@@ -29,7 +29,6 @@ fn restored_rotation(sandbox: &mut Sandbox, publish: bool) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_claims_only_proven_restored_connections() {
-    let (client, name, store) = database().await;
     for publish in [false, true] {
         for scenario in [
             "connection",
@@ -43,6 +42,7 @@ async fn runtime_update_mongo_claims_only_proven_restored_connections() {
             "credential",
             "stopped",
         ] {
+            let (client, name, store) = database().await;
             let mut sandbox = active_sandbox(&format!("sbx_restore_{publish}_{scenario}"));
             restored_rotation(&mut sandbox, publish);
             let mut agent = ready_agent(&sandbox, &format!("agt_restore_{publish}_{scenario}"));
@@ -70,10 +70,17 @@ async fn runtime_update_mongo_claims_only_proven_restored_connections() {
                     sandbox.credential.delivered = false;
                     sandbox.credential.pending = sandbox.credential.current.take();
                 }
-                "stopped" => agent.status = AgentStatus::Stopped,
+                "stopped" => {
+                    agent.status = AgentStatus::Stopped;
+                    agent.stopped_at = Some(IDLE_AT.into());
+                    agent.stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
+                }
                 _ => {}
             }
             store.create_sandbox(sandbox.clone()).await.unwrap();
+            store.sandboxes.update_one(doc! {"_id": sandbox.id.as_str()}, doc! {"$set": {
+                "op_lease": crate::store::sandbox_mongo::record_bson(sandbox.operation_lease().unwrap()).unwrap(),
+            }}).await.unwrap();
             let workspace = super::runtime_update_integration_tests::workspace(&sandbox);
             store.create_workspace(workspace.clone()).await.unwrap();
             let tree = Worktree {
@@ -148,7 +155,7 @@ async fn runtime_update_mongo_claims_only_proven_restored_connections() {
                 .unwrap()
                 .unwrap();
             assert!(!parent_row.contains_key("runtime_writer_claim_fence"));
+            client.database(&name).drop().await.unwrap();
         }
     }
-    client.database(&name).drop().await.unwrap();
 }
