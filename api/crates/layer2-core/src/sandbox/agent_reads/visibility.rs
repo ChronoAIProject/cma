@@ -55,8 +55,7 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | ConversationOpened { .. }
         | RuntimeGenerationRetired { .. }
         | SkillInstallationChanged { .. }
-        | WorkStepCompleted { .. }
-        | WorkStepFailed { .. }
+        | Historical { .. }
         | InitialPreparationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
@@ -123,6 +122,52 @@ pub(super) fn shared_transcript(transcript: &mut AgentTranscript) {
 #[cfg(test)]
 #[path = "retained_output_visibility_tests.rs"]
 mod retained_output_tests;
+
+#[cfg(test)]
+mod preparation_tests {
+    use super::*;
+
+    #[test]
+    fn shared_preparation_and_historical_rows_preserve_the_durable_cursor() {
+        use crate::sandbox::{AgentPreparationStage, TypedFailure};
+
+        let failure = TypedFailure {
+            class: "preparation_failed".into(),
+            detail: "private preparation diagnostic".into(),
+        };
+        let stage = AgentPreparationStage::AddWorktree;
+        for kind in [
+            AgentLogKind::InitialPreparationFailed {
+                stage,
+                failure: failure.clone(),
+            },
+            AgentLogKind::Historical {
+                payload: serde_json::json!({
+                    "type": "work_step_failed",
+                    "step": "add_worktree",
+                    "failure": failure,
+                }),
+                preparation_failure: Some((stage, failure.clone())),
+            },
+        ] {
+            let entry = AgentLogEntry {
+                agent_id: crate::AgentId("agent".into()),
+                seq: 8,
+                appended_at: "2026-11-19T00:00:00Z".into(),
+                kind,
+            };
+            let shared = AgentVisibleLogEntry::from_entry(entry.clone(), false);
+            assert_eq!(shared.seq, entry.seq);
+            assert_eq!(shared.appended_at, entry.appended_at);
+            assert!(shared.kind.is_none());
+            assert!(shared.deferred_failure_detail.is_none());
+            assert!(shared.retained_output.is_none());
+
+            let personal = AgentVisibleLogEntry::from_entry(entry.clone(), true);
+            assert_eq!(personal.kind, Some(entry.kind));
+        }
+    }
+}
 
 #[cfg(test)]
 mod credit_failure_tests {
