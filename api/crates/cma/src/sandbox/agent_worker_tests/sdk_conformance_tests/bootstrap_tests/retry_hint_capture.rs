@@ -1,6 +1,9 @@
 use super::*;
 use crate::sandbox::ownership_retry_hint::OwnershipRetryHints;
-use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
+    PROTOCOL_VERSION,
+};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
@@ -50,26 +53,41 @@ async fn bootstrap_workspace_wait_skips_all_retry_hint_reads() {
     .unwrap();
     let fixture = BootstrapHarness::with_store(store.clone(), None).await;
     let agent = fixture.admit(None).await;
-    let authority = manager.acquire(&agent.id).await.unwrap().unwrap();
-    let now = SystemTime::now();
-    let claimed = authority
-        .run(store.claim_agent_work(
-            &agent.id,
-            "bootstrap-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(30)),
-        ))
+    let authority = manager
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
         .await
         .unwrap()
+        .unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard_id),
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    let claim = authority
+        .run(store.claim_in(&scope, &candidate, SystemTime::now(), None))
+        .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.status, AgentStatus::Starting);
-    assert!(claimed.has_no_runtime_effects());
-    assert!(claimed.work.lease.is_some());
+    assert!(claim.is_none());
+    let waiting = fixture.harness.stored(&agent.id).await;
+    assert_eq!(waiting, agent);
+    assert_eq!(waiting.status, AgentStatus::Starting);
+    assert!(waiting.has_no_runtime_effects());
     assert!(store.ownership_retry_hints().is_some());
     let before = reads.load(Ordering::SeqCst);
     assert!(before > 0, "the monitor observed the fixture's claim");
-    assert!(store.capture(&claimed, &authority.token).await.is_none());
+    assert!(store.capture(&waiting, &authority.token).await.is_none());
     assert_eq!(reads.load(Ordering::SeqCst), before);
     client.database(&name).drop().await.unwrap();
 }
