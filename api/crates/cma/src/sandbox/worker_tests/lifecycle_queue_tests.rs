@@ -72,6 +72,8 @@ mod b3_mongo_contracts {
         cancellation_boot: std::sync::Mutex<Option<String>>,
         fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
         absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
+        active_successor: Option<u64>,
+        suspended_generation: std::sync::Mutex<Option<u64>>,
     }
 
     #[async_trait::async_trait]
@@ -134,6 +136,11 @@ mod b3_mongo_contracts {
                 permit.action,
                 layer3_adapter::RuntimeTransitionAction::Suspend
             );
+            if let Some(successor) = self.active_successor {
+                assert!(self.fenced_permit.lock().unwrap().is_some());
+                assert_eq!(request.generation, successor);
+            }
+            *self.suspended_generation.lock().unwrap() = Some(request.generation);
             Ok(())
         }
 
@@ -141,6 +148,15 @@ mod b3_mongo_contracts {
             &self,
             request: &layer3_adapter::RuntimeAdoptionRequest,
         ) -> layer3_adapter::Result<()> {
+            if let Some(successor) = self.active_successor {
+                if request.generation != successor
+                    || *self.suspended_generation.lock().unwrap() != Some(successor)
+                {
+                    return Err(layer3_adapter::AdapterError::Unavailable(
+                        "the revived generation still has compute".into(),
+                    ));
+                }
+            }
             *self.absence_request.lock().unwrap() = Some(request.clone());
             self.checking_absence.notify_one();
             self.compute_absent.notified().await;
@@ -469,7 +485,9 @@ mod b3_mongo_contracts {
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
-        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use layer2_core::sandbox::agent_io::{
+            AgentCommandStore, AgentResponseStatus, CommandFailureCode,
+        };
         use layer2_core::sandbox::lifecycle::OpExecPhase;
         use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
         use mongodb::bson::{doc, Bson, Document};
@@ -520,6 +538,30 @@ mod b3_mongo_contracts {
             .await
             .unwrap();
         assert_eq!(seeded.matched_count, 1);
+        let provider = Arc::new(SuspensionObservation {
+            active_successor: Some(ctx.runtime_generation),
+            ..Default::default()
+        });
+        let source = crate::sandbox::runtime_attachment::retained_runtime_request(
+            &reviving, binding, "test",
+        )
+        .unwrap();
+        let resume_key = ctx.keys().supervisor_operation_key("revive.resume");
+        let resume = provider
+            .prepare_runtime_transition(
+                &source,
+                resume_key.as_str(),
+                layer3_adapter::RuntimeTransitionAction::Resume,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .retained_transition_permit(&ctx, &reviving, Some(&resume))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(resume.clone()))
+        );
 
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
             runtime.clone(),
@@ -569,11 +611,63 @@ mod b3_mongo_contracts {
             .unwrap();
         assert_eq!(fenced.lease.op_fence, ctx.lease.op_fence);
         assert_eq!(fenced.lease.phase, OpExecPhase::FencingRollback);
-        assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert_eq!(
+            peer.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(&agent)
+        );
         let command_id = &command.receipt.envelope.command_id;
         assert_eq!(
             peer.get_command(command_id).await.unwrap().as_ref(),
             Some(&command)
+        );
+        let row = sandboxes.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap(),
+            &[Bson::Document(entry.clone())],
+        );
+
+        let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        let rollback_worker = retained_worker(store.clone(), provider.clone()).await;
+        let prove = rollback_worker.fence_retained_revive_for_rollback(&store, &fenced, &current);
+        tokio::pin!(prove);
+        let receipt = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::select! {
+                () = provider.checking_absence.notified() => {}
+                _ = &mut prove => panic!("rollback returned ahead of successor Pod absence"),
+            }
+            assert_eq!(*provider.fenced_permit.lock().unwrap(), Some(resume));
+            assert_eq!(
+                *provider.suspended_generation.lock().unwrap(),
+                Some(ctx.runtime_generation)
+            );
+            provider.compute_absent.notify_one();
+            prove.await.unwrap().unwrap()
+        })
+        .await
+        .expect("the revived generation must be fenced and suspended");
+        assert_eq!(
+            receipt
+                .publish(&store, &fenced, RollbackCause::EffectRefused, &at)
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert!(paused.runtime.is_none());
+        assert_eq!(paused.lifecycle.home, reviving.lifecycle.home);
+        let retained = paused.retained_runtime_binding().unwrap();
+        assert_eq!(retained.runtime_id, binding.runtime_id);
+        assert_eq!(retained.provision_generation, Some(ctx.runtime_generation));
+        assert!(retained.boot_id.is_none());
+        assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
+        let failed = peer.get_command(command_id).await.unwrap().unwrap();
+        assert_eq!(failed.receipt, command.receipt);
+        assert_eq!(failed.revision, command.revision + 1);
+        assert_eq!(failed.status, AgentResponseStatus::Failed);
+        assert_eq!(
+            failed.work.failure.unwrap().code,
+            CommandFailureCode::RuntimeUnavailable
         );
         let row = sandboxes.find_one(filter).await.unwrap().unwrap();
         assert_eq!(
