@@ -104,7 +104,9 @@ pub(super) fn spawn_observed(
         };
         match authority {
             Some(authority) => {
-                let _ = authority.run(recording).await;
+                if authority.run(recording).await.is_ok() {
+                    return;
+                }
                 if let Some(registry) = cleanup.upgrade() {
                     registry.detach_owner(&authority.token);
                 }
@@ -113,6 +115,117 @@ pub(super) fn spawn_observed(
         }
     });
     (task.abort_handle(), stopped)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn completed_recorder_preserves_successor_with_same_owner() {
+    use super::{LiveAgentConnectionLossHandler, LiveAgentTarget};
+    use layer2_core::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::AgentUpdateOutcome;
+    use layer2_core::RuntimeCapabilities;
+    use layer3_adapter::ConversationInputSender;
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct LossHandler {
+        entered: Notify,
+        release: Notify,
+    }
+    #[async_trait::async_trait]
+    impl LiveAgentConnectionLossHandler for LossHandler {
+        async fn connection_lost(&self, _: LiveAgentAttachmentIdentity) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+    }
+
+    struct IdleRecorder;
+    #[async_trait::async_trait]
+    impl AgentUpdateRecorder for IdleRecorder {
+        async fn record_update(
+            &self,
+            _: &AgentId,
+            _: u64,
+            _: &mut AgentMessageAssembly,
+            _: &ConversationUpdate,
+            _: String,
+        ) -> Result<AgentUpdateOutcome, AgentConversationError> {
+            panic!("the two attachments send no updates");
+        }
+    }
+
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let handler = Arc::new(LossHandler::default());
+    assert!(registry.install_connection_loss_handler(handler.clone()));
+    let coordinator = OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::default()),
+        Member {
+            instance_id: "recorder-owner".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://owner.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    registry.install_ownership(coordinator.clone());
+    let target = LiveAgentTarget {
+        agent_id: AgentId("agt_recorder".into()),
+        conversation_id: "original".into(),
+        runtime_generation: 7,
+    };
+    let authority = coordinator
+        .acquire(&target.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let attach = async |fence, updates| {
+        authority
+            .run(async {
+                let attachment = registry
+                    .attach(
+                        target.agent_id.clone(),
+                        target.conversation_id.clone(),
+                        target.runtime_generation,
+                        fence,
+                        RuntimeCapabilities::default(),
+                        ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                        updates,
+                        Arc::new(IdleRecorder),
+                    )
+                    .unwrap();
+                registry.publish_and_activate(&attachment).unwrap();
+            })
+            .await
+            .unwrap();
+    };
+    let (old_sender, old_updates) = mpsc::channel(1);
+    attach(9, old_updates).await;
+    let old_task = registry.lock().entries[&target.agent_id].task.clone();
+    drop(old_sender);
+    tokio::time::timeout(Duration::from_secs(5), handler.entered.notified())
+        .await
+        .unwrap();
+
+    let (_successor_sender, successor_updates) = mpsc::channel(1);
+    attach(10, successor_updates).await;
+    assert!(registry.owned_target_is_recording(&target, &authority.token));
+
+    handler.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !old_task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(registry.owned_target_is_recording(&target, &authority.token));
 }
 
 async fn restore_assembly(
