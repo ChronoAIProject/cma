@@ -45,26 +45,33 @@ async fn failure_pacing_wakes_changed_agent_and_never_delays_owner_stop() {
     let (client, name) = database("failure_pacing_work_wake").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = ready_conversation_fixture(&store, "work_wake").await;
+    let now = SystemTime::now();
+    let base = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - layer2_core::seconds_from_rfc3339(NOW).unwrap()
+        - 32;
     let observed = observation(&store, &agent).await;
-    fail(&store, &agent.id, 0, Some(observed.clone()), CLASS).await;
-    let prior = fail(&store, &agent.id, 30, Some(observed.clone()), CLASS).await;
+    fail(&store, &agent.id, base, Some(observed.clone()), CLASS).await;
+    let prior = fail(&store, &agent.id, base + 30, Some(observed.clone()), CLASS).await;
     let mut changed = store.get_agent(&agent.id).await.unwrap().unwrap();
     let expected = changed.revision;
     changed.conversation.managed_guidance_revision += 1;
     changed.revision += 1;
-    changed.updated_at = stamp(31);
+    changed.updated_at = stamp(base + 31);
     store.save_agent(expected, changed).await.unwrap();
     assert_eq!(
-        store.due_agent_work(&stamp(31), 1).await.unwrap(),
+        store.due_agent_work(&stamp(base + 31), 1).await.unwrap(),
         vec![agent.id.clone()]
     );
-    let latest = fail(&store, &agent.id, 31, Some(observed.clone()), CLASS).await;
-    assert_eq!(until(&store, &agent.id).await, stamp(61));
+    let latest = fail(&store, &agent.id, base + 31, Some(observed.clone()), CLASS).await;
+    assert_eq!(until(&store, &agent.id).await, stamp(base + 61));
     // A delayed hint writer cannot restore an old streak after a work change.
     crate::store::agent_failure_pacing::record(&store, &prior, &observed)
         .await
         .unwrap();
-    assert_eq!(until(&store, &agent.id).await, stamp(61));
+    assert_eq!(until(&store, &agent.id).await, stamp(base + 61));
     let row = store
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})
@@ -76,24 +83,55 @@ async fn failure_pacing_wakes_changed_agent_and_never_delays_owner_stop() {
         crate::store::agents::read_agent(&row).unwrap(),
         latest.agent
     );
+    use layer2_core::agent_ownership::{OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    let store = store
+        .enable_agent_ownership("stop-worker".into())
+        .await
+        .unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        super::ownership_retry_wake_tests::member("stop-worker"),
+    )
+    .await
+    .unwrap();
+    let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let now = SystemTime::now();
+    let requested_at = layer2_core::rfc3339_at(now);
+    assert!(requested_at < stamp(base + 61));
     store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&latest.agent),
             reason: AgentStopReason::Owner,
-            requested_at: stamp(32),
+            requested_at,
         })
         .await
         .unwrap();
-    assert_eq!(
-        store.due_agent_work(&stamp(32), 1).await.unwrap(),
-        vec![agent.id.clone()]
-    );
-    let stop = store
-        .claim_agent_work(&agent.id, "stop-worker", stamp(32), stamp(632))
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "stop-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let due = store
+        .due_scoped_agent_controls(&scope, now, 1, &Default::default())
+        .await
+        .unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("owner Stop must be due before the connection retry deadline");
+    };
+    assert_eq!(candidate.id, agent.id);
+    let (stop, _, _, _, lease, status, owner_epoch) = authority
+        .run(store.claim_scoped_agent_control(&scope, candidate, now))
         .await
         .unwrap()
+        .unwrap()
         .unwrap();
-    assert_eq!(stop.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(status, AgentStatus::Stopping);
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(lease.owner_member, "stop-worker");
+    assert_eq!(owner_epoch, authority.token.epoch);
     assert_eq!(stop.work.attempts, 0);
     client.database(&name).drop().await.unwrap();
 }
