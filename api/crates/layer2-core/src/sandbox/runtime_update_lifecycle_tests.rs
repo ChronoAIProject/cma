@@ -1,79 +1,9 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::NOW;
 use super::runtime_update_test_support::native;
-use super::store::{
-    validate_lifecycle_mutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
-    SandboxMutationGuard,
-};
 use super::*;
 
 const HOLDER: &str = "runtime-update-test";
-
-const END: &str = "2026-09-05T01:00:00Z";
-
-pub(super) fn step(
-    value: &mut Sandbox,
-    f: impl FnOnce(&mut Sandbox, u64) -> Result<(), SandboxModelError>,
-) {
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    let previous = value.clone();
-    f(value, fence).unwrap();
-    let agent_phase = matches!(
-        previous.lifecycle.operation,
-        Some(
-            SandboxLifecycleOperation::Pause {
-                phase: SandboxPausePhase::PauseAgents,
-                ..
-            } | SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::PauseAgents
-                    | SandboxImageRotationPhase::ConversationReopen
-                    | SandboxImageRotationPhase::QueuedMessageDelivery,
-                ..
-            } | SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::ConversationReopen
-                    | SandboxRevivePhase::QueuedMessageDelivery,
-                ..
-            }
-        )
-    );
-    let mut events = Vec::new();
-    if previous.status != value.status {
-        events = vec![SandboxEventKind::StatusChanged {
-            from: previous.status,
-            to: value.status,
-        }];
-        if value.status == SandboxStatus::Active {
-            events.push(if previous.status == SandboxStatus::Reviving {
-                SandboxEventKind::Revived
-            } else {
-                SandboxEventKind::Rotated {
-                    runtime_version: "image-v2".into(),
-                }
-            });
-        }
-    }
-    let mutation = SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(&previous),
-        sandbox: value.clone(),
-        agents: vec![],
-        agent_scope: if agent_phase {
-            SandboxLifecycleAgentScope::AllLive
-        } else {
-            SandboxLifecycleAgentScope::Touched
-        },
-        appended_at: NOW.into(),
-        events,
-    };
-    validate_lifecycle_mutation(&previous, &[], &mutation).unwrap();
-    let operation = value.operation_lease().cloned();
-    let followup = value.pending_followup_update().map(str::to_owned);
-    let rollback_image = value.lifecycle.rollback_image.clone();
-    let bytes = serde_json::to_vec(value).unwrap();
-    *value = serde_json::from_slice(&bytes).unwrap();
-    value.hydrate_operation_lease(operation);
-    value.hydrate_pending_followup_update(followup).unwrap();
-    value.lifecycle.rollback_image = rollback_image;
-}
 
 pub(super) fn image(digit: char) -> String {
     format!(
@@ -334,7 +264,8 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
     assert!(value.runtime.is_none());
     let recovery = value.in_flight_operation().unwrap();
     assert_eq!(recovery.op_kind, lease.op_kind);
-    assert!(recovery.op_fence >= lease.op_fence);
+    assert_ne!(recovery.op_id, lease.op_id);
+    assert!(recovery.op_fence > lease.op_fence);
     assert_eq!(
         value.admitted_runtime_update_target(),
         Some(image('b').as_str())
