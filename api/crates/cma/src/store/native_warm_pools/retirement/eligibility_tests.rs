@@ -189,11 +189,7 @@ fn same_image_desktop_retirement_distinguishes_selected_and_unresolved_homes() {
 #[test]
 fn drain_requires_completed_original_attachment_not_a_claim_reservation() {
     let (sandbox, target, _) = upgraded();
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Reviving,
-    ] {
+    for status in [SandboxStatus::Provisioning, SandboxStatus::Reviving] {
         let mut pending = sandbox.clone();
         pending.status = status;
         assert!(settled_native_home(&pending, &target).unwrap().is_none());
@@ -274,6 +270,8 @@ fn upgraded_home_with_template_networking_allows_drain_but_keeps_definitions() {
 
 #[test]
 fn upgraded_active_and_paused_users_retain_exact_original_home() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let (mut sandbox, target, image) = upgraded();
     let expected = sandbox
         .lifecycle
@@ -286,6 +284,22 @@ fn upgraded_active_and_paused_users_retain_exact_original_home() {
         panic!("upgraded active user must retain original home")
     };
     assert_eq!(*home, expected);
+
+    let pause = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        1_000,
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(pause.clone()));
+    sandbox.status = SandboxStatus::Pausing;
+    assert!(matches!(
+        owned_home(&sandbox, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
+
     sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
     sandbox.status = SandboxStatus::Paused;
     sandbox.lifecycle.home_recovery = Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
@@ -294,6 +308,7 @@ fn upgraded_active_and_paused_users_retain_exact_original_home() {
         resume_pause: None,
     }));
     sandbox.validate().unwrap();
+    assert_eq!(sandbox.operation_lease(), Some(&pause));
     let Owned::Retained(home) = owned_home(&sandbox, &target, &image).unwrap() else {
         panic!("upgraded paused user must retain original home")
     };
@@ -350,32 +365,30 @@ fn incomplete_allocation_blocks_every_pool_only_until_it_records_its_pool() {
     binding.spec.image.uri = other.plan.spec.image.uri.clone();
     binding.uid = "other-pool-uid".into();
     binding.name = "other-pool".into();
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut pending = sandbox.clone();
-        pending.status = status;
-        // Its recorded pool stays protected, but another pool may now retire.
-        assert!(matches!(
-            owned_home(&pending, &target, &image).unwrap(),
-            Owned::Blocked
-        ));
-        assert!(matches!(
-            owned_home(&pending, &other, &image).unwrap(),
-            Owned::Unrelated
-        ));
-        // Before the pool is recorded, the selection may still be in flight.
-        let mut unrecorded = pending.clone();
-        unrecorded.lifecycle.home.as_mut().unwrap().native_pool = None;
-        assert!(matches!(
-            owned_home(&unrecorded, &other, &image).unwrap(),
-            Owned::Blocked
-        ));
-        let mut homeless = pending.clone();
-        homeless.lifecycle.home = None;
-        assert!(matches!(
-            owned_home(&homeless, &other, &image).unwrap(),
-            Owned::Blocked
-        ));
-    }
+    let mut pending = sandbox.clone();
+    pending.status = SandboxStatus::Provisioning;
+    // Its recorded pool stays protected, but another pool may now retire.
+    assert!(matches!(
+        owned_home(&pending, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
+    assert!(matches!(
+        owned_home(&pending, &other, &image).unwrap(),
+        Owned::Unrelated
+    ));
+    // Before the pool is recorded, the selection may still be in flight.
+    let mut unrecorded = pending.clone();
+    unrecorded.lifecycle.home.as_mut().unwrap().native_pool = None;
+    assert!(matches!(
+        owned_home(&unrecorded, &other, &image).unwrap(),
+        Owned::Blocked
+    ));
+    let mut homeless = pending.clone();
+    homeless.lifecycle.home = None;
+    assert!(matches!(
+        owned_home(&homeless, &other, &image).unwrap(),
+        Owned::Blocked
+    ));
 }
 
 #[test]
