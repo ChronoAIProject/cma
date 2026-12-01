@@ -135,8 +135,12 @@ impl RetainedReviveRollback {
     ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
         use layer2_core::sandbox::store::SandboxStoreError;
 
+        let at_seconds =
+            layer2_core::seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
         if current.status != SandboxStatus::Reviving
             || current.runtime.is_some()
+            || layer2_core::seconds_from_rfc3339(&current.updated_at)
+                .is_none_or(|previous| previous > at_seconds)
             || current.lifecycle.suspended_runtime.as_deref() != Some(&self.source)
             || current
                 .retained_home_recovery()
@@ -160,8 +164,15 @@ impl RetainedReviveRollback {
         next.lifecycle.runtime_provision = None;
         next.hydrate_pending_followup_update(None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        next.transition(SandboxStatus::Paused, at.to_owned(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        // The numbered rollback publishes directly from Reviving to Paused
+        // using the provider proof that was checked above.
+        next.status = SandboxStatus::Paused;
+        next.failure = None;
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.updated_at = at.to_owned();
         next.validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(next)
