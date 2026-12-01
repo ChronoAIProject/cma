@@ -97,7 +97,6 @@ pub(super) async fn revoke(
 
 pub(super) enum MutationTarget {
     Sandbox,
-    Workspace(String, String),
     Slot(String, Option<layer3_adapter::wire::v4::WorktreeTarget>),
     Reopen(String, String),
 }
@@ -123,14 +122,6 @@ impl MutationTarget {
                     scope: MutationScope::Sandbox,
                     slot: None,
                     workspace: None,
-                    worktree: None,
-                })
-            }
-            Self::Workspace(workspace, name) => {
-                return Ok(ResolvedMutationTarget {
-                    scope: MutationScope::Workspace { workspace },
-                    slot: None,
-                    workspace: Some(name),
                     worktree: None,
                 })
             }

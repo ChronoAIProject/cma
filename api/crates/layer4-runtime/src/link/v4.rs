@@ -26,8 +26,6 @@ use super::{
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
     router
         .route(BOOTSTRAP_RUNTIME_PATH, post(bootstrap))
-        .route(INITIALIZE_WORKSPACE_PATH, post(initialize))
-        .route(REMOVE_WORKSPACE_PATH, post(remove))
         .route(
             OPEN_AGENT_COMPLETE_PATH,
             post(open).layer(DefaultBodyLimit::max(super::CONTROL_BODY_BYTES)),
@@ -75,58 +73,6 @@ async fn bootstrap(
         Target::Sandbox,
         fingerprint,
         action!("bootstrap", Preserve, false, bootstrap_runtime_effect),
-    )
-    .await
-}
-
-async fn initialize(
-    State(supervisor): State<Arc<Supervisor>>,
-    headers: HeaderMap,
-    Json(request): Json<InitializeWorkspaceRequest>,
-) -> Response {
-    let target = Target::Workspace(
-        request.request.workspace.workspace_id.clone(),
-        request.request.workspace.name.clone(),
-    );
-    let fingerprint = fingerprint(&request.request);
-    direct(
-        supervisor,
-        headers,
-        request,
-        target,
-        fingerprint,
-        action!(
-            "initialize_workspace",
-            ActivateOnSuccess,
-            true,
-            initialize_workspace_effect
-        ),
-    )
-    .await
-}
-
-async fn remove(
-    State(supervisor): State<Arc<Supervisor>>,
-    headers: HeaderMap,
-    Json(request): Json<RemoveWorkspaceRequest>,
-) -> Response {
-    let target = Target::Workspace(
-        request.request.workspace_id.clone(),
-        request.request.name.clone(),
-    );
-    let fingerprint = fingerprint(&request.request);
-    direct(
-        supervisor,
-        headers,
-        request,
-        target,
-        fingerprint,
-        action!(
-            "remove_workspace",
-            Invalidate,
-            true,
-            remove_workspace_effect
-        ),
     )
     .await
 }
