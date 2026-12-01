@@ -353,6 +353,15 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
     for (name, offered, current) in [("live", 11, 12), ("removed", 20, 21)] {
         assert_eq!(
             ledger
+                .check_mutation_fence(offered, &request(name, Some(name)))
+                .await
+                .unwrap(),
+            Err(layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+                current_fence: current
+            })
+        );
+        assert_eq!(
+            ledger
                 .admit_mutation(offered, request(name, Some(name)))
                 .await
                 .unwrap()
@@ -362,6 +371,11 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
             }
         );
     }
+    ledger
+        .check_mutation_fence(22, &request("removed", Some("removed")))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         ledger
             .admit_mutation(22, request("removed", Some("removed")))
