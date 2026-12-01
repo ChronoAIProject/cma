@@ -247,6 +247,7 @@ pub(crate) enum RollbackCause {
 pub(crate) enum PhaseBError {
     RetryAfter(Duration),
     Fatal,
+    CustodyLost,
 }
 
 /// A transaction result after commit or authoritative readback.
@@ -336,6 +337,7 @@ impl<'a> FencedTimeoutGuard<'a> {
                 let now = (self.now_ms)();
                 let within_budget = now < deadline && Instant::now() < expires;
                 match effect {
+                    Ok(Err(PhaseBError::CustodyLost)) => return Ok(Outcome::Superseded),
                     Ok(Ok(output)) if within_budget => {
                         return Ok(outcome(commit_c(output).await?, Outcome::Published));
                     }

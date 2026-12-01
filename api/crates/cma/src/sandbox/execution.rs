@@ -1,7 +1,12 @@
 //! Dispatch admitted Sandbox operations from their persisted kind and phase.
 
+use layer2_core::agent_ownership::{
+    LifecycleLeaseClaim, LifecycleResource, OwnershipCoordinator, TrackedLifecycleLease,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
@@ -78,6 +83,8 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
 
 pub(crate) struct SandboxOperationDispatcher<'a, E> {
     timeout: FencedTimeoutGuard<'a>,
+    now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
+    renewal: Option<&'a OwnershipCoordinator>,
     effects: &'a E,
 }
 
@@ -89,8 +96,15 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     ) -> Self {
         Self {
             timeout: FencedTimeoutGuard::new(store, now_ms),
+            now_ms,
+            renewal: None,
             effects,
         }
+    }
+
+    pub(crate) fn with_renewal(mut self, renewal: &'a OwnershipCoordinator) -> Self {
+        self.renewal = Some(renewal);
+        self
     }
 
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
@@ -102,7 +116,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
             )
             .into());
         }
-        persisted_sandbox_status(operation)?;
+        let status = persisted_sandbox_status(operation)?;
 
         if operation == RetireSandbox {
             return Ok(match self.effects.resume_retirement(ctx).await? {
@@ -111,32 +125,152 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                 Confirmed::Superseded => Outcome::Superseded,
             });
         }
+        let execution = if ctx.lease.phase == OpExecPhase::Executing {
+            let lease = self.track(ctx, status);
+            if self.renewal.is_some() && lease.is_none() {
+                return Ok(Outcome::Superseded);
+            }
+            lease
+        } else {
+            None
+        };
+        let tracking = Mutex::new(execution);
         self.timeout
             .run(
                 ctx,
                 async {
-                    match operation {
-                        ClaimPreparedSandbox => {
-                            self.effects.create(ctx, CreatePath::Prepared).await
+                    let lease = tracking.lock().unwrap().clone();
+                    let effect = async {
+                        match operation {
+                            ClaimPreparedSandbox => {
+                                self.effects.create(ctx, CreatePath::Prepared).await
+                            }
+                            ProvisionSandbox => self.effects.create(ctx, CreatePath::Cold).await,
+                            PauseSandbox => self.effects.pause(ctx).await,
+                            ReviveSandbox => self.effects.revive(ctx).await,
+                            UpdateSandboxImage => self.effects.update_image(ctx).await,
+                            _ => unreachable!("only timed Sandbox operations reach Phase B"),
                         }
-                        ProvisionSandbox => self.effects.create(ctx, CreatePath::Cold).await,
-                        PauseSandbox => self.effects.pause(ctx).await,
-                        ReviveSandbox => self.effects.revive(ctx).await,
-                        UpdateSandboxImage => self.effects.update_image(ctx).await,
-                        _ => unreachable!("only timed Sandbox operations reach Phase B"),
+                    };
+                    tokio::select! {
+                        biased;
+                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => {
+                            Err(PhaseBError::CustodyLost)
+                        }
+                        output = effect => {
+                            if self.current(ctx, &lease).is_none() {
+                                Err(PhaseBError::CustodyLost)
+                            } else {
+                                output
+                            }
+                        }
                     }
                 },
-                async |rollback| self.effects.fence_and_confirm(rollback).await,
-                async |receipt| self.effects.commit_phase_c(ctx, receipt).await,
+                async |rollback| {
+                    // R1 changed the persisted phase. Release Executing
+                    // registration before acquiring rollback registration.
+                    let previous = tracking.lock().unwrap().take();
+                    let mut rollback = rollback.clone();
+                    if previous.is_some() {
+                        let Some(current) = self.current(ctx, &previous) else {
+                            return Ok(None);
+                        };
+                        rollback.lease.lease_until_ms = current.lease.lease_until_ms;
+                    }
+                    drop(previous);
+                    let lease = self.track(&rollback, status);
+                    if self.renewal.is_some() && lease.is_none() {
+                        return Ok(None);
+                    }
+                    *tracking.lock().unwrap() = lease.clone();
+                    tokio::select! {
+                        biased;
+                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => Ok(None),
+                        output = self.effects.fence_and_confirm(&rollback) => output,
+                    }
+                },
+                async |receipt| {
+                    let Some(current) = self.current(ctx, &tracking.lock().unwrap()) else {
+                        return Ok(Confirmed::Superseded);
+                    };
+                    self.effects.commit_phase_c(&current, receipt).await
+                },
                 async |(proof, receipt), cause| {
                     let mut rollback = ctx.clone();
                     rollback.lease.phase = OpExecPhase::FencingRollback;
+                    let Some(current) = self.current(&rollback, &tracking.lock().unwrap()) else {
+                        return Ok(Confirmed::Superseded);
+                    };
                     self.effects
-                        .commit_phase_r(&rollback, proof, receipt, cause)
+                        .commit_phase_r(&current, proof, receipt, cause)
                         .await
                 },
             )
             .await
+    }
+
+    fn track(
+        &self,
+        ctx: &OperationContext,
+        status: OperationStatus,
+    ) -> Option<Arc<TrackedLifecycleLease>> {
+        self.renewal?
+            .track_lifecycle_lease(LifecycleLeaseClaim {
+                resource: LifecycleResource::Sandbox,
+                resource_id: ctx.resource_id().to_owned(),
+                status: status.as_str().to_owned(),
+                lease: ctx.lease.clone(),
+            })
+            .ok()
+    }
+
+    fn current(
+        &self,
+        original: &OperationContext,
+        tracked: &Option<Arc<TrackedLifecycleLease>>,
+    ) -> Option<OperationContext> {
+        let Some(renewal) = self.renewal else {
+            return Some(original.clone());
+        };
+        if !renewal.is_ready() {
+            return None;
+        }
+        let confirmed = tracked.as_ref()?.subscribe().borrow().clone()?;
+        let mut current = original.clone();
+        current.lease.lease_until_ms = confirmed.lease.lease_until_ms;
+        (current.lease == confirmed.lease && current.lease.lease_until_ms > (self.now_ms)())
+            .then_some(current)
+    }
+}
+
+async fn wait_for_custody_loss(
+    registration: Option<&TrackedLifecycleLease>,
+    now_ms: &(dyn Fn() -> i64 + Send + Sync),
+) {
+    let Some(registration) = registration else {
+        return std::future::pending().await;
+    };
+    let mut watch = registration.subscribe();
+    loop {
+        let Some(until) = watch
+            .borrow_and_update()
+            .as_ref()
+            .map(|claim| claim.lease.lease_until_ms)
+        else {
+            return;
+        };
+        let remaining = until.saturating_sub(now_ms());
+        if remaining <= 0 {
+            return;
+        }
+        tokio::select! {
+            changed = watch.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
+        }
     }
 }
 

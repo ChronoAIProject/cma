@@ -1,13 +1,24 @@
-use std::time::Duration;
-
 use super::{
     execution::{persisted_sandbox_status, SandboxOperationDispatcher, SandboxOperationEffects},
     fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome},
     SandboxWorker,
 };
 use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::sandbox::store::SandboxStoreError;
+use std::sync::Arc;
+use std::time::Duration;
 
 impl SandboxWorker {
+    pub(crate) fn install_lifecycle_renewal(
+        &self,
+        ownership: Arc<OwnershipCoordinator>,
+    ) -> Result<(), SandboxStoreError> {
+        self.lifecycle_renewal.set(ownership).map_err(|_| {
+            SandboxStoreError::InvalidTransaction("Sandbox lease renewal is already registered")
+        })
+    }
+
     /// Execute a persisted claim after scoped acquisition and confirmed receiver custody.
     pub(crate) async fn execute_admitted<E: SandboxOperationEffects>(
         &self,
@@ -25,18 +36,8 @@ impl SandboxWorker {
             Confirmed::StaleFence => return Ok(Outcome::StaleFence),
             Confirmed::Superseded => return Ok(Outcome::Superseded),
         }
-        let mut current = claimed.clone();
         let server_now = phases.server_time_ms().await?;
         let started = tokio::time::Instant::now();
-        if current.lease.lease_until_ms.saturating_sub(server_now) <= 3_000 {
-            // A short pending R2 observation can yield before the periodic
-            // heartbeat. Refresh a lease that would expire before the next sweep.
-            match phases.renew_operation_lease(&current, server_now).await? {
-                Confirmed::Applied(lease) | Confirmed::Replayed(lease) => current.lease = lease,
-                Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-                Confirmed::Superseded => return Ok(Outcome::Superseded),
-            }
-        }
         let clock = || {
             let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
@@ -45,19 +46,28 @@ impl SandboxWorker {
             &claimed.keys(),
             claimed.attempt,
         );
-        let executing = current.clone();
         let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects);
-        let mut run = Box::pin(dispatcher.run(&executing));
-        let renew_after = Duration::from_secs(2);
-        let result = loop {
-            tokio::select! {
-                completed = &mut run => break completed,
-                () = tokio::time::sleep(renew_after) => {
-                    let now_ms = phases.server_time_ms().await?;
-                    match phases.renew_operation_lease(&current, now_ms).await? {
-                        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => current.lease = lease,
-                        Confirmed::StaleFence => break Ok(Outcome::StaleFence),
-                        Confirmed::Superseded => break Ok(Outcome::Superseded),
+        let result = if let Some(ownership) = self.lifecycle_renewal.get() {
+            dispatcher.with_renewal(ownership).run(claimed).await
+        } else {
+            if self.config.renewable_work && !cfg!(test) {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Sandbox lease renewal is unregistered",
+                )
+                .into());
+            }
+            let mut current = claimed.clone();
+            let mut run = Box::pin(dispatcher.run(claimed));
+            loop {
+                tokio::select! {
+                    completed = &mut run => break completed,
+                    () = tokio::time::sleep(Duration::from_secs(2)) => {
+                        let now_ms = phases.server_time_ms().await?;
+                        match phases.renew_operation_lease(&current, now_ms).await? {
+                            Confirmed::Applied(lease) | Confirmed::Replayed(lease) => current.lease = lease,
+                            Confirmed::StaleFence => break Ok(Outcome::StaleFence),
+                            Confirmed::Superseded => break Ok(Outcome::Superseded),
+                        }
                     }
                 }
             }
@@ -69,7 +79,7 @@ impl SandboxWorker {
             owner_epoch = claimed.owner_epoch,
             deadline_at_ms = claimed.lease.deadline_at_ms,
             dispatch_server_time_ms = server_now,
-            lease_until_ms = current.lease.lease_until_ms,
+            admitted_lease_until_ms = claimed.lease.lease_until_ms,
             outcome = ?result.as_ref().ok(),
             "Sandbox operation dispatch completed",
         );
