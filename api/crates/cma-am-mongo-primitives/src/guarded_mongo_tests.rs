@@ -407,6 +407,89 @@ async fn mongo_side_writes_require_current_generation_and_live_status() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
+    use RuntimeGenerationField::{AgentConversation, SandboxProvision};
+    use TransitionOutcome::{Applied, Superseded};
+
+    let (coll, mut session) = fixture().await;
+    let rows = [
+        doc! { "_id": "agent", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "conversation": { GENERATION: 4_i32 } } },
+        doc! { "_id": "sandbox", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": 4_i64 } } },
+        doc! { "_id": "revision", STATUS: "ready", "owner": "owner", "revision": 8, "record": { "conversation": { GENERATION: 4_i64 } } },
+        doc! { "_id": "prior-owner", STATUS: "ready", "owner": "other", "revision": 7, "record": { "conversation": { GENERATION: 4_i64 } } },
+        doc! { "_id": "double", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "conversation": { GENERATION: 4.0 } } },
+        doc! { "_id": "array", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": [4_i64] } } },
+        doc! { "_id": "retired", STATUS: "retired", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": 4_i64 } } },
+        doc! { "_id": "projection-only", STATUS: "ready", "owner": "owner", "revision": 7, GENERATION: 4_i64 },
+    ];
+    coll.insert_many(rows.clone()).await.unwrap();
+    let predicate = doc! { "owner": "owner", "revision": 7 };
+    let mutation = doc! { "$set": { "record.metadata": "synthetic" } };
+    session.start_transaction().await.unwrap();
+
+    for (id, field, generation, expected) in [
+        ("agent", AgentConversation, 3, Superseded),
+        ("agent", SandboxProvision, 4, Superseded),
+        ("agent", AgentConversation, 4, Applied),
+        ("sandbox", SandboxProvision, 4, Applied),
+        ("revision", AgentConversation, 4, Superseded),
+        ("prior-owner", AgentConversation, 4, Superseded),
+        ("double", AgentConversation, 4, Superseded),
+        ("array", SandboxProvision, 4, Superseded),
+        ("retired", SandboxProvision, 4, Superseded),
+        ("projection-only", AgentConversation, 4, Superseded),
+    ] {
+        let actual = side_write_with_generation_where(
+            &coll,
+            &mut session,
+            id,
+            field,
+            generation,
+            predicate.clone(),
+            mutation.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual, expected, "{id}");
+    }
+    for mutation in [
+        doc! { "$set": { "record": Document::new() } },
+        doc! { "$set": { "record.status": "deleted" } },
+        doc! { "$set": { "record.op_lease": { FENCE: 99 } } },
+        doc! { "$rename": { "record.metadata": AgentConversation.path() } },
+    ] {
+        assert!(matches!(
+            side_write_with_generation_where(
+                &coll,
+                &mut session,
+                "agent",
+                AgentConversation,
+                4,
+                predicate.clone(),
+                mutation,
+            )
+            .await,
+            Err(GuardedWriteError::Invalid(_))
+        ));
+    }
+    session.commit_transaction().await.unwrap();
+
+    for mut original in rows {
+        let id = original.get_str("_id").unwrap().to_owned();
+        let stored = coll.find_one(doc! { "_id": &id }).await.unwrap().unwrap();
+        if matches!(id.as_str(), "agent" | "sandbox") {
+            original
+                .get_document_mut("record")
+                .unwrap()
+                .insert("metadata", "synthetic");
+        }
+        assert_eq!(stored, original, "{id}");
+    }
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([

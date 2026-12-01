@@ -34,6 +34,22 @@ pub enum PreemptionOutcome {
     StaleFence,
 }
 
+/// Location of the persisted generation that authorized a metadata write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeGenerationField {
+    AgentConversation,
+    SandboxProvision,
+}
+
+impl RuntimeGenerationField {
+    fn path(self) -> &'static str {
+        match self {
+            Self::AgentConversation => "record.conversation.runtime_generation",
+            Self::SandboxProvision => "record.runtime.provision_generation",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum GuardedWriteError {
     Invalid(String),
@@ -319,6 +335,59 @@ pub async fn side_write_with_generation(
     validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
     let mut filter = doc! { "_id": id, GENERATION: generation };
     filter.extend(nonterminal());
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+/// Apply a metadata write for a persisted Agent or Sandbox generation.
+/// The caller's owner, lineage, revision, and claim predicates are evaluated
+/// in the same update as the generation and nonterminal status.
+pub async fn side_write_with_generation_where(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    field: RuntimeGenerationField,
+    expected_generation: u64,
+    predicate: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    let path = field.path();
+    let generation =
+        crate::signed(expected_generation, path).map_err(GuardedWriteError::Invalid)?;
+    validate_mutation(
+        &mutation,
+        &[
+            LEASE,
+            STATUS,
+            GENERATION,
+            "record.op_lease",
+            "record.status",
+            RuntimeGenerationField::AgentConversation.path(),
+            RuntimeGenerationField::SandboxProvision.path(),
+        ],
+    )?;
+    let mut conditions = vec![nonterminal()];
+    if !predicate.is_empty() {
+        conditions.push(predicate);
+    }
+    let generation_expr = format!("${path}");
+    let filter = doc! {
+        "_id": id,
+        path: generation,
+        "$and": conditions,
+        "$expr": { "$and": [
+            { "$eq": [{ "$type": "$status" }, "string"] },
+            { "$in": [{ "$type": generation_expr }, ["int", "long"]] },
+        ] },
+    };
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+async fn apply_side_write(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    filter: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
     let result = coll
         .update_one(filter, mutation)
         .comment(Bson::from("lifecycle.side_write"))
