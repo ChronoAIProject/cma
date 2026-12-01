@@ -8,12 +8,14 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
+use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::execution_authority;
+use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
@@ -26,8 +28,8 @@ use mongodb::{Client, ClientSession, Collection};
 /// Companion writes for guarded Agent failure publication.
 #[async_trait::async_trait]
 pub(crate) trait AgentStartupWriteCustody: Send + Sync {
-    /// Settle the Worktree, original command and hold, and return the Agent
-    /// projection for Failed publication. All writes use the supplied session.
+    /// Settle the Worktree and return the Failed Agent projection, retaining
+    /// its active operation for the same-session command settlement.
     async fn settle_failed_startup(
         &self,
         claim: &AgentStartupClaim,
@@ -42,6 +44,7 @@ pub(crate) struct AgentStartupWrites {
     agents: Collection<Document>,
     custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
     ownership: std::sync::Arc<MongoAgentOwnership>,
+    commands: std::sync::Arc<MongoSandboxStore>,
 }
 
 impl AgentStartupWrites {
@@ -50,12 +53,14 @@ impl AgentStartupWrites {
         agents: Collection<Document>,
         custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
         ownership: std::sync::Arc<MongoAgentOwnership>,
+        commands: std::sync::Arc<MongoSandboxStore>,
     ) -> Self {
         Self {
             client,
             agents,
             custody,
             ownership,
+            commands,
         }
     }
 
@@ -210,29 +215,43 @@ impl ScopedTimeout<'_> {
         session: &mut ClientSession,
         mutation: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let confirmed = self.write(ctx, session, "starting", mutation).await?;
+        if confirmed == Confirmed::Applied(()) {
+            self.commit(session).await?;
+        }
+        Ok(confirmed)
+    }
+
+    async fn write(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+        status: &str,
+        mutation: Document,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let outcome = cma_am_mongo_primitives::guarded_update!(
+        cma_am_mongo_primitives::guarded_update!(
             &self.writes.agents,
             session,
             ctx.resource_id(),
             ctx.lease.op_fence,
-            "starting",
+            status,
             mutation,
         )
         .await
-        .map_err(write_guard_error)?;
-        let confirmed: Confirmed<()> = outcome.into();
-        if confirmed == Confirmed::Applied(()) {
-            match commit_with(&mut StartupCommit(session)).await {
-                CommitResolution::Committed => {}
-                CommitResolution::Unknown(error)
-                | CommitResolution::Retry(error)
-                | CommitResolution::Failed(error) => return Err(write_unavailable(error)),
-            }
+        .map(Into::into)
+        .map_err(write_guard_error)
+    }
+
+    async fn commit(&self, session: &mut ClientSession) -> Result<(), SandboxStoreError> {
+        match commit_with(&mut StartupCommit(session)).await {
+            CommitResolution::Committed => Ok(()),
+            CommitResolution::Unknown(error)
+            | CommitResolution::Retry(error)
+            | CommitResolution::Failed(error) => Err(write_unavailable(error)),
         }
-        Ok(confirmed)
     }
 
     pub(super) async fn publish_failed(
@@ -289,7 +308,62 @@ impl ScopedTimeout<'_> {
         let Some(mutation) = mutation else {
             return Ok(Confirmed::Superseded);
         };
-        self.update(context, &mut session, mutation).await
+        let applied = self
+            .write(context, &mut session, "starting", mutation)
+            .await?;
+        if applied != Confirmed::Applied(()) {
+            return Ok(applied);
+        }
+        if let Some(receipt) = self.claim.first_command.as_ref() {
+            self.writes
+                .commands
+                .settle_startup_failure(
+                    &mut session,
+                    context.lease.op_fence,
+                    receipt,
+                    self.claim.first_command_hold.as_deref(),
+                    &CommandFailure {
+                        code: CommandFailureCode::AgentUnavailable,
+                        at: rfc3339_at(SystemTime::now()),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    SandboxStoreError::Unavailable(format!(
+                        "Agent startup command settlement failed: {error:?}"
+                    ))
+                })?;
+        } else if self.claim.first_command_hold.is_some() {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent startup funding has no original command",
+            ));
+        }
+        let observation = serialize_to_bson(proof.observation())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let cleared = self
+            .write(
+                context,
+                &mut session,
+                "failed",
+                doc! {
+                    "$set": {"startup_failure_proof": observation},
+                    "$unset": {
+                        "op_lease.op_id": "",
+                        "op_lease.op_kind": "",
+                        "op_lease.owner_member": "",
+                        "op_lease.lease_until_ms": "",
+                        "op_lease.deadline_at_ms": "",
+                        "op_lease.phase": "",
+                        "op_lease.admitted_fence": "",
+                        "startup_receiver_epoch": "",
+                    }
+                },
+            )
+            .await?;
+        if cleared == Confirmed::Applied(()) {
+            self.commit(&mut session).await?;
+        }
+        Ok(cleared)
     }
 }
 

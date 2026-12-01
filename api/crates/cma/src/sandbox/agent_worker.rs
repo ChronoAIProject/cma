@@ -329,6 +329,7 @@ impl AgentWorker {
         agents: mongodb::Collection<mongodb::bson::Document>,
         startup_custody: Arc<dyn AgentStartupWriteCustody>,
         ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
+        commands: Arc<crate::store::MongoSandboxStore>,
     ) -> Result<(), SandboxStoreError> {
         self.scoped_operations
             .set(RegisteredAgentOperations {
@@ -338,6 +339,7 @@ impl AgentWorker {
                     agents,
                     startup_custody,
                     ownership,
+                    commands,
                 ),
             })
             .map_err(|_| {
