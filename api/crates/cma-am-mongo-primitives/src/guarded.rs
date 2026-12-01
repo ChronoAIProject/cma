@@ -169,14 +169,41 @@ pub async fn transition_with_fence(
     expected_status: &str,
     mutation: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
+    transition_with_fence_where(
+        coll,
+        session,
+        id,
+        expected_fence,
+        expected_status,
+        Document::new(),
+        mutation,
+    )
+    .await
+}
+
+/// Conjoin an additional admission predicate with the mandatory lifecycle guards.
+/// A false predicate on a current fence returns [`TransitionOutcome::Superseded`].
+pub async fn transition_with_fence_where(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_fence: u64,
+    expected_status: &str,
+    predicate: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
     let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
     validate_mutation(&mutation, &[FENCE_PATH])?;
+    let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
+    if !predicate.is_empty() {
+        conditions.push(predicate);
+    }
     let filter = doc! {
         "_id": id,
         FENCE_PATH: expected,
         // Aggregation $type reports an array as "array" even when it contains integers.
         "$expr": { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] },
-        "$and": [doc! { STATUS: expected_status }, nonterminal()],
+        "$and": conditions,
     };
     let result = coll
         .update_one(filter, mutation)
