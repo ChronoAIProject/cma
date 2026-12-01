@@ -100,39 +100,26 @@ fn assess_observation(
         .collect()
 }
 
-fn p95_vector(lower: u128, boundary: u128, upper: u128) -> [u128; 100] {
+pub(super) fn p95_vector(lower: u128, boundary: u128, upper: u128) -> [u128; 100] {
     let mut values = [lower; 100];
     values[94] = boundary;
     values[95..].fill(upper);
     values
 }
 
-fn single_sla(row: Row, variant: &str, values: &[u128]) -> Stats {
+pub(super) fn single_sla(row: Row, variant: &str, values: &[u128]) -> Stats {
     assess(row, variant, CaseClass::Sla, &[("e2e", values)])
         .pop()
         .unwrap()
 }
 
-fn verdict(stats: &Stats, id: &str) -> Verdict {
+pub(super) fn verdict(stats: &Stats, id: &str) -> Verdict {
     stats
         .checks
         .iter()
         .find(|check| check.check_id.as_str() == id)
         .unwrap()
         .verdict
-}
-
-#[test]
-fn report_recomputes_thresholds_and_provenance() {
-    let measured = single_sla(
-        Row::Row814,
-        "turn_admit",
-        &p95_vector(20_000_000, 40_000_001, 41_000_000),
-    );
-    assert_eq!(measured.n.get(), 100);
-    assert_eq!(measured.p95_ns.unwrap().get(), 40_000_001);
-    assert_eq!(measured.p95_ms, Some(40.0));
-    assert_eq!(verdict(&measured, "p95"), Verdict::Fail);
 }
 
 #[test]
@@ -396,5 +383,39 @@ fn f25_unstarted_or_missing_fault_does_not_count() {
             ),
             Verdict::Blocked
         );
+    }
+}
+
+pub(super) fn empty_bundle(purpose: crate::alv2::types::Purpose) -> evidence::EvidenceBundle {
+    let mut manifest = fixture::manifest();
+    manifest.purpose = purpose;
+    manifest.cases.clear();
+    evidence::EvidenceBundle {
+        manifest,
+        manifest_sha256: evidence::digest(b"fixture manifest"),
+        samples: vec![],
+        faults: vec![],
+        reconciliation: vec![],
+        input_digests: vec![],
+    }
+}
+
+#[test]
+fn f26_full_required_rows_survive_an_incomplete_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let report = super::report::compute(
+        root.path(),
+        &empty_bundle(crate::alv2::types::Purpose::FullGate),
+    )
+    .unwrap();
+    assert_eq!(report.coverage.rows_required.get(), 19);
+    assert_eq!(report.coverage.rows_reported.get(), 19);
+    assert_eq!(report.coverage.rows_blocked.get(), 19);
+    assert_eq!(report.global_verdict, Verdict::Blocked);
+    for row in report.rows {
+        assert!(row
+            .checks
+            .iter()
+            .any(|check| check.check_id.as_str().starts_with("population.")));
     }
 }

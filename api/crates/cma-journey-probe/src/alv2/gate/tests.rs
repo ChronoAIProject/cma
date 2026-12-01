@@ -99,3 +99,105 @@ fn checksum_verification_rejects_mutation_and_preserves_missing_input() {
         );
     }
 }
+
+#[test]
+fn report_recomputes_thresholds_and_provenance() {
+    use super::validator_fixtures::{p95_vector, single_sla, verdict};
+    use crate::alv2::types::{Row, Verdict};
+    let measured = single_sla(
+        Row::Row814,
+        "turn_admit",
+        &p95_vector(20_000_000, 40_000_001, 41_000_000),
+    );
+    assert_eq!(measured.n.get(), 100);
+    assert_eq!(measured.p95_ns.unwrap().get(), 40_000_001);
+    assert_eq!(measured.p95_ms, Some(40.0));
+    assert_eq!(verdict(&measured, "p95"), Verdict::Fail);
+}
+
+#[test]
+fn review_digest_binds_exact_inputs_and_role_decisions() {
+    use super::validator_fixtures::empty_bundle;
+    use crate::alv2::{evidence, types::Verdict};
+    use serde_json::json;
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let report = super::report::compute(
+        root.path(),
+        &empty_bundle(crate::alv2::types::Purpose::FullGate),
+    )
+    .unwrap();
+    let decision = |role, name: &str, choice| {
+        let bytes = name.as_bytes();
+        fs::write(root.path().join(name), bytes).unwrap();
+        json!({
+            "role": role,
+            "identity_ref": name,
+            "decision": choice,
+            "signed_utc": "2026-01-01T00:00:00Z",
+            "approval_ref": {
+                "path": name,
+                "sha256": evidence::digest(bytes),
+                "locator": null
+            },
+            "review_payload_sha256": &report.review_payload_sha256
+        })
+    };
+    let mut reviews = json!({
+        "schema_version": report.schema_version,
+        "run_id": &report.run_id,
+        "lane": report.lane,
+        "candidate_commit": &report.candidate_commit,
+        "manifest_sha256": &report.manifest_sha256,
+        "review_payload_sha256": &report.review_payload_sha256,
+        "input_digests": &report.input_digests,
+        "approvals": [decision("CMA Local K8s Manager", "fixture-local", "APPROVE")]
+    });
+    let write = |reviews: &serde_json::Value| {
+        fs::write(
+            root.path().join("review-approvals.json"),
+            serde_json::to_vec(reviews).unwrap(),
+        )
+        .unwrap();
+    };
+    let authenticate = |decision: &super::review::Decision, bytes: &[u8]| {
+        if decision.identity_ref.as_str().as_bytes() == bytes {
+            Verdict::Pass
+        } else {
+            Verdict::Fail
+        }
+    };
+    write(&reviews);
+    assert_eq!(
+        super::review::verify(root.path(), &report, authenticate),
+        Verdict::Blocked
+    );
+    reviews["approvals"].as_array_mut().unwrap().push(decision(
+        "CMA Principal Engineer",
+        "fixture-pe",
+        "APPROVE",
+    ));
+    write(&reviews);
+    assert_eq!(
+        super::review::verify(root.path(), &report, authenticate),
+        Verdict::Pass
+    );
+    assert_eq!(
+        super::review::verify(root.path(), &report, |_, _| Verdict::Blocked),
+        Verdict::Blocked
+    );
+
+    reviews["approvals"][1]["decision"] = json!("REJECT");
+    write(&reviews);
+    assert_eq!(
+        super::review::verify(root.path(), &report, authenticate),
+        Verdict::Fail
+    );
+    reviews["approvals"][1]["decision"] = json!("APPROVE");
+    reviews["run_id"] = json!("wrong-scope");
+    write(&reviews);
+    assert_eq!(
+        super::review::verify(root.path(), &report, authenticate),
+        Verdict::Fail
+    );
+}
