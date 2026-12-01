@@ -109,7 +109,7 @@ async fn rotation_keeps_environment_and_conversation_generation_and_supports_pau
         .admit_credential_delivery(&paused, authority.clone())
         .unwrap();
     assert_eq!(rotated.status, SandboxStatus::Paused);
-    assert_eq!(rotated.work.step, SandboxWorkStep::None);
+    assert_eq!(rotated.operation_lease(), paused.operation_lease());
     assert_eq!(rotated.credential.current, Some(authority.clone()));
     assert!(next.credential_delivery_complete(&rotated));
     let mut revoking = rotated.clone();
@@ -136,9 +136,7 @@ async fn rotation_keeps_environment_and_conversation_generation_and_supports_pau
             0 => invalid.owner = SubjectId::new("another-owner"),
             1 => invalid.credential.source = SandboxCredentialSource::Managed,
             2 => invalid.credential.pending = Some(authority.clone()),
-            _ => invalid
-                .work
-                .schedule(SandboxWorkStep::Activate, crate::now_rfc3339()),
+            _ => invalid.status = SandboxStatus::Provisioning,
         }
         assert!(next
             .admit_credential_delivery(&invalid, authority.clone())
