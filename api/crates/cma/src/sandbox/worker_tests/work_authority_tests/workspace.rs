@@ -10,7 +10,7 @@ use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceip
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
 use layer3_adapter::wire::ResponseFrame;
-use layer3_adapter::RuntimeObservation;
+use layer3_adapter::{AdapterError, RuntimeObservation};
 
 #[derive(Clone, Copy)]
 enum PausePoint {
