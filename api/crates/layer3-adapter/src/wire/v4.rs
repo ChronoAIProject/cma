@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fmt};
 use serde::{Deserialize, Serialize};
 
 use super::{FencedReceipt, FencedRequest};
+use crate::stale_turn::StaleTurnTarget;
 use crate::{
     AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt,
     ConversationId, GithubCredentialRoute, HomeFile, HomeSymlink, RuntimeCredential,
@@ -399,6 +400,14 @@ pub struct StopAgentReceipt {
     pub rt_op_id: String,
     pub slot: AgentSlot,
     pub live_processes: u32,
+}
+
+/// Submits a stop for an already accepted prompt using its admitted operation key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleTurnStopRequest {
+    pub rt_op_id: String,
+    pub target: StaleTurnTarget,
 }
 
 pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;
