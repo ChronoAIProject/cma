@@ -242,9 +242,11 @@ async fn recover_remove(
         return Ok(());
     }
     let _removal_writer = supervisor.removal_writer_guard()?;
-    match supervisor.ensure_workspace_idle(&request.name).await {
-        // Keep the original intent pending while allowing the Agent's close
-        // request to run. Recovery will retry after its durable close receipt.
+    match supervisor
+        .ensure_historical_workspace_removal_idle(&request.workspace_id, &request.name)
+        .await
+    {
+        // Keep the original intent pending so the Agent's fenced Stop can settle.
         Err(error) if error.code == "workspace_agent_open" => return Ok(()),
         result => result?,
     }

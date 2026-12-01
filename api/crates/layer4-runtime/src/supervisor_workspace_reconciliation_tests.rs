@@ -1,13 +1,13 @@
 use axum::http::StatusCode;
 use layer3_adapter::wire::v4::{
-    RemoveWorkspaceResponse, RestoreAndReopenBatchResponse, INITIALIZE_WORKSPACE_PATH,
-    REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+    MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchResponse,
+    INITIALIZE_WORKSPACE_PATH, REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-use super::workspace_removal_tests::WorkspaceFixture;
+use super::workspace_removal_tests::{error_code, WorkspaceFixture};
 use crate::config::RuntimeConfig;
 use crate::supervisor::Supervisor;
 use crate::workspace_journal::{self, Begin as WorkspaceBegin};
@@ -72,13 +72,6 @@ async fn restore(fixture: &WorkspaceFixture, fence: u64, key: char, tombstones: 
     assert!(response.receipt.agents.is_empty());
 }
 
-fn error_code(body: &[u8]) -> String {
-    serde_json::from_slice::<Value>(body).unwrap()["code"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
 #[tokio::test]
 async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_canonical_barrier() {
     let fixture = provision("reconcile-archive").await;
@@ -103,7 +96,7 @@ async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_ca
 
     // Startup and receipt replay must leave the physical reconciliation to the
     // recorded tombstone in an admitted retained-home operation.
-    fixture.supervisor.recover_journals().await.unwrap();
+    fixture.supervisor().recover_journals().await.unwrap();
     let replay: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, removal).await;
     assert_eq!(replay, first);
     assert!(target.exists());
@@ -115,17 +108,17 @@ async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_ca
     )
     .await;
     assert!(!target.exists());
-    let (status, _) = fixture.post(
-        INITIALIZE_WORKSPACE_PATH,
-        fixture.request(
-            3,
-            None,
-            json!({"rt_op_id":"e".repeat(64),"workspace":{"workspace_id":"target-id","name":"target",
-                "source":{"type":"init"},"clone_depth":1},"setup":{"commands":[],"timeout_s":5,
-                "total_timeout_s":10,"output_limit":1024}}),
-        ),
-    ).await;
-    assert!(!status.is_success());
+    let (status, body) = fixture
+        .post(
+            INITIALIZE_WORKSPACE_PATH,
+            fixture.initialize_request(2, 'b', "target-id", "target"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<MutationRefusal>(&body).unwrap(),
+        MutationRefusal::StaleFence { current_fence: 3 }
+    );
     assert!(!target.exists());
     assert_eq!(
         std::fs::read(sibling.join("conversation")).unwrap(),
@@ -166,9 +159,13 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
 #[tokio::test]
 async fn stale_same_generation_boot_cannot_reclaim_by_probe_or_replay_and_handover_waits_for_io() {
     let mut fixture = provision("reconcile-stale-boot").await;
-    let old = Arc::clone(&fixture.supervisor);
+    let old_boot = fixture.supervisor().boot_id().to_owned();
     let old_request = fixture.removal(3, 'c', &[]);
-    let held = old.removal_writer_guard().unwrap().unwrap();
+    let held = fixture
+        .supervisor()
+        .removal_writer_guard()
+        .unwrap()
+        .unwrap();
     let attempted = tokio::time::timeout(
         Duration::from_secs(3),
         Supervisor::start(fixture.config.clone(), SupervisorBoundary::default()),
@@ -179,11 +176,25 @@ async fn stale_same_generation_boot_cannot_reclaim_by_probe_or_replay_and_handov
     assert!(fixture.config.home.join("target").exists());
     drop(held);
 
+    let overlap = tokio::time::timeout(
+        Duration::from_secs(3),
+        Supervisor::start(fixture.config.clone(), SupervisorBoundary::default()),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(overlap, Err(error) if error.code == "mutation_ledger_writer_held"));
+    assert!(fixture
+        .supervisor()
+        .removal_writer_guard()
+        .unwrap()
+        .is_some());
+
     fixture.restart().await;
-    assert_ne!(old.boot_id(), fixture.supervisor.boot_id());
+    assert_ne!(old_boot, fixture.supervisor().boot_id());
     for _ in 0..2 {
         assert!(
-            matches!(old.removal_writer_guard(), Err(error) if error.code == "workspace_removal_writer_stale")
+            matches!(crate::workspace_removal_writer::guard(&fixture.config, &old_boot),
+                Err(error) if error.code == "workspace_removal_writer_stale")
         );
         let (status, body) = fixture
             .post(REMOVE_WORKSPACE_PATH, old_request.clone())
@@ -237,7 +248,7 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
         if restart {
             // An absent in-memory bridge does not settle the durable slot.
             fixture
-                .supervisor
+                .supervisor()
                 .bridge("agent-target")
                 .await
                 .unwrap()
@@ -245,10 +256,10 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
                 .await
                 .unwrap();
             fixture.restart().await;
-            assert!(fixture.supervisor.bridge("agent-target").await.is_none());
+            assert!(fixture.supervisor().bridge("agent-target").await.is_none());
             let error = fixture
-                .supervisor
-                .ensure_workspace_idle("target")
+                .supervisor()
+                .ensure_historical_workspace_removal_idle("target-id", "target")
                 .await
                 .unwrap_err();
             assert_eq!(error.code, "workspace_agent_open");
@@ -260,11 +271,25 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
                 restore_request(&fixture, 4, 'd', markers.clone()),
             )
             .await;
-        assert!(!status.is_success(), "{}", String::from_utf8_lossy(&body));
+        let (expected_status, expected_code) = if restart {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "retained_tombstone_writer_unconfirmed",
+            )
+        } else {
+            (StatusCode::BAD_REQUEST, "retained_batch_invalid")
+        };
+        assert_eq!(
+            status,
+            expected_status,
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(error_code(&body), expected_code);
         assert!(path.exists());
         if !restart {
             assert!(!fixture
-                .supervisor
+                .supervisor()
                 .bridge("agent-target")
                 .await
                 .unwrap()
@@ -289,6 +314,8 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
         let fixture = provision(mode).await;
         let config = &fixture.config;
         let marker = config.home.join("target/.git/info/cma-workspace-id");
+        let target_sentinel = config.home.join("target/retained");
+        std::fs::write(&target_sentinel, b"original target").unwrap();
         let outside = config.state_root.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("sentinel"), b"outside").unwrap();
@@ -318,17 +345,17 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
             _ => unreachable!(),
         }
         if matches!(mode, "staged" | "quarantine-link") {
-            // Historical paths are checked when replaying the on-disk journal.
-            let error =
-                crate::workspace_removal_paths::inspect(&config.home, "target-id", "target")
-                    .unwrap_err();
-            assert!(
-                matches!(
-                    error.code.as_str(),
-                    "workspace_removal_path_unsafe" | "workspace_incarnation_ambiguous"
-                ),
-                "{mode}: {error:?}"
-            );
+            assert!(matches!(begin(config), WorkspaceBegin::New(_)));
+            fixture.supervisor().recover_journals().await.unwrap();
+            let WorkspaceBegin::Failed(error) = begin(config) else {
+                panic!("{mode} must settle the exact historical removal as refused");
+            };
+            let expected = match mode {
+                "staged" => "workspace_incarnation_ambiguous",
+                _ => "workspace_removal_path_unsafe",
+            };
+            assert_eq!(error.code, expected);
+            assert_eq!(std::fs::read(&target_sentinel).unwrap(), b"original target");
         } else {
             let (status, body) = fixture
                 .post(REMOVE_WORKSPACE_PATH, fixture.removal(3, 'c', &[]))
@@ -381,8 +408,8 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
     assert!(target.exists());
     assert!(agent_home.exists());
     assert_ne!(
-        replacement.supervisor.boot_id(),
-        original.supervisor.boot_id()
+        replacement.supervisor().boot_id(),
+        original.supervisor().boot_id()
     );
     assert_eq!(config.generation, source.generation + 1);
     restore(
