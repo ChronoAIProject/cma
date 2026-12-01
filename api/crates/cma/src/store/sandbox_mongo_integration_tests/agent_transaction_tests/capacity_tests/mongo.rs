@@ -281,9 +281,9 @@ fn advance(current: &Agent, next: AgentWorkStep, at: &str) -> AgentWorkMutation 
         worktree: None,
         appended_at: at.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepCompleted {
-            step: current.work.step,
-        }],
+        agent_logs: vec![retained_cleanup_completion(
+            current.work.step.operation_name(),
+        )],
     }
 }
 

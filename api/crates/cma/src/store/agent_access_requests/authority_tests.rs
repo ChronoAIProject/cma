@@ -59,11 +59,11 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         .unwrap();
     let mut pending = store.get_sandbox(&before.id).await.unwrap().unwrap();
     assert!(pending.needs_service_access_credential());
-    pending.status = SandboxStatus::CredentialRotating;
-    pending.work.schedule(
-        layer2_core::sandbox::SandboxWorkStep::MintRotatedCredential,
-        layer2_core::now_rfc3339(),
-    );
+    assert_eq!(pending.status, SandboxStatus::Active);
+    let mut credential = pending.credential.current.clone().unwrap();
+    credential.generation = pending.credential.next_generation().unwrap();
+    pending.credential.key_generation = credential.generation;
+    pending.credential.pending = Some(credential);
     pending.validate().unwrap();
     store
         .sandboxes

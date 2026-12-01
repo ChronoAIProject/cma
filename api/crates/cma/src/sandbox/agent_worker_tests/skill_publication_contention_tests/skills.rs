@@ -120,9 +120,9 @@ async fn skill_result_refuses_changed_intent_claim_or_parent_after_native_effect
                 assert_eq!(saved.requested_stop_reason, Some(AgentStopReason::Owner));
             } else {
                 assert_eq!(saved.stop_reason, Some(AgentStopReason::Owner));
-                assert_eq!(saved.work.step, AgentWorkStep::EnsureProcessClosed);
+                assert_eq!(saved.status, AgentStatus::Deleting);
             }
-            assert_ne!(saved.work.step, AgentWorkStep::InstallSkill);
+            assert!(saved.work.pending_skill().is_none());
         } else {
             assert_eq!(
                 installation.status,

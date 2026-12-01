@@ -1,7 +1,6 @@
 use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverBackend, ReceiverEffect};
 use super::*;
-use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use mongodb::bson::{doc, Document};
 
@@ -19,7 +18,7 @@ async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBacke
 async fn eof_before_publication_commit_keeps_recovery_durable() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let fence = fixture.settled_fence(&ready.id).await;
     let probe = Arc::new(ConnectionLossProbe::default());
     assert!(harness
@@ -83,7 +82,7 @@ async fn eof_before_publication_commit_keeps_recovery_durable() {
 async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let fence = fixture.settled_fence(&ready.id).await;
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let old = harness.registry.published_attachment(&target).unwrap();
@@ -109,7 +108,7 @@ async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
 async fn publication_after_durable_update_does_not_backdate_or_retry_the_connection() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let (entered, release) = receiver.pause_attach();
     let (attached, confirmed) = tokio::join!(fixture.reconcile(), async {
         tokio::time::timeout(Duration::from_secs(5), entered.notified())
@@ -140,7 +139,7 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
 async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
@@ -162,7 +161,7 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
 async fn missing_staged_stream_reconnects_before_publication() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert!(!harness.registry.target_is_staged(&target));
     assert!(!harness.registry.published_target_is_attached(&target));
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -177,7 +176,7 @@ async fn missing_staged_stream_reconnects_before_publication() {
 async fn staged_stream_does_not_bypass_durable_open_receipt() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let agents = fixture.scope.database.collection::<Document>("agents");
     let updated = agents
         .update_one(
@@ -254,7 +253,7 @@ async fn promoted_staged_stream_reports_eof_with_its_publication_authority() {
 async fn target_is_attached_ignores_unpublished_staged_entries_so_reconcile_recovers() {
     let (fixture, ready, receiver) = ready_fixture().await;
     let harness = &fixture.scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let fence = fixture.settled_fence(&ready.id).await;
     let authority = fixture
         .scope

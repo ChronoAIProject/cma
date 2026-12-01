@@ -62,6 +62,7 @@ pub(super) struct PublicationReceipt {
     pub(super) worktree: Option<Worktree>,
     pub(super) logs: Vec<AgentLogEntry>,
     pub(super) event: Option<SandboxEvent>,
+    pub(super) retirement_woken: bool,
     pub(super) sign_in_sandbox: Option<Sandbox>,
 }
 
@@ -462,6 +463,10 @@ async fn apply_publication_observed(
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
         adoption.bind_sandbox_event(store, event, session).await?;
     }
+    let retirement_woken = match &event {
+        Some(event) => super::retirement_stop_wake::after_agent_stop(store, session, event).await?,
+        None => false,
+    };
     Ok(PublicationReceipt {
         segmented,
         agent: final_agent,
@@ -471,6 +476,7 @@ async fn apply_publication_observed(
             .map(|versioned| versioned.worktree.clone()),
         logs,
         event,
+        retirement_woken,
         sign_in_sandbox,
     })
 }

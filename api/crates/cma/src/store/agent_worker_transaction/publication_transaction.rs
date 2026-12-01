@@ -383,6 +383,7 @@ async fn run_transaction(
                     "committed",
                 );
                 crate::telemetry::work::published(&receipt.logs, "committed");
+                notify_retirement(store, &receipt);
                 return Ok(Completion::Published);
             }
             CommitOutcome::Retry(error) => {
@@ -423,6 +424,7 @@ async fn run_transaction(
                             "reconciled",
                         );
                         crate::telemetry::work::published(&receipt.logs, "reconciled");
+                        notify_retirement(&store, &receipt);
                         Ok(Completion::Published)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
@@ -452,4 +454,11 @@ async fn run_transaction(
 
 fn positively_aborted(error: &mongodb::error::Error) -> bool {
     is_transient(error) && !error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT)
+}
+
+fn notify_retirement(store: &MongoSandboxStore, receipt: &PublicationReceipt) {
+    if receipt.retirement_woken {
+        tracing::debug!(sandbox_id = %receipt.agent.sandbox_id, "Last Agent stop woke retirement");
+        store.sandbox_admitted.notify_one();
+    }
 }
