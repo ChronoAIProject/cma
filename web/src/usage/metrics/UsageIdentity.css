@@ -5,12 +5,16 @@
   gap: 4px;
   min-width: 0;
 }
-.usage-identity > code {
+.usage-identity__value,
+.usage-identity__full {
   max-width: calc(100% - 40px);
   font: 12px/20px var(--ds-font-family-code);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.usage-identity__value code {
+  font: inherit;
 }
 .usage-identity .usage-identity__full {
   max-width: 100%;
@@ -21,7 +25,7 @@
   width: 100%;
   font: var(--dsw-font-xs-13);
 }
-.usage-identity code:focus-visible {
+.usage-identity__value:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 4px;
   border-radius: 4px;

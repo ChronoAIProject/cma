@@ -136,9 +136,17 @@ test.describe('Operations custom Usage range', () => {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
         await page.clock.setFixedTime(new Date('2026-11-30T00:01:00+08:00'));
         await page.goto('/operations?tab=sandboxes');
+        const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
         await expect(
-          page.getByRole('button', { name: 'Research Sandbox', exact: true }),
+          dashboard.getByRole('button', { name: 'Research Sandbox', exact: true }),
         ).toBeVisible();
+        const identifier = dashboard.getByRole('group', { name: /^Sandbox ID: / });
+        await expect(identifier).toBeVisible();
+        await identifier.focus();
+        await page.keyboard.press('Tab');
+        await expect(
+          dashboard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
+        ).toBeFocused();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
 
         const form = page.getByRole('form', { name: 'Usage filters' });
