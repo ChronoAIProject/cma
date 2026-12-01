@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep,
+    SandboxWorkLease,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +38,70 @@ pub struct SandboxBackgroundCheckpoint {
     pub plan: SandboxBackgroundCheckpointPlan,
     pub progress: SandboxBackgroundCheckpointProgress,
     pub started_at: String,
-    pub work: SandboxWorkState,
+    pub work: BackgroundCheckpointWork,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundCheckpointWork {
+    pub ready_at: String,
+    pub next_fence: u64,
+    pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<SandboxWorkLease>,
+    #[serde(
+        default,
+        skip_serializing,
+        rename = "step",
+        deserialize_with = "read_export_marker"
+    )]
+    _historical_marker: (),
+}
+
+fn read_export_marker<'de, D: serde::Deserializer<'de>>(value: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", deny_unknown_fields)]
+    enum Marker {
+        #[serde(rename = "run_lifecycle_operation")]
+        OfflineExport,
+    }
+    Marker::deserialize(value).map(|_| ())
+}
+
+impl BackgroundCheckpointWork {
+    pub fn is_due(&self, at: &str) -> bool {
+        self.ready_at.as_str() <= at
+            && self
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.expires_at.as_str() <= at)
+    }
+
+    fn claim(
+        &mut self,
+        holder: String,
+        at: &str,
+        expires_at: String,
+    ) -> Result<(), SandboxModelError> {
+        if holder.trim().is_empty() || expires_at.as_str() <= at || !self.is_due(at) {
+            return Err(invalid());
+        }
+        let fence = self.next_fence;
+        self.next_fence = fence.checked_add(1).ok_or_else(invalid)?;
+        self.lease = Some(SandboxWorkLease {
+            holder,
+            fence,
+            expires_at,
+        });
+        Ok(())
+    }
+
+    fn release(&mut self, ready_at: String) -> Result<(), SandboxModelError> {
+        self.attempts = self.attempts.checked_add(1).ok_or_else(invalid)?;
+        self.ready_at = ready_at;
+        self.lease = None;
+        Ok(())
+    }
 }
 
 impl SandboxBackgroundCheckpoint {
@@ -122,8 +185,6 @@ impl SandboxBackgroundCheckpoint {
             || self.plan.snapshot.capture_id
                 != format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch)
             || crate::seconds_from_rfc3339(&self.started_at).is_none()
-            || self.work.step != SandboxWorkStep::RunLifecycleOperation
-            || self.work.execution.is_some()
             || self.work.next_fence == 0
             || crate::seconds_from_rfc3339(&self.work.ready_at).is_none()
             || self.work.lease.as_ref().is_some_and(|lease| {
@@ -212,7 +273,13 @@ impl Sandbox {
             plan,
             progress: SandboxBackgroundCheckpointProgress::default(),
             started_at: at.clone(),
-            work: SandboxWorkState::new(SandboxWorkStep::RunLifecycleOperation, at.clone()),
+            work: BackgroundCheckpointWork {
+                ready_at: at.clone(),
+                next_fence: 1,
+                attempts: 0,
+                lease: None,
+                _historical_marker: (),
+            },
         };
         if !capture.source_is_current(self) {
             return Err(invalid());
@@ -259,7 +326,7 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(invalid)?;
         capture.progress = progress;
-        capture.work.retry(holder, fence, ready_at)?;
+        capture.work.release(ready_at)?;
         self.publish_background_change(next, at)
     }
 
@@ -290,7 +357,7 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(invalid)?;
         capture.progress.published = true;
-        capture.work.retry(holder, fence, at.clone())?;
+        capture.work.release(at.clone())?;
         self.publish_background_change(next, at)
     }
 
@@ -321,13 +388,9 @@ impl Sandbox {
             .background_checkpoint
             .as_deref()
             .ok_or_else(invalid)?;
-        if !capture.work.owns(holder, fence)
-            || capture
-                .work
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= at)
-        {
+        if capture.work.lease.as_ref().is_none_or(|lease| {
+            lease.holder != holder || lease.fence != fence || lease.expires_at.as_str() <= at
+        }) {
             return Err(invalid());
         }
         Ok(capture)

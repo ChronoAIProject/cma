@@ -325,8 +325,15 @@ fn background_checkpoint_restart_preserves_snapshot_uid_and_rejects_expired_work
         )
         .is_err());
     assert_eq!(value, before);
-    let mut reopened: Sandbox =
-        serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut stored = serde_json::to_value(&value).unwrap();
+    let stored_work = &mut stored["lifecycle"]["background_checkpoint"]["work"];
+    assert!(stored_work.get("step").is_none());
+    stored_work["step"] = serde_json::json!({"kind": "provision_runtime"});
+    assert!(serde_json::from_value::<Sandbox>(stored.clone()).is_err());
+    stored["lifecycle"]["background_checkpoint"]["work"]["step"] =
+        serde_json::json!({"kind": "run_lifecycle_operation"});
+    let mut reopened: Sandbox = serde_json::from_value(stored).unwrap();
+    assert_eq!(reopened, before);
     reopened
         .claim_background_checkpoint(
             "replacement-worker".into(),
