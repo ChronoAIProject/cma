@@ -2,6 +2,7 @@
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 #[cfg(test)]
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+use crate::store::sandbox_transactions::ApplyError as AdmissionError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -22,11 +23,9 @@ use super::super::sandbox_mongo::{
 };
 use super::super::sandboxes::read_sandbox;
 use super::evidence::fence_live_agents;
-#[cfg(test)]
-use super::evidence::live_activities;
 use super::transaction::{ApplyError, MaintenanceReceipt};
 #[cfg(test)]
-use layer2_core::sandbox::store::{apply_consented_quiet_pause, SandboxMaintenanceApplication};
+use layer2_core::sandbox::store::SandboxMaintenanceApplication;
 
 struct Receipt {
     maintenance: MaintenanceReceipt,
@@ -37,6 +36,7 @@ enum Error {
     Access(AgentAccessError),
     Maintenance(ApplyError),
 }
+
 impl From<AgentAccessError> for Error {
     fn from(error: AgentAccessError) -> Self {
         Self::Access(error)
@@ -66,9 +66,6 @@ impl Error {
 }
 fn driver(error: mongodb::error::Error) -> Error {
     ApplyError::Driver(error).into()
-}
-fn domain(error: SandboxStoreError) -> Error {
-    ApplyError::Domain(error).into()
 }
 
 #[derive(Clone, Copy)]
@@ -201,7 +198,7 @@ async fn apply(
         .transpose()
         .map_err(driver)?
         .ok_or(AgentAccessError::NotFound)?;
-    let current = read_sandbox(&document).map_err(domain)?;
+    let current = read_sandbox(&document).map_err(ApplyError::Domain)?;
     let complete = |access: AgentAccessRecord, outcome| Receipt {
         maintenance: MaintenanceReceipt {
             sandbox: current.clone(),
@@ -282,42 +279,41 @@ async fn apply(
         key_scope,
         &record.id,
     );
+    let admitted_at_ms = document
+        .get_datetime("admission_clock")
+        .map_err(|_| AgentAccessError::Unavailable)?
+        .timestamp_millis();
+    #[cfg(test)]
+    let mut checked_pause_lease = None;
     match action {
         #[cfg(test)]
         Action::Pause => {
-            let approved = record.approved_services()?;
-            if current
-                .credential
-                .effective_reaches()
-                .iter()
-                .any(|service| !approved.contains(service))
-            {
-                return Err(AgentAccessError::Invalid.into());
-            }
-            let activities = live_activities(store, &agents, session, &requested_at).await?;
-            let result = apply_consented_quiet_pause(
+            let result = tests::validate_quiet_pause(
+                store,
+                session,
                 &current,
-                &activities,
-                &record.requester.owner,
+                &record,
+                &agents,
                 &requested_at,
                 || {
-                    let now = document
-                        .get_datetime("admission_clock")
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                        .timestamp_millis();
                     layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
                         current.operation_lease(),
                         operation_id.clone(),
                         MajorOpKind::PauseSandbox,
                         member.clone(),
-                        now,
+                        admitted_at_ms,
                     )
                     .ok_or(SandboxStoreError::Conflict)
                 },
             )
-            .map_err(domain)?;
-            if let SandboxMaintenanceApplication::Complete(outcome) = result {
-                return Ok(complete(record, outcome));
+            .await?;
+            match result {
+                SandboxMaintenanceApplication::Complete(outcome) => {
+                    return Ok(complete(record, outcome));
+                }
+                SandboxMaintenanceApplication::Persist { sandbox, .. } => {
+                    checked_pause_lease = sandbox.operation_lease().cloned();
+                }
             }
         }
         Action::Revive => {
@@ -361,7 +357,7 @@ async fn apply(
         #[cfg(test)]
         Action::Pause => {
             store
-                .stage_retained_pause(
+                .stage_retained_pause_at(
                     session,
                     &current,
                     RetainedPause {
@@ -372,12 +368,19 @@ async fn apply(
                         cause: RetainedPauseCause::Manual,
                         notice: Some("Applying your approved service access update.".into()),
                     },
+                    Some(admitted_at_ms),
+                    |lease| {
+                        if checked_pause_lease.as_ref() != Some(lease) {
+                            return Err(AdmissionError::Domain(SandboxStoreError::Conflict));
+                        }
+                        Ok(())
+                    },
                 )
                 .await
         }
         Action::Revive => {
             store
-                .admit_same_image_revive(
+                .admit_same_image_revive_at(
                     session,
                     &current,
                     SameImageRevive {
@@ -388,13 +391,14 @@ async fn apply(
                         at: &requested_at,
                         pending_followup_update: None,
                     },
+                    Some(admitted_at_ms),
                 )
                 .await
         }
     }
     .map_err(|error| match error {
-        crate::store::sandbox_transactions::ApplyError::Domain(error) => domain(error),
-        crate::store::sandbox_transactions::ApplyError::Driver(error) => driver(error),
+        AdmissionError::Domain(error) => Error::Maintenance(ApplyError::Domain(error)),
+        AdmissionError::Driver(error) => driver(error),
     })?;
     let event_seq = last_seq.checked_add(1).ok_or(AgentAccessError::Conflict)?;
     let event_row = store
@@ -404,7 +408,7 @@ async fn apply(
         .await
         .map_err(driver)?
         .ok_or(AgentAccessError::Conflict)?;
-    let event = read_event(&event_row).map_err(domain)?;
+    let event = read_event(&event_row).map_err(ApplyError::Domain)?;
     if event.appended_at != sandbox.updated_at
         || event.kind
             != (layer2_core::sandbox::SandboxEventKind::StatusChanged {
@@ -425,16 +429,14 @@ async fn apply(
         .checked_add(1)
         .filter(|revision| *revision <= i64::MAX as u64)
         .ok_or(AgentAccessError::Unavailable)?;
-    record.phase = match action {
-        #[cfg(test)]
-        Action::Pause => AgentAccessPhase::Pausing,
-        Action::Revive => AgentAccessPhase::Reviving,
-    };
     record.updated_at = requested_at;
     let operation_id = Some(admitted.op_id);
     match action {
         #[cfg(test)]
-        Action::Pause => record.progress.pause_operation_id = operation_id,
+        Action::Pause => {
+            record.phase = AgentAccessPhase::Pausing;
+            record.progress.pause_operation_id = operation_id;
+        }
         Action::Revive => record.progress.revive_operation_id = operation_id,
     }
     let advanced = store
@@ -487,13 +489,11 @@ async fn reconcile(
 }
 
 #[cfg(test)]
-#[path = "consented_tests.rs"]
-mod tests;
-
-#[cfg(test)]
 #[path = "consented_revival_tests.rs"]
 mod revival_tests;
-
 #[cfg(test)]
 #[path = "consented_scope_tests.rs"]
 mod scope_tests;
+#[cfg(test)]
+#[path = "consented_tests.rs"]
+mod tests;

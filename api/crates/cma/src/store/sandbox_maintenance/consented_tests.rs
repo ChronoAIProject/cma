@@ -2,14 +2,44 @@
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentConversationMutation, AgentConversationStore, AgentStore, SandboxEventStore,
-    SandboxMutationGuard, SandboxStore,
+    apply_consented_quiet_pause, AgentConversationMutation, AgentConversationStore, AgentStore,
+    SandboxEventStore, SandboxMutationGuard, SandboxStore,
 };
-use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxStatus};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxStatus};
 use mongodb::bson::doc;
 
 use super::revival_tests::approved_with_native_home as approved_fixture;
 use super::*;
+
+pub(super) async fn validate_quiet_pause(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    current: &Sandbox,
+    record: &AgentAccessRecord,
+    agents: &[Agent],
+    requested_at: &str,
+    issue_lease: impl FnOnce() -> Result<ActiveOpLease, SandboxStoreError>,
+) -> Result<SandboxMaintenanceApplication, Error> {
+    let approved = record.approved_services()?;
+    if current
+        .credential
+        .effective_reaches()
+        .iter()
+        .any(|service| !approved.contains(service))
+    {
+        return Err(AgentAccessError::Invalid.into());
+    }
+    let activities =
+        super::super::evidence::live_activities(store, agents, session, requested_at).await?;
+    apply_consented_quiet_pause(
+        current,
+        &activities,
+        &record.requester.owner,
+        requested_at,
+        issue_lease,
+    )
+    .map_err(|error| ApplyError::Domain(error).into())
+}
 
 impl MongoSandboxStore {
     /// Seed historical quiet workflows under the exact access-request lease.
