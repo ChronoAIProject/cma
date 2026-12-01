@@ -52,7 +52,7 @@ pub(in crate::sandbox) mod transfer_fixture {
             let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
             let name = format!("cma_c3d_transfer_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
-            let mut profiles = crate::store::MongoProfileStore::open(&client, &name)
+            let profiles = crate::store::MongoProfileStore::open(&client, &name)
                 .await
                 .unwrap();
             profiles
