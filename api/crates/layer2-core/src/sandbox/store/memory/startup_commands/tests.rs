@@ -341,7 +341,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     );
 }
 
-async fn claim_for_ready(
+pub(super) async fn claim_for_ready(
     store: &InMemorySandboxStore,
     agent: &Agent,
 ) -> (

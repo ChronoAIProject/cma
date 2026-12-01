@@ -1,21 +1,24 @@
 use super::*;
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::profiles::{SkillRef, SkillSource};
-use layer2_core::sandbox::agent_live_skills::AgentSkillAdmissionOrigin;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::AgentSkillInstallation;
-use layer2_core::{AgentId, SkillId};
+use layer2_core::sandbox::{
+    AgentOperationService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
+    AgentRuntimeTarget,
+};
+use layer2_core::{AgentId, Authorization, Caller, Capability, SkillId};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn scoped_skill_claim_uses_settled_startup_fence_and_skips_malformed_row() {
-    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use crate::store::agent_admission::mongo_integration_tests::c3b_idle_startup_fixture;
     use layer2_core::sandbox::store::{
         AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter,
     };
 
-    let (client, name, store, admission, _) = c3b_startup_fixture("ready_skill").await;
+    let (client, name, store, admission) = c3b_idle_startup_fixture("ready_skill").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
     let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
     let scope = WorkScope {
@@ -47,31 +50,31 @@ async fn scoped_skill_claim_uses_settled_startup_fence_and_skips_malformed_row()
 }
 
 async fn assert_ready_skill_claim(store: &MongoSandboxStore, id: &AgentId, scope: &WorkScope<'_>) {
-    let current = store.get_agent(id).await.unwrap().unwrap();
-    assert_eq!(current.status, AgentStatus::Ready);
-    assert!(current.operation_fence() > 0);
-    assert!(current.operation_lease().is_none());
-    let mut skill = AgentSkillInstallation::new(SkillRef {
-        source: SkillSource::Ornn,
-        id: SkillId::new("fixture-skill"),
-        version: None,
-    });
-    skill.origin = Some(AgentSkillAdmissionOrigin {
-        operation_id: "install-fixture-skill".into(),
-        originating_fence: current.operation_fence(),
-    });
+    let ready = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.operation_fence() > 0);
+    assert!(ready.operation_lease().is_none());
+    let current =
+        AgentOperationService::new(Arc::new(store.clone()), Arc::new(SkillAdmissionRuntime))
+            .install_skill(
+                &Caller::new(
+                    ready.owner.clone(),
+                    Authorization::new([Capability::UseOwnSandboxes]),
+                ),
+                id,
+                SkillRef {
+                    source: SkillSource::Ornn,
+                    id: SkillId::new("fixture-skill"),
+                    version: Some("1.0.0".into()),
+                },
+            )
+            .await
+            .unwrap();
+    let skill = current.work.pending_skill().unwrap();
+    let origin = skill.origin.as_ref().unwrap();
+    assert_eq!(origin.operation_id, "install-skill:1");
+    assert_eq!(origin.originating_fence, ready.work.next_fence);
     let key = doc! {"_id": id.as_str()};
-    store
-        .agents
-        .update_one(
-            key.clone(),
-            doc! {
-                "$set": {"work_pending": true},
-                "$push": {"record.work.live_skills": record_bson(&skill).unwrap()},
-            },
-        )
-        .await
-        .unwrap();
 
     let row = store.agents.find_one(key.clone()).await.unwrap().unwrap();
     let retained = row.get_document("op_lease").unwrap().clone();
@@ -131,7 +134,7 @@ async fn assert_ready_skill_claim(store: &MongoSandboxStore, id: &AgentId, scope
     store
         .agents
         .update_one(
-            key,
+            key.clone(),
             doc! {
                 "$set": {"op_lease": retained},
             },
@@ -145,8 +148,94 @@ async fn assert_ready_skill_claim(store: &MongoSandboxStore, id: &AgentId, scope
         .unwrap();
     assert_eq!(claimed.operation_fence(), current.operation_fence());
     assert!(claimed.operation_lease().is_none());
-    assert_eq!(claimed.work.pending_skill(), Some(&skill));
+    assert_eq!(claimed.work.pending_skill(), Some(skill));
     assert!(claimed
         .work
         .owns(scope.member_instance_id, current.work.next_fence));
+
+    // Restart Ready retains the full lease with this settlement witness. Restore
+    // the unrelated skill's original work snapshot to exercise both envelopes.
+    store.agents.replace_one(key.clone(), &row).await.unwrap();
+    let mut restart = ActiveOpLease::successor(
+        None,
+        "fixture-restart".into(),
+        MajorOpKind::RestartAgent,
+        "fixture-restart-worker".into(),
+        1_000,
+    )
+    .unwrap();
+    restart.op_fence = current.operation_fence();
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {
+                "$set": {"op_lease": record_bson(&restart).unwrap()},
+                "$unset": {"agent_settled_operation": ""},
+            },
+        )
+        .await
+        .unwrap();
+    let fence = i64::try_from(restart.op_fence).unwrap();
+    for settlement in [
+        None,
+        Some(doc! {"operation_id": "wrong-restart", "op_fence": fence}),
+        Some(doc! {"operation_id": &restart.op_id, "op_fence": fence + 1}),
+    ] {
+        if let Some(settlement) = settlement {
+            store
+                .agents
+                .update_one(
+                    key.clone(),
+                    doc! {"$set": {"agent_settled_operation": settlement}},
+                )
+                .await
+                .unwrap();
+        }
+        assert!(store
+            .due_skills_in(scope, now, 1, &Default::default())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .claim_skill_in(scope, &candidate, now, lease)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    store.agents.update_one(
+        key,
+        doc! {"$set": {"agent_settled_operation": {"operation_id": &restart.op_id, "op_fence": fence}}},
+    ).await.unwrap();
+    assert_eq!(
+        store
+            .due_skills_in(scope, now, 1, &Default::default())
+            .await
+            .unwrap(),
+        [candidate.clone()]
+    );
+    let claimed = store
+        .claim_skill_in(scope, &candidate, now, lease)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.operation_fence(), restart.op_fence);
+    assert!(claimed.operation_lease().is_none());
+    assert_eq!(claimed.work.pending_skill(), Some(skill));
+}
+
+struct SkillAdmissionRuntime;
+
+#[async_trait::async_trait]
+impl AgentRuntimeRegistry for SkillAdmissionRuntime {
+    async fn resolve(
+        &self,
+        _target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        Err(AgentRuntimeError::NotFound)
+    }
+
+    async fn fence(&self, _agent: &AgentId, _fence: u64) -> Result<(), AgentRuntimeError> {
+        panic!("skill admission must not fence a runtime")
+    }
 }

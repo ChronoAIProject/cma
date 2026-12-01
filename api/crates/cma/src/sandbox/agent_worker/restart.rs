@@ -11,7 +11,9 @@ use layer2_core::sandbox::{
     Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
 use layer3_adapter::codex::render_launch;
-use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use layer3_adapter::hosted::{
+    with_hosted_attachment_identity, with_numbered_access_tool_request, HostedAttachmentIdentity,
+};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, MutationProvenance, ReopenAgent, RestartAgentPayload, RestartAgentRequest,
 };
@@ -32,7 +34,11 @@ impl AgentWorker {
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<(DurableAgentControlReceipt, ConversationChannel), AdapterError> {
         let adapter = &self.dependencies.adapter;
-        let reply = adapter.restart_agent(&context.runtime, request).await?;
+        let reply = with_numbered_access_tool_request(
+            open.clone(),
+            adapter.restart_agent(&context.runtime, request),
+        )
+        .await?;
         let evidence = DurableAgentControlReceipt::restart(request, reply)?;
         let DurableAgentControlReceipt::Restart {
             provenance,
@@ -77,7 +83,7 @@ impl AgentWorker {
 
     async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
         context.sandbox.status == SandboxStatus::Active
-            && context.sandbox.operation_lease().is_none()
+            && context.sandbox.in_flight_operation().is_none()
             && context.workspace.status == WorkspaceStatus::Ready
             && context.worktree.status == WorktreeStatus::Ready
             && self
@@ -235,6 +241,7 @@ impl AgentWorker {
         let generation = agent
             .conversation
             .runtime_generation
+            .and_then(|generation| generation.checked_add(1))
             .ok_or(SandboxStoreError::Conflict)?;
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());

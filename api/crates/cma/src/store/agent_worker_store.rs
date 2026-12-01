@@ -69,7 +69,14 @@ impl AgentWorkerStore for MongoSandboxStore {
         claim: &AgentStartupClaim,
         renew: Option<&ActiveOpLease>,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
-        super::agent_worker_transaction::startup_custody(self, claim, renew).await
+        super::agent_worker_transaction::startup_custody(self, claim, renew, false).await
+    }
+
+    async fn startup_recovery_custody(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        super::agent_worker_transaction::startup_custody(self, claim, None, true).await
     }
 
     async fn publish_startup_ready(

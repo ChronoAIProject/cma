@@ -1,8 +1,12 @@
 use super::{AgentAdmission, ApplyError, MongoSandboxStore, SandboxStoreError, TransactionScope};
-use crate::store::agent_admission::parent_fences::advance_sandbox;
-use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+use crate::store::{
+    agent_admission::parent_fences::advance_sandbox,
+    sandbox_controls::atomic_pause_revive::SameImageRevive,
+    sandbox_events::{append_in_transaction, event_id, read_event},
+    sandbox_mongo::{signed, unsigned},
+};
 use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus, Workspace,
+    Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus, Workspace,
 };
 use mongodb::bson::{doc, Bson};
 
@@ -13,13 +17,26 @@ pub(super) async fn advance_parent_for_child(
     workspace: &Workspace,
     cause: SandboxReviveCause,
     scope: &mut TransactionScope<'_>,
-) -> Result<(Sandbox, Option<SandboxEventKind>), ApplyError> {
+) -> Result<(Sandbox, Option<SandboxEvent>), ApplyError> {
     if current.status != SandboxStatus::Paused {
         let mut next = current.clone();
         let event = admission
             .record_parent_admission(&mut next, workspace, cause, None)
             .map_err(ApplyError::Domain)?;
         advance_sandbox(store, current, &next, scope.session()).await?;
+        let event = match event {
+            Some(kind) => Some(
+                append_in_transaction(
+                    store,
+                    scope.session(),
+                    &current.id,
+                    admission.event_at.clone(),
+                    kind,
+                )
+                .await?,
+            ),
+            None => None,
+        };
         return Ok((next, event));
     }
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
@@ -35,7 +52,7 @@ pub(super) async fn advance_parent_for_child(
         })?;
     let row = store.sandboxes
         .find_one(doc! {"_id": current.id.as_str(), "revision": i64::try_from(current.revision).map_err(|_| conflict())?})
-        .projection(doc! {"owner_epoch": 1})
+        .projection(doc! {"owner_epoch": 1, "last_seq": 1})
         .session(scope.session())
         .await.map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
@@ -51,7 +68,7 @@ pub(super) async fn advance_parent_for_child(
         "agent-child-revive",
         &key,
     );
-    let (next, _) = store
+    let (mut next, lease) = store
         .admit_same_image_revive(
             scope.session(),
             current,
@@ -73,11 +90,50 @@ pub(super) async fn advance_parent_for_child(
                 ApplyError::Driver(error)
             }
         })?;
-    Ok((
-        next,
-        Some(SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Paused,
-            to: SandboxStatus::Reviving,
-        }),
-    ))
+    let sequence_error = || ApplyError::Domain(SandboxStoreError::SequenceConflict);
+    let sequence = row
+        .get_i64("last_seq")
+        .ok()
+        .and_then(|seq| seq.checked_add(1))
+        .ok_or_else(sequence_error)?;
+    let update = store
+        .sandboxes
+        .update_one(
+            doc! {
+                "_id": next.id.as_str(), "status": "reviving", "last_seq": sequence,
+                "revision": signed(next.revision, "Sandbox revision").map_err(|_| conflict())?,
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": signed(lease.op_fence, "Revive fence").map_err(|_| conflict())?,
+            },
+            doc! {"$set": {"record.last_activity_at": &admission.event_at}},
+        )
+        .session(scope.session())
+        .await
+        .map_err(ApplyError::Driver)?;
+    if update.matched_count != 1 {
+        return Err(conflict());
+    }
+    next.last_activity_at.clone_from(&admission.event_at);
+
+    // Revive already appended this event in our transaction. Its exact sequence
+    // remains part of the fresh creation receipt for unknown-commit readback.
+    let sequence = unsigned(sequence, "Sandbox event sequence").map_err(|_| sequence_error())?;
+    let event = store
+        .sandbox_events
+        .find_one(doc! {"_id": event_id(&next.id, sequence)})
+        .session(scope.session())
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(sequence_error)?;
+    let event = read_event(&event).map_err(ApplyError::Domain)?;
+    if event.kind
+        != (SandboxEventKind::StatusChanged {
+            from: current.status,
+            to: next.status,
+        })
+        || event.appended_at != admission.event_at
+    {
+        return Err(sequence_error());
+    }
+    Ok((next, Some(event)))
 }

@@ -37,9 +37,10 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
         custody.insert(material).await.unwrap();
     }
     sandbox.work.execution = Some(custom_execution());
-    let ctx = admit_with_binding(&store, sandbox, &at, binding.as_ref()).await;
-    store.begin_cold_create_allocation(&ctx).await.unwrap();
-    let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
+    let admitted = admit_with_binding(&store, sandbox, &at, binding.as_ref()).await;
+    let ctx = &admitted;
+    store.begin_cold_create_allocation(ctx).await.unwrap();
+    let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
     let home = fixture_home(&ctx.sandbox_id);
     let attachment = home.attachment().unwrap();
     parent.lifecycle.home = Some(Box::new(home));
@@ -56,26 +57,62 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     let before = parent.revision;
     parent.revision += 1;
     store
-        .save_cold_create_progress(&ctx, before, &parent)
+        .save_cold_create_progress(ctx, before, &parent)
         .await
         .unwrap();
-    let bootstrap_key = ctx.keys().supervisor_operation_key("bootstrap");
+    let bootstrap_key = layer2_core::DeterministicKeyTree::new(
+        ctx.sandbox_id.as_str(),
+        &ctx.lease.op_id,
+        ctx.lease.originating_fence(),
+    )
+    .supervisor_operation_key("bootstrap");
     harness.backend.record_credential_requests();
     harness
         .backend
         .lose_next_lifecycle_response(&runtime, bootstrap_key.as_str());
     assert!(matches!(
         original
-            .execute_cold_create(&store, credentials, &custody, &ctx)
+            .execute_cold_create(&store, credentials, &custody, ctx)
             .await,
         Err(PhaseBError::RetryAfter(_))
     ));
-    let bound = store.read_executing_create(&ctx).await.unwrap().unwrap();
+    let bound = store.read_executing_create(ctx).await.unwrap().unwrap();
     assert_eq!(bound.runtime.as_ref().unwrap().runtime_id, runtime.0);
     let inventory = adapter.runtime_inventory().await.unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].handle, runtime);
     drop(original);
+    assert_eq!(
+        database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {"_id": ctx.sandbox_id.as_str()},
+                doc! {"$set": {"op_lease.lease_until_ms": mongodb::bson::DateTime::now().timestamp_millis() - 1}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let previous = store
+        .read_admitted_sandbox_operation(
+            &ctx.sandbox_id,
+            layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(ctx) = store
+        .sandbox_phases("provisioning")
+        .claim_expired_operation(&previous, "replacement", previous.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("replacement did not claim the expired Create");
+    };
+    assert_eq!(ctx.lease.op_id, admitted.lease.op_id);
+    assert_eq!(ctx.lease.originating_fence(), admitted.lease.op_fence);
+    assert!(ctx.lease.op_fence > admitted.lease.op_fence);
     let replacement = harness.worker_with_adapter("replacement", make_adapter());
     let receipt = replacement
         .execute_cold_create(&store, credentials, &custody, &ctx)
@@ -86,8 +123,23 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].handle, runtime);
     let requests = harness.backend.bootstrap_requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0], requests[1]);
+    let [(first_runtime, first), (replay_runtime, replay)] = requests.as_slice() else {
+        panic!("expected one Bootstrap and one replay");
+    };
+    assert_eq!(first_runtime, &runtime);
+    assert_eq!(replay_runtime, &runtime);
+    assert_eq!(first.authority_fence, admitted.lease.op_fence);
+    assert_eq!(replay.authority_fence, ctx.lease.op_fence);
+    assert_eq!(first.request, replay.request);
+    assert_eq!(first.provenance, replay.provenance);
+    assert_eq!(
+        replay.provenance.as_ref().unwrap().originating_fence,
+        admitted.lease.op_fence
+    );
+    assert_eq!(first.request.rt_op_id, bootstrap_key.as_str());
+    assert_eq!(replay.request.rt_op_id, bootstrap_key.as_str());
+    assert_eq!(receipt.bootstrap.receipt.rt_op_id, bootstrap_key.as_str());
+    assert_eq!(receipt.bootstrap.authority_fence, ctx.lease.op_fence);
     if source != Source::Managed {
         assert_eq!(
             requests[1].1.request.credential.value.expose(),
@@ -106,6 +158,7 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
         .execute_cold_create(&store, credentials, &custody, &ctx)
         .await
         .unwrap();
+    assert_eq!(retained.bootstrap, receipt.bootstrap);
     assert_eq!(
         store
             .commit_cold_create(&ctx, &custody, receipt, &at)
@@ -117,12 +170,27 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     let reopened = MongoSandboxStore::open(database.client(), database.name())
         .await
         .unwrap();
+    let events = reopened
+        .sandbox_events(&ctx.sandbox_id, 0, 20)
+        .await
+        .unwrap();
+    crate::sandbox::worker_tests::base_creation::assert_cold_workspace_publication_order(
+        &events,
+        &replay.request.default_workspace.workspace_id,
+    );
     assert_eq!(
         reopened
             .commit_cold_create(&ctx, &custody, retained, &later)
             .await
             .unwrap(),
         Confirmed::Replayed(())
+    );
+    assert_eq!(
+        reopened
+            .sandbox_events(&ctx.sandbox_id, 0, 20)
+            .await
+            .unwrap(),
+        events
     );
 
     let row = database
