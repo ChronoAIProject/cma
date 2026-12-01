@@ -21,7 +21,7 @@ const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PURGE: &str = "/runtime/agents/agent-1/purge";
 
 pub(super) struct Fixture {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     pub(super) address: SocketAddr,
     client: reqwest::Client,
     pub(super) token: String,
@@ -30,7 +30,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -87,7 +87,7 @@ impl Fixture {
         self.start().await;
     }
 
-    fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
+    pub(super) fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
         json!({
             "authority_fence": fence,
             "request": request,
@@ -99,7 +99,7 @@ impl Fixture {
         })
     }
 
-    async fn post(
+    pub(super) async fn post(
         &self,
         path: &str,
         body: &impl Serialize,
@@ -119,7 +119,7 @@ impl Fixture {
         .unwrap()
     }
 
-    async fn receipt<T: DeserializeOwned>(
+    pub(super) async fn receipt<T: DeserializeOwned>(
         &self,
         path: &str,
         request: &impl Serialize,

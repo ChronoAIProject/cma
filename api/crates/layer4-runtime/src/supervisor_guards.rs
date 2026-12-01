@@ -1,8 +1,9 @@
 use std::{future::Future, io, path::Path, pin::Pin};
 
 use layer3_adapter::wire::v4::{
-    OpenAgentCompletePayload, OpenAgentCompleteReceipt, RotateCredentialPayload,
-    RotateCredentialReceipt, RuntimeIdentity, WorktreeTarget,
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt, OpenAgentCompletePayload,
+    OpenAgentCompleteReceipt, RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity,
+    WorktreeTarget,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
@@ -84,8 +85,11 @@ type ReplayValidator<R> = for<'a> fn(
     &'a R,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
+type AdmissionValidator<P> =
+    for<'a> fn(&'a Supervisor, &'a P) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
 pub(crate) struct MutationChecks<P, R> {
-    before_admission: fn(&Supervisor, &P) -> Result<()>,
+    before_admission: AdmissionValidator<P>,
     on_replay: ReplayValidator<R>,
 }
 
@@ -94,11 +98,21 @@ impl Supervisor {
     ) -> MutationChecks<OpenAgentCompletePayload, OpenAgentCompleteReceipt> {
         MutationChecks {
             before_admission: |supervisor, payload| {
-                supervisor.validate_slot_launch_plan(&payload.launch)
+                Box::pin(std::future::ready(
+                    supervisor.validate_slot_launch_plan(&payload.launch),
+                ))
             },
             on_replay: |supervisor, permit, receipt| {
                 Box::pin(supervisor.validate_open_agent_receipt(permit, receipt))
             },
+        }
+    }
+
+    pub(crate) fn prepared_bootstrap_checks(
+    ) -> MutationChecks<BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt> {
+        MutationChecks {
+            before_admission: |supervisor, _| Box::pin(supervisor.require_unowned_bootstrap()),
+            on_replay: |_, _, _| Box::pin(std::future::ready(Ok(()))),
         }
     }
 
@@ -202,7 +216,7 @@ impl Supervisor {
         }
         self.mutations.authorize_retired_mutation(&mutation).await?;
         if let Some(checks) = &checks {
-            (checks.before_admission)(self, &payload)?;
+            (checks.before_admission)(self, &payload).await?;
         }
         let permit = match ledger.admit_mutation(fence, mutation).await? {
             Ok(permit) => permit,
@@ -378,11 +392,11 @@ mod mutation_tests {
                 },
                 Some(MutationChecks::<bool, serde_json::Value> {
                     before_admission: |_, valid| {
-                        if *valid {
+                        Box::pin(std::future::ready(if *valid {
                             Ok(())
                         } else {
                             Err(RuntimeError::rejected("invalid_plan", "fixture refusal"))
-                        }
+                        }))
                     },
                     on_replay: |_, _, receipt| {
                         Box::pin(async move {

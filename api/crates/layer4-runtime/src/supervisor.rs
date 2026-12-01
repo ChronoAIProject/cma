@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
+    RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
@@ -83,6 +86,46 @@ pub(crate) struct Supervisor {
 }
 
 impl Supervisor {
+    async fn require_unowned_bootstrap(&self) -> Result<()> {
+        self.require_bootstrap_binding()?;
+        if *self.phase.read().await == Phase::Credentialed {
+            return Err(RuntimeError::rejected(
+                "prepared_bootstrap_already_owned",
+                "prepared bootstrap requires a runtime without owner credentials",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn bootstrap_prepared_runtime_effect(
+        &self,
+        permit: &crate::mutation_ledger::MutationPermit,
+        started: bool,
+        request: BootstrapPreparedRuntimePayload,
+    ) -> crate::mutation_ledger::Fenced<BootstrapPreparedRuntimeReceipt> {
+        if !self.allow_unowned_preparation && !started {
+            return Err(RuntimeError::rejected(
+                "prepared_bootstrap_requires_fresh_runtime",
+                "a recovered runtime requires an already admitted preparation",
+            ));
+        }
+        let ledger = self.mutations.mutation_ledger()?;
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let installed =
+            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?;
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        *self.phase.write().await = Phase::Installed;
+        Ok(Ok(BootstrapPreparedRuntimeReceipt {
+            rt_op_id: installed.operation_id,
+            install_request_sha256: installed.request_sha256,
+            install_commands: installed.commands,
+        }))
+    }
+
     pub(crate) fn stale_turn_seal_enabled(&self) -> bool {
         self.config
             .process_env

@@ -24,6 +24,35 @@ use layer3_adapter::agent_capacity_recovery::CapacityRecoveryRequest;
 
 const CONTROL_BODY_BYTES: usize = 384 * 1024 * 1024;
 
+trait IdentifiedPayload {
+    fn rt_op_id(&self) -> &str;
+}
+
+macro_rules! identified_payloads {
+    ($($payload:ty),+ $(,)?) => {
+        $(impl IdentifiedPayload for layer3_adapter::wire::v4::$payload {
+            fn rt_op_id(&self) -> &str {
+                &self.rt_op_id
+            }
+        })+
+    }
+}
+
+identified_payloads!(
+    BootstrapRuntimePayload,
+    BootstrapPreparedRuntimePayload,
+    InitializeWorkspacePayload,
+    RemoveWorkspacePayload,
+    OpenAgentCompletePayload,
+    PurgeAgentSlotPayload,
+    RestoreAndReopenBatchPayload,
+    PrepareAgentResourcesPayload,
+    RestartAgentPayload,
+    StopAgentPayload,
+    InstallSkillPayload,
+    RotateCredentialPayload,
+);
+
 pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
     let router = Router::new()
         .route("/livez", get(liveness))
@@ -277,6 +306,56 @@ mod tests;
 #[cfg(test)]
 #[path = "link/v4_tests.rs"]
 mod v4_tests;
+
+#[cfg(test)]
+#[tokio::test]
+async fn prepared_bootstrap_replays_installation_without_activating_credentials() {
+    use layer3_adapter::wire::{
+        v4::{BootstrapPreparedRuntimeResponse, MutationRefusal, BOOTSTRAP_PREPARED_RUNTIME_PATH},
+        ResponseFrame,
+    };
+    use serde_json::json;
+
+    let fixture = v4_tests::Fixture::new().await;
+    let payload = json!({"rt_op_id": "b".repeat(64), "install": {
+        "commands": ["printf 'once\\n' >> install-runs"], "timeout_s": 5,
+        "total_timeout_s": 10, "output_limit": 1024
+    }});
+    let path = BOOTSTRAP_PREPARED_RUNTIME_PATH;
+    let request = fixture.envelope(1, 1, false, payload.clone());
+    let first: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &request, None).await;
+    assert_eq!(
+        first.receipt.rt_op_id,
+        payload["rt_op_id"].as_str().unwrap()
+    );
+    assert_eq!(first.receipt.install_request_sha256.len(), 64);
+    let takeover = fixture.envelope(2, 1, false, payload);
+    let replay: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &takeover, None).await;
+    assert_eq!(replay.authority_fence, 2);
+    assert_eq!(replay.receipt, first.receipt);
+    let stale = fixture.post(path, &request, None).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<MutationRefusal>().await.unwrap(),
+        MutationRefusal::StaleFence { current_fence: 2 }
+    );
+    let request = RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
+        sandbox_id: fixture.runtime.sandbox_id.clone(),
+        generation: fixture.runtime.generation,
+        home_identity: fixture.runtime.home_identity.clone(),
+    });
+    let ResponseFrame::RuntimeStatus(status) =
+        fixture.receipt("/runtime/control", &request, None).await
+    else {
+        panic!("expected the prepared runtime status");
+    };
+    assert!(status.installation_ready);
+    assert!(!status.credential_ready);
+    assert_eq!(
+        std::fs::read(fixture.root.join("home/install-runs")).unwrap(),
+        b"once\n"
+    );
+}
 
 #[cfg(test)]
 mod conversation_backpressure_tests {
