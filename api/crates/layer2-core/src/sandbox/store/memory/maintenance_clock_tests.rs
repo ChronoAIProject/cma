@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn maintenance_deadlines_use_store_time_and_preserve_request_history() {
-    use super::transactions::store_clock_ms;
+    use super::super::transactions::store_clock_ms;
     use crate::sandbox::lifecycle::ActiveOpLease;
     use crate::sandbox::store::InactivityPauseCause;
 
