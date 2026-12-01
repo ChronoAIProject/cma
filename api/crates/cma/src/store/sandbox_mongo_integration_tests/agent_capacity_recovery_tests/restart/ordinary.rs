@@ -61,8 +61,7 @@ pub(super) async fn segmented_agent(
     crate::store::skill_result_test_support::assert_format(store, &agent.id, true).await;
     let mut current = store.get_agent(&agent.id).await.unwrap().unwrap();
     current.status = status;
-    current.work.step = AgentWorkStep::None;
-    current.work.lease = None;
+    current.work.settle(current.work.ready_at.clone());
     current.conversation.active_turn =
         matches!(status, AgentStatus::Working | AgentStatus::WaitingApproval)
             .then_some(current.conversation.last_seq);
@@ -249,8 +248,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
     // 1. Legacy Agent (read_format.is_none()) with an unexpected recovery work row
     // fails closed across BOTH format_version 2 and format_version 1.
     let mut legacy = ready_with_created(&store, "legacy-cross-format").await;
-    legacy.work.step = AgentWorkStep::None;
-    legacy.work.lease = None;
+    legacy.work.settle(legacy.work.ready_at.clone());
     legacy.revision += 1;
     replace_agent_fixture(&store, &legacy).await;
     let legacy = store.get_agent(&legacy.id).await.unwrap().unwrap();
