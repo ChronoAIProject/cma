@@ -112,7 +112,23 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
       updated_at: boundary.agent.updated_at,
       creation_origin: 'manual',
     }));
+    const mixed = [
+      { ...rows[0]!, agent_id: 'agt_scoped_z_deleting' },
+      {
+        ...rows[0]!,
+        agent_id: 'agt_scoped_z_starting',
+        title: 'Preparing task',
+        status: 'starting',
+      },
+      { ...rows[2]!, agent_id: 'agt_scoped_z_stopping' },
+    ];
+    const last = {
+      ...mixed[1]!,
+      agent_id: 'agt_scoped_zz_starting',
+      title: 'Another preparing task',
+    };
     const requests: URL[] = [];
+    const titleReads: string[] = [];
     await boundary.route(page, baseURL!);
     await page.route('**/api/v1/organizations', (route) =>
       route.fulfill({
@@ -126,13 +142,18 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
         requests.push(url);
         const status = url.searchParams.get('status');
         const taskStatus = url.searchParams.get('task_status');
+        const cursor = url.searchParams.get('cursor');
+        const preparing = taskStatus === 'starting';
+        const candidates =
+          cursor === rows[2]!.agent_id ? mixed : cursor === mixed[2]!.agent_id ? [last] : rows;
         return route.fulfill({
           json: {
-            items: rows.filter(
+            items: candidates.filter(
               (row) =>
                 (status === null || row.status === status) &&
                 (taskStatus === null || row.task_status === taskStatus),
             ),
+            ...(preparing && candidates.length > 1 ? { next: candidates.at(-1)!.agent_id } : {}),
           },
         });
       },
@@ -140,9 +161,12 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
     await page.route(
       (url) => url.pathname.startsWith('/api/v1/agents/agt_scoped_'),
       (route) => {
-        const row = rows.find((item) => route.request().url().includes(item.agent_id));
+        const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+        titleReads.push(id);
+        const row = [...rows, ...mixed, last].find((item) => item.agent_id === id);
+        if (!row) throw new Error(`Unexpected scoped Agent read ${id}`);
         return route.fulfill({
-          json: { ...row, id: row?.agent_id, access: 'shared' },
+          json: { ...row, id, title: `Current ${row.title}`, access: 'shared' },
         });
       },
     );
@@ -181,12 +205,31 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
       expect(query.get('shared')).toBe(scope === 'Shared' ? 'true' : 'false');
       expect(query.get('organization')).toBe(scope === 'Shared' ? null : 'research');
     }
+    titleReads.length = 0;
     await choose(page, 'Agent status filter', 'Preparing');
     await expect(
       page.getByText('No Agents match this scope and status on this page.'),
     ).toBeVisible();
     expect(requests.at(-1)?.searchParams.get('task_status')).toBe('starting');
     expect(requests.at(-1)?.searchParams.has('status')).toBe(false);
+    expect(titleReads).toEqual([]);
+
+    const next = page.getByRole('button', { name: 'Next Agents', exact: true });
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(tree.getByRole('treeitem')).toHaveCount(1);
+    await expect(tree.getByRole('treeitem')).toContainText('Current Preparing task');
+    await expect(tree.locator('.tree-row__state')).toHaveText('Preparing');
+    expect(titleReads).toEqual([mixed[1]!.agent_id]);
+    expect(requests.at(-1)?.searchParams.get('cursor')).toBe(rows[2]!.agent_id);
+
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(tree.getByRole('treeitem')).toHaveCount(1);
+    await expect(tree.getByRole('treeitem')).toContainText('Current Another preparing task');
+    expect(titleReads).toEqual([mixed[1]!.agent_id, last.agent_id]);
+    expect(requests.at(-1)?.searchParams.get('cursor')).toBe(mixed[2]!.agent_id);
+    await expect(next).toBeDisabled();
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

@@ -74,7 +74,7 @@ export function SharedAgentNavigation({
       const refused = new Set<string>();
       let next = 0;
       const worker = async () => {
-        while (next < page.items.length) {
+        while (next < items.length) {
           signal.throwIfAborted();
           const remaining = Math.floor(deadline - performance.now());
           if (remaining <= 0) return;
