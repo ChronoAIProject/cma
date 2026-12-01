@@ -48,7 +48,7 @@ pub(in crate::sandbox::reconciliation) enum Publication {
 pub(in crate::sandbox::reconciliation) struct MongoBindingPublisher<'a> {
     pub client: &'a Client,
     pub sandboxes: &'a Collection<Document>,
-    pub members: &'a Collection<Document>,
+    pub members: Option<&'a Collection<Document>>,
     pub routing: &'a DispatchRouting,
     pub shutdown: &'a watch::Receiver<bool>,
     pub sandbox_admitted: &'a Notify,
@@ -91,18 +91,31 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
         let mut session = self.client.start_session().await.map_err(mongo_error)?;
         start_transaction(&mut session).await.map_err(mongo_error)?;
         let result = async {
-            let confirmed = self
-                .members
-                .update_one(
-                    active_member(scope),
-                    doc! { "$inc": { "effect_revision": 1_i64 } },
-                )
-                .session(&mut session)
-                .await
-                .map_err(mongo_error)?
-                .matched_count
-                == 1;
-            if !confirmed || !scope_is_current(self.routing, scope, self.shutdown) {
+            if let Some(members) = self.members {
+                let identity = doc! { "_id": scope.member_instance_id };
+                // Opening with a read avoids leaving a member write locked when
+                // the first command is cancelled by shutdown.
+                members
+                    .find_one(identity)
+                    .projection(doc! { "_id": 1 })
+                    .session(&mut session)
+                    .await
+                    .map_err(mongo_error)?;
+                let confirmed = members
+                    .update_one(
+                        active_member(scope),
+                        doc! { "$inc": { "effect_revision": 1_i64 } },
+                    )
+                    .session(&mut session)
+                    .await
+                    .map_err(mongo_error)?
+                    .matched_count
+                    == 1;
+                if !confirmed {
+                    return Ok(Publication::Superseded);
+                }
+            }
+            if !scope_is_current(self.routing, scope, self.shutdown) {
                 return Ok(Publication::Superseded);
             }
             let result = observation.publish_in(self.sandboxes, &mut session).await?;

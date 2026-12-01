@@ -71,6 +71,9 @@ impl SandboxReconciler {
             return Ok(StartupPage::AuthorityLost);
         }
         let position = StartupCheckpoint::load(members, &scope).await?;
+        if !scope_is_current(routing, &scope, shutdown) {
+            return Ok(StartupPage::AuthorityLost);
+        }
         let after = match &position {
             StartupCheckpoint::Beginning => None,
             StartupCheckpoint::After(cursor) => Some(cursor),
@@ -84,6 +87,9 @@ impl SandboxReconciler {
                 return Ok(StartupPage::AuthorityLost);
             }
             StartupCheckpoint::advance(members, &scope, after, next.as_ref()).await?;
+            if !scope_is_current(routing, &scope, shutdown) {
+                return Ok(StartupPage::AuthorityLost);
+            }
         }
         Ok(page)
     }
@@ -323,6 +329,16 @@ mod b6b_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b6b_mongo_stale_binding_observation_cannot_replace_current_home() {
+        exercise_binding_publication(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_standalone_publishes_under_the_sandbox_fence_without_a_member() {
+        exercise_binding_publication(false).await;
+    }
+
+    async fn exercise_binding_publication(registered: bool) {
         let (client, name, store) = database().await;
         let (mut old, _) = fixture(&store, "sbx_binding_race").await;
         attach_home(&mut old, "original-home");
@@ -342,19 +358,21 @@ mod b6b_mongo_contracts {
         let select = doc! {"_id": old.id.as_str()};
         let db = client.database(&name);
         let sandboxes = db.collection::<Document>("sandboxes");
-        let ownership = MongoAgentOwnership::open(&client, &name).await.unwrap();
-        ownership
-            .register(Member {
-                instance_id: "fixture-member".into(),
-                protocol: PROTOCOL_VERSION,
-                relay_address: "http://fixture.invalid".into(),
-                expires_at_ms: 0,
-                draining: false,
-                owned_agents: 0,
-                max_owned_agents: 16,
-            })
-            .await
-            .unwrap();
+        if registered {
+            let ownership = MongoAgentOwnership::open(&client, &name).await.unwrap();
+            ownership
+                .register(Member {
+                    instance_id: "fixture-member".into(),
+                    protocol: PROTOCOL_VERSION,
+                    relay_address: "http://fixture.invalid".into(),
+                    expires_at_ms: 0,
+                    draining: false,
+                    owned_agents: 0,
+                    max_owned_agents: 16,
+                })
+                .await
+                .unwrap();
+        }
         let members = db.collection("cma_agent_manager_members");
         let routing = DispatchRouting::fixture();
         let view = routing.snapshot(Instant::now()).unwrap();
@@ -364,7 +382,7 @@ mod b6b_mongo_contracts {
         let publisher = MongoBindingPublisher {
             client: &client,
             sandboxes: &sandboxes,
-            members: &members,
+            members: registered.then_some(&members),
             routing: &routing,
             shutdown: &signal,
             sandbox_admitted: &wake,
@@ -463,9 +481,12 @@ mod b6b_mongo_contracts {
         let member = members
             .find_one(doc! { "_id": "fixture-member" })
             .await
-            .unwrap()
             .unwrap();
-        assert_eq!(member.get_i64("effect_revision").unwrap(), 1);
+        if registered {
+            assert_eq!(member.unwrap().get_i64("effect_revision").unwrap(), 1);
+        } else {
+            assert!(member.is_none());
+        }
         db.drop().await.unwrap();
     }
 }
