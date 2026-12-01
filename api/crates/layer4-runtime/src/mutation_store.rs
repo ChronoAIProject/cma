@@ -198,6 +198,7 @@ impl Store {
         Ok(v1::active_agents(&self.config)?
             .iter()
             .any(|agent| match &filter {
+                #[cfg(test)]
                 ProcessFilter::Any => true,
                 ProcessFilter::Agent(id) => agent.agent_id == *id,
                 ProcessFilter::Worktree(path) => {
