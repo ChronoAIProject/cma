@@ -182,7 +182,15 @@ pub(super) async fn claim_startup(
     let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
     let page = store.due_in(scope, now, None, 10, filter).await.unwrap();
     let candidate = page.candidates.first()?;
-    store.claim_in(scope, candidate, now, None).await.unwrap()
+    store
+        .claim_in(scope, candidate, now, None)
+        .await
+        .unwrap_or_else(|error| {
+            panic!(
+                "startup claim failed: {} ({:?})",
+                error.store_error, error.detail
+            )
+        })
 }
 
 #[tokio::test]
