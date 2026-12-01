@@ -1968,11 +1968,9 @@ impl MongoSandboxStore {
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())
             .ok_or_else(conflict)?;
-        if image.is_empty()
+        if !crate::agent_lifecycle_image::valid_immutable_image(image)
             || request.pending_followup_update.is_some_and(|target| {
-                target.is_empty()
-                    || target == image
-                    || request.cause != SandboxReviveCause::ExplicitRequest
+                target == image || request.cause != SandboxReviveCause::ExplicitRequest
             })
         {
             return Err(conflict());
