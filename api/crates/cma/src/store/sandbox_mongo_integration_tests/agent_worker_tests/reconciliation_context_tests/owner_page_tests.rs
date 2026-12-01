@@ -22,13 +22,21 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
     let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (store, right) = manager(&reader, "right").await;
     let worker = configured_worker(
-        store,
+        store.clone(),
         Arc::new(LiveAgentRegistry::default()),
         AgentWorkerConfig::new("reconcile-owner-page", "reconcile-owner-page")
             .with_ownership(Some(right))
             .with_skip_ineligible_reconciliation(true)
             .with_defer_foreign_reconciliation(true),
     );
+    let connections = worker.scoped_connections(store);
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "right",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let admin = control.database("admin");
     let mut sweep = ConnectionSweep::default();
     for _ in 0..2 {
@@ -43,8 +51,8 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
             .await
             .unwrap();
         let started = tokio::time::Instant::now();
-        let sliced = worker
-            .reconcile_connection_slice(SystemTime::now(), &mut sweep)
+        let sliced = connections
+            .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
             .await;
         admin
             .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
@@ -53,8 +61,8 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
         assert!(!sliced.unwrap());
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert_eq!(sweep.visited(), (1, 32));
-        assert!(worker
-            .reconcile_connection_slice(SystemTime::now(), &mut sweep)
+        assert!(connections
+            .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
             .await
             .unwrap());
     }
