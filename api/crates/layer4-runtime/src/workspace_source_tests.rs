@@ -172,6 +172,7 @@ async fn v4_workspace_clone_checkpoint_skips_second_clone() {
     let prepared = staging::prepare_checkpoint(&config, &request)
         .await
         .unwrap();
+    assert!(staging::can_discard_without_setup_join(&config, &request));
     let checkout = home
         .join(".cma/staging")
         .join(&request.rt_op_id)
@@ -279,6 +280,7 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
             .code,
         "command_failed"
     );
+    assert!(!staging::can_discard_without_setup_join(&config, &request));
     assert!(!home.join("notes").exists());
     assert_eq!(
         staging::prepare(&config, &request)
@@ -379,9 +381,14 @@ pub(crate) struct RecoveryFixture {
 
 impl RecoveryFixture {
     pub async fn new() -> Self {
-        let root = root(&format!("recovery-{}", uuid::Uuid::new_v4()))
-            .canonicalize()
-            .unwrap();
+        let mut fixture = Self::unstarted();
+        fixture.restart().await;
+        fixture
+    }
+
+    pub fn unstarted() -> Self {
+        let name = uuid::Uuid::new_v4();
+        let root = root(&format!("recovery-{name}")).canonicalize().unwrap();
         let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
         config.home_identity = Some("a".repeat(43));
         let transfer = root.join("transfer");
@@ -392,15 +399,13 @@ impl RecoveryFixture {
         for path in [&config.home, &config.state_root, &transfer] {
             std::fs::create_dir_all(path).unwrap();
         }
-        let mut fixture = Self {
+        Self {
             config,
             root,
             runtime: None,
             address: "127.0.0.1:0".parse().unwrap(),
             server: None,
-        };
-        fixture.restart().await;
-        fixture
+        }
     }
 
     pub fn supervisor(&self) -> &crate::supervisor::Supervisor {

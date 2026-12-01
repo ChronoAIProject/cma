@@ -81,6 +81,78 @@ pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_staging_request(
+    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<()> {
+    let id = &payload.rt_op_id;
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace operation ID is invalid",
+        ));
+    }
+    safe_component(&payload.workspace.workspace_id, "workspace ID")?;
+    safe_component(&payload.workspace.name, "workspace name")?;
+    validate_clone_depth(payload.workspace.clone_depth)?;
+    crate::command::validate_commands(&payload.setup.commands)?;
+    crate::command::CommandLimits::install(
+        payload.setup.timeout_seconds,
+        payload.setup.total_timeout_seconds,
+        payload.setup.output_limit_bytes,
+    )?;
+    Ok(())
+}
+
+fn staging_digest(
+    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+
+    let bytes = serde_json::to_vec(payload).map_err(|_| {
+        RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace request cannot be encoded",
+        )
+    })?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn read_staging_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let io_error = |error: std::io::Error| {
+        RuntimeError::unavailable("workspace_stage_io_failed", error.to_string())
+    };
+    let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(error)),
+    };
+    if !file.metadata().map_err(io_error)?.is_file() {
+        return Err(invalid("workspace checkpoint is unsafe"));
+    }
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > 1024 * 1024 {
+        return Err(invalid("workspace checkpoint is oversized"));
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid("workspace checkpoint is invalid"))
+}
+
 pub(crate) async fn prepare(
     home: &Path,
     allow_local_git: bool,

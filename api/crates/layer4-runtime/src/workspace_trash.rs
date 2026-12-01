@@ -123,8 +123,7 @@ pub(crate) fn remove_workspace(
         | crate::workspace_removal_paths::Presence::Successor => {
             // Repair both parent syncs when the previous attempt lost its
             // reply after the rename (the sweeper may have reclaimed it).
-            fs_durability::sync_directory(home).map_err(io_error)?;
-            fs_durability::sync_directory(&trash_root(home)?).map_err(io_error)?;
+            sync_move_parents(home, home)?;
             Ok(receipt)
         }
         crate::workspace_removal_paths::Presence::Original => {
@@ -133,6 +132,11 @@ pub(crate) fn remove_workspace(
             Ok(receipt)
         }
     }
+}
+
+pub(super) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
+    fs_durability::sync_directory(source_parent).map_err(io_error)?;
+    fs_durability::sync_directory(&trash_root(home)?).map_err(io_error)
 }
 
 pub(crate) fn atomic_move_to_trash(

@@ -18,7 +18,7 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::mutation_store::ProcessFilter;
 use crate::workspace_removal_paths::{inspect_live, Presence};
-use crate::workspace_source::{staging, trash};
+use crate::workspace_source::{staging, trash, validate_staging_request};
 
 impl Supervisor {
     pub(crate) async fn initialize_workspace_effect(
@@ -29,7 +29,7 @@ impl Supervisor {
     ) -> Fenced<InitializeWorkspaceReceipt> {
         self.require_credentialed().await?;
         crate::persistent_home::verify(&self.config)?;
-        staging::validate(&request)?;
+        validate_staging_request(&request)?;
         let ledger = self.mutations.mutation_ledger()?;
         let config = &self.config;
         let operation = &request.rt_op_id;
@@ -49,10 +49,24 @@ impl Supervisor {
                     .join(operation)
                     .join("checkout")
                     .join(&request.workspace.name);
-                crate::command::join_workspace_setup(config, operation, &cwd).await?;
+                let has_discard_evidence =
+                    staging::can_discard_without_setup_join(config, &request);
+                if !has_discard_evidence {
+                    crate::command::join_workspace_setup(config, operation, &cwd).await?;
+                }
                 let config = self.config.clone();
                 match ledger
-                    .publish_mutation(permit, move || staging::discard(&config, &request))
+                    .publish_mutation(permit, move || {
+                        if has_discard_evidence
+                            && !staging::can_discard_without_setup_join(&config, &request)
+                        {
+                            return Err(RuntimeError::unavailable(
+                                "workspace_cleanup_unconfirmed",
+                                "workspace setup evidence changed before discard",
+                            ));
+                        }
+                        staging::discard(&config, &request)
+                    })
                     .await?
                 {
                     Ok(()) => {
