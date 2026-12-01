@@ -6,7 +6,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::Response;
 use layer3_adapter::owner_protocol::{TransportOwner, OWNER_HEADER};
-use layer3_adapter::wire::v4::{ControlRequest, ControlResponse};
+use layer3_adapter::wire::v4::{ControlRequest, ControlResponse, MutationProvenance};
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,10 +15,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Notify};
 
 const AGENT: &str = "agent-1";
+const STOP_FENCE: u64 = 7;
 
 struct Observations {
     supervisor: Arc<Supervisor>,
     bridge: Arc<crate::bridge::Bridge>,
+    provenance: MutationProvenance,
     ordinary_peer: OnceLock<SocketAddr>,
     close_peer: OnceLock<SocketAddr>,
     events: mpsc::UnboundedSender<String>,
@@ -73,6 +75,7 @@ async fn observe(
                     .unwrap();
             assert_eq!(owner.agent_id, AGENT);
             assert_eq!(owner.epoch, frame.authority_fence);
+            assert_eq!(frame.provenance.as_ref(), Some(&observations.provenance));
             assert_eq!(frame.request.slot.as_str(), AGENT);
             assert!(!observations.bridge.is_ended());
             observations.events.send(event("wire")).unwrap();
@@ -113,9 +116,14 @@ async fn exchange_observations() {
     assert_ne!(stream.read_line(&mut token).await.unwrap(), 0);
     let authentication =
         crate::control_auth::ControlAuth::from_token(token.trim_end().to_owned()).unwrap();
+    let provenance = fixture.provenance(STOP_FENCE);
+    let mut identity = serde_json::to_vec(&provenance).unwrap();
+    identity.push(b'\n');
+    stream.get_mut().write_all(&identity).await.unwrap();
     let (events, mut event_stream) = mpsc::unbounded_channel();
     let observations = Arc::new(Observations {
         bridge: supervisor.bridge(AGENT).await.unwrap(),
+        provenance,
         supervisor: Arc::clone(&supervisor),
         ordinary_peer: OnceLock::new(),
         close_peer: OnceLock::new(),

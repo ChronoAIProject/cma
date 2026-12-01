@@ -102,20 +102,20 @@ pub(crate) mod v4_slots {
         }
 
         fn request<T>(&self, fence: u64, origin: u64, request: T) -> FencedRequest<T> {
-            FencedRequest::new_v4(
-                fence,
-                request,
-                MutationProvenance {
-                    originating_fence: origin,
-                    workspace_id: Some(WORKSPACE.into()),
-                    runtime: RuntimeIdentity {
-                        sandbox_id: self.config.sandbox_id.clone(),
-                        generation: self.config.generation,
-                        home_identity: HOME_IDENTITY.into(),
-                        boot_id: self.supervisor.boot_id().into(),
-                    },
+            FencedRequest::new_v4(fence, request, self.provenance(origin))
+        }
+
+        pub(crate) fn provenance(&self, origin: u64) -> MutationProvenance {
+            MutationProvenance {
+                originating_fence: origin,
+                workspace_id: Some(WORKSPACE.into()),
+                runtime: RuntimeIdentity {
+                    sandbox_id: self.config.sandbox_id.clone(),
+                    generation: self.config.generation,
+                    home_identity: HOME_IDENTITY.into(),
+                    boot_id: self.supervisor.boot_id().into(),
                 },
-            )
+            }
         }
 
         async fn post(&self, path: &str, body: &impl serde::Serialize) -> reqwest::Response {
