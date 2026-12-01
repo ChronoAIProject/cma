@@ -577,6 +577,20 @@ mod tests {
             ),
             Verdict::Pass
         );
+        insert(&mut before, "owner_slots", integer(0));
+        insert(&mut terminal, "owner_slots", integer(0));
+        assert_eq!(
+            local_atomic_release(
+                &before,
+                &terminal,
+                &terminal.witness.artifact,
+                &[("sandbox_state", state.clone())],
+                1
+            ),
+            Verdict::Pass
+        );
+        insert(&mut before, "owner_slots", integer(2));
+        insert(&mut terminal, "owner_slots", integer(1));
         terminal
             .facts
             .get_mut("sandbox_state")

@@ -226,3 +226,50 @@ fn cross_clock_interval_and_causal_order() {
         Verdict::Fail
     );
 }
+
+#[test]
+fn frozen_bundle_preserves_failed_attempts_and_detects_duplicate_or_tampered_inputs() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("source");
+    let output = scratch.path().join("bundle");
+    fs::create_dir(&source).unwrap();
+    let manifest = manifest();
+    let mut artifacts = BTreeMap::new();
+    validation::scan_artifacts(&manifest, &mut artifacts).unwrap();
+    for artifact in artifacts.values() {
+        let target = source.join(&artifact.path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, target.file_stem().unwrap().to_str().unwrap()).unwrap();
+    }
+    let sink = EvidenceSink::create(&output, &manifest).unwrap();
+    sink.import_manifest_artifacts(&source).unwrap();
+    let before = fs::read(output.join("manifest.json")).unwrap();
+    let case = &manifest.cases[0];
+    let sample = sample_for_case(
+        &manifest,
+        sink.manifest_sha256(),
+        case,
+        id("sample"),
+        &stamp("runner", "2026-01-01T00:00:00Z", Some(0), 1),
+        Execution::Failed,
+        id("fixture_failure"),
+    )
+    .unwrap();
+    let result = OperationResult {
+        sample,
+        faults: vec![],
+        reconciliation: vec![],
+    };
+    sink.append(&result).unwrap();
+    assert!(sink.append(&result).is_err());
+    let bundle = sink.finish().unwrap();
+    assert_eq!(bundle.samples.len(), 1);
+    assert_eq!(bundle.samples[0].execution, Execution::Failed);
+    assert!(!bundle.samples[0].ok);
+    assert_eq!(bundle.manifest_sha256, digest(&before));
+    assert!(bundle.missing_cases().is_empty());
+    assert_eq!(fs::read(output.join("manifest.json")).unwrap(), before);
+    let target = output.join(&manifest.wave_approval_ref.path);
+    fs::write(target, b"changed").unwrap();
+    assert!(EvidenceBundle::read(&output).is_err());
+}
