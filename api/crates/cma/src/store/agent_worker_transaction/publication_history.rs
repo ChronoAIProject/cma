@@ -228,10 +228,9 @@ fn eligible(current: &Agent, mutation: &AgentWorkMutation) -> bool {
         && publication_capacity(current, mutation) == AppendCapacity::Normal
         && matches!(
             mutation.agent_logs.as_slice(),
-            [AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::CloseProcess,
-                ..
-            }]
+            [AgentLogKind::Historical { payload, .. }]
+                if payload["type"].as_str() == Some("work_step_failed")
+                    && payload["step"].as_str() == Some("close_process")
         )
 }
 

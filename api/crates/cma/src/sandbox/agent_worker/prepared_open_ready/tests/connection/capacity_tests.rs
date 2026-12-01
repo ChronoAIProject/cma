@@ -305,54 +305,90 @@ async fn selected_full_legacy_connection_publishes_the_original_step() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn selected_full_legacy_ready_publishes_existing_open_receipt() {
-    let fixture = Fixture::with_adoption(None, true).await;
-    let request = layer3_adapter::AgentOpenRequest::new(
-        format!("agent:{}:open:v1", fixture.agent.id),
-        crate::sandbox::runtime_options(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &fixture.context.worktree,
-        ),
-        None,
-    );
-    fixture
-        .worker
-        .retain_completed_open_after_conflict(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &request,
-            &fixture.attachment,
-            at(),
-        )
+    use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture;
+    use futures_util::TryStreamExt;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let fixture = Fixture::with_segment_adoption(client.clone(), true).await;
+    let store = MongoSandboxStore::open(&client, fixture.database.name())
         .await
         .unwrap();
-    let ready = current(&fixture).await;
-    assert_eq!(ready.work.step, AgentWorkStep::PublishReady);
-    fill_count_boundary(&fixture, &ready).await;
-    adoption_policy(&fixture.client, &fixture.name, ready.id.as_str(), 0, true).await;
-    let now = SystemTime::now();
-    let claimed = fixture
-        .store
-        .claim_agent_work(
-            &ready.id,
-            "open-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + std::time::Duration::from_secs(300)),
-        )
+    let agent = fixture
+        .admit("retained-open-full-history", Some("Run once"))
+        .await;
+    let original = fixture.command(&agent).await.unwrap();
+    let full =
+        crate::store::fill_agent_capacity_to_fixture(&store, agent, Some(10_000), None).await;
+    adoption_policy(&client, fixture.database.name(), full.id.as_str(), 0, true).await;
+    let logs = fixture.database.collection::<Document>("agent_log");
+    let filter = doc! { "agent_id": full.id.as_str(), "seq": { "$lte": 10_000_i64 } };
+    let prefix: Vec<_> = logs
+        .find(filter.clone())
+        .sort(doc! { "seq": 1 })
         .await
         .unwrap()
-        .unwrap();
-    let prefix = preserved_prefix(&fixture, 10_000).await;
-    fixture
-        .worker
-        .publish_ready_once(claimed.clone(), &fixture.context, &target(&fixture), now)
+        .try_collect()
         .await
         .unwrap();
-    let done = check_publication(&fixture, &claimed, 2).await;
-    assert_eq!(done.status, AgentStatus::Ready);
-    assert_eq!(done.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(preserved_prefix(&fixture, 10_000).await, prefix);
-    fixture.cleanup().await;
+
+    let lease = fixture.admitted_lease(&full.id).await;
+    let key = lease
+        .effect_keys(full.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (opened, release) = fixture.pause_open_reply(key.as_str());
+    let fixture = Arc::new(fixture);
+    let mut startup = tokio::spawn({
+        let fixture = fixture.clone();
+        let id = full.id.clone();
+        async move { fixture.run_startup(&id).await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            result = opened => result.expect("receiver completed the original Open"),
+            result = &mut startup => panic!("startup ended before the Open reply: {result:?}"),
+        }
+    })
+    .await
+    .expect("receiver completes Open");
+    let pending = fixture.stored(&full.id).await;
+    assert_eq!(pending.status, AgentStatus::Starting);
+    assert!(pending.conversation.conversation_id.is_none());
+    let snapshot = fixture.runtime_snapshot().await;
+    let slot = layer3_adapter::AgentSlot::new(full.id.as_str());
+    let conversation = snapshot.agents[&slot].to_string();
+    release.send(()).unwrap();
+    assert_eq!(
+        startup.await.unwrap(),
+        crate::sandbox::agent_worker::ScheduleOutcome::Completed
+    );
+
+    let ready = fixture.stored(&full.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.work.is_settled());
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(conversation.as_str())
+    );
+    assert_eq!(ready.conversation.last_seq, full.conversation.last_seq + 2);
+    let retained: Vec<_> = logs
+        .find(filter)
+        .sort(doc! { "seq": 1 })
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(retained, prefix);
+    let command = fixture.command(&ready).await.unwrap();
+    assert_eq!(command.get("_id"), original.get("_id"));
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        command.get_i64("startup_release_fence").unwrap(),
+        lease.originating_fence() as i64
+    );
+    assert_eq!(fixture.runtime_snapshot().await.agents, snapshot.agents);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]

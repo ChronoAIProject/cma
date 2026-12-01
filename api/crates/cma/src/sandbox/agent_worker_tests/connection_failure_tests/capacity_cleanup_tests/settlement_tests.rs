@@ -9,7 +9,7 @@ use crate::sandbox::agent_worker_tests::{
 };
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
-use layer2_core::sandbox::store::{AgentWorkerStore as _, SandboxStoreError};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
