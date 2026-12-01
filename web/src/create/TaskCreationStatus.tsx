@@ -5,6 +5,7 @@ import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { DocsLink } from '../services/DocsLink';
 import { DiscardWaitingCreation } from './DiscardWaitingCreation';
 import { PreparationView, type PreparationMotionContext } from '../preparation/PreparationView';
+import type { PreparationDraftValue } from '../preparation/PreparationDraft';
 import { derivePreparationView } from '../preparation/preparationPresentation';
 
 export function TaskQuotaNotice({
@@ -66,7 +67,7 @@ export function TaskCreationStatus({
   readonly onDiscardWaiting?: () => void;
   readonly resolvedCommit?: string;
   readonly recovery?: ReactNode;
-  readonly draft?: ReactNode;
+  readonly draft?: PreparationDraftValue;
   readonly titleId?: string;
 }) {
   if (!intent) return null;

@@ -6,6 +6,7 @@ import { formatProvisioningDuration, provisioningDurationMs } from '../create/ag
 import { Badge } from '../ui/Badge';
 import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
+import { PreparationDraft, type PreparationDraftValue } from './PreparationDraft';
 import { usePreparationClock } from './usePreparationClock';
 import './PreparationView.css';
 
@@ -50,7 +51,7 @@ export function PreparationView({
   readonly details?: ReactNode;
   readonly actions?: ReactNode;
   readonly notices?: ReactNode;
-  readonly draft?: ReactNode;
+  readonly draft?: PreparationDraftValue;
   readonly titleId?: string;
 }) {
   const { client, viewerId, authEpoch, requestKey, agentId, incarnation, visible } = motion ?? {};
@@ -155,7 +156,7 @@ export function PreparationView({
           {details}
         </details>
       ) : null}
-      {draft}
+      {draft ? <PreparationDraft draft={draft} stopped={model.stage === 'failed'} /> : null}
     </section>
   );
 }

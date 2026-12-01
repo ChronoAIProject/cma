@@ -29,7 +29,6 @@ import { taskCreateRequest, useTaskTitleModeSupport } from './taskCreateRequest'
 import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
-import { PreparationDraft } from '../preparation/PreparationDraft';
 import { RepositoryConnectionRepair } from '../connections/ConnectionWizard';
 import '../ui/Input.css';
 import './AgentLifecycleCard.css';
@@ -384,7 +383,7 @@ function TaskHomeContent({
         titleId={titleId}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
-        draft={<PreparationDraft draft={preparationDraft} />}
+        draft={preparationDraft}
         intent={intent}
         operation={operation}
         failure={failure}
