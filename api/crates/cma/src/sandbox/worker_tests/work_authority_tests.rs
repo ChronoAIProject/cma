@@ -98,6 +98,17 @@ mod b1_mongo_contracts {
             panic!("credential maintenance must retain the existing runtime");
         }
 
+        async fn reconnect_agent(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("credential maintenance must not reconnect an agent");
+        }
+
         async fn rotate_credential(
             &self,
             handle: &layer3_adapter::RuntimeHandle,
