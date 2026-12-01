@@ -1,140 +1,172 @@
 use super::*;
 
-use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-use layer2_core::sandbox::Agent;
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxTransactionStore};
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
+use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{AvailableCommandsUpdate, ConversationUpdate, SessionUpdate};
 
-use super::lifecycle_queue_tests::{admit_revive_fixture, ready_agent};
+#[derive(Clone, Copy)]
+enum PublicationConflict {
+    Metadata,
+    Parent,
+    Owner,
+}
 
-async fn claimed_queue(harness: &Harness) -> (Sandbox, Agent, SystemTime) {
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let agent = ready_agent(&created, now);
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    let at = now + Duration::from_secs(1);
-    admit_revive_fixture(harness, &created.id, at).await;
-    let claimed = harness
-        .store
-        .claim_sandbox_work(
-            &created.id,
-            "worker-a",
-            rfc3339_at(at),
-            rfc3339_at(at + Duration::from_secs(60)),
-        )
+async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
+    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = format!("b3_publication_conflict_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+    let at = layer2_core::now_rfc3339();
+    let (reviving, lease, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+    let context = store
+        .read_admitted_sandbox_operation(&reviving.id, shard)
         .await
         .unwrap()
         .unwrap();
-    (claimed, agent, at)
+    assert_eq!(context.lease, lease);
+    let runtime = RuntimeIdentity {
+        sandbox_id: reviving.id.to_string(),
+        generation: context.runtime_generation,
+        home_identity: reviving
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone(),
+        boot_id: "b".repeat(32),
+    };
+    let handle = RuntimeHandle::new(
+        reviving
+            .retained_runtime_binding()
+            .unwrap()
+            .runtime_id
+            .clone(),
+    );
+    let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+        runtime.clone(),
+        false,
+    ));
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let observed = adapter.status().unwrap();
+    let phases = store.sandbox_phases("reviving");
+    let now = phases.server_time_ms().await.unwrap();
+    let batch = SandboxWorker::retained_reopen_fixture_batch(
+        &lease,
+        runtime.clone(),
+        &agent,
+        tombstones.clone(),
+        now,
+    );
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(
+            worker.dispatch_retained_reopen(&store, &context, &reviving, &handle, &observed, batch),
+            adapter.before_releasing_reply(async {
+                match conflict {
+                    PublicationConflict::Metadata => {
+                        DurableAgentUpdateRecorder::new(store.clone())
+                            .record_update(
+                                &agent.id,
+                                agent.conversation.runtime_generation.unwrap(),
+                                &mut AgentMessageAssembly::default(),
+                                &ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
+                                    AvailableCommandsUpdate::new(Vec::new()),
+                                )),
+                                at.clone(),
+                            )
+                            .await
+                            .unwrap();
+                        let updated = store.get_agent(&agent.id).await.unwrap().unwrap();
+                        assert!(updated.revision > agent.revision);
+                        assert!(updated.conversation.last_seq > agent.conversation.last_seq);
+                    }
+                    PublicationConflict::Parent => {
+                        let changed = store
+                            .admit_operator_retirement(&reviving, &at)
+                            .await
+                            .unwrap();
+                        assert_eq!(changed.status, SandboxStatus::Retiring);
+                        assert!(changed.revision > reviving.revision);
+                    }
+                    PublicationConflict::Owner => {
+                        let replacement =
+                            store.replace_reopen_fixture_owner(&reviving, &lease).await;
+                        assert!(replacement.op_fence > lease.op_fence);
+                        assert_eq!(replacement.op_id, lease.op_id);
+                        assert_eq!(replacement.deadline_at_ms, lease.deadline_at_ms);
+                    }
+                }
+            }),
+        )
+    })
+    .await
+    .expect("the conflicting write must finish while the receiver holds its reply");
+    let parent = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+    let current_agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
+    let command_id = &command.receipt.envelope.command_id;
+    let current_command = store.get_command(command_id).await.unwrap();
+    let now = phases.server_time_ms().await.unwrap();
+    let result = reply.unwrap().publish(&store, &context, now, &at).await;
+    match conflict {
+        PublicationConflict::Metadata => {
+            assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
+            assert_eq!(parent.in_flight_operation(), Some(&lease));
+            assert_eq!(parent.runtime, reviving.runtime);
+            assert_eq!(
+                current_agent.conversation.conversation_id,
+                agent.conversation.conversation_id
+            );
+            assert_eq!(current_command, Some(command.clone()));
+            // The changed participant cannot reuse the pinned batch payload. Refusal
+            // happens before the receiver, under the same original operation custody.
+            let changed = SandboxWorker::retained_reopen_fixture_batch(
+                &lease,
+                runtime,
+                &current_agent,
+                tombstones,
+                now,
+            );
+            assert!(tokio::time::timeout(
+                Duration::from_secs(2),
+                worker.dispatch_retained_reopen(
+                    &store, &context, &parent, &handle, &observed, changed,
+                ),
+            )
+            .await
+            .expect("changed participant must be refused before contacting the receiver")
+            .is_err());
+        }
+        PublicationConflict::Parent | PublicationConflict::Owner => {
+            assert!(matches!(
+                result,
+                Ok(Confirmed::StaleFence | Confirmed::Superseded)
+            ));
+        }
+    }
+    assert_eq!(adapter.executions(), 1);
+    assert_eq!(store.get_sandbox(&reviving.id).await.unwrap(), Some(parent));
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(current_agent)
+    );
+    assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
+    assert_eq!(
+        store.get_command(command_id).await.unwrap(),
+        current_command
+    );
+    client.database(&database).drop().await.unwrap();
 }
 
 #[tokio::test]
-async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_retry() {
-    let harness = Harness::new_with_retry_delay(
-        Vec::new(),
-        0,
-        Duration::from_secs(60),
-        Duration::from_secs(60),
-    )
-    .await;
-    let (claimed, stale_agent, now) = claimed_queue(&harness).await;
-    DurableAgentUpdateRecorder::new(harness.store.clone())
-        .record_update(
-            &stale_agent.id,
-            stale_agent.conversation.runtime_generation.unwrap(),
-            &mut AgentMessageAssembly::default(),
-            &ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
-                AvailableCommandsUpdate::new(Vec::new()),
-            )),
-            rfc3339_at(now),
-        )
-        .await
-        .unwrap();
-    let published = harness
-        .store
-        .get_agent(&stale_agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(published.revision > stale_agent.revision);
-    assert!(published.conversation.last_seq > stale_agent.conversation.last_seq);
-    let logs = harness
-        .store
-        .agent_log(&stale_agent.id, 0, 50)
-        .await
-        .unwrap();
-    let requests = harness.backend.requests().await;
-    let authority = claimed.operation_lease().unwrap().clone();
-
-    harness
-        .worker
-        .complete_lifecycle_queue_for_test(claimed.clone(), vec![stale_agent.clone()], now)
-        .await
-        .unwrap();
-
-    let retry = harness.stored(&claimed.id).await;
-    let retained = retry.in_flight_operation().unwrap();
-    assert_eq!(retained.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(retained.phase, OpExecPhase::Executing);
-    assert_eq!(retained.op_id, authority.op_id);
-    assert_eq!(retained.originating_fence(), authority.originating_fence());
-    assert_eq!(retained.deadline_at_ms, authority.deadline_at_ms);
-    assert_eq!(retry.runtime, claimed.runtime);
-    assert_eq!(retry.work.next_fence, claimed.work.next_fence);
-    assert_eq!(retry.work.attempts, claimed.work.attempts + 1);
-    assert!(retry.work.lease.is_none());
-    assert_eq!(
-        retry.work.ready_at,
-        rfc3339_at(now + Duration::from_secs(5))
-    );
-    assert_eq!(
-        harness.store.get_agent(&stale_agent.id).await.unwrap(),
-        Some(published)
-    );
-    assert_eq!(
-        harness
-            .store
-            .agent_log(&stale_agent.id, 0, 50)
-            .await
-            .unwrap(),
-        logs
-    );
-    assert_eq!(harness.backend.requests().await.len(), requests.len());
-    assert!(!harness.worker.run_one(&claimed.id, now).await.unwrap());
-
-    let retry_at = now + Duration::from_secs(5);
-    harness.run(&claimed.id, retry_at).await;
-    let published_parent = harness.stored(&claimed.id).await;
-    assert_eq!(published_parent.status, SandboxStatus::Active);
-    assert!(published_parent.in_flight_operation().is_none());
-    assert_eq!(
-        published_parent.operation_lease().unwrap().op_id,
-        authority.op_id
-    );
-    assert_eq!(
-        harness.stored(&claimed.id).await.status,
-        SandboxStatus::Active
-    );
-    let final_agent = harness
-        .store
-        .get_agent(&stale_agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        final_agent.conversation.conversation_id,
-        stale_agent.conversation.conversation_id
-    );
-    assert_eq!(
-        harness
-            .store
-            .agent_log(&stale_agent.id, 0, 50)
-            .await
-            .unwrap(),
-        logs
-    );
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn restored_metadata_conflict_refuses_stale_batch_without_duplicate_effects() {
+    verify_revive_publication_conflict(PublicationConflict::Metadata).await;
 }
 
 pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
@@ -251,62 +283,15 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
 }
 
 #[tokio::test]
-async fn queue_completion_conflict_never_reschedules_a_changed_parent() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (claimed, agent, now) = claimed_queue(&harness).await;
-    let mut changed = claimed.clone();
-    changed.revision += 1;
-    changed.updated_at = rfc3339_at(now + Duration::from_secs(1));
-    harness
-        .store
-        .save_sandbox(claimed.revision, changed.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        harness
-            .worker
-            .complete_lifecycle_queue_for_test(claimed, vec![agent.clone()], now)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(harness.stored(&changed.id).await, changed);
-    assert_eq!(
-        harness.store.get_agent(&agent.id).await.unwrap(),
-        Some(agent)
-    );
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_publication_conflict_never_reschedules_a_changed_parent() {
+    verify_revive_publication_conflict(PublicationConflict::Parent).await;
 }
 
 #[tokio::test]
-async fn queue_completion_conflict_never_releases_a_replacement_workers_lease() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (claimed, agent, now) = claimed_queue(&harness).await;
-    let takeover_at = now + Duration::from_secs(61);
-    let replacement = harness
-        .store
-        .claim_sandbox_work(
-            &claimed.id,
-            "worker-b",
-            rfc3339_at(takeover_at),
-            rfc3339_at(takeover_at + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        replacement.work.lease.as_ref().unwrap().fence > claimed.work.lease.as_ref().unwrap().fence
-    );
-    assert_eq!(
-        harness
-            .worker
-            .complete_lifecycle_queue_for_test(claimed, vec![agent.clone()], now)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(harness.stored(&replacement.id).await, replacement);
-    assert_eq!(
-        harness.store.get_agent(&agent.id).await.unwrap(),
-        Some(agent)
-    );
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_publication_conflict_never_releases_a_replacement_workers_lease() {
+    verify_revive_publication_conflict(PublicationConflict::Owner).await;
 }
 
 pub(super) async fn verify_c1b_paused_update_replay() {

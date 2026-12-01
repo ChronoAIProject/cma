@@ -7,6 +7,17 @@ use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use mongodb::bson::{doc, Document};
 
+pub(super) async fn admit_fixture_pause(
+    store: &crate::store::MongoSandboxStore,
+    agent: &Agent,
+) -> Sandbox {
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    assert_eq!(parent.owner, agent.owner);
+    store
+        .admit_parent_pause_fixture(&parent, "agent-test-pause", "fixture-member")
+        .await
+}
+
 async fn retain_transition(
     fixture: &RetainedConnectionFixture,
     agent: &Agent,
@@ -212,9 +223,6 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     use super::connection_recovery_cases::RetainedConnectionFixture;
     use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::store::{
-        SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore as _,
-    };
 
     let (scope, receiver) = scoped_receiver().await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
@@ -222,21 +230,9 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     let ready = fixture.ready("connection-during-retained-pause").await;
     let target = Harness::target(&ready);
     let settled_fence = fixture.settled_fence(&ready.id).await;
-    let command = harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            ready.sandbox_id.clone(),
-            ready.owner.clone(),
-            layer2_core::now_rfc3339(),
-            None,
-        ))
-        .await
-        .unwrap();
-    let SandboxLifecycleCommandResult::Accepted(pause) = command else {
-        panic!("acknowledged Pause must own the writer-quiescence boundary");
-    };
-    assert_eq!(pause.sandbox.status, SandboxStatus::Pausing);
-    let operation = pause.sandbox.operation_lease().unwrap();
+    let pausing = admit_fixture_pause(&harness.store, &ready).await;
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    let operation = pausing.in_flight_operation().unwrap();
     assert_eq!(operation.op_kind, MajorOpKind::PauseSandbox);
     assert_eq!(operation.phase, OpExecPhase::Executing);
     let before = harness.stored(&ready.id).await;

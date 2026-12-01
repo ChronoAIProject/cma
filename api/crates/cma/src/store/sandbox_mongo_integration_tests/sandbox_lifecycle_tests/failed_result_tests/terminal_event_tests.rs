@@ -128,7 +128,7 @@ async fn expire_fixture_custody(store: &MongoSandboxStore, ctx: &OperationContex
     assert_eq!(result.matched_count, 1);
 }
 
-async fn commit_failure(
+pub(super) async fn commit_failure(
     store: &MongoSandboxStore,
     in_flight: &'static str,
     ctx: &OperationContext,

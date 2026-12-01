@@ -3,7 +3,7 @@ use crate::store::MongoSandboxStore;
 use futures_util::FutureExt as _;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    ClaimedWork, SandboxTransaction, SandboxTransactionStore, WorkAuthority, WorkspaceAdmission,
+    ClaimedWork, SandboxTransactionStore, WorkAuthority, WorkspaceAdmission,
     WorkspaceAdmissionKind, WorkspaceAdmissionResult, WorkspaceAdmissionStore, WORK_LEASE_SECONDS,
 };
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
@@ -179,7 +179,12 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         Some(EventHandler::callback(move |event| observe.observe(event)));
     let client = Client::with_options(options).unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let peer = MongoSandboxStore::open(admin, &name).await.unwrap();
+    let peer = MongoSandboxStore::open(admin, &name)
+        .await
+        .unwrap()
+        .enable_agent_ownership("retirement-fixture".into())
+        .await
+        .unwrap();
     let database = admin.database(&name);
     store.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
@@ -294,22 +299,11 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     match race {
         PublicationRace::Uncontested => {}
         PublicationRace::ParentRetires => {
-            let mut retired = parent.clone();
             let at = rfc3339_at(SystemTime::now());
-            retired.begin_retirement(at.clone()).unwrap();
-            peer.commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: parent.revision,
-                sandbox: Box::new(retired),
-                event_at: at,
-                event: SandboxEventKind::StatusChanged {
-                    from: parent.status,
-                    to: SandboxStatus::Retiring,
-                },
-            })
-            .await
-            .unwrap();
+            let retired = peer.admit_operator_retirement(&parent, &at).await.unwrap();
+            let retirement = retired.in_flight_operation().unwrap();
+            assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
+            assert_eq!(retirement.phase, OpExecPhase::Executing);
             expected_parent = SandboxStatus::Retiring;
         }
         PublicationRace::LeaseExpires | PublicationRace::SuccessorClaims => {

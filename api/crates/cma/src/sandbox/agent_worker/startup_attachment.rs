@@ -8,11 +8,9 @@ impl AgentWorker {
         target: &LiveAgentTarget,
     ) -> Result<LiveAgentAttachment, WorkerFailure> {
         let connection_fence = agent
-            .work
-            .lease
-            .as_ref()
-            .filter(|lease| lease.holder == self.config.holder)
-            .map(|lease| lease.fence)
+            .operation_lease()
+            .filter(|lease| lease.owner_member == self.config.holder)
+            .map(|lease| lease.op_fence)
             .ok_or_else(|| {
                 WorkerFailure::retryable(
                     "agent_lifecycle_fence_lost",

@@ -1,5 +1,6 @@
 use super::fixtures::{ledger, running_with, settled, turn};
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -142,9 +143,19 @@ async fn runtime_loss_preserves_cleanup_hold_until_a_later_terminal_recovery() {
             let obligation = turn(&store, &agent).await;
             let mut retiring = store.get_sandbox(&parent.id).await.unwrap().unwrap();
             let revision = retiring.revision;
-            retiring
-                .begin_retirement(layer2_core::now_rfc3339())
-                .unwrap();
+            let at = layer2_core::now_rfc3339();
+            let predecessor = retiring.operation_lease().cloned();
+            let lease = ActiveOpLease::successor(
+                predecessor.as_ref(),
+                "fixture-budget-retire".into(),
+                MajorOpKind::RetireSandbox,
+                "fixture-retirement".into(),
+                mongodb::bson::DateTime::parse_rfc3339_str(&at)
+                    .unwrap()
+                    .timestamp_millis(),
+            )
+            .unwrap();
+            retiring.begin_retirement(at, lease.clone()).unwrap();
             // Model the later replacement binding before observing its loss.
             // The retained turn still belongs to the original generation.
             let generation = store
@@ -160,10 +171,29 @@ async fn runtime_loss_preserves_cleanup_hold_until_a_later_terminal_recovery() {
             replacement.bound_at = layer2_core::now_rfc3339();
             retiring.runtime = Some(replacement);
             retiring.lifecycle.runtime_generation_high_water = generation;
-            store
-                .save_sandbox(revision, retiring.clone())
-                .await
-                .unwrap();
+            let mut fields =
+                crate::store::sandboxes::sandbox_replacement_fields(&retiring).unwrap();
+            fields.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_document(&lease).unwrap(),
+            );
+            let previous = predecessor
+                .as_ref()
+                .map(|lease| {
+                    mongodb::bson::Bson::Document(
+                        mongodb::bson::serialize_to_document(lease).unwrap(),
+                    )
+                })
+                .unwrap_or(mongodb::bson::Bson::Null);
+            let update = store.sandboxes.update_one(
+                doc! { "_id": retiring.id.as_str(), "revision": i64::try_from(revision).unwrap(), "op_lease": previous },
+                doc! { "$set": fields },
+            ).await.unwrap();
+            assert_eq!(update.modified_count, 1);
+            assert_eq!(
+                store.get_sandbox(&retiring.id).await.unwrap(),
+                Some(retiring.clone())
+            );
             let request = loss(&retiring);
             assert_eq!(
                 store.recover_runtime_loss(request.clone()).await.unwrap(),
