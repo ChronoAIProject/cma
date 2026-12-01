@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::*;
+use layer3_adapter::{wire::v4, *};
 use std::sync::atomic::AtomicBool;
 
 #[path = "continuation_tests.rs"]
@@ -93,43 +93,27 @@ impl SandboxAdapter for ObservedAdapter {
         self.inner.provision(spec).await
     }
 
-    async fn run_install(
+    async fn bootstrap_runtime(
         &self,
         handle: &RuntimeHandle,
-        request: &InstallRequest,
-    ) -> layer3_adapter::Result<InstallReceipt> {
-        self.inner.run_install(handle, request).await
+        request: &v4::BootstrapRuntimeRequest,
+    ) -> layer3_adapter::Result<v4::BootstrapRuntimeResponse> {
+        self.inner.bootstrap_runtime(handle, request).await
     }
 
-    async fn deliver_credential(
+    async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,
-        frame: CredentialFrame,
-    ) -> layer3_adapter::Result<()> {
-        self.inner.deliver_credential(handle, frame).await
-    }
-
-    async fn prepare_workspace(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceRequest,
-    ) -> layer3_adapter::Result<WorkspaceReceipt> {
-        self.inner.prepare_workspace(handle, request).await
-    }
-
-    async fn run_workspace_setup(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceSetupRequest,
-    ) -> layer3_adapter::Result<SetupReceipt> {
-        self.inner.run_workspace_setup(handle, request).await
+        request: &v4::InitializeWorkspaceRequest,
+    ) -> layer3_adapter::Result<v4::InitializeWorkspaceResponse> {
+        self.inner.initialize_workspace(handle, request).await
     }
 
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
-        request: &WorkspaceRemoveRequest,
-    ) -> layer3_adapter::Result<()> {
+        request: &v4::RemoveWorkspaceRequest,
+    ) -> layer3_adapter::Result<v4::RemoveWorkspaceResponse> {
         self.inner.remove_workspace(handle, request).await
     }
 
@@ -225,20 +209,12 @@ impl SandboxAdapter for ObservedAdapter {
         self.inner.capture_agent(handle, agent).await
     }
 
-    async fn checkpoint(
+    async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointRequest,
-    ) -> layer3_adapter::Result<CheckpointReceipt> {
-        self.inner.checkpoint(handle, request).await
-    }
-
-    async fn restore(
-        &self,
-        handle: &RuntimeHandle,
-        request: &RestoreRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.inner.restore(handle, request).await
+        request: &v4::RestoreAndReopenBatchRequest,
+    ) -> layer3_adapter::Result<v4::RestoreAndReopenBatchResponse> {
+        self.inner.restore_and_reopen_batch(handle, request).await
     }
 
     async fn resources(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {

@@ -1,9 +1,14 @@
 use super::*;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
+    MutationProvenance, RuntimeIdentity, WorkspacePlan,
+};
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, CredentialFrame, HomeVolumeAttachment, HomeVolumeReceipt,
-    HomeVolumeRequest, HomeVolumeStore, InstallRequest, RuntimeCredential, RuntimeProvisionRequest,
-    SandboxAdapter, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+    AgentHomeRequest, AgentOpenRequest, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
+    HomeVolumeStore, RuntimeCredential, RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource,
+    WorktreeRequest,
 };
 use mongodb::bson::{doc, Document};
 
@@ -75,38 +80,55 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
         .provision_runtime(&RuntimeProvisionRequest::new(1, spec))
         .await
         .unwrap();
-    adapter
-        .run_install(
-            &runtime,
-            &InstallRequest::new("prepared-open-install", vec![]),
-        )
-        .await
-        .unwrap();
-    adapter
-        .deliver_credential(
-            &runtime,
-            CredentialFrame {
-                operation_id: "prepared-open-credential".into(),
-                value: RuntimeCredential::new("opaque-sandbox-key"),
-                custody_generation: Some(3),
-                github_route: None,
-            },
-        )
-        .await
-        .unwrap();
     let status = adapter.runtime_status(&runtime).await.unwrap();
+    let operation_key = DeterministicKeyTree::new(
+        fixture.context.sandbox.id.as_str(),
+        "prepared-open-fixture",
+        1,
+    )
+    .supervisor_operation_key("bootstrap_runtime");
     let workspace = adapter
-        .prepare_workspace(
+        .bootstrap_runtime(
             &runtime,
-            &WorkspaceRequest::new(
-                format!("workspace:{}:prepare:v1", fixture.context.workspace.id),
-                fixture.context.workspace.id.to_string(),
-                "workspace",
-                WorkspaceSource::Init,
+            &BootstrapRuntimeRequest::new_v4(
+                1,
+                BootstrapRuntimePayload {
+                    rt_op_id: operation_key.to_string(),
+                    credential: CredentialPlan {
+                        value: RuntimeCredential::new("opaque-sandbox-key"),
+                        custody_generation: Some(3),
+                        github_route: None,
+                    },
+                    install: CommandPlan {
+                        commands: Vec::new(),
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                    default_workspace: WorkspacePlan {
+                        workspace_id: fixture.context.workspace.id.to_string(),
+                        name: fixture.context.workspace.name.clone(),
+                        source: WorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                },
+                MutationProvenance {
+                    originating_fence: 1,
+                    runtime: RuntimeIdentity {
+                        sandbox_id: status.sandbox_id,
+                        generation: status.generation,
+                        home_identity: status.home_identity,
+                        boot_id: status.boot_id.clone(),
+                    },
+                    workspace_id: None,
+                },
             ),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .receipt
+        .default_workspace;
     let add = WorktreeRequest::new(
         "worktree:workspace:wt-1:add:v1",
         "workspace",
