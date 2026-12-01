@@ -2,11 +2,10 @@
 
 mod admission;
 mod lease;
-mod status;
 
+pub use super::status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
 pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 pub use lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
-pub use status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
 
 use serde::{Deserialize, Serialize};
 
