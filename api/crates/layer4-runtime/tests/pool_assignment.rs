@@ -3,10 +3,11 @@ use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
-        RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION,
+        validate_bootstrap_receipt, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
+        RUNTIME_BOOTSTRAP_VERSION,
     },
-    wire::{RequestFrame, ResponseFrame},
-    InstallReceipt, InstallRequest, RuntimeStatus, RuntimeStatusRequest,
+    wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
+    RuntimeStatus, RuntimeStatusRequest,
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -201,30 +202,47 @@ impl Fixture {
         status
     }
 
-    async fn install(
+    async fn bootstrap(
         &self,
         assignment: &RuntimeBootstrapRequest,
-        request: &InstallRequest,
-    ) -> InstallReceipt {
+        status: &RuntimeStatus,
+        payload: &BootstrapRuntimePayload,
+        fence: u64,
+    ) -> BootstrapRuntimeResponse {
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()
             .unwrap();
+        let request = FencedRequest::new_v4(
+            fence,
+            payload.clone(),
+            MutationProvenance {
+                originating_fence: 1,
+                runtime: RuntimeIdentity {
+                    sandbox_id: assignment.environment["CHRONO_SANDBOX_ID"].clone(),
+                    generation: assignment.environment["CHRONO_RUNTIME_GENERATION"]
+                        .parse()
+                        .unwrap(),
+                    home_identity: assignment.environment["CHRONO_RUNTIME_HOME_IDENTITY"].clone(),
+                    boot_id: status.boot_id.clone(),
+                },
+                workspace_id: None,
+            },
+        );
         let response = client
-            .post(format!("http://{}/runtime/control", self.address))
+            .post(format!("http://{}{BOOTSTRAP_RUNTIME_PATH}", self.address))
             .header(
                 "x-cma-runtime-token",
                 &assignment.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
             )
-            .json(&RequestFrame::Install(request.clone()))
+            .json(&request)
             .send()
             .await
             .unwrap();
         assert!(response.status().is_success());
-        let ResponseFrame::Install(receipt) = response.json().await.unwrap() else {
-            panic!("expected installation receipt");
-        };
+        let receipt = response.json().await.unwrap();
+        validate_bootstrap_receipt(&request, &receipt).unwrap();
         receipt
     }
 }
@@ -261,11 +279,30 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     fixture.assign(&request, true).await;
     let original = fixture.status(&request).await;
     assert!(!original.installation_ready);
-    let installation = InstallRequest::new(
-        "install-once",
-        vec!["printf 'installed\\n' >> installation-count".into()],
-    );
-    let installed = fixture.install(&request, &installation).await;
+    let installation = BootstrapRuntimePayload {
+        rt_op_id: "a".repeat(64),
+        credential: CredentialPlan {
+            value: layer3_adapter::RuntimeCredential::new("fixture-only"),
+            custody_generation: Some(1),
+            github_route: None,
+        },
+        install: CommandPlan {
+            commands: vec!["printf 'installed\\n' >> installation-count".into()],
+            timeout_seconds: 5,
+            total_timeout_seconds: 10,
+            output_limit_bytes: 1024,
+        },
+        default_workspace: WorkspacePlan {
+            workspace_id: "workspace-original".into(),
+            name: "project".into(),
+            source: layer3_adapter::WorkspaceSource::Init,
+            clone_depth: 1,
+            repository_connection_id: None,
+        },
+    };
+    let installed = fixture
+        .bootstrap(&request, &original, &installation, 1)
+        .await;
     assert!(fixture.status(&request).await.installation_ready);
     let persistent_journal = fixture
         .root
@@ -297,7 +334,11 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     let restored = fixture.status(&request).await;
     assert_ne!(restored.boot_id, original.boot_id);
     assert!(restored.installation_ready);
-    assert_eq!(fixture.install(&request, &installation).await, installed);
+    let replay = fixture
+        .bootstrap(&request, &restored, &installation, 2)
+        .await;
+    assert_eq!(replay.receipt, installed.receipt);
+    assert_eq!(replay.authority_fence, 2);
     assert_eq!(std::fs::read(persistent_journal).unwrap(), journal_before);
     assert_eq!(
         std::fs::read(fixture.root.join("home/installation-count")).unwrap(),

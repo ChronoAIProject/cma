@@ -27,6 +27,8 @@ fn prepare(config: &RuntimeConfig, indexed: bool) -> Result<Prepared> {
             "sandbox home is not a directory",
         ));
     }
+    // Boot identifies the actual supervisor process. Lifecycle operations
+    // retain their admitted key across attempts independently of this value.
     let boot_id = uuid::Uuid::new_v4().simple().to_string();
     let _removal_writer = crate::workspace_removal_writer::claim(config, &boot_id)?;
     let selection = if indexed {
@@ -49,6 +51,16 @@ impl Supervisor {
         config: RuntimeConfig,
         writer_boundary: SupervisorBoundary,
     ) -> Result<Arc<Self>> {
+        let supervisor = Self::prepare_supervisor(config, writer_boundary).await?;
+        let supervisor = Self::finish_startup(supervisor).await?;
+        supervisor.start_workspace_sweeper();
+        Ok(supervisor)
+    }
+
+    async fn prepare_supervisor(
+        config: RuntimeConfig,
+        writer_boundary: SupervisorBoundary,
+    ) -> Result<Arc<Self>> {
         // The archive is a required admission dependency once activated. Open
         // it before even home-generation publication or installation recovery.
         let retirement = crate::retirement_format::select(&config)?
@@ -61,9 +73,7 @@ impl Supervisor {
             .expect("production format selection")
             .open(&config)
             .await?;
-        let supervisor =
-            Self::from_prepared(config, writer_boundary, prepared, ledger, retirement)?;
-        Self::finish_startup(supervisor).await
+        Self::from_prepared(config, writer_boundary, prepared, ledger, retirement)
     }
 
     pub(super) async fn finish_startup(supervisor: Arc<Self>) -> Result<Arc<Self>> {
@@ -73,6 +83,16 @@ impl Supervisor {
                 .is_ok()
         })
         .await
+    }
+
+    pub(crate) fn observe_listener_ready(&self, since: std::time::Instant) {
+        tracing::info!(
+            event = "bootstrap_phase",
+            phase = "listener_ready",
+            boot = self.boot_id(),
+            elapsed_ms = since.elapsed().as_millis() as u64,
+            "runtime control listener bound"
+        );
     }
 
     async fn finish_startup_with_probe<Fut>(
@@ -97,6 +117,18 @@ impl Supervisor {
             }
         }
         Ok(supervisor)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn start_with_stalled_desktop(config: RuntimeConfig) -> Result<Arc<Self>> {
+        let mut supervisor =
+            Self::prepare_supervisor(config, SupervisorBoundary::default()).await?;
+        let inner = Arc::get_mut(&mut supervisor).expect("unpublished supervisor fixture");
+        inner.config.machine_included = true;
+        inner.desktop_process = Some(crate::desktop_process::DesktopSession::Legacy(Box::new(
+            crate::desktop_process::legacy::LegacyDesktop::probe_only("fixture-desktop".into()),
+        )));
+        Self::finish_startup_with_probe(supervisor, std::future::pending::<bool>).await
     }
 
     #[cfg(test)]
@@ -145,25 +177,7 @@ impl Supervisor {
             Some(reader) => reader.verify()?,
             None => crate::retirement_format::require_absent(&config)?,
         }
-        let install_state = crate::install::recover(&config)?;
-        let restored = home
-            .as_ref()
-            .map(|home| home.restore_completed(&install_state))
-            .transpose()?
-            .unwrap_or(false);
-        let (phase, restore_bootstrap) = match install_state {
-            RecoveryState::Completed => (Phase::Installed, None),
-            RecoveryState::Inherited(receipt) => (
-                if restored {
-                    Phase::Installed
-                } else {
-                    Phase::RestorePending
-                },
-                Some(receipt),
-            ),
-            RecoveryState::Absent | RecoveryState::Terminal => (Phase::Provisioned, None),
-        };
-        let checkpoint = CheckpointStore::new(&config);
+        let phase = super::recovery::recover_installation_phase(&config, home.as_ref())?;
         let desktop_process = if config.machine_included {
             Some(crate::desktop_process::DesktopSession::start(&config)?)
         } else {
@@ -188,13 +202,10 @@ impl Supervisor {
             boot_id,
             phase: RwLock::new(phase),
             allow_unowned_preparation: phase == Phase::Provisioned,
-            restore_bootstrap: RwLock::new(restore_bootstrap),
             operation_gate: Arc::new(Mutex::new(())),
             credential: CredentialHolder::new(),
             agents: RwLock::new(BTreeMap::new()),
             browsers: Mutex::new(BTreeMap::new()),
-            checkpoint,
-            held_checkpoint: Arc::new(Mutex::new(None)),
             resources: crate::resources::Sampler::new(
                 crate::resources::Roots::default(),
                 std::time::Instant::now(),
