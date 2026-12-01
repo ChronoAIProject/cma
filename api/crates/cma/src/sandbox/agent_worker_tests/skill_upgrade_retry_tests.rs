@@ -1,4 +1,55 @@
 use super::*;
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::RuntimeObservation;
+use std::sync::atomic::AtomicBool;
+
+struct LoseFirstInstallReply {
+    backend: InMemoryHostedBackend,
+    pending: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for LoseFirstInstallReply {
+    async fn provision(&self, _: ProviderSandboxRequest) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("skill retry must use the retained runtime")
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.backend.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.backend.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if let HostedMutation::InstallSkill(install) = request {
+            if self.pending.swap(false, Ordering::SeqCst) {
+                self.backend
+                    .lose_next_lifecycle_response(handle, &install.request.rt_op_id);
+            }
+        }
+        self.backend.exchange_mutation(handle, request).await
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("skill retry must retain the current runtime")
+    }
+}
 
 #[tokio::test]
 async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_input() {
@@ -84,7 +135,7 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
         vec![runtime_skill("1.0", 'a', "old")],
         vec![runtime_skill("1.1", 'b', "new")],
     ]);
-    let harness = Harness::with_upgrade_support(versions).await;
+    let mut harness = Harness::with_upgrade_support(versions.clone()).await;
     let admitted = harness
         .admit("confirmed-upgrade", vec![reference("1.0")])
         .await;
@@ -99,19 +150,59 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
         .install_skill(&caller, &ready.id, reference("1.1"))
         .await
         .unwrap();
-    harness
-        .backend
-        .lose_next_response(WireOperation::InstallAgentSkill);
-    harness.run(&ready.id, SystemTime::now()).await;
+    let sandbox = harness
+        .store
+        .get_sandbox(&ready.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    harness.backend.record_install_skill_requests();
+    let adapter = CodexAdapter::with_backend(
+        LoseFirstInstallReply {
+            backend: harness.backend.clone(),
+            pending: AtomicBool::new(true),
+        },
+        CodexSandboxSpec::default(),
+    );
+    harness.adapter = Arc::new(
+        crate::sandbox::agent_worker_tests::skill_home::with_bound_home(
+            adapter,
+            sandbox.lifecycle.home.as_deref().unwrap(),
+        ),
+    );
+    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: versions,
+            registry: harness.registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+        },
+        config,
+    );
+    assert!(worker.run_one(&ready.id, SystemTime::now()).await.unwrap());
     assert_eq!(
         harness.stored(&ready.id).await.work.live_skills[0].status,
         AgentSkillInstallStatus::Pending
     );
+    assert_eq!(harness.backend.install_skill_requests().len(), 1);
     restarted(&harness, Versions::new(vec![]))
         .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
         .await
         .unwrap();
     let installed = harness.stored(&ready.id).await;
+    let requests = harness.backend.install_skill_requests();
+    let [(first_handle, first), (replay_handle, replay)] = requests.as_slice() else {
+        panic!("expected the original installation and one replay");
+    };
+    assert_eq!(first_handle, &harness.runtime);
+    assert_eq!(replay_handle, first_handle);
+    assert_eq!(replay.request, first.request);
+    assert_eq!(replay.provenance, first.provenance);
     assert!(layer2_core::sandbox::agent_live_skills::idle(&installed));
     assert_eq!(
         effective(&installed.work, &reference("").id)
