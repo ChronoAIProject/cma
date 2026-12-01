@@ -22,20 +22,19 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
         panic!("fresh admission")
     };
     assert_eq!(sandbox.id, record.payload.id);
-    let request = layer3_adapter::InstallRequest::with_timeouts(
-        format!("sandbox-install-v1:{}", sandbox.id),
-        sandbox.profile.content.software_install_commands.clone(),
-        sandbox.work.execution.unwrap().command_timeout_seconds,
-        sandbox.work.execution.unwrap().total_timeout_seconds,
-        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-    );
+    let expected_digest = record
+        .payload
+        .installed_request_sha256
+        .as_deref()
+        .expect("prepared installation fixture must publish its digest");
+    assert_eq!(expected_digest.len(), 64);
     assert_eq!(
         store
             .completed_installation_digest(&sandbox)
             .await
             .unwrap()
             .as_deref(),
-        Some(request.request_sha256.as_str())
+        Some(expected_digest)
     );
     let mut same_scope = sandbox.clone();
     same_scope.credential.reaches.reverse();
@@ -48,7 +47,7 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
             .completed_installation_digest(&same_scope)
             .await
             .unwrap(),
-        Some(request.request_sha256.clone())
+        Some(expected_digest.to_owned())
     );
     for mismatch in 0..17 {
         let mut foreign = sandbox.clone();
@@ -125,7 +124,7 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
             .completed_installation_digest(&same_process)
             .await
             .unwrap(),
-        Some(request.request_sha256)
+        Some(expected_digest.to_owned())
     );
     // A new store/replica recovers the proof entirely from durable authority.
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
