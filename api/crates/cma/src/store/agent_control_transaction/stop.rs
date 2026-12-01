@@ -354,9 +354,8 @@ fn seal_conversation(
     next.requested_stop_reason = reason.cloned();
     next.updated_at.clone_from(at);
     next.revision = next.revision.checked_add(1).ok_or_else(conflict)?;
-    next.work.lease = None;
-    next.work.step = layer2_core::sandbox::AgentWorkStep::None;
-    next.work.ready_at.clone_from(at);
+    next.work
+        .schedule(layer2_core::sandbox::AgentWorkStep::None, at.clone());
     next.work.next_fence = lease.op_fence.checked_add(1).ok_or_else(conflict)?;
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
