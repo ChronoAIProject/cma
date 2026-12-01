@@ -414,7 +414,7 @@ mod mutation_tests {
                         Ok(Ok(true))
                     })
                 },
-                Some(MutationChecks {
+                Some(MutationChecks::<bool, bool> {
                     before_admission: |_, valid| {
                         if *valid {
                             Ok(())
