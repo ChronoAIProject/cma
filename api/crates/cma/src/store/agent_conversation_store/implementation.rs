@@ -167,11 +167,10 @@ fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {
 #[cfg(test)]
 pub(super) mod mongo_cases {
     use super::*;
-    use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::fixture;
     use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxMutationGuard};
     use layer2_core::sandbox::{AgentMessageAssembly, AgentStatus, Sandbox};
     use mongodb::{options::ClientOptions, Client};
-    use std::sync::Arc;
 
     async fn start(store: &MongoSandboxStore, parent: &Sandbox, current: &Agent) -> Agent {
         let at = layer2_core::now_rfc3339();
@@ -269,7 +268,7 @@ pub(super) mod mongo_cases {
             },
         };
         let before = store.agent_log(&current.id, 0, 100).await.unwrap();
-        admin.database("admin").run_command(doc! {
+        let armed = admin.database("admin").run_command(doc! {
             "configureFailPoint":"failCommand", "mode":{"times":5_i32},
             "data":{"failCommands":["commitTransaction"], "appName":&name,
                 "writeConcernError":{"code":50_i32,"codeName":"MaxTimeMSExpired","errmsg":"fixture lost commit acknowledgement"}},
@@ -282,13 +281,14 @@ pub(super) mod mongo_cases {
                 Some(mutation.clone()),
             )
             .await;
-        admin
+        let disarmed = admin
             .database("admin")
             .run_command(doc! {
                 "configureFailPoint":"failCommand", "mode":"off",
             })
             .await
             .unwrap();
+        assert!(disarmed.get_i64("count").unwrap() > armed.get_i64("count").unwrap());
         assert_eq!(result.unwrap(), next.outcome);
         let replica = MongoSandboxStore::open(&admin, &name).await.unwrap();
         assert_eq!(
@@ -324,92 +324,35 @@ pub(super) mod mongo_cases {
         client.database(&name).drop().await.unwrap();
     }
 
-    fn router(store: Arc<MongoSandboxStore>) -> axum::Router {
-        use layer2_core::sandbox::{
-            AgentContextService, AgentOperationService, AgentReadService, AgentService,
-            FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService, WorkspaceService,
-        };
-        let profiles = Arc::new(layer2_core::profiles::InMemoryProfileStore::default());
-        let runtimes = Arc::new(crate::sandbox::LiveAgentRegistry::default());
-        let agents = AgentService::new(
-            store.clone(),
-            profiles.clone(),
-            runtimes.clone(),
-            layer2_core::RuntimeCapabilities::new([layer2_core::RuntimeCapability::Conversation]),
-        );
-        let context = AgentContextService::new(
-            SandboxService::new(
-                store.clone(),
-                profiles.clone(),
-                SandboxPolicy::default(),
-                Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-            ),
-            WorkspaceService::new(store.clone(), profiles.clone()),
-            agents,
-            profiles,
-            Arc::new(layer2_core::PlatformDefaults::default()),
-        );
-        let state = layer1_public::AgentConversationState::new(
-            layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
-            AgentReadService::new(
-                store.clone(),
-                Arc::new(crate::projections::UnavailableSandboxResources),
-            ),
-            AgentOperationService::new(store, runtimes),
-            context,
-        )
-        .with_bounded_replay(true);
-        layer1_public::agui::router(state)
-    }
+    pub(in crate::store::agent_conversation_store) async fn reconnect(segmented: bool) {
+        use crate::store::agent_log_store::{replay_fixture::replay_frames, seek_turn};
+        use crate::store::sandbox_mongo_integration_tests::resource_access_tests;
+        use crate::store::skill_result_test_support::{assert_format, enable_segments};
+        use layer2_core::resource_access::ResourceTarget;
+        use layer2_core::sandbox::store::SandboxStore;
 
-    async fn replay_frames(
-        store: MongoSandboxStore,
-        agent: &Agent,
-        after: u64,
-        turn: Option<u64>,
-    ) -> Vec<(u64, String)> {
-        use axum::{
-            body::Body,
-            http::{Request, StatusCode},
+        let (client, name) =
+            crate::store::agent_log_segments::mongo_tests::fixtures::database("c6_resume").await;
+        let (writer, target) = resource_access_tests::fixture(&client, &name).await;
+        let ResourceTarget::Agent { agent_id } = target else {
+            panic!("expected an Agent fixture");
         };
-        use tower::ServiceExt;
-        let cursor = match turn {
-            Some(turn) => format!("turn_id={turn}&last_seq_no={}", after - (turn - 1)),
-            None => format!("starting_after={after}"),
-        };
-        let mut request = Request::get(format!(
-            "/api/v1/agui/events?thread_id={}&{cursor}&follow=false",
-            agent.id,
-        ))
-        .body(Body::empty())
-        .unwrap();
-        request
-            .extensions_mut()
-            .insert(layer1_public::AuthenticatedSubject(agent.owner.clone()));
-        request
-            .extensions_mut()
-            .insert(layer2_core::Authorization::new([
-                layer2_core::Capability::UseOwnSandboxes,
-            ]));
-        let response = router(Arc::new(store)).oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        let ready = writer.get_agent(&agent_id).await.unwrap().unwrap();
+        let parent = writer
+            .get_sandbox(&ready.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let other_client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await
             .unwrap();
-        let wire = std::str::from_utf8(&bytes).unwrap();
-        assert!(!wire.contains("history_unavailable"), "{wire}");
-        wire.split_inclusive("\n\n")
-            .filter_map(|frame| {
-                let id = frame.lines().find_map(|line| line.strip_prefix("id: "))?;
-                Some((id.parse().unwrap(), frame.to_owned()))
-            })
-            .collect()
-    }
-
-    pub(in crate::store::agent_conversation_store) async fn reconnect() {
-        let (client, name, writer) = database().await;
-        let (parent, ready) = fixture(&writer, "c6-resume").await;
+        let successor = MongoSandboxStore::open(&other_client, &name).await.unwrap();
+        let writer = writer.with_segment_adoption_enabled(segmented);
+        if segmented {
+            enable_segments(&writer, &ready).await;
+        }
         let mut current = start(&writer, &parent, &ready).await;
+        assert_format(&writer, &current.id, segmented).await;
         let turn_sequence = current.conversation.active_turn.unwrap();
         let at = layer2_core::now_rfc3339();
         let mut received = Vec::new();
@@ -427,25 +370,29 @@ pub(super) mod mongo_cases {
                 logs.push(AgentLogKind::TurnCompleted { turn_sequence });
             }
             let update = mutation(&current, next, &at, None, logs);
-            writer
+            let publisher = if connection < 3 { &writer } else { &successor };
+            publisher
                 .commit_agent_conversation(update.clone())
                 .await
                 .unwrap();
-            current = update.agent;
-            let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
-            let frames = replay_frames(reader, &current, after, Some(turn_sequence)).await;
+            current = publisher.get_agent(&current.id).await.unwrap().unwrap();
+            let frames =
+                replay_frames(publisher.clone(), &current, after, Some(turn_sequence)).await;
             assert!(!frames.is_empty());
-            assert!(frames[0].0 > after);
+            assert!(frames
+                .iter()
+                .enumerate()
+                .all(|(offset, (seq, _))| *seq == after + offset as u64 + 1));
             after = frames.last().unwrap().0;
             received.extend(frames);
         }
         assert_eq!(after, current.conversation.last_seq);
-        let complete = replay_frames(writer.clone(), &current, 0, None).await;
-        let complete: Vec<_> = complete
-            .into_iter()
-            .filter(|(seq, _)| *seq >= turn_sequence)
-            .collect();
+        let mut complete = replay_frames(writer.clone(), &current, 0, None).await;
+        complete.retain(|(seq, _)| *seq >= turn_sequence);
         assert_eq!(received, complete);
+        assert!(complete
+            .iter()
+            .any(|(_, unit)| unit.contains("fixture output Ω")));
         assert_eq!(
             complete
                 .iter()
@@ -455,12 +402,12 @@ pub(super) mod mongo_cases {
         );
         let next = start(&writer, &parent, &current).await;
         let next_turn = next.conversation.active_turn.unwrap();
-        for turn in [turn_sequence, next_turn] {
-            let row = crate::store::agent_log_store::seek_turn(&writer, &next, turn, 1)
+        for (turn, seq) in [(turn_sequence, after), (next_turn, next_turn)] {
+            let row = seek_turn(&writer, &next, turn, seq - turn + 1)
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(row.seq, turn);
+            assert_eq!(row.seq, seq);
         }
         client.database(&name).drop().await.unwrap();
     }

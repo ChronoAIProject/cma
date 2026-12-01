@@ -52,7 +52,9 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c6_replay_five_reconnects_handoff_exact_bytes() {
-        super::implementation::mongo_cases::reconnect().await;
+        for segmented in [false, true] {
+            super::implementation::mongo_cases::reconnect(segmented).await;
+        }
     }
 }
 pub(in crate::store) mod publication;

@@ -384,3 +384,117 @@ pub(super) async fn point_at(
     .map_err(domain)?;
     Ok(result)
 }
+
+#[cfg(test)]
+pub(in crate::store) mod replay_fixture {
+    use super::MongoSandboxStore;
+    use layer2_core::sandbox::Agent;
+    use std::sync::Arc;
+
+    fn router(store: Arc<MongoSandboxStore>) -> axum::Router {
+        use layer2_core::sandbox::{
+            AgentContextService, AgentOperationService, AgentReadService, AgentService,
+            FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService, WorkspaceService,
+        };
+        let profiles = Arc::new(layer2_core::profiles::InMemoryProfileStore::default());
+        let runtimes = Arc::new(crate::sandbox::LiveAgentRegistry::default());
+        let agents = AgentService::new(
+            store.clone(),
+            profiles.clone(),
+            runtimes.clone(),
+            layer2_core::RuntimeCapabilities::new([layer2_core::RuntimeCapability::Conversation]),
+        );
+        let context = AgentContextService::new(
+            SandboxService::new(
+                store.clone(),
+                profiles.clone(),
+                SandboxPolicy::default(),
+                Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            ),
+            WorkspaceService::new(store.clone(), profiles.clone()),
+            agents,
+            profiles,
+            Arc::new(layer2_core::PlatformDefaults::default()),
+        );
+        let state = layer1_public::AgentConversationState::new(
+            layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
+            AgentReadService::new(
+                store.clone(),
+                Arc::new(crate::projections::UnavailableSandboxResources),
+            ),
+            AgentOperationService::new(store, runtimes),
+            context,
+        )
+        .with_bounded_replay(true);
+        layer1_public::agui::router(state)
+    }
+
+    pub(in crate::store) async fn replay_frames(
+        store: MongoSandboxStore,
+        agent: &Agent,
+        after: u64,
+        turn: Option<u64>,
+    ) -> Vec<(u64, String)> {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use futures_util::StreamExt as _;
+        use tower::ServiceExt;
+        let cursor = match turn {
+            Some(turn) => format!("turn_id={turn}&last_seq_no={}", after - (turn - 1)),
+            None => format!("starting_after={after}"),
+        };
+        let mut request = Request::get(format!(
+            "/api/v1/agui/events?thread_id={}&{cursor}&follow={}",
+            agent.id,
+            turn.is_some(),
+        ))
+        .body(Body::empty())
+        .unwrap();
+        request
+            .extensions_mut()
+            .insert(layer1_public::AuthenticatedSubject(agent.owner.clone()));
+        request
+            .extensions_mut()
+            .insert(layer2_core::Authorization::new([
+                layer2_core::Capability::UseOwnSandboxes,
+            ]));
+        let response = router(Arc::new(store)).oneshot(request).await.unwrap();
+        if response.status() != StatusCode::OK {
+            let status = response.status();
+            let problem = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            panic!(
+                "replay returned {status}: {}",
+                String::from_utf8_lossy(&problem)
+            );
+        }
+        let mut body = response.into_body().into_data_stream();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut frames = Vec::new();
+            let mut unit = String::new();
+            while let Some(frame) = body.next().await {
+                let frame = frame.unwrap();
+                let wire = std::str::from_utf8(&frame).unwrap();
+                assert!(!wire.contains("history_unavailable"), "{wire}");
+                if wire.starts_with(':') {
+                    continue;
+                }
+                unit.push_str(wire);
+                if let Some(id) = wire.lines().find_map(|line| line.strip_prefix("id: ")) {
+                    let seq = id.parse().unwrap();
+                    frames.push((seq, std::mem::take(&mut unit)));
+                    if turn.is_some() && seq == agent.conversation.last_seq {
+                        break;
+                    }
+                }
+            }
+            assert!(unit.is_empty(), "replay ended within a durable event");
+            frames
+        })
+        .await
+        .expect("public replay did not reach the captured head")
+    }
+}
