@@ -5,22 +5,27 @@ mod opening;
 mod transcript_projection_tests;
 mod usage_projection_tests;
 
+async fn monitored_client(handler: EventHandler<CommandEvent>) -> Client {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.command_event_handler = Some(handler);
+    Client::with_options(options).unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_log_prefix_uses_one_complete_snapshot_scan_and_retains_integrity_checks() {
     let (admin, name) = database("agent_log_prefix").await;
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let trace = Arc::new(Mutex::new(Vec::<Document>::new()));
     let observed = Arc::clone(&trace);
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.command_event_handler = Some(EventHandler::callback(move |event| {
+    let client = monitored_client(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
             if event.command_name == "find" {
                 observed.lock().unwrap().push(event.command);
             }
         }
-    }));
-    let client = Client::with_options(options).unwrap();
+    }))
+    .await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = sandbox("sbx_prefix");
     store.create_sandbox(parent.clone()).await.unwrap();

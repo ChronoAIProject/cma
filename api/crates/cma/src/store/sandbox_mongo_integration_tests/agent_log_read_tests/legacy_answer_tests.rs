@@ -60,13 +60,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new(span: u64, suffix: u64, tool_bytes: usize) -> Self {
-        let (_, name) = database("legacy_answer").await;
         let commands = Arc::new(Mutex::new(Vec::new()));
         let observed = commands.clone();
-        let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-            .await
-            .unwrap();
-        options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let handler = EventHandler::callback(move |event| {
             if let CommandEvent::Started(event) = event {
                 if event.command_name == "find" || event.command_name == "getMore" {
                     let mut trace = observed.lock().unwrap();
@@ -80,8 +76,9 @@ impl Fixture {
                     }
                 }
             }
-        }));
-        let client = Client::with_options(options).unwrap();
+        });
+        let client = monitored_client(handler).await;
+        let name = format!("cma_legacy_answer_{}", uuid::Uuid::new_v4().simple());
         let (mut store, target) =
             super::super::resource_access_tests::fixture(&client, &name).await;
         let mut agent = store
