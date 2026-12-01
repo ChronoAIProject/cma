@@ -104,9 +104,33 @@ impl IngressState {
     pub async fn launch_verified(
         &self,
         request: LaunchRequest,
-        mut source: Option<VerifiedIngress>,
+        source: Option<VerifiedIngress>,
         hold: OwnedSemaphorePermit,
     ) -> LaunchOutcome {
+        self.launch_verified_with_remaining_permit(request, source, hold)
+            .await
+            .0
+    }
+
+    /// Returns the ingress slot if no legacy launcher took ownership of it.
+    pub(crate) async fn launch_verified_with_remaining_permit(
+        &self,
+        request: LaunchRequest,
+        source: Option<VerifiedIngress>,
+        hold: OwnedSemaphorePermit,
+    ) -> (LaunchOutcome, Option<OwnedSemaphorePermit>) {
+        match self.admit_verified(&request, source).await {
+            Some(outcome) => (outcome, Some(hold)),
+            None => (self.launcher.launch_holding(request, hold).await, None),
+        }
+    }
+
+    /// Some outcomes are decided before a legacy provider can take the slot.
+    async fn admit_verified(
+        &self,
+        request: &LaunchRequest,
+        mut source: Option<VerifiedIngress>,
+    ) -> Option<LaunchOutcome> {
         if self.profile_revisions_enabled {
             let current = match self
                 .resolver
@@ -114,21 +138,21 @@ impl IngressState {
                 .await
             {
                 Ok(current) => current,
-                Err(error) => return LaunchOutcome::Refused(error.problem()),
+                Err(error) => return Some(LaunchOutcome::Refused(error.problem())),
             };
             if current.version != request.channel.version || current.definition.mutation.is_some() {
                 self.resolver.invalidate(request.channel.id.as_str());
-                return LaunchOutcome::Refused(Problem::new(
+                return Some(LaunchOutcome::Refused(Problem::new(
                     ProblemCode::Conflict,
                     409,
                     "channel changed before event admission",
-                ));
+                )));
             }
         }
         if let Some(routing) = self
             .routed
             .as_ref()
-            .filter(|routing| routing.selected_request(&request) && ordinary(&request))
+            .filter(|routing| routing.selected_request(request) && ordinary(request))
         {
             let selected_source = if routing.plans.replicas_enabled()
                 || crate::channels::profile_assignment::requires_guard(
@@ -140,27 +164,27 @@ impl IngressState {
                 source.take()
             };
             let Some(source) = selected_source else {
-                return LaunchOutcome::Refused(Problem::new(
+                return Some(LaunchOutcome::Refused(Problem::new(
                     ProblemCode::Internal,
                     503,
                     "verified_ingress_bytes_unavailable",
-                ));
+                )));
             };
             match routing
-                .admit(&request, source, self.activity.as_ref(), false, None)
+                .admit(request, source, self.activity.as_ref(), false, None)
                 .await
             {
-                Ok(Some(outcome)) => return outcome,
+                Ok(Some(outcome)) => return Some(outcome),
                 Ok(None) => {}
-                Err(error) => return LaunchOutcome::Refused(error),
+                Err(error) => return Some(LaunchOutcome::Refused(error)),
             }
         }
         if crate::ingress::telegram::member_joins::is_member_join(&request.activity) {
-            return LaunchOutcome::Refused(Problem::new(
+            return Some(LaunchOutcome::Refused(Problem::new(
                 ProblemCode::ProviderUnavailable,
                 503,
                 "telegram_member_join_durable_admission_unavailable",
-            ));
+            )));
         }
         if let Some(routing) = self.routed.as_ref().filter(|r| {
             r.plans.replicas_enabled()
@@ -170,30 +194,32 @@ impl IngressState {
                 )
         }) {
             let Some(source) = source else {
-                return LaunchOutcome::Refused(Problem::new(
+                return Some(LaunchOutcome::Refused(Problem::new(
                     ProblemCode::Internal,
                     503,
                     "verified_ingress_bytes_unavailable",
-                ));
+                )));
             };
-            return routing
-                .admit_compatibility(&request, source, self.activity.as_ref())
-                .await
-                .unwrap_or_else(LaunchOutcome::Refused);
+            return Some(
+                routing
+                    .admit_compatibility(request, source, self.activity.as_ref())
+                    .await
+                    .unwrap_or_else(LaunchOutcome::Refused),
+            );
         }
-        if ordinary(&request) && telegram::opted_in(&request) {
-            return LaunchOutcome::Refused(Problem::new(
+        if ordinary(request) && telegram::opted_in(request) {
+            return Some(LaunchOutcome::Refused(Problem::new(
                 ProblemCode::ProviderUnavailable,
                 503,
                 "telegram_message_events_durable_admission_unavailable",
-            ));
+            )));
         }
-        if let Some(refusal) = custom::refusal(&request) {
-            return refusal;
+        if let Some(refusal) = custom::refusal(request) {
+            return Some(refusal);
         }
-        if let Err(problem) = validate_legacy_command(&request) {
-            return LaunchOutcome::Refused(problem);
+        if let Err(problem) = validate_legacy_command(request) {
+            return Some(LaunchOutcome::Refused(problem));
         }
-        self.launcher.launch_holding(request, hold).await
+        None
     }
 }
