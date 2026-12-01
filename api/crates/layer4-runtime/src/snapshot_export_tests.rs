@@ -188,6 +188,35 @@ fn read_only_mount_gate_rejects_writable_sources_before_any_export_write() {
     assert_eq!(std::fs::read_dir(&fixture.output).unwrap().count(), 0);
 }
 
+#[test]
+fn v4_snapshot_export_preserves_read_only_source_and_digest() {
+    let fixture = Fixture::new();
+    let source_path = fixture.source.config.home.join("project/changed");
+    let original = std::fs::read(&source_path).unwrap();
+    let journal = fixture
+        .source
+        .config
+        .checkpoint_root
+        .join("runtime-state/install-v2.json");
+    let authority = std::fs::read(&journal).unwrap();
+    assert!(ReadOnlySource::open(fixture.source.config.clone(), &fixture.output).is_err());
+    assert_eq!(std::fs::read_dir(&fixture.output).unwrap().count(), 0);
+
+    let receipt = fixture.run().unwrap();
+    receipt.validate_for(&fixture.request).unwrap();
+    let archive_path = fixture.output.join(&receipt.checkpoint.object_reference);
+    let bytes = std::fs::read(&archive_path).unwrap();
+    assert_eq!(receipt.archive_bytes, bytes.len() as u64);
+    assert_eq!(
+        receipt.checkpoint.sha256,
+        format!("{:x}", Sha256::digest(&bytes))
+    );
+    assert_eq!(fixture.run().unwrap(), receipt);
+    assert_eq!(std::fs::read(&archive_path).unwrap(), bytes);
+    assert_eq!(std::fs::read(&journal).unwrap(), authority);
+    assert_eq!(std::fs::read(&source_path).unwrap(), original);
+}
+
 #[cfg(unix)]
 #[test]
 fn projected_request_links_are_resolved_only_inside_the_mount() {

@@ -245,12 +245,10 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
     prepare_child(&config, &supervisor, "target").await;
     let gate = Arc::clone(&supervisor.operation_gate).lock_owned().await;
     supervisor.ensure_workspace_idle("target").await.unwrap();
-    let checkpoint = supervisor.held_checkpoint.lock().await;
     let request = removal();
     let mut dispatch = Box::pin(crate::workspace_runtime::dispatch(
         config.clone(),
         gate,
-        Arc::clone(&supervisor.held_checkpoint),
         None,
         RequestFrame::RemoveWorkspace(request.clone()),
     ));
@@ -258,7 +256,6 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
     drop(dispatch);
     assert!(supervisor.operation_gate.try_lock().is_err());
     assert!(config.home.join("target").exists());
-    drop(checkpoint);
     let _completed = tokio::time::timeout(Duration::from_secs(3), supervisor.operation_gate.lock())
         .await
         .expect("detached mutation releases the gate after completion");
@@ -267,5 +264,67 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
         remove_journal(&config, &request),
         WorkspaceBegin::Completed(_)
     ));
+    cleanup(&config);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires isolated supervisor process boundary; run explicitly in backend CI"]
+async fn real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling() {
+    use super::workspace_reconciliation_tests::{
+        current, dispatch_after_writer_contention, observed, persistent, remove_request,
+    };
+    use layer3_adapter::{WorkspaceRemovalOutcome, WorkspaceRemovalRequest};
+
+    let config = persistent("workspace-reconcile-linux-writers");
+    let boundary = SupervisorBoundary::install().unwrap();
+    assert!(boundary.root.is_some());
+    let supervisor = Supervisor::new(config.clone(), boundary).unwrap();
+    let installed = supervisor
+        .dispatch(RequestFrame::Install(InstallRequest::new(
+            "install-linux-reconcile",
+            vec![],
+        )))
+        .await;
+    assert!(
+        matches!(installed, ResponseFrame::Install(_)),
+        "{installed:?}"
+    );
+    credential(&supervisor).await;
+    prepare_child(&config, &supervisor, "target").await;
+    let sibling = prepare_child(&config, &supervisor, "sibling").await;
+    open(&supervisor, &sibling).await;
+    let expected = current(&config, &supervisor).await;
+    assert_eq!(expected.agent_processes, 1);
+    let observation = observed(
+        dispatch_after_writer_contention(
+            &supervisor,
+            RequestFrame::ReconcileWorkspaceRemoval(WorkspaceRemovalRequest {
+                runtime: expected,
+                request: remove_request(),
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        observation.outcome,
+        WorkspaceRemovalOutcome::CurrentlyAbsent
+    );
+    assert_eq!(observation.runtime.agent_processes, 1);
+    assert!(!config.home.join("target").exists());
+    assert_eq!(
+        std::fs::read(PathBuf::from(&sibling.cwd).join("sentinel")).unwrap(),
+        b"sibling"
+    );
+    let root_pid = {
+        let agents = supervisor.agents.read().await;
+        let process = agents.get(&sibling.agent_id).unwrap();
+        assert!(!process.bridge.is_ended());
+        process.bridge.writer_session_root().unwrap()
+    };
+    let table = crate::writer_process::process_table().unwrap();
+    assert!(table.contains_key(&root_pid));
+    assert!(!matches!(table[&root_pid].state, 'T' | 't' | 'Z'));
+    close(&supervisor, &sibling).await;
     cleanup(&config);
 }

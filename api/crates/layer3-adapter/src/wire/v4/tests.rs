@@ -345,6 +345,9 @@ fn stop_names_the_exact_receiver_and_preserves_its_origin_on_takeover() {
         }
     });
     assert_eq!(serde_json::to_value(request).unwrap(), encoded);
+    let mut legacy = encoded.clone();
+    legacy["d"]["restart_runtime"] = Value::Null;
+    assert!(serde_json::from_value::<ControlRequest>(legacy).is_err());
     assert_shape::<ControlRequest>(encoded);
     assert_shape::<ControlResponse>(json!({
         "t": "stop_agent",
