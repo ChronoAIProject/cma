@@ -47,7 +47,7 @@ fn preparing_workspace(sandbox: &Sandbox, fetched_repository: bool) -> Workspace
         source: WorkspaceSource::Empty,
         resolved_commit: fetched_repository.then(|| "a".repeat(40)),
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
