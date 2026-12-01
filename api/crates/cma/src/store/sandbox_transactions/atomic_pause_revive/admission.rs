@@ -31,6 +31,7 @@ impl MongoSandboxStore {
                 MajorOpKind::PauseSandbox,
                 request.operation_id,
                 request.owner_member,
+                None,
             )
             .await?;
         let pausing = self
@@ -114,9 +115,21 @@ impl MongoSandboxStore {
     /// before committing and wakes the scheduler only after confirmation.
     pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
         &self,
+        scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+    ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
+        self.stage_retained_pause_with_agents_at(scope, expected, request, None)
+            .await
+    }
+
+    /// Reuse a Mongo clock observation captured before the caller opened the scope.
+    pub(in crate::store) async fn stage_retained_pause_with_agents_at<'session>(
+        &self,
         mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
         expected: &Sandbox,
         request: RetainedPause<'_>,
+        admitted_at_ms: Option<i64>,
     ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
         let parent = scope
             .find_one(
@@ -133,6 +146,7 @@ impl MongoSandboxStore {
                 MajorOpKind::PauseSandbox,
                 request.operation_id,
                 request.owner_member,
+                admitted_at_ms,
             )
             .await?;
         let (session, pausing) = self
@@ -334,6 +348,18 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         request: SameImageRevive<'_>,
     ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
+        self.admit_same_image_revive_at(session, expected, request, None)
+            .await
+    }
+
+    /// Reuse a Mongo clock observation captured before the caller opened the transaction.
+    pub(in crate::store) async fn admit_same_image_revive_at(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: SameImageRevive<'_>,
+        admitted_at_ms: Option<i64>,
+    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
         let row = self
             .read_retained_admission(session, expected, AdmissionRequest::Revive)
             .await?;
@@ -343,6 +369,7 @@ impl MongoSandboxStore {
                 MajorOpKind::ReviveSandbox,
                 request.operation_id,
                 request.owner_member,
+                admitted_at_ms,
             )
             .await?;
         let next = self

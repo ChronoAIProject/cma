@@ -300,7 +300,7 @@ async fn quiet_pause_and_image_update_use_validated_agent_settlement() {
                     .map(|(_, sandbox, _, _)| sandbox)
             } else {
                 store
-                    .stage_retained_pause_with_agents(
+                    .stage_retained_pause_with_agents_at(
                         scope,
                         &parent,
                         RetainedPause {
@@ -311,6 +311,7 @@ async fn quiet_pause_and_image_update_use_validated_agent_settlement() {
                             cause: RetainedPauseCause::SpendStop,
                             notice: None,
                         },
+                        Some(admitted_at_ms),
                     )
                     .await
                     .map(|(_, sandbox, _)| sandbox)
@@ -318,6 +319,11 @@ async fn quiet_pause_and_image_update_use_validated_agent_settlement() {
             if accepted {
                 let next = next.unwrap();
                 let lease = next.in_flight_operation().unwrap();
+                assert_eq!(
+                    lease.lease_until_ms,
+                    admitted_at_ms
+                        + i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap()
+                );
                 assert_eq!(
                     lease.op_kind,
                     if image_update {
