@@ -850,14 +850,18 @@ mod b1_mongo_contracts {
         let debt_key =
             cma_service_migrations::lifecycle_v2::debt_key(id, debt_kind.as_str(), fence);
 
-        for mismatched in [false, true] {
-            if mismatched {
+        for invalid in ["missing", "digest", "owner", "phase"] {
+            if invalid != "missing" {
                 let target = CredentialTarget::Mint {
                     mint_op_id: mint.clone(),
                     provider_identity: provider_identity.clone(),
-                    request_digest: "c".repeat(64),
+                    request_digest: if invalid == "digest" {
+                        "c".repeat(64)
+                    } else {
+                        request_digest.clone()
+                    },
                 };
-                debts.insert_one(doc! {
+                let mut row = doc! {
                     "_id": &debt_key, "debt_key": &debt_key, "kind": debt_kind.as_str(),
                     "sandbox_id": id, "resource_id": id, "resource_kind": "sandbox",
                     "owner_id": sandbox.owner.as_str(), "op_id": previous_op,
@@ -867,9 +871,23 @@ mod b1_mongo_contracts {
                     "attempts": 1_i64,
                     "payload": { "targets": [bson::serialize_to_document(&target).unwrap()] },
                     "settlement": { "at_ms": fixture.now_ms, "evidence_id": "previous-mint-cleaned" },
-                }).await.unwrap();
+                };
+                if invalid == "owner" {
+                    row.insert("owner_id", vec![sandbox.owner.as_str()]);
+                }
+                if invalid == "phase" {
+                    row.insert("status", vec![OutboxStatus::Settled.as_str()]);
+                }
+                debts
+                    .replace_one(doc! { "_id": &debt_key }, row)
+                    .upsert(true)
+                    .await
+                    .unwrap();
             }
-            assert!(worker.run_due_in(SystemTime::now(), routing).await.is_err());
+            assert!(
+                worker.run_due_in(SystemTime::now(), routing).await.is_err(),
+                "{invalid}"
+            );
             assert!(provider.mint_requests().is_empty());
             let row = intents.find_one(doc! { "_id": id }).await.unwrap().unwrap();
             assert_eq!(row.get_document("record").unwrap(), &stored);
@@ -881,7 +899,7 @@ mod b1_mongo_contracts {
         debts
             .update_one(
                 doc! { "_id": debt_key },
-                doc! { "$set": { "payload.targets.0.request_digest": request_digest } },
+                doc! { "$set": { "status": OutboxStatus::Settled.as_str() } },
             )
             .await
             .unwrap();

@@ -44,6 +44,10 @@ pub(crate) enum CreatePath {
 /// All effect methods receive the same immutable admission identity on replay.
 #[async_trait::async_trait]
 pub(crate) trait SandboxOperationEffects: Send + Sync {
+    fn supports_operation(&self, _operation: MajorOpKind) -> bool {
+        true
+    }
+
     type Receipt: Send;
     type RollbackReceipt: Send;
 

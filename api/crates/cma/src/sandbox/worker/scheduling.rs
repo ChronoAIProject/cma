@@ -113,7 +113,9 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         else {
             return Ok(None);
         };
-        if incumbent.lease.op_kind == MajorOpKind::RetireSandbox {
+        if incumbent.lease.op_kind == MajorOpKind::RetireSandbox
+            || !self.effects.supports_operation(incumbent.lease.op_kind)
+        {
             return Ok(None);
         }
         let phases = self
