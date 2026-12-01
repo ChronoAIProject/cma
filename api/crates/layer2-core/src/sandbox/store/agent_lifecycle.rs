@@ -1,8 +1,10 @@
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::AgentId;
+use crate::ids::{AgentId, SandboxId};
 use crate::sandbox::agent_io::AdmissionReceipt;
 use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{Agent, AgentLogKind, Sandbox, SandboxEventKind, Workspace, Worktree};
+use crate::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
+};
 use async_trait::async_trait;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
