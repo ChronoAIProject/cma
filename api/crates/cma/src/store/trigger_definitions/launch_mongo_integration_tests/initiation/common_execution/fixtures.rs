@@ -28,12 +28,7 @@ impl Accepted {
             .common_binding
             .as_ref()
             .unwrap();
-        let command = f
-            .resources
-            .get_command(&binding.receipt().envelope.command_id)
-            .await
-            .unwrap()
-            .unwrap();
+        let receipt = binding.receipt().clone();
         let launch = f
             .seed
             .store
@@ -43,12 +38,14 @@ impl Accepted {
             .unwrap();
         binding.require_launch(&launch).unwrap();
         let agent = f
-            .publish_trigger_startup(
-                &agent,
-                "common-trigger-conversation",
-                Some(&command.receipt),
-            )
+            .publish_trigger_startup(&agent, "common-trigger-conversation", Some(&receipt))
             .await;
+        let command = f
+            .resources
+            .get_command(&receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
         Self {
             f,
             launch,
@@ -169,7 +166,7 @@ impl Fixture {
                     agent_id: agent.id.clone(),
                     holder: "before-trigger-ready".into(),
                     now: at.clone(),
-                    expires_at: expiry(),
+                    expires_at: layer2_core::rfc3339_at(now + std::time::Duration::from_secs(60)),
                 })
                 .await
                 .unwrap()
