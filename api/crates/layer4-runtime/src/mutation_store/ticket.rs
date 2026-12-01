@@ -1,5 +1,5 @@
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::{self as v1, Record, Subject};
+use crate::mutation_journal::{self as v1, Record};
 use crate::mutation_ledger::Ledger;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,39 +64,6 @@ impl Ticket {
         let result = match self.backend {
             Backend::Legacy(ticket) => ticket.fail(error),
             Backend::Indexed(ledger, record) => ledger.finish(record.failed(error, false)?).await,
-        };
-        confirm(self.terminal, result)
-    }
-    pub(crate) async fn supersede(self) -> Result<()> {
-        let result = match self.backend {
-            Backend::Legacy(ticket) => ticket.supersede(),
-            Backend::Indexed(ledger, record) => {
-                ledger
-                    .finish(record.failed(
-                        &RuntimeError::rejected(
-                            "mutation_authority_superseded",
-                            "runtime mutation was superseded by newer resource authority",
-                        ),
-                        false,
-                    )?)
-                    .await
-            }
-        };
-        confirm(self.terminal, result)
-    }
-    pub(crate) async fn indeterminate(self, detail: &str) -> Result<RuntimeError> {
-        let result = match self.backend {
-            Backend::Legacy(ticket) => ticket.indeterminate(detail),
-            Backend::Indexed(ledger, record) => {
-                let code = match record.operation().subject {
-                    Subject::OpenAgent { .. } => "agent_open_outcome_unknown",
-                    Subject::CloseAgent { .. } => "agent_close_outcome_unknown",
-                    _ => "runtime_mutation_outcome_unknown",
-                };
-                let error = RuntimeError::rejected(code, detail);
-                ledger.finish(record.failed(&error, true)?).await?;
-                Ok(error)
-            }
         };
         confirm(self.terminal, result)
     }

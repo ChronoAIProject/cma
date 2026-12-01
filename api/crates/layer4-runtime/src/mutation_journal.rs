@@ -96,30 +96,9 @@ pub(crate) struct Ticket {
     record: Record,
 }
 
-#[derive(Debug)]
-#[cfg(test)]
-pub(crate) struct Pending {
-    pub operation: Operation,
-    pub ticket: Ticket,
-}
-
 #[cfg(test)]
 pub(crate) fn admitted(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
     Ok(read_exact(config, operation)?.is_some())
-}
-
-#[cfg(test)]
-pub(crate) fn completed(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
-    Ok(read_exact(config, operation)?.is_some_and(|record| record.status == Status::Completed))
-}
-
-#[cfg(test)]
-pub(crate) fn find_operation(
-    config: &RuntimeConfig,
-    operation_id: &str,
-    scope_subject: &Subject,
-) -> Result<Option<Record>> {
-    lookup::find_by_id(config, operation_id, scope_subject)
 }
 
 #[cfg(test)]
@@ -195,23 +174,11 @@ fn create_started<T: DeserializeOwned>(
 }
 
 #[cfg(test)]
-pub(crate) fn started(config: &RuntimeConfig) -> Result<Vec<Pending>> {
+pub(crate) fn started(config: &RuntimeConfig) -> Result<Vec<Operation>> {
     Ok(records(config)?
         .into_iter()
         .filter(|record| record.status == Status::Started)
-        .map(|record| {
-            let operation = record.operation();
-            Pending {
-                ticket: Ticket {
-                    path: io::journal_path(
-                        &crate::mutation_scope::root(config, &record.subject),
-                        &record.operation_id,
-                    ),
-                    record,
-                },
-                operation,
-            }
-        })
+        .map(|record| record.operation())
         .collect())
 }
 
@@ -290,13 +257,6 @@ impl Ticket {
         self.record.receipt = None;
         self.record.failure = Some(stored_failure(error));
         self.persist_atomic()
-    }
-
-    pub(crate) fn supersede(self) -> Result<()> {
-        self.fail(&RuntimeError::rejected(
-            "mutation_authority_superseded",
-            "runtime mutation was superseded by newer resource authority",
-        ))
     }
 
     pub(crate) fn indeterminate(mut self, detail: &str) -> Result<RuntimeError> {

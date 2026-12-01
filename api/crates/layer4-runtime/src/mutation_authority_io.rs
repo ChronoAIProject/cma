@@ -28,18 +28,10 @@ pub(super) struct AuthorityFile {
     pub record: Record,
 }
 
-#[derive(Clone, Copy)]
-#[cfg(test)]
-pub(super) enum TemporaryFiles {
-    Remove,
-    Refuse,
-}
-
 #[cfg(test)]
 pub(super) fn scan(
     state_root: &Path,
     budget: &mut crate::mutation_recovery::ScanBudget,
-    temporary: TemporaryFiles,
 ) -> Result<Vec<AuthorityFile>> {
     let directory = state_root.join(DIRECTORY);
     match std::fs::symlink_metadata(&directory) {
@@ -58,23 +50,9 @@ pub(super) fn scan(
             .into_string()
             .map_err(|_| corrupt("mutation authority filename is not UTF-8"))?;
         let path = entry.path();
-        if !matches!(temporary, TemporaryFiles::Remove) {
-            budget.entry()?;
-        }
         if temporary_name(&name) {
-            match temporary {
-                TemporaryFiles::Remove => {
-                    crate::fs_durability::remove_file(&path).map_err(|error| {
-                        io_error("remove incomplete mutation authority record", error)
-                    })?
-                }
-                TemporaryFiles::Refuse => {
-                    return Err(RuntimeError::unavailable(
-                        "agent_process_authority_unsettled",
-                        "Agent process proof is unavailable while authority publication is pending",
-                    ));
-                }
-            }
+            crate::fs_durability::remove_file(&path)
+                .map_err(|error| io_error("remove incomplete mutation authority record", error))?;
             continue;
         }
         if !canonical_name(&name) {
@@ -82,9 +60,7 @@ pub(super) fn scan(
                 "mutation authority directory contains an unknown file",
             ));
         }
-        if matches!(temporary, TemporaryFiles::Remove) {
-            budget.entry()?;
-        }
+        budget.entry()?;
         files.push(AuthorityFile {
             path: path.clone(),
             record: read_record(&path)?,

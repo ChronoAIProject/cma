@@ -9,7 +9,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal as v1;
 #[cfg(test)]
-use crate::mutation_journal::{Operation, Record, Status};
+use crate::mutation_journal::{Operation, Status};
 use crate::mutation_ledger::Ledger;
 #[cfg(test)]
 use serde::de::DeserializeOwned;
@@ -26,11 +26,6 @@ pub(crate) struct Cursor {
     scope: u64,
     after: String,
     done: bool,
-}
-#[cfg(test)]
-pub(crate) struct Pending {
-    pub(crate) operation: Operation,
-    pub(crate) ticket: Ticket,
 }
 #[derive(Debug)]
 #[cfg(test)]
@@ -129,68 +124,6 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub(crate) async fn completed(&self, operation: &Operation) -> Result<bool> {
-        self.authorize_retirement(std::slice::from_ref(operation))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => ledger.completed(operation.clone()).await,
-            None => v1::completed(&self.config, operation),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn find_operation(
-        &self,
-        operation_id: String,
-        operation: &Operation,
-    ) -> Result<Option<Record>> {
-        self.authorize_retirement(std::slice::from_ref(operation))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => {
-                ledger
-                    .find_operation(operation_id, operation.subject.clone())
-                    .await
-            }
-            None => v1::find_operation(&self.config, &operation_id, &operation.subject),
-        }
-    }
-    #[cfg(test)]
-    pub(crate) async fn find_process_proof_record(
-        &self,
-        operation_id: String,
-        scope: &Operation,
-    ) -> Result<Option<Record>> {
-        self.authorize_retirement(std::slice::from_ref(scope))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => {
-                ledger
-                    .find_operation(operation_id, scope.subject.clone())
-                    .await
-            }
-            None => v1::find_proof_record(&self.config, &operation_id, &scope.subject),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn has_process_writer(
-        &self,
-        agent_id: &str,
-        incarnation: u64,
-    ) -> Result<bool> {
-        use crate::mutation_authority::{self, ResourceKey};
-        let key = ResourceKey::AgentProcess {
-            agent_id: agent_id.to_owned(),
-            incarnation: Some(incarnation),
-        };
-        match &self.ledger {
-            Some(ledger) => ledger.has_process_writer(key).await,
-            None => mutation_authority::has_process_writer(&self.config, &key),
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) async fn begin<T: DeserializeOwned>(
         &self,
         operation: &Operation,
@@ -231,21 +164,14 @@ impl Store {
         }
     }
     #[cfg(test)]
-    pub(crate) async fn started(&self, cursor: &mut Cursor) -> Result<Vec<Pending>> {
+    pub(crate) async fn started(&self, cursor: &mut Cursor) -> Result<Vec<Operation>> {
         self.require_serving().await?;
         if cursor.done {
             return Ok(Vec::new());
         }
         let Some(ledger) = &self.ledger else {
             cursor.done = true;
-            return v1::started(&self.config).map(|rows| {
-                rows.into_iter()
-                    .map(|p| Pending {
-                        operation: p.operation,
-                        ticket: Ticket::legacy(p.ticket),
-                    })
-                    .collect()
-            });
+            return v1::started(&self.config);
         };
         loop {
             let rows = ledger
@@ -253,13 +179,7 @@ impl Store {
                 .await?;
             if let Some(last) = rows.last() {
                 cursor.after = last.operation().operation_id;
-                return Ok(rows
-                    .into_iter()
-                    .map(|r| Pending {
-                        operation: r.operation(),
-                        ticket: Ticket::indexed(Arc::clone(ledger), r),
-                    })
-                    .collect());
+                return Ok(rows.into_iter().map(|row| row.operation()).collect());
             }
             if cursor.scope == 0 && self.config.home_identity.is_some() {
                 cursor.scope = self.config.generation;

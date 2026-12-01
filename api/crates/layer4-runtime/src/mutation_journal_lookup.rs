@@ -15,14 +15,6 @@ pub(super) fn find(config: &RuntimeConfig, operation: &Operation) -> Result<Opti
     )
 }
 
-pub(super) fn find_by_id(
-    config: &RuntimeConfig,
-    operation_id: &str,
-    subject: &Subject,
-) -> Result<Option<Record>> {
-    read(config, operation_id, subject, None)
-}
-
 pub(super) fn find_for_proof(
     config: &RuntimeConfig,
     operation_id: &str,
