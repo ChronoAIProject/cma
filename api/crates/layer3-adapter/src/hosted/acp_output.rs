@@ -18,7 +18,7 @@ use crate::hosted::update_relay::UpdateRelay;
 use crate::{AdapterError, ConversationUpdate, RuntimeOutputSource};
 
 const STARTUP_BYTES: usize = 8 * 1024 * 1024;
-const HEADER_BYTES: usize = 24;
+pub(super) const HEADER_BYTES: usize = 24;
 
 #[path = "acp_output_memory.rs"]
 mod memory;
@@ -112,12 +112,11 @@ impl ReliableOutput {
         })
     }
 
-    pub(super) fn with_acknowledged_prefix(mut self, prefix: Option<u64>) -> Self {
+    pub(super) fn set_acknowledged_prefix(&mut self, prefix: Option<u64>) {
         if let Some(prefix) = prefix {
             self.last_received = Some(prefix);
             self.durable_progress.send_replace(prefix);
         }
-        self
     }
 }
 
@@ -455,41 +454,6 @@ impl Bridge {
         });
         Ok(())
     }
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn first_retained_output_must_match_ready() {
-    let fixture = super::ingress::fixture::fixture();
-    fixture.activate().await;
-    fixture
-        .bridge
-        .output
-        .as_ref()
-        .unwrap()
-        .lock()
-        .await
-        .last_received = Some(2);
-    let (relay, capture) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
-    let payload = serde_json::json!({
-        "method":"session/update", "params":{
-            "sessionId":"conversation", "update":{
-                "sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":"retained"}
-            }
-        }
-    });
-    let exact = fixture.retained(&payload, 3);
-    let gap = fixture.retained(&payload, 4);
-    for invalid in [gap.as_slice(), &exact[..HEADER_BYTES - 1]] {
-        assert!(matches!(
-            fixture.bridge.receive_output(invalid, &relay).await,
-            Err(AdapterError::Rejected(_))
-        ));
-        assert!(capture.take().unwrap().is_none());
-    }
-    fixture.bridge.receive_output(&exact, &relay).await.unwrap();
-    let delivery = capture.take().unwrap().unwrap();
-    assert_eq!(delivery.delivery().receipt.unwrap().source.cursor, 3);
 }
 
 #[cfg(test)]
