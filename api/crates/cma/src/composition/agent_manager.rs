@@ -11,7 +11,10 @@ use tokio::{
 };
 
 use crate::{
-    agent_manager::shard_router::{DispatchRouting, ShardRouter},
+    agent_manager::{
+        relay::{Relay, WakeAfterCommit},
+        shard_router::{DispatchRouting, ShardRouter},
+    },
     shutdown::{signalled, ShutdownCoordinator},
     store::MongoSandboxStore,
 };
@@ -117,6 +120,19 @@ pub(super) struct ShardMembership {
 impl ShardMembership {
     pub(super) fn router(&self) -> Arc<ShardRouter> {
         self.router.clone()
+    }
+
+    pub(super) fn post_commit_wake(
+        &self,
+        relay: Option<&Arc<Relay>>,
+        routing: DispatchRouting,
+        local: String,
+    ) -> Result<WakeAfterCommit, String> {
+        let lanes = self.wakes.clone();
+        match relay {
+            Some(relay) => relay.install_wake_after_commit(routing, lanes),
+            None => Ok(WakeAfterCommit::standalone(routing, local, lanes)),
+        }
     }
 
     pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
@@ -248,8 +264,7 @@ pub(super) fn relay(
     {
         relay.enable_file_preview_peer_identity();
     }
-    relay.install_controls(stores.clone(), controls);
-    relay.install_reopen(lifecycle.reopen_worker.clone(), stores);
+    relay.install_controls(stores, controls);
     updates.install_live_source(relay.live_source());
     Ok(Some(relay))
 }
