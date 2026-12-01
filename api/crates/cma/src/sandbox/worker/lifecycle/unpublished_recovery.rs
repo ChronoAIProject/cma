@@ -16,7 +16,9 @@ use layer3_adapter::{
 
 use super::super::{support::WorkerFailure, SandboxWorker};
 use super::home_recovery::retained_revive_successor;
-use super::support::{lifecycle_lease, model_error};
+#[cfg(test)]
+use super::support::lifecycle_lease;
+use super::support::model_error;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use crate::store::MongoSandboxStore;
@@ -26,13 +28,14 @@ use layer2_core::sandbox::SandboxStatus;
 impl SandboxWorker {
     /// This phase records the provider's durable receipt before the existing
     /// retained-home lifecycle is allowed to suspend or replace any runtime.
-    pub(super) async fn quiesce_unpublished_runtime(
+    #[cfg(test)]
+    pub(super) async fn quiesce_unpublished_runtime_for_legacy_fixture(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = Instant::now();
-        let result = self.quiescence_receipt(&sandbox, now).await;
+        let result = self.quiescence_receipt(&sandbox, now, None).await;
         let completed = now + started.elapsed();
         let receipt = match result {
             Ok(mut receipt) => {
@@ -82,6 +85,7 @@ impl SandboxWorker {
         &self,
         sandbox: &Sandbox,
         now: SystemTime,
+        custody: Option<(&MongoSandboxStore, &OperationContext)>,
     ) -> Result<SandboxUnpublishedRecoveryQuiescence, SandboxStoreError> {
         let state = sandbox
             .lifecycle
@@ -95,6 +99,9 @@ impl SandboxWorker {
         let proof = &state.proof;
         if proof.boot_id.is_none() {
             let request = self.nonexecuting_recovery_request(sandbox).await?;
+            if let Some((store, ctx)) = custody {
+                confirm_quiescence_claim(store, ctx).await?;
+            }
             self.dependencies
                 .adapter
                 .runtime_recovery()
@@ -141,6 +148,9 @@ impl SandboxWorker {
         .map_err(|error| observed_recovery_failure(sandbox, error))?;
         if !self.lifecycle_state_matches(sandbox).await? {
             return Err(SandboxStoreError::Conflict);
+        }
+        if let Some((store, ctx)) = custody {
+            confirm_quiescence_claim(store, ctx).await?;
         }
         let evidence = self
             .dependencies
@@ -213,6 +223,10 @@ impl SandboxWorker {
         })
     }
 }
+
+#[path = "unpublished_recovery_numbered.rs"]
+mod numbered;
+use numbered::confirm_quiescence_claim;
 
 fn unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("original runtime quiescence is incomplete".into())

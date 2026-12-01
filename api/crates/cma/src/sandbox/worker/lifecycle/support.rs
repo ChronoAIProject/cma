@@ -21,7 +21,8 @@ impl SandboxWorker {
         claim: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        self.quiesce_unpublished_runtime(claim, now).await
+        self.quiesce_unpublished_runtime_for_legacy_fixture(claim, now)
+            .await
     }
 
     pub(super) async fn lifecycle_agents(
