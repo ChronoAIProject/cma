@@ -1,9 +1,6 @@
 //! Explicit, immutable admission for never-ready Workspace preparation retries.
 use super::store::SandboxStoreError;
-use super::{
-    Sandbox, SandboxStatus, SandboxWorkStep, TypedFailure, Workspace, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkStep,
-};
+use super::{Sandbox, SandboxStatus, TypedFailure, Workspace, WorkspaceSource, WorkspaceStatus};
 use crate::{profiles::content_digest, Caller, Capability, SubjectId};
 use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeSource};
 use serde::{Deserialize, Serialize};
@@ -98,7 +95,7 @@ impl Workspace {
             _ => None,
         };
         Ok(WorkspaceRequest::with_clone_depth(
-            self.operation_id(WorkspaceWorkStep::Prepare),
+            format!("workspace:{}:prepare:v1", self.id),
             self.id.as_str(),
             self.name.clone(),
             source,
@@ -194,16 +191,11 @@ impl Workspace {
             || parent.lifecycle.unpublished_recovery.is_some()
             || parent.lifecycle.failed_provision.is_some()
             || parent.work.lease.is_some()
-            || !matches!(
-                parent.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
             || self.status != WorkspaceStatus::Failed
             || self.ready_at.is_some()
             || self.resolved_commit.is_some()
             || self.removed_at.is_some()
             || self.work.lease.is_some()
-            || self.work.step != WorkspaceWorkStep::None
             || self.next_worktree_number != 1
             || has_agents
             || has_worktrees
@@ -253,8 +245,8 @@ impl Workspace {
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)
     }
 
-    /// Store implementations call under the parent and Workspace admission fence.
-    /// Child-absence checks belong to the same transaction, never to a prior read.
+    /// Reconstruct the recorded aggregate shape for an already accepted recovery.
+    /// Stores expose replay of persisted attempts through `prepare_recovery_replay`.
     pub fn admit_prepare_recovery(
         &mut self,
         parent: &Sandbox,
@@ -305,7 +297,7 @@ impl Workspace {
             observations: None,
         });
         self.work.prepare_recovery = Some(Box::new(recovery));
-        self.work.schedule(WorkspaceWorkStep::RecoverPrepare, now);
+        self.work.reset_schedule(now);
         // This guarded admission is the only Failed -> Preparing path.
         self.status = WorkspaceStatus::Preparing;
         self.failed = None;
