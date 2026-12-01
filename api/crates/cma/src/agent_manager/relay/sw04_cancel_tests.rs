@@ -235,7 +235,7 @@ async fn observe(
         .unwrap();
     let members = ownership.membership().await.unwrap();
     assert_eq!(members.members.len(), 2);
-    let preferred = preferred_member(ownership, agent).await;
+    let preferred = crate::agent_manager::relay::tests::preferred_member(ownership, agent).await;
     let index = replicas
         .iter()
         .position(|replica| replica.instance == preferred)
