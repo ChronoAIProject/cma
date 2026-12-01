@@ -281,6 +281,8 @@ async fn typed_queries_reject_source_passthrough_and_owner_forgery() {
         r#"{"query":"up"}"#,
         r#"{"filters":{"owner":"owner-b"}}"#,
         r#"{"filters":{"statuses":["invented"]}}"#,
+        r#"{"filters":{"statuses":["installing"]}}"#,
+        r#"{"filters":{"statuses":["credential_rotating"]}}"#,
         r#"{"from":100,"to":99}"#,
         r#"{"step_seconds":1}"#,
         r#"{"filters":{"sandbox_id":".*"}}"#,
