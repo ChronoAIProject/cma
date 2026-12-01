@@ -254,7 +254,7 @@ async fn bootstrap_prepared(
     };
     if response.authority_fence != authority.write_fence
         || receipt.rt_op_id != request.request.rt_op_id
-        || !valid_digest(&receipt.install_request_sha256)
+        || receipt.install_request_sha256 != installation_digest(&request.request.install)
         || receipt.install_commands.len() != request.request.install.commands.len()
         || receipt
             .install_commands
@@ -272,6 +272,24 @@ async fn bootstrap_prepared(
         ));
     }
     Ok(receipt.install_request_sha256)
+}
+
+pub(super) fn installation_digest(plan: &CommandPlan) -> String {
+    use sha2::{Digest, Sha256};
+
+    // Match the runtime's durable installation intent.
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.install.request.v2\0");
+    digest.update(plan.timeout_seconds.to_be_bytes());
+    digest.update(plan.total_timeout_seconds.to_be_bytes());
+    digest.update(plan.output_limit_bytes.to_be_bytes());
+    let length = |value: usize| u32::try_from(value).unwrap_or(u32::MAX).to_be_bytes();
+    digest.update(length(plan.commands.len()));
+    for command in &plan.commands {
+        digest.update(length(command.len()));
+        digest.update(command.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 fn prepared_runtime_identity(record: &WarmSandbox) -> layer3_adapter::Result<RuntimeIdentity> {

@@ -289,7 +289,7 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
     let mut profiles = MongoProfileStore::open(&client, &name).await.unwrap();
     profiles
         .seed_default_profiles(
-            &crate::store::default_profiles::DefaultProfileSpec {
+            &crate::store::DefaultProfileSpec {
                 cpu_millis: 1_000,
                 memory_mib: 1_024,
                 agent_model: "fixture-model".into(),

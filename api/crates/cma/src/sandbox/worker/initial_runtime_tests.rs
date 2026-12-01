@@ -32,6 +32,7 @@ use crate::sandbox::credential::{
     CredentialError, CredentialMaterial, ManagedSandboxCredentials, SandboxCredentialController,
 };
 use crate::sandbox::live_agents::LiveAgentRegistry;
+use crate::sandbox::runtime_mapping::sandbox_spec;
 
 struct NoopCreds;
 #[async_trait::async_trait]

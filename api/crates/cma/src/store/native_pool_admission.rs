@@ -1,5 +1,7 @@
 //! The allocation writer and collector serialize on one configuration document.
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+#[cfg(test)]
+use layer3_adapter::agent_sandbox::NativePoolAuditRequest;
 use layer3_adapter::{
     agent_sandbox::{NativePoolAllocation, NativePoolBinding},
     AdapterError, HomeVolumeScope,
