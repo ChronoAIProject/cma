@@ -133,6 +133,8 @@ impl Fixture {
     pub(in crate::hosted::provider_transport) async fn forward_to(
         address: std::net::SocketAddr,
     ) -> (Self, Arc<ProviderHostedControlTransport>, RuntimeEndpoint) {
+        use crate::hosted::HostedControlTransport as _;
+
         let fixture = Self::start(
             Mode::Forward(address),
             NativeRuntimeTransport::KubernetesPortforward,
