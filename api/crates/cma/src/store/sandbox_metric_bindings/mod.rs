@@ -278,8 +278,8 @@ fn same_assignment(a: &Binding, b: &Binding) -> bool {
         && a.claim_uid == b.claim_uid
         && a.sandbox_id == b.sandbox_id
         && a.owner_subject == b.owner_subject
-        && a.pvc_uid == b.pvc_uid
-        && a.pvc_name == b.pvc_name
+        && a.volume_uid == b.volume_uid
+        && a.volume_name == b.volume_name
         && a.kind == b.kind
         && (a.kind == BindingKind::Home
             || (a.pod_name == b.pod_name
