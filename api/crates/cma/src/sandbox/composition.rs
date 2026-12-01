@@ -11,7 +11,10 @@ use layer3_adapter::SandboxAdapter;
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
-    agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
+    agent_worker::{
+        support::effects::ScopedAgentOperations, AgentWorker, AgentWorkerConfig,
+        AgentWorkerDependencies,
+    },
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
@@ -249,6 +252,7 @@ impl SandboxLifecycleComposition {
                 let _ = command_wake.send(agent_id.clone());
             }));
         }
+        let scoped_agent_startup = config.ownership.is_some();
         let mut agent_config =
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
@@ -277,6 +281,22 @@ impl SandboxLifecycleComposition {
             },
             agent_config,
         );
+        if scoped_agent_startup {
+            let startup_writes = dependencies
+                .store
+                .scoped_agent_startup_writes()
+                .ok_or("Scoped Agent startup requires the Mongo ownership store")?;
+            agent_worker
+                .install_scoped_operations(
+                    ScopedAgentOperations {
+                        controls: agent_worker.mongo_controls(Arc::clone(&dependencies.store)),
+                        connections: agent_worker.scoped_connections(dependencies.store.clone()),
+                    },
+                    startup_writes,
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
