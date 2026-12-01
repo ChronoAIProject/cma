@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
 
 #[tokio::test]
 async fn owner_stop_replays_only_an_exact_retiring_parent_stop() {
@@ -23,16 +25,20 @@ async fn owner_stop_replays_only_an_exact_retiring_parent_stop() {
             .unwrap_err(),
         AgentControlStoreError::StopReasonConflict
     );
-    store
-        .lock()
-        .sandboxes
-        .get_mut(&original.sandbox_id)
-        .unwrap()
-        .begin_retirement(MINUTE.into())
-        .unwrap();
+    {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.get_mut(&original.sandbox_id).unwrap();
+        let retirement = lease(
+            sandbox.operation_lease(),
+            "retirement-stop-parent",
+            MajorOpKind::RetireSandbox,
+            MINUTE,
+        );
+        sandbox.begin_retirement(MINUTE.into(), retirement).unwrap();
+    }
     assert_eq!(
         pending.operation_lease().unwrap().op_kind,
-        crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+        MajorOpKind::StopAgent,
     );
     assert_eq!(
         store.schedule_agent_stop(owner_stop.clone()).await.unwrap(),

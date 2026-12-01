@@ -1,11 +1,8 @@
 //! Local retirement companions and readers for historical runtime custody.
-use crate::sandbox::native_retire::{
-    mark_home_released, RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
-};
+use crate::sandbox::native_retire::{mark_home_released, RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::{Origin, WriterError};
-use crate::store::sandbox_transactions::atomic_retire::{
-    publish_in_transaction, seal_in_transaction, Seal,
-};
+pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
+use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -375,28 +372,6 @@ async fn prepare_terminal_log(
     .map_err(crate::store::sandbox_transactions::ApplyError::Domain)
 }
 
-pub(in crate::store) fn retirement_origin_fence(
-    row: &Document,
-    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-) -> Result<u64, crate::store::sandbox_transactions::ApplyError> {
-    match row
-        .get_document("op_lease")
-        .map_err(transaction::child_error)?
-        .get("admitted_fence")
-    {
-        None => Ok(lease.op_fence),
-        Some(mongodb::bson::Bson::Int64(fence)) => {
-            u64::try_from(*fence).map_err(transaction::child_error)
-        }
-        Some(mongodb::bson::Bson::Int32(fence)) => {
-            u64::try_from(*fence).map_err(transaction::child_error)
-        }
-        Some(_) => Err(transaction::child_error(
-            "retirement admission fence is invalid",
-        )),
-    }
-}
-
 pub(in crate::store) fn settled_home_fields(
     row: &Document,
     sandbox_id: &SandboxId,
@@ -437,10 +412,26 @@ impl MongoSandboxStore {
         request: &RetireRequest<'_>,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<RetirementOutcome, SandboxStoreError> {
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let sandbox_id = request.sandbox_id.clone();
+        let owner = request.owner.clone();
+        let op_id = request.op_id.to_owned();
+        let member = request.member.to_owned();
+        let now_ms = request.now_ms;
         let outcome = self
             .retirement_transaction(
-                async |tx| seal_in_transaction(self, tx, request).await,
-                async |result| self.confirm_retirement_seal(result, None).await,
+                async move |tx| {
+                    let request = RetireRequest {
+                        sandbox_id: &sandbox_id,
+                        owner: &owner,
+                        op_id: &op_id,
+                        member: &member,
+                        now_ms,
+                    };
+                    seal_in_transaction(&write_store, tx, &request).await
+                },
+                async move |result| verify_store.confirm_retirement_seal(result, None).await,
             )
             .await?;
         if matches!(
@@ -452,46 +443,48 @@ impl MongoSandboxStore {
         Ok(outcome)
     }
 
-    pub(crate) async fn publish_retirement(
+    pub(crate) async fn retire_owner_sandbox(
         &self,
-        target: &RetireTarget<'_>,
-        now_ms: i64,
-        retention: std::time::Duration,
-    ) -> Result<RetirementPublication, SandboxStoreError> {
-        self.retirement_transaction(
-            async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
-            async |result| {
-                let RetirementPublication::Retired { purge_after } = &result else {
-                    return Ok(None);
-                };
-                let row = self.sandboxes.find_one(doc! {
-                    "_id": target.sandbox_id.as_str(),
-                    "owner": target.owner.as_str(),
-                    "status": "retired",
-                    "op_lease.op_id": target.op_id,
-                    "op_lease.op_fence": signed(target.write_fence, "retirement publication fence")
-                        .map_err(SandboxStoreError::Corrupt)?,
-                    "purge_after": purge_after,
-                })
-                .read_concern(ReadConcern::majority())
-                .await
-                .map_err(unavailable)?;
-                let Some(row) = row else { return Ok(None) };
-                let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
-                if sandbox.id != *target.sandbox_id
-                    || sandbox.owner != *target.owner
-                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-                    || sandbox.purge_after.as_deref() != Some(purge_after)
-                    || lease.op_id != target.op_id
-                    || lease.op_fence != target.write_fence
-                {
-                    return Err(SandboxStoreError::Corrupt(
-                        "retirement publication disagrees with the committed parent".into(),
-                    ));
-                }
-                Ok(Some(result))
-            },
-        )
-        .await
+        sandbox: &Sandbox,
+        requested_at: &str,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
+            .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
+            .timestamp_millis();
+        let member = self
+            .agent_manager_instance()
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "owner retirement has no manager identity",
+            ))?;
+        let op_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
+            sandbox.owner.as_str(),
+            "retire_sandbox",
+            sandbox.id.as_str(),
+        );
+        let request = RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: &op_id,
+            member,
+            now_ms,
+        };
+        let outcome = self.seal_retirement_with_wake(&request, wake).await?;
+        let row = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": sandbox.id.as_str(),
+                "owner": sandbox.owner.as_str(),
+                "status": { "$in": ["retiring", "retired"] },
+            })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let (parent, _, seal) = Seal::read_snapshot(&row)?;
+        if &seal.receipt != outcome.receipt() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(parent)
     }
 }
