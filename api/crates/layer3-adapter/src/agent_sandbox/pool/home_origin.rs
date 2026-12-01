@@ -134,6 +134,8 @@ mod tests {
 
         let mut spec = pool_tests::spec();
         spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
+        spec.home.template_name.clear();
+        spec.home.template_generation.clear();
         spec.image
             .labels
             .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
