@@ -5,7 +5,7 @@ use std::sync::Arc;
 use layer2_core::StoreError;
 use layer3_adapter::hosted::{
     CheckpointArchiveDownload, CheckpointArchiveReceipt, CheckpointArchiveStore,
-    CheckpointArchiveStoreFactory, CheckpointArchiveUpload,
+    CheckpointArchiveUpload,
 };
 use layer3_adapter::{AdapterError, Result as AdapterResult};
 use mongodb::bson::Document;
@@ -23,7 +23,9 @@ mod retention;
 mod tombstones;
 mod upload;
 
-use model::{ensure_indexes, validate_sandbox_id, GATES, MANIFESTS, TOMBSTONES};
+use model::{
+    ensure_indexes, validate_sandbox_id, SnapshotExportOrigin, GATES, MANIFESTS, TOMBSTONES,
+};
 pub(super) use retention::{prune_evicted, RetentionError};
 
 /// Mongo-backed archive authority shared by all sandbox-confined views.
@@ -82,12 +84,35 @@ impl MongoCheckpointObjectStore {
         }
     }
 
-    /// Return an archive authority whose every operation is bound to one sandbox.
-    pub fn for_sandbox(&self, sandbox_id: &str) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
+    pub(crate) fn for_snapshot_export(
+        &self,
+        sandbox_id: &str,
+        capture_epoch: u64,
+        claim_fence: u64,
+    ) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
+        validate_sandbox_id(sandbox_id)?;
+        if capture_epoch == 0 || claim_fence == 0 {
+            return Err(rejected("snapshot export capture authority is invalid"));
+        }
+        Ok(Arc::new(SandboxCheckpointArchiveStore {
+            store: self.clone(),
+            sandbox_id: sandbox_id.to_owned(),
+            scope: ArchiveUploadScope::Snapshot(SnapshotExportOrigin {
+                capture_epoch,
+                claim_fence,
+            }),
+        }))
+    }
+
+    pub(super) fn for_sandbox(
+        &self,
+        sandbox_id: &str,
+    ) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
         validate_sandbox_id(sandbox_id)?;
         Ok(Arc::new(SandboxCheckpointArchiveStore {
             store: self.clone(),
             sandbox_id: sandbox_id.to_owned(),
+            scope: ArchiveUploadScope::Historical,
         }))
     }
 
@@ -111,16 +136,17 @@ impl MongoCheckpointObjectStore {
     }
 }
 
-impl CheckpointArchiveStoreFactory for MongoCheckpointObjectStore {
-    fn for_sandbox(&self, sandbox_id: &str) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
-        MongoCheckpointObjectStore::for_sandbox(self, sandbox_id)
-    }
+#[derive(Clone, Copy)]
+enum ArchiveUploadScope {
+    Snapshot(SnapshotExportOrigin),
+    Historical,
 }
 
 #[derive(Clone)]
 struct SandboxCheckpointArchiveStore {
     store: MongoCheckpointObjectStore,
     sandbox_id: String,
+    scope: ArchiveUploadScope,
 }
 
 #[async_trait::async_trait]
@@ -129,7 +155,7 @@ impl CheckpointArchiveStore for SandboxCheckpointArchiveStore {
         &self,
         archive: CheckpointArchiveUpload,
     ) -> AdapterResult<CheckpointArchiveReceipt> {
-        upload::upload(&self.store, &self.sandbox_id, archive).await
+        upload::upload(&self.store, &self.sandbox_id, self.scope, archive).await
     }
 
     async fn download(&self, object_reference: &str) -> AdapterResult<CheckpointArchiveDownload> {

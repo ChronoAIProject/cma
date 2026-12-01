@@ -385,3 +385,26 @@ async fn issue_1164_revoked_reopen_stage_cannot_remove_a_replacement_epoch() {
     next.revoke();
     until(|| !workers[owner].1.target_is_staged(&retained)).await;
 }
+
+mod b3b_mongo_contracts {
+    use super::super::checkpoint_maintenance_tests::verify_offline_export_in_mongo;
+    use mongodb::Client;
+
+    async fn database(case: &str) -> (Client, String) {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI must name a disposable replica set");
+        let client = Client::with_uri_str(uri)
+            .await
+            .expect("parse Mongo fixture URI");
+        let database = format!("b3b_{case}_{}", mongodb::bson::oid::ObjectId::new());
+        (client, database)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b3b_offline_snapshot_export_keeps_receipt_and_deletion_proof() {
+        let (client, database) = database("export").await;
+        verify_offline_export_in_mongo(&client, &database).await;
+        client.database(&database).drop().await.unwrap();
+    }
+}
