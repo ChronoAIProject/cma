@@ -38,13 +38,34 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
     assert_eq!(replays.len(), 15);
     assert!(replays.iter().all(|replay| replay == &winner));
     assert_eq!(winner.requested_stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(winner.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(winner.status, AgentStatus::Stopping);
     assert!(winner.work.lease.is_none());
+    assert_eq!(winner.conversation, claimed.conversation);
+    assert_eq!(winner.revision, claimed.revision + 1);
     let key = doc! { "_id": winner.id.as_str() };
-    let sealed = store.agents.find_one(key.clone()).await.unwrap().unwrap();
-    assert!(sealed.contains_key(STOP_RECEIPT_FIELD));
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let sealed = peer.agents.find_one(key.clone()).await.unwrap().unwrap();
+    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(sealed.get_document("op_lease").unwrap().clone())
+            .unwrap();
     assert_eq!(
-        store.schedule_agent_stop(request.clone()).await.unwrap(),
+        lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+    );
+    assert_eq!(lease.lease_until_ms, 0);
+    assert_eq!(lease.op_fence + 1, winner.work.next_fence);
+    let receipt = sealed.get_document(STOP_RECEIPT_FIELD).unwrap();
+    assert_eq!(receipt.get_str("operation_id").unwrap(), lease.op_id);
+    assert_eq!(
+        receipt.get_i64("scheduled_revision").unwrap(),
+        i64::try_from(winner.revision).unwrap()
+    );
+    assert_eq!(
+        receipt.get("request"),
+        Some(&mongodb::bson::serialize_to_bson(&ControlRequest::Stop(request.clone())).unwrap())
+    );
+    assert_eq!(
+        peer.schedule_agent_stop(request.clone()).await.unwrap(),
         AgentControlResult::Existing(winner.clone())
     );
     let mut changed = request;
@@ -53,7 +74,7 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
         store.schedule_agent_stop(changed).await,
         Err(AgentControlStoreError::StopReasonConflict)
     );
-    assert_eq!(store.agents.find_one(key).await.unwrap(), Some(sealed));
+    assert_eq!(peer.agents.find_one(key).await.unwrap(), Some(sealed));
     assert_eq!(store.get_agent(&winner.id).await.unwrap(), Some(winner));
 
     client.database(&name).drop().await.unwrap();
