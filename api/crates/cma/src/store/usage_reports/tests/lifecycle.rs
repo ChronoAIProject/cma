@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::{
     agent_sandbox::*, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-    RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    RuntimeImage, RUNTIME_CONTRACT_LABEL,
 };
 use serde_json::{json, Value};
 
@@ -37,10 +37,7 @@ fn native_home(id: &SandboxId) -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (
-                            RUNTIME_CONTRACT_LABEL.into(),
-                            RUNTIME_CONTRACT_VERSION.into(),
-                        ),
+                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
