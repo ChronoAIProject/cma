@@ -8,20 +8,11 @@ use layer2_core::sandbox::{
 #[tokio::test]
 async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let parent = harness.create().await;
-    let now = start_time(&parent) + Duration::from_secs(60);
-    let homes = home_tests::Homes::new(&harness);
-    let provisioner = home_tests::worker(&harness, homes, "original-parent");
-    for _ in 0..8 {
-        if harness.stored(&parent.id).await.status == SandboxStatus::Active {
-            break;
-        }
-        provisioner.run_one(&parent.id, now).await.unwrap();
-    }
-    let parent = harness.stored(&parent.id).await;
+    let parent = crate::store::MongoSandboxStore::retained_pause_fixture_sandbox();
+    harness.store.create_sandbox(parent.clone()).await.unwrap();
     assert_eq!(parent.status, SandboxStatus::Active);
 
-    let owner = caller("owner", [Capability::UseOwnSandboxes]);
+    let owner = caller(parent.owner.as_str(), [Capability::UseOwnSandboxes]);
     let operator = caller("operator", [Capability::ControlAnySandbox]);
     let foreign = caller("foreign", [Capability::UseOwnSandboxes]);
     let service = WorkspaceService::new(
@@ -40,7 +31,7 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
         .await
         .unwrap();
     let revision = failed.revision;
-    let at = rfc3339_at(now);
+    let at = rfc3339_at(SystemTime::now());
     failed.work.execution = Some(ProvisioningExecution::default());
     failed.work.reset_schedule(at.clone());
     failed
