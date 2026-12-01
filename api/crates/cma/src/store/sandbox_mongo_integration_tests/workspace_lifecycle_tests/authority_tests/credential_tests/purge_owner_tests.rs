@@ -3,11 +3,12 @@ use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::sandbox::IssuanceIdentity;
-use crate::store::outbox_debts::{
-    AttemptError, AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, WriteDisposition,
-};
+use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::OutboxStatus;
+use retirement_fixture::outbox_worker::{
+    await_debt, mint_receipt_request, read_debt, RunningOutbox,
+};
 
 struct ProviderKey {
     id: String,
@@ -90,27 +91,35 @@ async fn lost_issuance_reply_retains_discoverable_owner_beyond_retention_grace()
     let [debt] = due.as_slice() else {
         panic!("the seal must retain one original mint debt");
     };
-    let ClaimOutcome::Claimed(claim) = outbox
-        .claim_in(debt, "fixture-first-worker", now_ms, now_ms + 60_000)
-        .await
-        .unwrap()
-    else {
-        panic!("worker must claim the original mint debt");
+    let mint = CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
     };
+    assert_eq!(debt.payload, DebtPayload::Credentials(vec![mint.clone()]));
+    let key = debt.debt_key.clone();
+    let initial = read_debt(&f, &key).await;
+    let worker = RunningOutbox::start(&f, &f.store, None);
+    let lookup = mint_receipt_request(&mut f.peer, &mint).await;
+    let claimed = read_debt(&f, &key).await;
+    let claim_revision = claimed.get_i64("claim_revision").unwrap();
     assert_eq!(
-        outbox
-            .finish_claim(
-                &claim,
-                AttemptResult::Retry {
-                    next_attempt_at_ms: now_ms + 60_000,
-                    error: AttemptError::ProofUnavailable,
-                },
-                now_ms,
-            )
-            .await
-            .unwrap(),
-        WriteDisposition::Applied(OutboxStatus::Pending)
+        claim_revision,
+        initial.get_i64("claim_revision").unwrap_or(0) + 1
     );
+    lookup.respond(404, "");
+    let retry = await_debt(&f, &key, |row| {
+        row.get_str("status").ok() == Some(OutboxStatus::Pending.as_str())
+            && row.get_str("last_error").ok() == Some("proof_unavailable")
+            && !row.contains_key("claim")
+    })
+    .await;
+    worker.stop().await;
+    assert_eq!(retry["payload"], initial["payload"]);
+    assert_eq!(retry.get_i64("claim_revision").unwrap(), claim_revision);
+    assert_eq!(retry.get_i64("attempts").unwrap(), 1);
+    let next_attempt = retry.get_i64("next_attempt_at_ms").unwrap();
+    assert!(next_attempt > now_ms);
     assert!(outbox
         .due_in(&[shard], now_ms, 10)
         .await
@@ -141,10 +150,13 @@ async fn lost_issuance_reply_retains_discoverable_owner_beyond_retention_grace()
     let [pending] = due.as_slice() else {
         panic!("a missing issuer receipt must leave a discoverable debt");
     };
-    assert_eq!(pending.debt_key, claim.debt_key);
+    assert_eq!(pending.debt_key, key);
     assert_eq!(pending.owner_id, held.owner);
-    assert_eq!(pending.claim_revision, Some(claim.revision));
-    assert_eq!(pending.next_attempt_at_ms, now_ms + 60_000);
+    assert_eq!(
+        pending.claim_revision,
+        Some(u64::try_from(claim_revision).unwrap())
+    );
+    assert_eq!(pending.next_attempt_at_ms, next_attempt);
     assert_eq!(
         pending.payload,
         DebtPayload::Credentials(vec![CredentialTarget::Mint {
@@ -153,13 +165,54 @@ async fn lost_issuance_reply_retains_discoverable_owner_beyond_retention_grace()
             request_digest: request_digest.clone(),
         }])
     );
+    let before_events = reopened.sandbox_events(&held.id, 0, 100).await.unwrap();
+    let worker = RunningOutbox::start(&f, &reopened, None);
+    let lookup = mint_receipt_request(&mut f.peer, &mint).await;
+    let successor_claim = read_debt(&f, &key).await;
+    assert_eq!(successor_claim["payload"], retry["payload"]);
+    assert_eq!(
+        successor_claim.get_i64("claim_revision").unwrap(),
+        claim_revision + 1
+    );
+    lookup.respond(404, "");
+    let retried = await_debt(&f, &key, |row| {
+        row.get_i64("attempts").ok() == Some(2) && !row.contains_key("claim")
+    })
+    .await;
+    worker.stop().await;
+    assert_eq!(
+        retried.get_str("status").unwrap(),
+        OutboxStatus::Pending.as_str()
+    );
+    assert_eq!(retried.get_str("last_error").unwrap(), "proof_unavailable");
+    assert_eq!(retried["payload"], retry["payload"]);
+    assert_eq!(
+        retried.get_i64("claim_revision").unwrap(),
+        claim_revision + 1
+    );
+    assert!(retried.get_i64("next_attempt_at_ms").unwrap() > next_attempt);
+    assert_eq!(
+        reopened
+            .publish_retirement(&target, later_ms, policy.retention_grace)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        reopened.get_sandbox(&held.id).await.unwrap(),
+        Some(held.clone())
+    );
+    assert_eq!(
+        reopened.sandbox_events(&held.id, 0, 100).await.unwrap(),
+        before_events
+    );
     assert_eq!(f.custody.issuance(&held).await.unwrap(), Some(intent));
     assert!(f.custody.list(&held.id).await.unwrap().is_empty());
     assert_eq!(f.peer.count_route("POST", "/api/v1/api-keys"), 1);
     assert_eq!(
         f.peer.count(),
-        3,
-        "cleanup cannot send provider effects for an unknown key"
+        5,
+        "cleanup only reads the original issuer receipt on each attempt"
     );
     provider.assert_live(&f.peer, later);
     f.cleanup().await;

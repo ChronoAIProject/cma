@@ -1,18 +1,15 @@
 use super::*;
 use crate::outbox::credential::{
-    CredentialFailure, CredentialRetirement, ExactKeyDisposition, ExactKeyReceipt,
-    ExactKeyRetirement,
+    CredentialFailure, ExactKeyDisposition, ExactKeyReceipt, ExactKeyRetirement,
 };
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::sandbox::{CredentialRevocation, IssuanceIdentity};
-use crate::store::outbox_debts::{
-    AttemptError, AttemptResult, ClaimOutcome, CredentialTarget, DebtCandidate, DebtPayload,
-    WriteDisposition,
-};
+use crate::store::outbox_debts::{AttemptError, CredentialTarget, DebtCandidate, DebtPayload};
 use layer2_core::{DerivedOpKey, OutboxStatus};
-use sha2::{Digest, Sha256};
+pub(super) mod outbox_worker;
+use outbox_worker::{await_debt, mint_receipt_request, read_debt, RunningOutbox};
 
 pub(super) async fn retire_without_credential_debt(f: &Fixture) -> Sandbox {
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
@@ -60,8 +57,9 @@ pub(super) async fn settlement_store(f: &Fixture, app_name: &str) -> MongoSandbo
     MongoSandboxStore::open(&client, &f.name).await.unwrap()
 }
 
-pub(super) async fn lose_settlement_acknowledgement(f: &Fixture, app_name: &str) {
-    f.client
+pub(super) async fn lose_settlement_acknowledgement(f: &Fixture, app_name: &str) -> i64 {
+    let response = f
+        .client
         .database("admin")
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
@@ -70,6 +68,10 @@ pub(super) async fn lose_settlement_acknowledgement(f: &Fixture, app_name: &str)
         })
         .await
         .unwrap();
+    response
+        .get_i64("count")
+        .or_else(|_| response.get_i32("count").map(i64::from))
+        .unwrap()
 }
 
 struct QueuedRevocation {
@@ -102,76 +104,6 @@ impl ExactKeyRetirement for QueuedRevocation {
             disposition: ExactKeyDisposition::Revoked,
         })
     }
-}
-
-async fn settle_queued_credential_targets(
-    f: &mut Fixture,
-    debt: &DebtCandidate,
-    mint: &CredentialTarget,
-    key: &CredentialTarget,
-    provider_key_id: &str,
-    unavailable: bool,
-) -> Result<AttemptResult, CredentialFailure> {
-    let name = provider_key_id.to_owned();
-    let issuer = f.issuer.clone();
-    let owner = debt.owner_id.clone();
-    let debt = debt.clone();
-    let targets = [mint.clone(), key.clone()];
-    let running = tokio::spawn(async move {
-        let exact = QueuedRevocation {
-            provider_key_id: name,
-            unavailable,
-        };
-        let retirement = CredentialRetirement {
-            issuer: &issuer,
-            grants: &Tokens,
-            exact_keys: Some(&exact),
-        };
-        let mut evidence = Vec::with_capacity(targets.len());
-        for target in targets {
-            let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&target).unwrap()));
-            evidence.push(
-                retirement
-                    .retire_credential(
-                        &owner,
-                        &target,
-                        debt.effect_key("revoke", &digest).as_ref(),
-                        &|| true,
-                    )
-                    .await?,
-            );
-        }
-        Ok(AttemptResult::Settled {
-            evidence_id: format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&evidence).unwrap())
-            ),
-        })
-    });
-    let CredentialTarget::Mint {
-        mint_op_id,
-        request_digest,
-        ..
-    } = mint
-    else {
-        panic!("the queued key must retain the original mint receipt");
-    };
-    let request = f.peer.next().await;
-    assert_eq!(request.method, axum::http::Method::GET);
-    assert_eq!(
-        request.uri.path(),
-        format!("/api/v1/api-key-issuances/{mint_op_id}/retirement")
-    );
-    assert_eq!(
-        request.uri.query(),
-        Some(format!("request_sha256={request_digest}").as_str())
-    );
-    request.json(json!({
-        "operation_id": mint_op_id, "owner": f.claim.owner.as_str(),
-        "request_sha256": request_digest, "receipt_id": "fixture-queued-mint-revoked",
-        "revision": 1, "state": "revoked", "key_id": provider_key_id,
-    }));
-    running.await.unwrap()
 }
 
 pub(super) async fn assert_independent_queued_debt_holds_retirement() {
@@ -248,47 +180,75 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
         assert_eq!(debt.attempts, u64::from(!unavailable));
         let first = original_debt_key.get_or_insert_with(|| debt.debt_key.clone());
         assert_eq!(*first, debt.debt_key);
-        let ClaimOutcome::Claimed(claim) = outbox
-            .claim_in(debt, "fixture-credential-settler", now_ms, now_ms + 60_000)
-            .await
-            .unwrap()
+        let original = read_debt(&f, &debt.debt_key).await;
+        let worker = RunningOutbox::start(
+            &f,
+            &store,
+            Some(Arc::new(QueuedRevocation {
+                provider_key_id: provider_key_id.clone(),
+                unavailable,
+            })),
+        );
+        let request = mint_receipt_request(&mut f.peer, &mint).await;
+        let claimed = read_debt(&f, &debt.debt_key).await;
+        let claim_revision = claimed.get_i64("claim_revision").unwrap();
+        assert_eq!(
+            claim_revision,
+            original.get_i64("claim_revision").unwrap_or(0) + 1
+        );
+        assert_eq!(
+            claimed
+                .get_document("claim")
+                .unwrap()
+                .get_str("member")
+                .unwrap(),
+            "fixture-member"
+        );
+        let CredentialTarget::Mint {
+            mint_op_id,
+            request_digest,
+            ..
+        } = &mint
         else {
-            panic!("the worker must hold the current debt claim");
+            unreachable!()
         };
-        let disposition = settle_queued_credential_targets(
-            &mut f,
-            debt,
-            &mint,
-            &key,
-            &provider_key_id,
-            unavailable,
-        )
-        .await;
-        let finished = mongodb::bson::DateTime::now().timestamp_millis();
-        let attempt = if unavailable {
-            assert_eq!(
-                disposition,
-                Err(CredentialFailure::Retry(AttemptError::Unavailable))
-            );
-            AttemptResult::Retry {
-                next_attempt_at_ms: finished + 1,
-                error: AttemptError::Unavailable,
-            }
-        } else {
-            disposition.unwrap()
-        };
+        request.json(json!({
+            "operation_id": mint_op_id, "owner": f.claim.owner.as_str(),
+            "request_sha256": request_digest, "receipt_id": "fixture-queued-mint-revoked",
+            "revision": 1, "state": "revoked", "key_id": provider_key_id,
+        }));
         let expected = if unavailable {
             OutboxStatus::Pending
         } else {
             OutboxStatus::Settled
         };
-        assert_eq!(
-            outbox
-                .finish_claim(&claim, attempt, finished)
-                .await
-                .unwrap(),
-            WriteDisposition::Applied(expected)
-        );
+        let committed = await_debt(&f, &debt.debt_key, |row| {
+            row.get_i64("attempts").ok() == Some(original.get_i64("attempts").unwrap() + 1)
+                && row.get_str("status").ok() == Some(expected.as_str())
+        })
+        .await;
+        worker.stop().await;
+        assert_eq!(committed["payload"], claimed["payload"]);
+        assert_eq!(committed.get_i64("claim_revision").unwrap(), claim_revision);
+        assert!(!committed.contains_key("claim"));
+        if unavailable {
+            assert_eq!(
+                committed.get_str("last_error").unwrap(),
+                AttemptError::Unavailable.as_str()
+            );
+            assert!(committed.get_i64("next_attempt_at_ms").unwrap() > now_ms);
+        } else {
+            assert!(
+                committed
+                    .get_document("settlement")
+                    .unwrap()
+                    .get_str("evidence_id")
+                    .unwrap()
+                    .len()
+                    == 64
+            );
+        }
+        let finished = mongodb::bson::DateTime::now().timestamp_millis();
         let terminal = store
             .publish_retirement(&target, finished, Duration::ZERO)
             .await
@@ -300,7 +260,12 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
                 Some(&sealed)
             );
             assert_eq!(f.custody.revocations(&sandbox_id).await.unwrap().len(), 1);
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            let next_due = committed.get_i64("next_attempt_at_ms").unwrap();
+            let now = mongodb::bson::DateTime::now().timestamp_millis();
+            tokio::time::sleep(Duration::from_millis(
+                next_due.saturating_sub(now).max(0) as u64 + 10,
+            ))
+            .await;
         } else {
             assert!(matches!(terminal, RetirementPublication::Retired { .. }));
             let retired = peer(&f.name)
