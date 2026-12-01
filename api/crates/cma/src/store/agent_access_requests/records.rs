@@ -114,6 +114,10 @@ pub(crate) struct AgentAccessProgress {
     pub notification_intent: Option<AgentAccessNotificationIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot_update: Option<AgentAccessHotUpdate>,
+    /// Fence observed at hot grant admission or proved at Revive completion.
+    /// Zero records a Sandbox with no retained operation. Older grants omit the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_operation_fence: Option<u64>,
     pub pause_operation_id: Option<String>,
     pub grant_generation_floor: Option<u64>,
     pub revive_operation_id: Option<String>,
@@ -127,6 +131,7 @@ impl AgentAccessProgress {
             && (previous.notification_intent.is_none()
                 || self.notification_intent == previous.notification_intent)
             && (previous.hot_update.is_none() || self.hot_update == previous.hot_update)
+            && self.sandbox_operation_fence == previous.sandbox_operation_fence
             && (previous.pause_operation_id.is_none()
                 || self.pause_operation_id == previous.pause_operation_id)
             && (previous.grant_generation_floor.is_none()
@@ -308,6 +313,10 @@ impl AgentAccessRecord {
                             != intent.previous_commands.len()
                 })
             || self.phase == AgentAccessPhase::Updating && self.progress.hot_update.is_none()
+            || self.progress.sandbox_operation_fence.is_some_and(|fence| {
+                self.progress.hot_update.is_none()
+                    && (fence == 0 || self.progress.revive_operation_id.is_none())
+            })
             || self.progress.hot_update.as_ref().is_some_and(|hot| {
                 !matches!(
                     self.phase,
