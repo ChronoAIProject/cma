@@ -1,10 +1,11 @@
 //! Runtime lifecycle receipts and the independent native pool assignment protocol.
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AdapterError, Result};
+use crate::{AdapterError, Result, WorkspaceSource};
 
 pub use crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION;
 pub use crate::wire::v4::{
@@ -30,12 +31,22 @@ pub fn validate_bootstrap_receipt(
     let plan = &request.request;
     let receipt = &response.receipt;
     let workspace = &receipt.default_workspace;
+    let path = Path::new(&workspace.path);
+    let pinned_source_matches = match &plan.default_workspace.source {
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            workspace.source_commit.as_ref() == Some(commit)
+        }
+        _ => true,
+    };
     if response.authority_fence != request.authority_fence
         || receipt.rt_op_id != plan.rt_op_id
         || workspace.workspace_id != plan.default_workspace.workspace_id
         || workspace.name != plan.default_workspace.name
-        || workspace.path.is_empty()
-        || workspace.resolved_commit.is_empty()
+        || !path.is_absolute()
+        || path.file_name().and_then(|name| name.to_str()) != Some(workspace.name.as_str())
+        || !commit_id(&workspace.resolved_commit)
+        || !workspace.source_commit.as_deref().is_none_or(commit_id)
+        || !pinned_source_matches
         || receipt.install_commands.len() != plan.install.commands.len()
         || receipt
             .install_commands
@@ -53,6 +64,13 @@ pub fn validate_bootstrap_receipt(
         ));
     }
     Ok(())
+}
+
+fn commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Admit exactly one ordered receipt for each retained slot and conversation.

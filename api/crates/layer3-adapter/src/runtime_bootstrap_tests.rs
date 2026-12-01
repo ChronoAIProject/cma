@@ -20,7 +20,7 @@ fn credential() -> CredentialPlan {
 
 #[test]
 fn bootstrap_readiness_requires_command_completion_and_exact_authority() {
-    let request = FencedRequest::new(
+    let mut request = FencedRequest::new(
         4,
         BootstrapRuntimePayload {
             rt_op_id: "a".repeat(64),
@@ -68,6 +68,21 @@ fn bootstrap_readiness_requires_command_completion_and_exact_authority() {
     response.receipt.install_commands[0].exit_code = 0;
     response.receipt.rt_op_id = "d".repeat(64);
     assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.rt_op_id = request.request.rt_op_id.clone();
+    response.receipt.default_workspace.path = "foreign/project".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.path = "/home/cma/project".into();
+    response.receipt.default_workspace.resolved_commit = "not-a-commit".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.resolved_commit = "b".repeat(40);
+    let source_commit = "e".repeat(40);
+    request.request.default_workspace.source = WorkspaceSource::PublicRepositorySnapshot {
+        url: "https://example.test/repo.git".into(),
+        commit: source_commit.clone(),
+    };
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some(source_commit);
+    validate_bootstrap_receipt(&request, &response).unwrap();
 }
 
 #[test]
