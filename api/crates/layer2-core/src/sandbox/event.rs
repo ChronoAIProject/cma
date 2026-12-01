@@ -222,6 +222,48 @@ pub enum AgentLogKind {
     Deleted,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentPreparationStage {
+    WaitForWorkspace,
+    AddWorktree,
+    MaterializeHome,
+    InstallSkill,
+    OpenConversation,
+    PublishReady,
+}
+
+impl AgentPreparationStage {
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::WaitForWorkspace => "waiting for the Workspace",
+            Self::AddWorktree => "adding the Worktree",
+            Self::MaterializeHome => "preparing the Agent home",
+            Self::InstallSkill => "installing an Agent skill",
+            Self::OpenConversation => "opening the Agent conversation",
+            Self::PublishReady => "publishing Agent readiness",
+        }
+    }
+}
+
+impl AgentLogKind {
+    /// Project recorded initial preparation evidence for the owner diagnostic.
+    pub fn initial_preparation_failure(&self) -> Option<(AgentPreparationStage, &TypedFailure)> {
+        let Self::WorkStepFailed { step, failure } = self else {
+            return None;
+        };
+        let stage = match step {
+            AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
+            AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
+            AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
+            AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
+            AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
+            AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
+            _ => return None,
+        };
+        Some((stage, failure))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLogEntry {
@@ -328,7 +370,7 @@ pub struct SandboxEvent {
 mod tests {
     use serde_json::json;
 
-    use super::{AgentLogKind, SandboxEventKind};
+    use super::{AgentLogKind, AgentPreparationStage, SandboxEventKind, TypedFailure};
 
     #[test]
     fn historical_sandbox_events_preserve_their_original_payloads() {
@@ -363,6 +405,34 @@ mod tests {
         ] {
             let kind: AgentLogKind = serde_json::from_value(document.clone()).unwrap();
             assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
+
+    #[test]
+    fn initial_preparation_diagnostics_keep_the_stage_and_exclude_cleanup() {
+        use AgentPreparationStage::*;
+
+        let failure = TypedFailure {
+            class: "runtime_unavailable".into(),
+            detail: "runtime did not respond".into(),
+        };
+        for (step, expected) in [
+            ("wait_for_workspace", Some(WaitForWorkspace)),
+            ("add_worktree", Some(AddWorktree)),
+            ("materialize_home", Some(MaterializeHome)),
+            ("install_skill", Some(InstallSkill)),
+            ("open_conversation", Some(OpenConversation)),
+            ("publish_ready", Some(PublishReady)),
+            ("close_process", None),
+            ("publish_deleted", None),
+        ] {
+            let document = json!({"type": "work_step_failed", "step": step, "failure": failure});
+            let entry: AgentLogKind = serde_json::from_value(document).unwrap();
+            assert_eq!(
+                entry.initial_preparation_failure(),
+                expected.map(|stage| (stage, &failure)),
+                "{step}"
+            );
         }
     }
 }
