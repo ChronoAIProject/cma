@@ -1,6 +1,74 @@
 use super::super::{workspace_proof, NativePreparedWorkspaceProof};
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use layer2_core::operation_keys::DeterministicKeyTree;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_bootstrap_identity_survives_takeover_and_release() {
+    let (client, name, store) = database().await;
+    let plan = plan();
+    store
+        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .await
+        .unwrap();
+    let original = store
+        .claim_native_prepared_work(NOW, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.claim_fence(), original.originating_fence());
+    let bootstrap_key = |claim: &crate::store::NativePreparedClaim| {
+        DeterministicKeyTree::new(
+            claim.record.id.as_str(),
+            claim.operation_id(),
+            claim.originating_fence(),
+        )
+        .supervisor_operation_key("bootstrap")
+    };
+    store
+        .native_prepared
+        .update_one(
+            doc! { "_id": original.record.id.as_str() },
+            doc! { "$set": { "lease_until": NOW } },
+        )
+        .await
+        .unwrap();
+    let successor = store
+        .claim_native_prepared_work(NOW, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor.record, original.record);
+    assert_eq!(successor.operation_id(), original.operation_id());
+    assert_eq!(successor.claim_fence(), original.claim_fence() + 1);
+    assert_eq!(bootstrap_key(&successor), bootstrap_key(&original));
+    assert!(matches!(
+        store
+            .renew_native_prepared_work(&original, &lease_deadline())
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .finish_native_prepared_work(&original, original.record.clone(), NOW, NOW)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    store
+        .finish_native_prepared_work(&successor, successor.record.clone(), NOW, NOW)
+        .await
+        .unwrap();
+    let next = store
+        .claim_native_prepared_work(NOW, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.claim_fence(), successor.claim_fence() + 1);
+    assert_eq!(bootstrap_key(&next), bootstrap_key(&original));
+    client.database(&name).drop().await.unwrap();
+}
 
 fn prepared_record() -> Record {
     let plan = plan();

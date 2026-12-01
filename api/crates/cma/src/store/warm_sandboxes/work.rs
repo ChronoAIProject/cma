@@ -1,5 +1,5 @@
 use layer2_core::sandbox::{SandboxStoreError, WarmSandbox};
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Document};
 use mongodb::options::ReturnDocument;
 
 use super::{document, read, unavailable};
@@ -7,7 +7,7 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
 pub(crate) struct WarmSandboxClaim {
     pub record: WarmSandbox,
-    token: String,
+    token: Document,
 }
 
 impl MongoSandboxStore {
@@ -41,7 +41,6 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let token = uuid::Uuid::new_v4().to_string();
         let document = self
             .warm_sandboxes
             .find_one_and_update(
@@ -52,9 +51,25 @@ impl MongoSandboxStore {
                         {"$lte":["$lease_until",server_now()]},
                         {"$lte":["$check_after",server_now()]},
                         {"$gt":[{"$literal":until},server_now()]},
+                        {"$or":[
+                            {"$in":[{"$type":"$lease_token"},["missing","null","string"]]},
+                            {"$and":[
+                                {"$eq":[{"$type":"$lease_token"},"object"]},
+                                {"$eq":[{"$type":"$lease_token.holder"},"string"]},
+                                {"$eq":[{"$type":"$lease_token.fence"},"long"]},
+                                {"$gte":["$lease_token.fence",1_i64]},
+                                {"$lt":["$lease_token.fence",i64::MAX]},
+                            ]},
+                        ]},
                     ]},
                 },
-                doc! { "$set": { "lease_token": &token, "lease_until": until } },
+                vec![doc! {"$set":{
+                    "lease_token":{
+                        "holder": {"$literal": format!("legacy-warm-worker:{}", std::process::id())},
+                        "fence": {"$add":[{"$ifNull":["$lease_token.fence",0_i64]},1_i64]},
+                    },
+                    "lease_until": {"$literal":until},
+                }}],
             )
             .sort(doc! { "check_after": 1, "_id": 1 })
             .return_document(ReturnDocument::After)
@@ -65,7 +80,10 @@ impl MongoSandboxStore {
             .map(|value| {
                 Ok(WarmSandboxClaim {
                     record: read(value)?,
-                    token,
+                    token: value
+                        .get_document("lease_token")
+                        .map_err(|_| SandboxStoreError::Conflict)?
+                        .clone(),
                 })
             })
             .transpose()
@@ -115,7 +133,8 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         next.updated_at = at.into();
         let mut value = document(&next)?;
-        value.insert("lease_token", Bson::Null);
+        // Keep the counter on the idle row so the next claim cannot reuse it.
+        value.insert("lease_token", claim.token.clone());
         value.insert("lease_until", at);
         value.insert("check_after", check_after);
         let mut filter = claim_filter(claim)?;
