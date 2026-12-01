@@ -13,9 +13,9 @@ use layer2_core::sandbox::store::AgentWorkMutation;
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 #[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogKind, Sandbox};
-use layer3_adapter::owner_protocol::TransportAuthority;
 #[cfg(test)]
 use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
+#[cfg(test)]
 use tokio::sync::mpsc;
 
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
@@ -27,7 +27,7 @@ use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
 
-const UPDATE_BUFFER: usize = 256;
+pub(super) const UPDATE_BUFFER: usize = 256;
 
 struct ScopedConnections {
     worker: Weak<AgentWorker>,
@@ -86,64 +86,20 @@ impl ScopedAgentConnections for ScopedConnections {
                     && authority.is_current()
             })
             .ok_or(SandboxStoreError::Conflict)?;
-        authority
-            .check()
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let observed = self
-            .store
-            .read_runtime_attachment(&authority.token, Some((startup, receipt)))
-            .await?
-            .ok_or(SandboxStoreError::Conflict)?;
         let target = LiveAgentTarget {
             agent_id: receipt.agent_id.clone(),
             conversation_id: receipt.conversation_id.clone(),
             runtime_generation: receipt.runtime_generation,
         };
-        if !authority.is_current() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let registry = &worker.dependencies.registry;
-        if !registry.owned_target_is_recording(&target, &authority.token) {
-            let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
-            let channel = worker
-                .reconnect_startup(&authority, &observed, updates)
-                .await?;
-            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let current = self
-                .store
-                .read_runtime_attachment(&authority.token, Some((startup, receipt)))
-                .await?
-                .ok_or(SandboxStoreError::Conflict)?;
-            if !authority.is_current()
-                || current.attachment != observed.attachment
-                || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let attachment = registry
-                .attach(
-                    target.agent_id.clone(),
-                    target.conversation_id.clone(),
-                    target.runtime_generation,
-                    receipt.authority_fence,
-                    current.agent.capabilities,
-                    channel.input,
-                    receive,
-                    worker.dependencies.updates.clone(),
-                )
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            if registry.publish_and_activate(&attachment).is_err() {
-                registry.rollback(&attachment);
-                return Err(SandboxStoreError::Conflict);
-            }
-        }
-        if !authority.is_current() || !registry.owned_target_is_recording(&target, &authority.token)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        worker
+            .attach_runtime_witness(
+                self.store.as_ref(),
+                &authority,
+                &target,
+                &startup.sandbox.id,
+                Some((startup, receipt)),
+            )
+            .await?;
         if startup.first_command.is_some() {
             worker.wake_command_scheduler(&receipt.agent_id);
         }

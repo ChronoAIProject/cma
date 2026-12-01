@@ -1,8 +1,14 @@
+use layer2_core::agent_ownership::Authority;
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest};
+use tokio::sync::mpsc;
 
+use super::startup_open::UPDATE_BUFFER;
 use super::support::{runtime_options, AgentContext, WorkerFailure};
 use crate::sandbox::live_agents::{LiveAgentRegistryError, LiveAgentTarget};
+use crate::store::MongoSandboxStore;
 
 pub(super) fn live_target(agent: &Agent) -> Result<LiveAgentTarget, WorkerFailure> {
     match (
@@ -78,14 +84,84 @@ pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> Age
 }
 
 impl super::AgentWorker {
-    pub(super) async fn reconnect_startup(
+    pub(super) async fn attach_runtime_witness(
         &self,
-        authority: &layer2_core::agent_ownership::Authority,
+        store: &MongoSandboxStore,
+        authority: &Authority,
+        target: &LiveAgentTarget,
+        sandbox_id: &layer2_core::SandboxId,
+        startup: Option<(&AgentStartupClaim, &AgentStartupReady)>,
+    ) -> Result<(), SandboxStoreError> {
+        if authority.token.agent_id != target.agent_id || !authority.is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        authority
+            .check()
+            .await
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let observed = store
+            .read_runtime_attachment(&authority.token, startup)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        if observed.sandbox.id != *sandbox_id
+            || observed.attachment.conversation_id != target.conversation_id
+            || observed.attachment.conversation_generation != target.runtime_generation
+            || !authority.is_current()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &self.dependencies.registry;
+        if !registry.owned_target_is_recording(target, &authority.token) {
+            let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+            let channel = self
+                .reconnect_runtime_witness(authority, &observed, updates)
+                .await?;
+            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let current = store
+                .read_runtime_attachment(&authority.token, startup)
+                .await?
+                .ok_or(SandboxStoreError::Conflict)?;
+            if !authority.is_current()
+                || current.attachment != observed.attachment
+                || current.agent.created_at != observed.agent.created_at
+                || current.worktree != observed.worktree
+                || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
+                || current.agent.conversation.settings != observed.agent.conversation.settings
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let attachment = registry
+                .attach(
+                    target.agent_id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    current.attachment.authority_fence,
+                    current.agent.capabilities,
+                    channel.input,
+                    receive,
+                    self.dependencies.updates.clone(),
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?;
+            if registry.publish_and_activate(&attachment).is_err() {
+                registry.rollback(&attachment);
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        if !authority.is_current() || !registry.owned_target_is_recording(target, &authority.token)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn reconnect_runtime_witness(
+        &self,
+        authority: &Authority,
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
-        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
-    ) -> Result<layer3_adapter::ConversationChannel, layer2_core::sandbox::store::SandboxStoreError>
-    {
-        use layer2_core::sandbox::store::SandboxStoreError;
+        updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> Result<layer3_adapter::ConversationChannel, SandboxStoreError> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
         let receipt = &observed.attachment;
