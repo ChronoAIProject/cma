@@ -14,6 +14,7 @@ use mongodb::ClientSession;
 use super::{custody_store_error, CredentialMaterial, MongoSandboxCredentialStore};
 
 mod create;
+mod scoped;
 
 pub(super) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
     if row.get_i64("document_schema_version").ok() != Some(1) {
