@@ -4,7 +4,7 @@ use futures_util::TryStreamExt;
 use layer2_core::sandbox::SandboxStatus;
 use mongodb::bson::{doc, DateTime, Document};
 
-use super::model::{read_manifest, ArchiveState, ManifestDoc};
+use super::model::{read_manifest, ArchiveState, ManifestDoc, SHARED_RECEIPT_STATE};
 use super::{unavailable, AdapterResult, MongoCheckpointObjectStore};
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
@@ -46,7 +46,7 @@ pub(super) async fn retire_deleted_sandboxes(
     now: DateTime,
 ) -> AdapterResult<usize> {
     let candidates: Vec<Document> = store.manifests.aggregate([
-        doc! { "$match": { "state": { "$in": ["published", "uploading"] } } },
+        doc! { "$match": { "state": { "$in": ["published", "uploading", SHARED_RECEIPT_STATE] } } },
         doc! { "$group": { "_id": "$sandbox_id" } },
         doc! { "$lookup": { "from": super::super::sandbox_mongo::SANDBOXES, "localField": "_id", "foreignField": "_id", "as": "sandbox" } },
         doc! { "$match": { "sandbox.status": "retired" } },
@@ -163,6 +163,11 @@ async fn retire_archives(
         .upsert(true)
         .await
         .map_err(|_| unavailable("checkpoint sandbox retirement gate failed"))?;
+    store
+        .manifests
+        .delete_many(doc! { "sandbox_id": sandbox_id, "state": SHARED_RECEIPT_STATE })
+        .await
+        .map_err(|_| unavailable("checkpoint archive receipt retirement failed"))?;
     store
         .manifests
         .update_many(

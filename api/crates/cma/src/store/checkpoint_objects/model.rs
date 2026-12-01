@@ -14,6 +14,7 @@ use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 pub(super) const MANIFESTS: &str = "checkpoint_objects";
 pub(super) const GATES: &str = "checkpoint_archive_gates";
 pub(super) const TOMBSTONES: &str = "checkpoint_archive_tombstones";
+pub(super) const SHARED_RECEIPT_STATE: &str = "shared_receipt";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ArchiveIdentity {
@@ -94,6 +95,68 @@ pub(super) struct ManifestDoc {
     pub cleanup_after: DateTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) snapshot_export: Option<SnapshotExportOrigin>,
+}
+
+/// A capture that reused another stage still owns its immutable receipt.
+/// Its own stage can be reclaimed independently of this record.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SharedArchiveReceipt {
+    #[serde(rename = "_id")]
+    pub(super) id: String,
+    pub(super) document_schema_version: i64,
+    pub(super) state: String,
+    pub(super) sandbox_id: String,
+    pub(super) snapshot_export: SnapshotExportOrigin,
+    pub(super) object_reference: String,
+    pub(super) sha256: String,
+    pub(super) size_bytes: i64,
+    pub(super) published_stage_id: String,
+}
+
+impl SharedArchiveReceipt {
+    pub(super) fn id_for(stage: &ManifestDoc) -> String {
+        format!("shared_{}", stage.id)
+    }
+
+    pub(super) fn new(
+        stage: &ManifestDoc,
+        snapshot_export: SnapshotExportOrigin,
+        winner: &ManifestDoc,
+    ) -> Self {
+        Self {
+            id: Self::id_for(stage),
+            document_schema_version: DOCUMENT_SCHEMA_VERSION,
+            state: SHARED_RECEIPT_STATE.into(),
+            sandbox_id: stage.sandbox_id.clone(),
+            snapshot_export,
+            object_reference: winner.object_reference.clone(),
+            sha256: winner.sha256.clone(),
+            size_bytes: winner.size_bytes,
+            published_stage_id: winner.id.clone(),
+        }
+    }
+
+    pub(super) fn accepts(&self, stage: &ManifestDoc, identity: &ArchiveIdentity) -> bool {
+        self.id == Self::id_for(stage)
+            && self.document_schema_version == DOCUMENT_SCHEMA_VERSION
+            && self.state == SHARED_RECEIPT_STATE
+            && self.sandbox_id == stage.sandbox_id
+            && Some(self.snapshot_export) == stage.snapshot_export
+            && self.object_reference == identity.object_reference
+            && self.sha256 == identity.sha256
+            && self.size_bytes == identity.size_bytes as i64
+    }
+
+    pub(super) fn document(&self) -> AdapterResult<Document> {
+        mongodb::bson::serialize_to_document(self)
+            .map_err(|_| unavailable("snapshot export receipt could not be encoded"))
+    }
+
+    pub(super) fn read(document: Document) -> AdapterResult<Self> {
+        mongodb::bson::deserialize_from_document(document)
+            .map_err(|_| unavailable("snapshot export receipt is corrupt"))
+    }
 }
 
 impl ManifestDoc {

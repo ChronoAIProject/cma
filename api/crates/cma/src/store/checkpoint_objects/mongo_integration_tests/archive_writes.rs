@@ -1,3 +1,155 @@
+impl MongoCheckpointObjectStore {
+    pub(crate) async fn verify_shared_archive_receipts(&self) {
+        use super::model::{read_manifest, SnapshotExportOrigin, SHARED_RECEIPT_STATE};
+
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let peer = Client::with_uri_str(uri).await.unwrap();
+        let reopened = Self::open(&peer, &self.manifests.namespace().db)
+            .await
+            .unwrap();
+        let archive = b"one archive reused by two exports";
+        let (reference, digest) = sealed(archive);
+        let identity =
+            ArchiveIdentity::from_input(reference, digest, archive.len() as u64).unwrap();
+
+        for (sandbox, concurrent) in [
+            ("sbx_shared_sequential", false),
+            ("sbx_shared_concurrent", true),
+        ] {
+            let stages = [
+                SnapshotExportOrigin {
+                    capture_epoch: 7,
+                    claim_fence: 4,
+                },
+                SnapshotExportOrigin {
+                    capture_epoch: 8,
+                    claim_fence: 5,
+                },
+            ]
+            .map(|origin| {
+                ManifestDoc::for_snapshot_export(sandbox, &identity, origin, DateTime::now())
+                    .unwrap()
+            });
+            let original = self.for_snapshot_export(sandbox, 7, 4).unwrap();
+            let other = reopened.for_snapshot_export(sandbox, 8, 5).unwrap();
+            let (first, second) = if concurrent {
+                // Both captures completed their physical transfers before
+                // either was able to publish its copy.
+                for stage in &stages {
+                    super::publication::admit(self, stage).await.unwrap();
+                    self.objects
+                        .upload(&stage.object_key, upload(archive.to_vec()))
+                        .await
+                        .unwrap();
+                }
+                tokio::join!(
+                    original.upload(upload(archive.to_vec())),
+                    other.upload(upload(archive.to_vec()))
+                )
+            } else {
+                let first = original.upload(upload(archive.to_vec())).await;
+                let second = other.upload(upload(archive.to_vec())).await;
+                (first, second)
+            };
+            assert_eq!(first.unwrap(), identity.receipt());
+            assert_eq!(second.unwrap(), identity.receipt());
+            let published = doc! { "sandbox_id": sandbox, "state": "published" };
+            assert_eq!(
+                self.manifests
+                    .count_documents(published.clone())
+                    .await
+                    .unwrap(),
+                1
+            );
+            let canonical = self
+                .manifests
+                .find_one(published)
+                .await
+                .unwrap()
+                .map(read_manifest)
+                .unwrap()
+                .unwrap();
+            let duplicate = stages
+                .iter()
+                .find(|stage| stage.id != canonical.id)
+                .unwrap();
+            assert_eq!(self.manifests.count_documents(doc! {
+                "sandbox_id": sandbox, "state": SHARED_RECEIPT_STATE, "published_stage_id": &canonical.id,
+            }).await.unwrap(), 1);
+
+            let cleanup_at = self
+                .manifests
+                .find_one(doc! { "_id": &duplicate.id })
+                .await
+                .unwrap()
+                .map(read_manifest)
+                .unwrap()
+                .unwrap()
+                .cleanup_after
+                .to_system_time();
+            self.cleanup_due(cleanup_at).await.unwrap();
+            assert!(self
+                .manifests
+                .find_one(doc! { "_id": &duplicate.id })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(self
+                .tombstones
+                .find_one(doc! { "_id": &duplicate.id })
+                .await
+                .unwrap()
+                .is_some());
+            assert!(self
+                .objects
+                .download(
+                    &duplicate.object_key,
+                    &identity.object_reference,
+                    &identity.sha256,
+                    identity.size_bytes
+                )
+                .await
+                .is_err());
+
+            let reopened = Self::open(&peer, &self.manifests.namespace().db)
+                .await
+                .unwrap();
+            for stage in &stages {
+                let origin = stage.snapshot_export.unwrap();
+                let retry = reopened
+                    .for_snapshot_export(sandbox, origin.capture_epoch, origin.claim_fence)
+                    .unwrap();
+                assert_eq!(
+                    retry.upload(upload(archive.to_vec())).await.unwrap(),
+                    identity.receipt()
+                );
+                assert_eq!(
+                    retry
+                        .upload(upload(b"different valid archive".to_vec()))
+                        .await,
+                    Err(super::rejected(
+                        "snapshot export stage has conflicting metadata"
+                    )),
+                );
+            }
+
+            reopened.purge_sandbox(sandbox).await.unwrap();
+            assert!(reopened
+                .manifests
+                .find_one(doc! { "sandbox_id": sandbox })
+                .await
+                .unwrap()
+                .is_none());
+            for retry in [&original, &other] {
+                assert!(matches!(
+                    retry.upload(upload(archive.to_vec())).await,
+                    Err(AdapterError::Rejected(_))
+                ));
+            }
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB"]
 async fn upload_survives_reopening_and_download_revalidates_bytes() {
