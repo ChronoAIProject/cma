@@ -139,7 +139,7 @@ async fn dry_run_reads_current_parent_intent_without_exposing_native_or_input_fa
             CapacityRecoveryDisposition::CleanupOnly,
         ),
         (
-            SandboxStatus::CredentialRotating,
+            SandboxStatus::Pausing,
             CapacityRecoveryDisposition::ParentNotReady,
         ),
     ] {

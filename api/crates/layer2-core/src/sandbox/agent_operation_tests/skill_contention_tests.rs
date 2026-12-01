@@ -43,6 +43,16 @@ async fn idle_skill_cas_exhaustion_is_unavailable_and_retry_admits_once() {
         .await
         .unwrap();
     assert_eq!(pending.work.live_skills.len(), 1);
+    let admitted = pending.work.live_skills[0].origin.as_ref().unwrap();
+    assert_eq!(admitted.operation_id, "install-skill:1");
+    assert_eq!(admitted.originating_fence, ready.work.next_fence);
+    let mut forged = pending.clone();
+    forged.work.live_skills[0]
+        .origin
+        .as_mut()
+        .unwrap()
+        .operation_id = "install-skill:2".into();
+    assert!(!agent_live_skills::is_install_admission(&ready, &forged));
     assert_eq!(
         service
             .install_skill(&owner(), &ready.id, reference())

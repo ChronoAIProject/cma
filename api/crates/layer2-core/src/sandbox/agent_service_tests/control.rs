@@ -72,14 +72,17 @@ async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_over
         .stop(&owner, &agent.id, AgentStopReason::Owner)
         .await
         .unwrap();
-    assert_eq!(scheduled.status, AgentStatus::Starting);
+    assert_eq!(scheduled.status, AgentStatus::Stopping);
     assert_eq!(scheduled.stopped_at, None);
     assert_eq!(scheduled.stop_reason, None);
     assert_eq!(
         scheduled.requested_stop_reason,
         Some(AgentStopReason::Owner)
     );
-    assert_eq!(scheduled.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(
+        scheduled.operation_lease().unwrap().op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+    );
     assert_eq!(
         service
             .stop(&owner, &agent.id, AgentStopReason::Owner)
@@ -101,7 +104,7 @@ async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_over
     );
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, NOW.into());
+    stopped.work.settle(NOW.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -123,9 +126,12 @@ async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_over
     );
 
     let deleting = service.delete(&owner, &stopped.id).await.unwrap();
-    assert_eq!(deleting.status, AgentStatus::Stopped);
+    assert_eq!(deleting.status, AgentStatus::Deleting);
     assert_eq!(deleting.deleted_at, None);
-    assert_eq!(deleting.work.step, AgentWorkStep::EnsureProcessClosed);
+    assert_eq!(
+        deleting.operation_lease().unwrap().op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
+    );
     assert_eq!(service.delete(&owner, &stopped.id).await.unwrap(), deleting);
 }
 
@@ -197,14 +203,17 @@ async fn agent_control_service_delete_requires_terminal_status_and_compatible_wo
             NOW.into(),
         )
         .unwrap();
-    failed.work.schedule(AgentWorkStep::None, NOW.into());
+    failed.work.settle(NOW.into());
     store
         .save_agent(starting.revision, failed.clone())
         .await
         .unwrap();
     let deleting = service.delete(&owner, &failed.id).await.unwrap();
     assert_eq!(deleting.status, AgentStatus::Failed);
-    assert_eq!(deleting.work.step, AgentWorkStep::EnsureProcessClosed);
+    assert_eq!(
+        deleting.operation_lease().unwrap().op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
+    );
 
     let (service, store, mut conflicted) = create_starting_agent().await;
     conflicted.status = AgentStatus::Stopped;

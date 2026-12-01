@@ -65,7 +65,7 @@ pub(in crate::store) fn read(
     row: &Document,
     agent: &Agent,
 ) -> Result<(AgentRestartTeardown, ControlOperation), SandboxStoreError> {
-    if agent.status != AgentStatus::Starting || !row.contains_key(TEARDOWN) {
+    if agent.status != AgentStatus::Restarting || !row.contains_key(TEARDOWN) {
         return Err(SandboxStoreError::Conflict);
     }
     let corrupt =
@@ -86,7 +86,7 @@ pub(in crate::store) fn read(
         || target.sandbox_id != agent.sandbox_id
         || target.workspace_id != agent.workspace_id
         || target.worktree_id != agent.worktree_id
-        || target.expected_status != AgentStatus::Starting
+        || target.expected_status != AgentStatus::Restarting
         || target.expected_revision < work.acceptance.revision
         || target.expected_revision.checked_add(1) != u64::try_from(witness.revision).ok()
         || u64::try_from(witness.revision).map_or(true, |value| value > agent.revision)

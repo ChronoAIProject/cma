@@ -104,7 +104,7 @@ async fn schedule_control(
         .await
         .map_err(unavailable)?
         .ok_or(AgentControlStoreError::NotFound)?;
-    if operation.request.target().expected_status == layer2_core::sandbox::AgentStatus::Starting
+    if operation.request.target().expected_status == layer2_core::sandbox::AgentStatus::Restarting
         && row.contains_key(restart::ACTIVE_RESTART_FIELD)
     {
         return Box::pin(restart_cancel::schedule(store, &operation)).await;

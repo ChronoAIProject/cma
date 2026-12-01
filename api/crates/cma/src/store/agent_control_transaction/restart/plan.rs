@@ -94,7 +94,7 @@ impl MongoSandboxStore {
             signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
         let lease_record = record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
         let custody = doc! {
-            "_id": agent.id.as_str(), "revision": revision, "status": "starting",
+            "_id": agent.id.as_str(), "revision": revision, "status": AgentStatus::Restarting.name(),
             "owner": agent.owner.as_str(), "op_lease": &lease_record,
             "$expr": {"$and": [
                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
@@ -147,7 +147,7 @@ impl MongoSandboxStore {
             &mut tx,
             agent.id.as_str(),
             lease.op_fence,
-            "starting",
+            AgentStatus::Restarting.name(),
             predicate,
             doc! {"$set": {
                 (PINNED_RESTART_DISPATCH): &stored,

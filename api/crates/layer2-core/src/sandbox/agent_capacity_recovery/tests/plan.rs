@@ -97,7 +97,7 @@ fn known_abort_retry_preserves_timestamp_and_every_input_fact() {
         assert_eq!(first_proposal, retried);
         assert_eq!(retried.conversation.first_message, Some(first));
         assert_eq!(retried.conversation, f.agent.conversation);
-        assert_eq!(retried.work.receipts, f.agent.work.receipts);
+        assert_eq!(retried.work.original_open, f.agent.work.original_open);
         assert_eq!(retried.work.step, AgentWorkStep::None);
     }
 }

@@ -6,6 +6,52 @@ use super::{
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:00:01Z";
 
+#[test]
+fn lifecycle_interruption_settles_the_original_task_once() {
+    use super::task_acceptance::{
+        TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskAcceptanceReason,
+        TaskAcceptanceVerdict, TaskRequirement, TaskRequirementEvidence,
+    };
+    use super::AgentLogKind;
+    use crate::ids::AgentCommandId;
+
+    let mut agent = super::tests::agent();
+    let turn = 7;
+    let command = AgentCommandId("cmd_interrupted".into());
+    let intent = TaskAcceptanceIntent {
+        version: 1,
+        action: TaskAcceptanceAction::Declare {
+            requirements: vec![TaskRequirement {
+                id: "summary".into(),
+                required: true,
+                evidence: TaskRequirementEvidence::PlanStep {
+                    title: "Write summary".into(),
+                },
+            }],
+        },
+    };
+    let conversation = &mut agent.conversation;
+    conversation.active_turn = Some(turn);
+    conversation.observations.task_acceptance =
+        Some(TaskAcceptance::bind(None, &intent, &command, turn).unwrap());
+
+    assert!(matches!(
+        conversation.interrupt_active_turn(),
+        Some(AgentLogKind::TurnInterrupted { turn_sequence }) if turn_sequence == turn
+    ));
+    assert_eq!(conversation.active_turn, None);
+    let task = conversation.observations.task_acceptance.as_ref().unwrap();
+    assert_eq!(task.task_id, command);
+    assert_eq!(task.turn_sequence, turn);
+    assert_eq!(
+        task.verdict,
+        TaskAcceptanceVerdict::NeedsAttention(TaskAcceptanceReason::Interrupted)
+    );
+    let settled = conversation.clone();
+    assert!(conversation.interrupt_active_turn().is_none());
+    assert_eq!(*conversation, settled);
+}
+
 fn failure(retryable: bool) -> FirstMessageFailure {
     FirstMessageFailure::new(
         "transport_lost",

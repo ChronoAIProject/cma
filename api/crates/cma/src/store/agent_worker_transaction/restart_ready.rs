@@ -22,7 +22,7 @@ use layer2_core::sandbox::{
 pub(in crate::store) const CONNECTION_FIELD: &str = "control_restart_connection_v1";
 
 pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
-    if current.work.step == AgentWorkStep::RestartConversation {
+    if current.status == AgentStatus::Restarting {
         filter.insert("$expr", restart_live_lease_expression());
     }
 }
@@ -33,8 +33,7 @@ pub(super) async fn finish(
     parents: Option<&AgentWorkPublicationParents>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
-    if current.work.step != AgentWorkStep::RestartConversation || next.status != AgentStatus::Ready
-    {
+    if current.status != AgentStatus::Restarting || next.status != AgentStatus::Ready {
         return Ok(());
     }
 
@@ -233,7 +232,7 @@ impl MongoSandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        ready.work.schedule(AgentWorkStep::None, at.into());
+        ready.work.settle(at.into());
         ready.work.cleanup_debt.clear();
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
@@ -274,7 +273,7 @@ impl MongoSandboxStore {
         let settled = doc! {"operation_id": &lease.op_id, "op_fence": fence, "observation_generation": revision};
         fields.insert("agent_settled_operation", &settled);
         let outcome = transition_with_fence_where(
-            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "starting",
+            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, AgentStatus::Restarting.name(),
             doc! {
                 "op_lease.op_id": &lease.op_id,
                 "op_lease.owner_member": &lease.owner_member,

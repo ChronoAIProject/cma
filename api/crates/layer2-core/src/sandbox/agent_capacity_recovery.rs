@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::store::AGENT_LOG_CAPACITY_FAILURE;
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, RuntimeBinding, Sandbox,
-    SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus, WorkspaceWorkStep, Worktree,
-    WorktreeStatus,
+    SandboxStatus, Workspace, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -182,7 +181,14 @@ impl CapacityRecoveryContext<'_> {
             || agent.stopped_at.is_some()
             || agent.deleted_at.is_some()
             || agent.work.cleanup_not_before.is_some()
-            || cleanup_step(agent.work.step)
+            || matches!(agent.status, AgentStatus::Stopping | AgentStatus::Deleting)
+            || agent.operation_lease().is_some_and(|lease| {
+                matches!(
+                    lease.op_kind,
+                    super::lifecycle::MajorOpKind::StopAgent
+                        | super::lifecycle::MajorOpKind::DeleteAgent
+                ) || lease.phase == super::lifecycle::OpExecPhase::FencingRollback
+            })
             || matches!(
                 sandbox.status,
                 SandboxStatus::Retiring | SandboxStatus::Retired
@@ -256,17 +262,11 @@ impl CapacityRecoveryContext<'_> {
             || workspace.status != WorkspaceStatus::Ready
             || worktree.status != WorktreeStatus::Ready
             || !sandbox.credential.delivered
-            || sandbox.lifecycle.operation.is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.home_recovery.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()
             || sandbox.lifecycle.failed_provision.is_some()
-            || !matches!(
-                sandbox.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
-            || workspace.work.step != WorkspaceWorkStep::None
         {
             return D::ParentNotReady;
         }
@@ -285,7 +285,7 @@ impl CapacityRecoveryContext<'_> {
             }
         }
         // A parent lease is settled by its owner, even when its time has passed.
-        if sandbox.work.lease.is_some() || workspace.work.lease.is_some() {
+        if sandbox.operation_lease().is_some() || workspace.operation_lease().is_some() {
             return D::ParentNotReady;
         }
         if agent.validate_prerequisites(worktree).is_err()
@@ -326,17 +326,14 @@ impl CapacityRecoveryContext<'_> {
         if sandbox.validate().is_err() {
             return D::InvalidState;
         }
-        let mut open = agent
-            .work
-            .receipts
-            .iter()
-            .filter(|r| r.step == AgentWorkStep::OpenConversation);
-        if open.next().is_none_or(|receipt| {
-            receipt.operation_id != format!("agent:{}:open:v1", agent.id)
-                || !valid_sha256(&receipt.request_sha256)
+        if agent.work.original_open.as_ref().is_none_or(|receipt| {
+            !agent
+                .conversation
+                .conversation_id
+                .as_deref()
+                .is_some_and(|conversation| receipt.matches(&agent.id, conversation))
                 || seconds_from_rfc3339(&receipt.completed_at).is_none_or(|at| at > now)
-        }) || open.next().is_some()
-        {
+        }) {
             return D::OpenReceiptRequired;
         }
         if !agent.work.cleanup_debt.is_empty() {
@@ -384,19 +381,6 @@ fn home_identity(sandbox: &Sandbox) -> Option<String> {
         .attachment()?
         .identity()
         .ok()
-}
-
-fn cleanup_step(step: AgentWorkStep) -> bool {
-    matches!(
-        step,
-        AgentWorkStep::FenceInteraction
-            | AgentWorkStep::CloseProcess
-            | AgentWorkStep::PublishStopped
-            | AgentWorkStep::EnsureProcessClosed
-            | AgentWorkStep::RemoveHome
-            | AgentWorkStep::RemoveWorktree
-            | AgentWorkStep::PublishDeleted
-    )
 }
 
 #[cfg(test)]

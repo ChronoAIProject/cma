@@ -281,7 +281,7 @@ async fn apply(
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = transition_with_fence_where(
-        &store.agents, session, current.agent.id.as_str(), restart_lease.op_fence, "starting",
+        &store.agents, session, current.agent.id.as_str(), restart_lease.op_fence, AgentStatus::Restarting.name(),
         doc! {
             "revision": signed(next.revision, "restart revision").map_err(AgentControlStoreError::Corrupt).map_err(ApplyError::Domain)?,
             "op_lease.op_id": &restart_lease.op_id,
@@ -370,7 +370,7 @@ fn validate_replay(
         let lease = snapshot.row.get("op_lease").and_then(|value| {
             mongodb::bson::deserialize_from_bson::<ActiveOpLease>(value.clone()).ok()
         });
-        if agent.status != AgentStatus::Starting
+        if agent.status != AgentStatus::Restarting
             || acceptance.worktree_id != agent.worktree_id
             || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
             || active.as_ref() != Some(acceptance)
@@ -457,7 +457,7 @@ impl MongoSandboxStore {
             "_id": agent.id.as_str(),
             "owner": agent.owner.as_str(),
             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-            "status": "starting",
+            "status": AgentStatus::Restarting.name(),
             "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
         }).projection(doc! {(ACTIVE_RESTART_FIELD): 1})
           .read_concern(ReadConcern::majority()).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?

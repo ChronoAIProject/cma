@@ -335,10 +335,7 @@ pub(in crate::store) fn read_work(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
-    if agent.status != AgentStatus::Starting
-        || agent.work.step != AgentWorkStep::RestartConversation
-        || agent.requested_stop_reason.is_some()
-    {
+    if agent.status != AgentStatus::Restarting || agent.requested_stop_reason.is_some() {
         return Err(SandboxStoreError::Conflict);
     }
     read_restart_record(row, agent)

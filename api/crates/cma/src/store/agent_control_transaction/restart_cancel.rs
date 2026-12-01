@@ -132,8 +132,7 @@ async fn apply(
     }
     let work = read_work(&current.row, &current.agent).map_err(domain)?;
     if current.agent.revision != operation.request.target().expected_revision
-        || current.agent.status != AgentStatus::Starting
-        || current.agent.work.step != AgentWorkStep::RestartConversation
+        || current.agent.status != AgentStatus::Restarting
         || current.sandbox.status == SandboxStatus::Rotating
     {
         return Err(conflict());
@@ -167,7 +166,7 @@ async fn apply(
         signed(current.agent.conversation.last_seq, "Agent log head").map_err(|_| conflict())?;
     let mut filter = doc! {
         "_id": current.agent.id.as_str(),
-        "status": "starting",
+        "status": AgentStatus::Restarting.name(),
         "revision": revision,
         "record.revision": revision,
         "last_seq": last_seq,

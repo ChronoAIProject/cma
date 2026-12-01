@@ -101,7 +101,10 @@ async fn live_completion_restart_activates_exact_receipt_without_replaying_input
                 }
             );
             assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
-            assert_eq!(s.fixture.agent.work.receipts, original.work.receipts);
+            assert_eq!(
+                s.fixture.agent.work.original_open,
+                original.work.original_open
+            );
             let mut conversation = s.fixture.agent.conversation.clone();
             conversation.last_seq = original.conversation.last_seq;
             assert_eq!(conversation, original.conversation);

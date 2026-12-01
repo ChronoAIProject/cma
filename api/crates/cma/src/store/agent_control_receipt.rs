@@ -10,7 +10,7 @@ use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 use super::agent_control_lineage::ControlSnapshot;
-use super::agent_control_store::{is_delete_work, is_stop_work, plan_delete, plan_stop};
+use super::agent_control_store::{plan_delete, plan_stop};
 use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
@@ -383,43 +383,26 @@ fn stop_workflow_descendant(
     current: &Agent,
     reason: &layer2_core::sandbox::AgentStopReason,
 ) -> bool {
-    if current.status.is_live() {
+    if current.status == AgentStatus::Stopping {
         return current.requested_stop_reason.as_ref() == Some(reason)
             && current.stop_reason.is_none()
             && current.stopped_at.is_none()
-            && current.deleted_at.is_none()
-            && is_stop_work(current.work.step);
+            && current.deleted_at.is_none();
     }
-    if current.status == AgentStatus::Stopped {
-        return current.requested_stop_reason.is_none()
-            && current.stop_reason.as_ref() == Some(reason)
-            && current.stopped_at.is_some()
-            && current.deleted_at.is_none()
-            && (current.work.step == layer2_core::sandbox::AgentWorkStep::None
-                || is_delete_work(current.work.step));
-    }
-    current.status == AgentStatus::Deleted
-        && current.requested_stop_reason.is_none()
+    matches!(
+        current.status,
+        AgentStatus::Stopped | AgentStatus::Deleting | AgentStatus::Deleted
+    ) && current.requested_stop_reason.is_none()
         && current.stop_reason.as_ref() == Some(reason)
         && current.stopped_at.is_some()
-        && current.deleted_at.is_some()
-        && (current.work.step == layer2_core::sandbox::AgentWorkStep::None
-            || is_delete_work(current.work.step))
+        && current.deleted_at.is_some() == (current.status == AgentStatus::Deleted)
 }
 
 fn delete_workflow_descendant(current: &Agent, scheduled_from: AgentStatus) -> bool {
-    if current.status == scheduled_from
-        && matches!(scheduled_from, AgentStatus::Stopped | AgentStatus::Failed)
-    {
-        return current.requested_stop_reason.is_none()
-            && current.deleted_at.is_none()
-            && is_delete_work(current.work.step);
-    }
-    current.status == AgentStatus::Deleted
+    matches!(current.status, AgentStatus::Deleting | AgentStatus::Deleted)
         && current.requested_stop_reason.is_none()
-        && current.deleted_at.is_some()
-        && (current.work.step == layer2_core::sandbox::AgentWorkStep::None
-            || is_delete_work(current.work.step))
+        && current.deleted_at.is_some() == (current.status == AgentStatus::Deleted)
+        && !matches!(scheduled_from, AgentStatus::Deleting | AgentStatus::Deleted)
 }
 
 fn corrupt(detail: &str) -> AgentControlStoreError {

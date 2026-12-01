@@ -1,9 +1,10 @@
+use super::state::OriginalOpenReceipt;
 use super::*;
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
 use crate::sandbox::lifecycle_test_support;
 use crate::sandbox::{
-    AgentCleanupDebt, AgentStopReason, AgentWorkLease, AgentWorkReceipt, FirstMessageRecord,
-    SandboxHome, TypedFailure, WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
+    AgentCleanupDebt, AgentStopReason, AgentWorkLease, FirstMessageRecord, SandboxHome,
+    TypedFailure, WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
 };
 use crate::WorkspaceProfileId;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -37,12 +38,11 @@ impl Fixture {
             detail: "retained capacity failure".into(),
         });
         agent.work.next_fence = 8;
-        agent.work.receipts.push(AgentWorkReceipt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: format!("agent:{}:open:v1", agent.id),
-            request_sha256: "e".repeat(64),
-            completed_at: agent.created_at.clone(),
-        });
+        agent.work.original_open = Some(OriginalOpenReceipt::new(
+            format!("agent:{}:open:v1", agent.id),
+            "e".repeat(64),
+            agent.created_at.clone(),
+        ));
         let mut sandbox = lifecycle_test_support::sandbox();
         let runtime = sandbox.runtime.as_mut().unwrap();
         runtime.boot_id = Some("a".repeat(32));
@@ -174,7 +174,7 @@ fn nine_incident_parent_dispositions_do_not_imply_nine_recovered_agents() {
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retiring,
-        SandboxStatus::CredentialRotating,
+        SandboxStatus::Rotating,
     ];
     let dispositions: Vec<_> = parents
         .into_iter()
@@ -208,18 +208,10 @@ fn cleanup_and_terminal_intent_win_even_when_parent_is_failed() {
         f.sandbox.status = SandboxStatus::Failed;
         assert_eq!(f.classify(), CapacityRecoveryDisposition::TerminalPreserved);
     }
-    for step in [
-        AgentWorkStep::FenceInteraction,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-    ] {
+    for status in [AgentStatus::Stopping, AgentStatus::Deleting] {
         let mut f = Fixture::new();
         f.sandbox.status = SandboxStatus::Failed;
-        f.agent.work.step = step;
+        f.agent.status = status;
         assert_eq!(f.classify(), CapacityRecoveryDisposition::CleanupOnly);
     }
     let mut f = Fixture::new();
@@ -295,19 +287,22 @@ fn lineage_is_checked_before_parent_disposition() {
 #[test]
 fn missing_duplicate_or_changed_open_receipt_is_not_replayed() {
     let mut f = Fixture::new();
-    f.agent.work.receipts.clear();
+    f.agent.work.original_open = None;
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::OpenReceiptRequired
     );
     let mut f = Fixture::new();
-    f.agent.work.receipts.push(f.agent.work.receipts[0].clone());
-    assert_eq!(
-        f.classify(),
-        CapacityRecoveryDisposition::OpenReceiptRequired
-    );
+    let receipt = serde_json::to_string(f.agent.work.original_open.as_ref().unwrap()).unwrap();
+    let work = serde_json::to_string(&f.agent.work).unwrap();
+    let duplicate = format!(r#"{{"original_open":{receipt},{}"#, &work[1..]);
+    assert!(serde_json::from_str::<crate::sandbox::AgentWorkState>(&duplicate).is_err());
     let mut f = Fixture::new();
-    f.agent.work.receipts[0]
+    f.agent
+        .work
+        .original_open
+        .as_mut()
+        .unwrap()
         .operation_id
         .push_str("-replacement");
     assert_eq!(
@@ -391,7 +386,7 @@ fn provider_and_conversation_generations_are_independent() {
     f.sandbox.runtime.as_mut().unwrap().provision_generation = Some(7);
     f.sandbox.lifecycle.runtime_generation_high_water = 7;
     assert_eq!(f.classify(), CapacityRecoveryDisposition::EvidenceRequired);
-    f.agent.work.receipts[0].operation_id = f.agent.operation_id(AgentWorkStep::OpenConversation);
+    f.agent.work.original_open.as_mut().unwrap().operation_id = "unrelated-open".into();
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::OpenReceiptRequired
@@ -402,11 +397,9 @@ fn provider_and_conversation_generations_are_independent() {
 fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
     ] {
         let mut f = Fixture::new();
@@ -414,7 +407,15 @@ fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
         assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
     }
     let mut f = Fixture::new();
-    f.workspace.work.step = WorkspaceWorkStep::Remove;
+    let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
+        None,
+        "workspace-removal".into(),
+        crate::sandbox::lifecycle::MajorOpKind::RemoveWorkspace,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    f.workspace.hydrate_operation_lease(Some(lease));
     assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
 }
 
