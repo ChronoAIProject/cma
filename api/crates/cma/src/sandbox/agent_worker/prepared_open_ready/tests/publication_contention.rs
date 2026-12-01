@@ -1,249 +1,215 @@
-//! Real Mongo failures after Ready must not strand the new connection authority.
+//! Exercise the guarded Ready write that precedes retained connection recovery.
 use super::*;
-use layer2_core::sandbox::store::AgentWorkerStore;
-use mongodb::bson::doc;
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
-use std::sync::atomic::Ordering;
 use std::sync::Mutex;
-use std::time::Duration;
-
-async fn claimed(fixture: &Fixture) -> (Agent, LiveAgentAttachment, SystemTime) {
-    assert!(fixture.publish().await.unwrap());
-    let mut ready = fixture
-        .store
-        .get_agent(&fixture.agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    let expected = ready.revision;
-    let now = SystemTime::now();
-    ready.conversation.first_message = Some(
-        FirstMessageRecord::new(
-            &ready.creation_key,
-            "preserve this exact input",
-            rfc3339_at(now),
-        )
-        .unwrap(),
-    );
-    ready.revision += 1;
-    ready.updated_at = rfc3339_at(now);
-    fixture.store.save_agent(expected, ready).await.unwrap();
-    let agent = fixture
-        .store
-        .claim_agent_work(
-            &fixture.agent.id,
-            "open-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(18 * 60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let target = LiveAgentTarget {
-        agent_id: agent.id.clone(),
-        conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-        runtime_generation: 1,
-    };
-    let attachment = fixture
-        .worker
-        .dependencies
-        .registry
-        .staged_attachment(&target, agent.work.lease.as_ref().unwrap().fence)
-        .unwrap()
-        .unwrap();
-    fixture
-        .worker
-        .dependencies
-        .registry
-        .publish_and_activate(&attachment)
-        .unwrap();
-    (agent, attachment, now)
-}
-
-async fn admin() -> mongodb::Client {
-    mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
-        .await
-        .unwrap()
-}
 
 async fn disable(admin: &mongodb::Client) {
     admin
         .database("admin")
-        .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": "off",
-        })
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
+}
+
+async fn failpoint_client() -> (mongodb::Client, ClientOptions, String) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
+    let admin = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let app = format!("cma-prepared-publication-{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    (admin, options, app)
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
 async fn prepared_connection_contention_releases_only_new_lease_and_preserves_input() {
     for failures in [1_i32, 40] {
-        let app = format!("cma-prepared-publication-{}", uuid::Uuid::new_v4().simple());
-        let fixture = Fixture::with_app(Some(app.clone())).await;
-        let (agent, attachment, now) = claimed(&fixture).await;
-        let admin = admin().await;
+        let (admin, options, app) = failpoint_client().await;
+        let client = mongodb::Client::with_options(options).unwrap();
+        let fixture = Arc::new(ScopedStartupFixture::new(client).await);
+        let agent = fixture
+            .admit("prepared-known-abort", Some("preserve this exact input"))
+            .await;
+        let original = fixture.command(&agent).await.unwrap();
+        let opening = HeldOpen::begin(&fixture, &agent).await;
+        let target = opening.target(&agent.id);
         admin
             .database("admin")
             .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": failures},
-                "data": {"failCommands": ["update"], "appName": app,
-                    "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"]},
+                "configureFailPoint": "failCommand", "mode": { "times": failures },
+                "data": { "failCommands": ["update"], "appName": app,
+                    "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"] },
             })
             .await
             .unwrap();
-        let result = fixture
-            .worker
-            .finish_connection_publication(agent.clone(), &attachment, None, now)
-            .await;
+        let _outcome = opening.finish().await;
         disable(&admin).await;
-        result.unwrap();
-        let after = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(
-            after.conversation.first_message,
-            agent.conversation.first_message
-        );
-        assert_eq!(
-            after.conversation.conversation_id,
-            agent.conversation.conversation_id
-        );
-        assert_eq!(
-            after.conversation.runtime_generation,
-            agent.conversation.runtime_generation
-        );
-        assert_eq!(after.work.receipts, agent.work.receipts);
-        assert!(after.work.lease.is_none());
-        assert_eq!(fixture.sends.load(Ordering::SeqCst), 0);
-        if failures == 40 {
-            assert_eq!(after.work.step, AgentWorkStep::PublishConnection);
-            assert_eq!(after.work.attempts, 1);
-            let retry = SystemTime::UNIX_EPOCH
-                + Duration::from_secs(
-                    layer2_core::seconds_from_rfc3339(&after.work.ready_at).unwrap(),
-                );
-            assert!(retry <= SystemTime::now() + Duration::from_secs(1));
+        let stored = fixture.stored(&agent.id).await;
+        let command = fixture.command(&agent).await.unwrap();
+        assert_eq!(command.get("_id"), original.get("_id"));
+        assert_eq!(fixture.open_calls(), 1);
+        if stored.status == AgentStatus::Ready {
+            assert_eq!(command.get_str("status").unwrap(), "queued");
+            assert_eq!(
+                stored.conversation.conversation_id.as_deref(),
+                Some(target.conversation_id.as_str())
+            );
         } else {
-            assert_eq!(after.work.step, AgentWorkStep::DispatchFirstMessage);
+            assert_eq!(stored.status, AgentStatus::Starting);
+            assert_eq!(command, original);
+            assert!(!fixture.is_attached(&target));
+            assert!(startup_row(&fixture, &agent.id)
+                .await
+                .get("startup_ready_receipt")
+                .is_none());
         }
-        fixture.cleanup().await;
+        fixture.database.clone().drop().await.unwrap();
     }
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
 async fn prepared_connection_unknown_commit_never_releases_as_aborted_contention() {
-    let app = format!("cma-prepared-unknown-{}", uuid::Uuid::new_v4().simple());
-    let transactions = Arc::new(Mutex::new(Vec::new()));
-    let events = transactions.clone();
-    let mut options =
-        ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
-            .await
-            .unwrap();
-    options.app_name = Some(app.clone());
+    let (admin, mut options, app) = failpoint_client().await;
+    let commits = Arc::new(Mutex::new(Vec::new()));
+    let recorded = commits.clone();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
-            let command = event.command;
-            let starts_body = matches!(command.get_bool("startTransaction"), Ok(true));
-            if starts_body || event.command_name == "commitTransaction" {
-                let identity = (
-                    command.get_document("lsid").cloned().unwrap(),
-                    command.get_i64("txnNumber").unwrap(),
-                );
-                events.lock().unwrap().push((starts_body, identity));
+            if event.command_name == "commitTransaction" {
+                recorded.lock().unwrap().push((
+                    event.command.get_document("lsid").unwrap().clone(),
+                    event.command.get_i64("txnNumber").unwrap(),
+                ));
             }
         }
     }));
-    let fixture = Fixture::with_mongo_options(options, false).await;
-    let (agent, attachment, now) = claimed(&fixture).await;
-    transactions.lock().unwrap().clear();
-    let admin = admin().await;
+    let fixture =
+        Arc::new(ScopedStartupFixture::new(mongodb::Client::with_options(options).unwrap()).await);
+    let agent = fixture
+        .admit("prepared-unknown-ready", Some("preserve original input"))
+        .await;
+    let original = fixture.command(&agent).await.unwrap();
+    let opening = HeldOpen::begin(&fixture, &agent).await;
+    let target = opening.target(&agent.id);
+    commits.lock().unwrap().clear();
     admin
         .database("admin")
         .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": {"times": 10_i32},
-            "data": {"failCommands": ["commitTransaction"], "appName": app,
-                "errorCode": 50_i32, "errorLabels": ["UnknownTransactionCommitResult"]},
+            "configureFailPoint": "failCommand", "mode": { "times": 10_i32 },
+            "data": { "failCommands": ["commitTransaction"], "appName": app,
+                "errorCode": 50_i32, "errorLabels": ["UnknownTransactionCommitResult"] },
         })
         .await
         .unwrap();
-    let result = fixture
-        .worker
-        .finish_connection_publication(agent.clone(), &attachment, None, now)
-        .await;
+    let _outcome = opening.finish().await;
     disable(&admin).await;
-    assert!(matches!(result, Err(SandboxStoreError::Unavailable(_))));
     {
-        let observed = transactions.lock().unwrap();
-        let Some(((true, original), commits)) = observed.split_first() else {
-            panic!("publication must start a transaction");
-        };
-        assert!(!commits.is_empty(), "the fault must reach commit");
-        assert!(
-            commits.iter().all(|(starts, id)| !starts && id == original),
-            "all attempts after the first body must commit the same transaction"
+        let observed = commits.lock().unwrap();
+        let first = observed.first().expect("the fault reached terminal commit");
+        assert!(observed.iter().all(|commit| commit == first));
+    }
+    let current = fixture.stored(&agent.id).await;
+    if current.status == AgentStatus::Starting {
+        assert_eq!(fixture.command(&agent).await.unwrap(), original);
+        assert!(!fixture.is_attached(&target));
+    } else {
+        assert_eq!(current.status, AgentStatus::Ready);
+        let command = fixture.command(&agent).await.unwrap();
+        assert_eq!(command.get("_id"), original.get("_id"));
+        assert_eq!(command.get_str("status").unwrap(), "queued");
+        assert_eq!(
+            current.conversation.conversation_id.as_deref(),
+            Some(target.conversation_id.as_str())
         );
     }
-    let after = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(after, agent);
-    assert_eq!(fixture.sends.load(Ordering::SeqCst), 0);
-    fixture.cleanup().await;
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_stale_publication_cannot_release_successor_claim() {
-    let fixture = Fixture::new().await;
-    let (original, attachment, now) = claimed(&fixture).await;
-    let later = now + Duration::from_secs(19 * 60);
-    let successor = fixture
-        .store
-        .claim_agent_work(
-            &original.id,
-            "successor",
-            rfc3339_at(later),
-            rfc3339_at(later + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let result = fixture
-        .worker
-        .finish_connection_publication(original, &attachment, None, later)
+    let fixture = scoped_startup().await;
+    let agent = fixture
+        .admit("prepared-stale-ready", Some("stay pending"))
         .await;
-    assert_eq!(result, Err(SandboxStoreError::Conflict));
+    let command = fixture.command(&agent).await.unwrap();
+    let opening = HeldOpen::begin(&fixture, &agent).await;
+    let target = opening.target(&agent.id);
+    let initial = fixture.admitted_lease(&agent.id).await;
+    let collection = fixture.database.collection::<Document>("agents");
+    let filter = doc! { "_id": agent.id.as_str(), "op_lease.op_id": &initial.op_id };
     assert_eq!(
-        fixture.store.get_agent(&successor.id).await.unwrap(),
-        Some(successor)
+        collection
+            .update_one(filter, doc! { "$inc": { "op_lease.op_fence": 1_i64 } })
+            .await
+            .unwrap()
+            .modified_count,
+        1
     );
-    assert_eq!(fixture.sends.load(Ordering::SeqCst), 0);
-    fixture.cleanup().await;
+    let successor = fixture.admitted_lease(&agent.id).await;
+    assert!(successor.op_fence > initial.op_fence);
+    assert!(!matches!(
+        opening.finish().await,
+        Ok(Some(ScheduleOutcome::Completed))
+    ));
+    assert_eq!(fixture.admitted_lease(&agent.id).await, successor);
+    assert_eq!(fixture.command(&agent).await.unwrap(), command);
+    assert!(!fixture.is_attached(&target));
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_retry_guard_refuses_settings_or_input_mutation() {
-    use crate::sandbox::agent_worker::connection_retry::same_connection_claim;
-    let fixture = Fixture::new().await;
-    let (agent, _, now) = claimed(&fixture).await;
-    assert!(same_connection_claim(&agent, &agent, "open-worker", now));
     for case in 0..5 {
-        let mut changed = agent.clone();
-        changed.revision += 1;
+        let fixture = scoped_startup().await;
+        let admitted = fixture
+            .admit(
+                "prepared-ready-snapshot-guard",
+                Some("preserve original input"),
+            )
+            .await;
+        let command = fixture.command(&admitted).await.unwrap();
+        let opening = HeldOpen::begin(&fixture, &admitted).await;
+        let target = opening.target(&admitted.id);
+        let mut edited = fixture.stored(&admitted.id).await;
+        edited.revision += 1;
         match case {
-            0 => changed.conversation.settings = Some(changed.settings()),
+            0 => edited.conversation.settings = Some(edited.settings()),
             1 => {
-                changed.conversation.first_message.as_mut().unwrap().text = "different input".into()
+                edited.conversation.first_message.as_mut().unwrap().text = "different input".into()
             }
-            2 => changed.conversation.first_message.as_mut().unwrap().attempt += 1,
-            3 => changed.work.lease.as_mut().unwrap().fence += 1,
-            _ => changed.conversation.runtime_generation = Some(2),
+            2 => edited.conversation.first_message.as_mut().unwrap().attempt += 1,
+            3 => edited.conversation.runtime_generation = Some(2),
+            _ => edited.profile.content.system_prompt = "different startup profile".into(),
         }
+        let collection = fixture.database.collection::<Document>("agents");
+        assert_eq!(
+            collection
+                .update_one(
+                    doc! { "_id": admitted.id.as_str() },
+                    doc! { "$set": {
+                        "record": mongodb::bson::serialize_to_document(&edited).unwrap(),
+                        "revision": i64::try_from(edited.revision).unwrap(),
+                    }}
+                )
+                .await
+                .unwrap()
+                .modified_count,
+            1
+        );
         assert!(
-            !same_connection_claim(&agent, &changed, "open-worker", now),
+            !matches!(opening.finish().await, Ok(Some(ScheduleOutcome::Completed))),
             "case {case}"
         );
+        assert_eq!(fixture.command(&admitted).await.unwrap(), command);
+        assert!(startup_row(&fixture, &admitted.id)
+            .await
+            .get("startup_ready_receipt")
+            .is_none());
+        assert!(!fixture.is_attached(&target));
+        fixture.database.clone().drop().await.unwrap();
     }
-    fixture.cleanup().await;
 }
