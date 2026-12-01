@@ -108,7 +108,7 @@ pub(super) fn check_retained_socket(
     }))
 }
 
-fn check_first_retained_frame(
+pub(super) fn check_first_retained_frame(
     bytes: &[u8],
     expected: Option<u64>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
@@ -489,21 +489,4 @@ pub(super) fn validated_retained_boundary(
         return Err(invalid());
     }
     Ok((stream, boundary.first_retained))
-}
-
-#[cfg(test)]
-mod retained_boundary_tests {
-    use super::*;
-
-    #[test]
-    fn first_retained_output_must_match_ready() {
-        let mut frame = vec![0x04];
-        frame.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
-        frame.extend_from_slice(&3u64.to_be_bytes());
-
-        assert!(check_first_retained_frame(&frame, Some(3)).is_ok());
-        assert!(check_first_retained_frame(&frame, Some(2)).is_err());
-        assert!(check_first_retained_frame(&frame[..24], Some(3)).is_err());
-        assert!(check_first_retained_frame(&frame, None).is_err());
-    }
 }
