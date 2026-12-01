@@ -1,12 +1,267 @@
-use layer2_core::sandbox::agent_io::{bind_command_dispatch, CommandDispatch, CommandLedgerError};
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use layer2_core::ids::{AgentCommandId, AgentId, SandboxId};
+use layer2_core::sandbox::agent_io::{
+    bind_command_dispatch, AdmittedAgentCommand, AgentResponseStatus, CommandDispatch,
+    CommandFailure, CommandLedgerError,
+};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::Agent;
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::super::sandbox_mongo::MongoSandboxStore;
+use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 use super::{records, worker_apply, ApplyError};
+
+pub struct CommandReviveOperation<'a> {
+    pub sandbox_id: &'a SandboxId,
+    pub op_id: &'a str,
+    pub op_fence: u64,
+}
+
+#[allow(dead_code, reason = "Published before the B3 revive transaction")]
+pub enum ReviveSettlement {
+    Runnable,
+    Failed(CommandFailure),
+}
+
+impl CommandReviveOperation<'_> {
+    async fn evidence(
+        &self,
+        store: &MongoSandboxStore,
+        status: SandboxStatus,
+        tx: &mut ClientSession,
+    ) -> Result<Document, ApplyError> {
+        let fence = check_fence(
+            &store.sandboxes,
+            tx,
+            self.sandbox_id.as_str(),
+            self.op_fence,
+        )
+        .await
+        .map_err(records::guard_error)?;
+        if fence != FenceCheck::Current {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let op_fence =
+            signed(self.op_fence, "revive fence").map_err(|_| CommandLedgerError::Corrupt)?;
+        let op_kind =
+            record_bson(&MajorOpKind::ReviveSandbox).map_err(|_| CommandLedgerError::Corrupt)?;
+        let operation = store
+            .sandboxes
+            .find_one(doc! {
+                "_id": self.sandbox_id.as_str(), "status": status.as_str(),
+                "op_lease.op_id": self.op_id, "op_lease.op_kind": op_kind,
+                "op_lease.op_fence": op_fence,
+            })
+            .projection(doc! {"_id": 1})
+            .session(tx)
+            .await?;
+        if operation.is_none() {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        Ok(doc! {
+            "sandbox_id": self.sandbox_id.as_str(),
+            "op_id": self.op_id,
+            "op_fence": op_fence,
+        })
+    }
+}
+
+impl MongoSandboxStore {
+    /// Attach an admitted command to the retained-image revival owned by B3.
+    /// Both writes must use the session that reserves the command's budget.
+    #[allow(dead_code, reason = "Published before the B3 revive transaction")]
+    pub async fn park_for_revive(
+        &self,
+        tx: &mut ClientSession,
+        op: CommandReviveOperation<'_>,
+        mut command: AdmittedAgentCommand,
+    ) -> Result<AdmittedAgentCommand, ApplyError> {
+        if command.status != AgentResponseStatus::Queued || command.work != Default::default() {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        let evidence = op.evidence(self, SandboxStatus::Reviving, tx).await?;
+        revive_agent_status(self, &op, &command.receipt.envelope.agent_id, tx).await?;
+        let revision = command.revision;
+        command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+        let mut fields = records::document(&command)?;
+        fields.remove("_id");
+        records::set_status(&mut fields, records::ADMITTED)?;
+        fields.insert("revive_operation", evidence);
+        let result = self.agent_commands.update_one(
+            doc! {
+                "_id": command.receipt.envelope.command_id.as_str(),
+                "revision": signed(revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
+                "status": "queued", "revive_operation": {"$exists": false},
+            },
+            doc! {"$set": fields},
+        ).session(tx).await?;
+        if result.matched_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        Ok(command)
+    }
+
+    /// Publish readiness or a known failure for commands linked to this
+    /// revival. B3 supplies an outcome after its guarded lifecycle write.
+    #[allow(dead_code, reason = "Published before the B3 revive transaction")]
+    pub async fn settle_revive(
+        &self,
+        tx: &mut ClientSession,
+        op: CommandReviveOperation<'_>,
+        agent_id: &AgentId,
+        parent_status: SandboxStatus,
+        outcome: ReviveSettlement,
+    ) -> Result<u64, ApplyError> {
+        if !matches!(
+            (parent_status, &outcome),
+            (SandboxStatus::Active, _) | (SandboxStatus::Paused, ReviveSettlement::Failed(_))
+        ) {
+            return Err(CommandLedgerError::Invalid.into());
+        }
+        let evidence = op.evidence(self, parent_status, tx).await?;
+        use layer2_core::sandbox::lifecycle::AgentStatus;
+        let expected = match (&outcome, parent_status) {
+            (ReviveSettlement::Runnable, _) => AgentStatus::Ready,
+            (ReviveSettlement::Failed(_), SandboxStatus::Paused) => AgentStatus::Paused,
+            (ReviveSettlement::Failed(_), _) => AgentStatus::Failed,
+        };
+        if revive_agent_status(self, &op, agent_id, tx).await? != expected {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let mut filter = doc! {
+            "agent_id": agent_id.as_str(), "status": records::ADMITTED, "revive_operation": evidence,
+        };
+        let mut rows = self
+            .agent_commands
+            .find(filter.clone())
+            .sort(doc! {"agent_order": 1})
+            .session(&mut *tx)
+            .await?;
+        let mut settled = 0;
+        while let Some(row) = rows.next(&mut *tx).await {
+            let mut command = records::read(&row?)?;
+            if command.work != Default::default() {
+                return Err(CommandLedgerError::Corrupt.into());
+            }
+            let revision = command.revision;
+            command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+            if let ReviveSettlement::Failed(failure) = &outcome {
+                command.status = AgentResponseStatus::Failed;
+                command.work.failure = Some(failure.clone());
+            }
+            let mut fields = records::document(&command)?;
+            fields.remove("_id");
+            filter.insert("_id", command.receipt.envelope.command_id.as_str());
+            filter.insert(
+                "revision",
+                signed(revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
+            );
+            let updated = self
+                .agent_commands
+                .update_one(filter.clone(), doc! {"$set": fields})
+                .session(&mut *tx)
+                .await?;
+            if updated.matched_count != 1 {
+                return Err(CommandLedgerError::Conflict.into());
+            }
+            super::super::budget::release_unexecuted(self, &command, tx).await?;
+            settled += 1;
+        }
+        Ok(settled)
+    }
+
+    /// Release the original first prompt after the caller publishes Ready at
+    /// the startup fence. Keeping the receipt prevents a second reservation.
+    #[allow(dead_code, reason = "Published before the C3b startup transaction")]
+    pub async fn release_startup(
+        &self,
+        tx: &mut ClientSession,
+        agent_id: &AgentId,
+        command_id: &AgentCommandId,
+        agent_fence: u64,
+    ) -> Result<(), ApplyError> {
+        let fence = check_fence(&self.agents, tx, agent_id.as_str(), agent_fence)
+            .await
+            .map_err(records::guard_error)?;
+        if fence != FenceCheck::Current {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let agent = self
+            .agents
+            .find_one(doc! {"_id": agent_id.as_str()})
+            .projection(doc! {"status": 1})
+            .session(&mut *tx)
+            .await?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        let row = self
+            .agent_commands
+            .find_one(doc! {"_id": command_id.as_str(), "agent_id": agent_id.as_str()})
+            .session(&mut *tx)
+            .await?
+            .ok_or(CommandLedgerError::NotFound)?;
+        let command = records::read(&row)?;
+        if row.get_str("status").ok() != Some(records::PENDING_STARTUP) {
+            return if row.get_i64("startup_release_fence").ok()
+                == Some(
+                    signed(agent_fence, "startup fence")
+                        .map_err(|_| CommandLedgerError::Invalid)?,
+                ) {
+                Ok(())
+            } else {
+                Err(CommandLedgerError::StaleClaim.into())
+            };
+        }
+        if agent.get_str("status").ok()
+            != Some(layer2_core::sandbox::lifecycle::AgentStatus::Ready.as_str())
+            || command.status != AgentResponseStatus::Queued
+            || command.work.lease.is_some()
+        {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let revision = signed(command.revision, "command revision")
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        let next = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+        let fence =
+            signed(agent_fence, "startup fence").map_err(|_| CommandLedgerError::Invalid)?;
+        let result = self.agent_commands.update_one(
+            doc! {"_id": command_id.as_str(), "status": records::PENDING_STARTUP, "revision": revision},
+            doc! {"$set": {
+                "status": "queued",
+                "record.status": "queued",
+                "revision": next,
+                "record.revision": next,
+                "startup_release_fence": fence,
+            }},
+        ).session(tx).await?;
+        if result.matched_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        Ok(())
+    }
+}
+
+async fn revive_agent_status(
+    store: &MongoSandboxStore,
+    operation: &CommandReviveOperation<'_>,
+    agent: &AgentId,
+    tx: &mut ClientSession,
+) -> Result<layer2_core::sandbox::lifecycle::AgentStatus, ApplyError> {
+    let agent = store
+        .agents
+        .find_one(doc! {
+            "_id": agent.as_str(), "sandbox_id": operation.sandbox_id.as_str(),
+        })
+        .projection(doc! {"status": 1})
+        .session(tx)
+        .await?
+        .ok_or(CommandLedgerError::NotFound)?;
+    let status = agent.get("status").ok_or(CommandLedgerError::Corrupt)?;
+    mongodb::bson::deserialize_from_bson(status.clone())
+        .map_err(|_| CommandLedgerError::Corrupt.into())
+}
 
 pub(in crate::store) async fn bind(
     store: &MongoSandboxStore,

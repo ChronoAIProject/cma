@@ -1,9 +1,42 @@
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError,
+};
+use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::{ClientSession, Collection, IndexModel};
 
-use super::super::sandbox_mongo::{read_record, record_bson, signed, DOCUMENT_SCHEMA_VERSION};
+use super::super::sandbox_mongo::{
+    read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+};
+use super::{lane_records, ApplyError};
+
+pub(super) const ADMITTED: &str = "admitted";
+pub(super) const PENDING_STARTUP: &str = "pending_startup";
+const INTERRUPTED: &str = "interrupted";
+const RUNNING: &str = "running";
+const LEGACY_RUNNING: &str = "in_progress";
+const WAITING_ACTION: &str = "waiting_action";
+pub(super) const UNFINISHED: [&str; 6] = [
+    ADMITTED,
+    PENDING_STARTUP,
+    "queued",
+    RUNNING,
+    LEGACY_RUNNING,
+    WAITING_ACTION,
+];
+
+pub(super) fn dispatched_status_filter() -> Document {
+    doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+}
+
+pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
+    }
+}
 
 pub(in crate::store) fn document(
     record: &AdmittedAgentCommand,
@@ -70,12 +103,48 @@ pub(in crate::store) fn document(
 
 pub(in crate::store) fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError> {
     let mut retained = value.clone();
-    let marker = retained
+    let nested = retained
         .get_document_mut("record")
-        .map_err(|_| CommandLedgerError::Corrupt)?
-        .remove("queued_input_required");
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    let status = value
+        .get_str("status")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    if nested.get_str("status").ok() != Some(status) {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    let projected = match status {
+        ADMITTED | PENDING_STARTUP => "queued",
+        RUNNING => LEGACY_RUNNING,
+        INTERRUPTED => "cancelled",
+        other => other,
+    };
+    nested.insert("status", projected);
+    let marker = nested.remove("queued_input_required");
     let mut record: AdmittedAgentCommand =
         read_record(&retained).map_err(|_| CommandLedgerError::Corrupt)?;
+    if status == INTERRUPTED {
+        let interruption = value
+            .get_document("interruption")
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        if interruption
+            .get_i64("op_fence")
+            .ok()
+            .is_none_or(|fence| fence < 1)
+            || interruption
+                .get_i64("event_cursor")
+                .ok()
+                .and_then(|cursor| u64::try_from(cursor).ok())
+                .is_none_or(|cursor| cursor < record.receipt.event_cursor)
+            || interruption
+                .get_str("at")
+                .ok()
+                .and_then(layer2_core::seconds_from_rfc3339)
+                .is_none()
+            || record.work.failure.is_some()
+        {
+            return Err(CommandLedgerError::Corrupt);
+        }
+    }
     record.queued_input = value
         .get("queued_input")
         .map(|input| {
@@ -122,9 +191,11 @@ pub(in crate::store) fn read(value: &Document) -> Result<AdmittedAgentCommand, C
     }
     let expected = document(&record)?;
     if value.get("external_event_key") != expected.get("external_event_key")
-        || expected
-            .iter()
-            .any(|(key, field)| key != "record" && value.get(key) != Some(field))
+        || expected.iter().any(|(key, field)| match key.as_str() {
+            "record" => false,
+            "status" => field.as_str() != Some(projected),
+            _ => value.get(key) != Some(field),
+        })
     {
         return Err(CommandLedgerError::Corrupt);
     }
@@ -133,6 +204,188 @@ pub(in crate::store) fn read(value: &Document) -> Result<AdmittedAgentCommand, C
 
 fn guarded_input(record: &AdmittedAgentCommand) -> bool {
     record.queued_input.is_some() && !record.status.is_terminal() && record.work.dispatch.is_none()
+}
+
+pub(super) fn set_status(document: &mut Document, status: &str) -> Result<(), CommandLedgerError> {
+    document.insert("status", status);
+    document
+        .get_document_mut("record")
+        .map_err(|_| CommandLedgerError::Corrupt)?
+        .insert("status", status);
+    Ok(())
+}
+
+/// The caller captures the Agent before preemption, then writes its new
+/// lifecycle fence and terminal turn evidence in the same transaction.
+pub struct CommandSettlementTarget<'a> {
+    pub previous_agent: &'a Agent,
+    pub op_fence: u64,
+}
+
+pub struct CommandCutoff<'a> {
+    pub event_cursor: u64,
+    pub at: &'a str,
+}
+
+pub struct Interrupted;
+
+impl MongoSandboxStore {
+    /// Settle this Agent's outstanding commands in the caller's transaction.
+    /// The caller owns the lifecycle and output writes and commits the session.
+    #[allow(dead_code, reason = "Published before the C2, C5, and C5b call sites")]
+    pub async fn settle_unfinished(
+        &self,
+        tx: &mut ClientSession,
+        target: CommandSettlementTarget<'_>,
+        cutoff: CommandCutoff<'_>,
+        _: Interrupted,
+    ) -> Result<u64, ApplyError> {
+        let agent = target.previous_agent;
+        if layer2_core::seconds_from_rfc3339(cutoff.at).is_none()
+            || cutoff.event_cursor < agent.conversation.last_seq
+        {
+            return Err(CommandLedgerError::Invalid.into());
+        }
+        let fence = check_fence(&self.agents, tx, agent.id.as_str(), target.op_fence)
+            .await
+            .map_err(guard_error)?;
+        if fence != FenceCheck::Current {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let current = self
+            .agents
+            .find_one(doc! { "_id": agent.id.as_str() })
+            .session(&mut *tx)
+            .await?
+            .as_ref()
+            .map(super::super::agents::read_agent)
+            .transpose()
+            .map_err(|_| CommandLedgerError::Corrupt)?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        if current.owner != agent.owner
+            || current.sandbox_id != agent.sandbox_id
+            || current.created_at != agent.created_at
+            || current.conversation.last_seq != cutoff.event_cursor
+            || current.conversation.active_turn.is_some()
+        {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let mut rows = self
+            .agent_commands
+            .find(doc! { "agent_id": agent.id.as_str(), "status": { "$in": UNFINISHED } })
+            .sort(doc! { "agent_order": 1 })
+            .session(&mut *tx)
+            .await?;
+        let mut commands = Vec::new();
+        while let Some(row) = rows.next(&mut *tx).await {
+            let row = row?;
+            let command = read(&row)?;
+            if command.receipt.event_cursor > cutoff.event_cursor
+                || command
+                    .work
+                    .dispatch
+                    .as_ref()
+                    .is_some_and(|dispatch| dispatch.operation_sequence > cutoff.event_cursor)
+            {
+                return Err(CommandLedgerError::Conflict.into());
+            }
+            commands.push(command);
+        }
+        if !commands.is_empty() {
+            let lane = self
+                .agent_command_orders
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .session(&mut *tx)
+                .await?
+                .ok_or(CommandLedgerError::Corrupt)?;
+            let mut lane = lane_records::read(&lane, agent.id.as_str())?;
+            let evidence = doc! {
+                "op_fence": signed(target.op_fence, "settlement fence").map_err(|_| CommandLedgerError::Invalid)?,
+                "event_cursor": signed(cutoff.event_cursor, "output cutoff").map_err(|_| CommandLedgerError::Invalid)?,
+                "turn_sequence": agent.conversation.active_turn
+                    .map(|sequence| signed(sequence, "interrupted turn"))
+                    .transpose()
+                    .map_err(|_| CommandLedgerError::Invalid)?,
+                "runtime_generation": agent.conversation.runtime_generation
+                    .map(|generation| signed(generation, "interrupted runtime generation"))
+                    .transpose()
+                    .map_err(|_| CommandLedgerError::Invalid)?,
+                "at": cutoff.at,
+            };
+            for command in &mut commands {
+                if command.receipt.agent_order > lane.last_order {
+                    return Err(CommandLedgerError::Corrupt.into());
+                }
+                if lane.lease.as_ref().is_some_and(|lease| {
+                    lease.claim.command_id == command.receipt.envelope.command_id
+                }) {
+                    lane.lease = None;
+                }
+                interrupt(self, command, &evidence, tx).await?;
+            }
+            let result = self
+                .agent_command_orders
+                .update_one(
+                    doc! { "_id": agent.id.as_str() },
+                    doc! { "$set": lane_records::fields(&lane)? },
+                )
+                .session(&mut *tx)
+                .await?;
+            if result.matched_count != 1 {
+                return Err(CommandLedgerError::Conflict.into());
+            }
+        }
+        // A dispatched model reservation follows the turn, including turns
+        // created before the common command ledger was introduced.
+        super::super::budget::settle_owner_stop(self, agent, cutoff.at, tx).await?;
+        tracing::debug!(
+            agent_id = %agent.id.as_str(),
+            op_fence = target.op_fence,
+            event_cursor = cutoff.event_cursor,
+            commands = commands.len(),
+            "Staged unfinished command settlement"
+        );
+        Ok(commands.len() as u64)
+    }
+}
+
+async fn interrupt(
+    store: &MongoSandboxStore,
+    command: &mut AdmittedAgentCommand,
+    evidence: &Document,
+    tx: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let revision =
+        signed(command.revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?;
+    command.revision = command
+        .revision
+        .checked_add(1)
+        .ok_or(CommandLedgerError::Corrupt)?;
+    command.status = AgentResponseStatus::Cancelled;
+    command.work.lease = None;
+    command.work.failure = None;
+    let mut fields = document(command)?;
+    fields.remove("_id");
+    set_status(&mut fields, INTERRUPTED)?;
+    fields.insert("interruption", evidence.clone());
+    let result = store
+        .agent_commands
+        .update_one(
+            doc! {
+                "_id": command.receipt.envelope.command_id.as_str(),
+                "revision": revision,
+                "status": { "$in": UNFINISHED },
+                "channel_history_seal": { "$exists": false },
+            },
+            doc! { "$set": fields, "$unset": { "model_budget_failure": "", "admission_capacity_failure": "" } },
+        )
+        .session(&mut *tx)
+        .await?;
+    if result.matched_count != 1 {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    super::super::budget::release_unexecuted(store, command, tx).await?;
+    Ok(())
 }
 
 pub(in crate::store) async fn ensure_indexes(
