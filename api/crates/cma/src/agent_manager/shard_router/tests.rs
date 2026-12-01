@@ -475,3 +475,5 @@ fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
     assert!(scope.accepts(&candidate));
     assert!(scope.accepts_cursor(&cursor));
 }
+
+mod mongo;
