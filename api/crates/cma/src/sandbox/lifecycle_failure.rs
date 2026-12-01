@@ -2,13 +2,14 @@
 
 use layer2_core::{
     agent_ownership::OwnershipError,
+    operation_keys::DeterministicKeyTree,
     sandbox::store::{AgentWorkClaimDetail, AgentWorkClaimError, SandboxStoreError},
     AgentId,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::{
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use tokio::time::Instant;
@@ -82,9 +83,24 @@ pub(super) struct LifecycleAttempt {
 
 impl LifecycleAttempt {
     pub(super) fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
+        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+        let sequence = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        let local_id = (u128::from(std::process::id()) << 64) | u128::from(sequence);
+        Self::with_identity(phase, agent, Uuid::from_u128(local_id))
+    }
+
+    pub(super) fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
+        Self::with_identity(
+            Phase::Execution,
+            None,
+            diagnostic_id(keys, &format!("diagnostic.execution.{attempt}")),
+        )
+    }
+
+    fn with_identity(phase: Phase, agent: Option<&AgentId>, id: Uuid) -> Self {
         Self {
             phase,
-            id: Uuid::new_v4(),
+            id,
             agent_hash: agent.map(agent_hash),
             started: Instant::now(),
             continuation: Arc::new(AtomicU8::new(0)),
@@ -254,6 +270,12 @@ impl LifecycleAttempt {
             },
         )
     }
+}
+
+pub(super) fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
+    let key = keys.supervisor_operation_key(action);
+    // Keep the existing diagnostic wire type. The key has 64 ASCII hex digits.
+    Uuid::parse_str(&key.as_str()[..32]).expect("derived key contains fixed hexadecimal digits")
 }
 
 pub(super) fn agent_hash(id: &AgentId) -> String {
