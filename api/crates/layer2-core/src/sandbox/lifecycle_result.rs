@@ -103,8 +103,6 @@ pub struct SandboxLifecycleResult {
     pub continuing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_slot_released: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocked_retirement_step: Option<&'static str>,
     pub actions: Vec<SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_seconds: Option<u64>,
@@ -208,7 +206,6 @@ impl SandboxLifecycleResult {
             result_due_at: None,
             continuing: false,
             owner_slot_released: None,
-            blocked_retirement_step: None,
             actions: vec![SandboxLifecycleAction::Observe],
             retry_after_seconds: None,
         }
@@ -260,7 +257,6 @@ impl SandboxLifecycleResult {
             result_due_at: Some(crate::rfc3339_at(UNIX_EPOCH + Duration::from_secs(due))),
             continuing: !failed,
             owner_slot_released: None,
-            blocked_retirement_step: None,
             actions: vec![SandboxLifecycleAction::Observe],
             retry_after_seconds: (!failed).then_some(5),
         })

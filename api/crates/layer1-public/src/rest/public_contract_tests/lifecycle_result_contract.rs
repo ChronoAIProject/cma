@@ -134,6 +134,15 @@ async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
     ))
     .unwrap();
     assert_eq!(observed, expected);
+    let document = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+    let properties = document
+        .pointer("/components/schemas/SandboxLifecycleResultView/properties")
+        .and_then(Value::as_object)
+        .expect("public Sandbox lifecycle result properties");
+    assert!(properties.contains_key("owner_slot_released"));
+    assert!(properties.contains_key("operation_id"));
+    assert!(properties.contains_key("actions"));
+    assert!(!properties.contains_key("blocked_retirement_step"));
 
     async fn read_detail(
         fixture: &crate::rest::instances_tests::Fixture,
@@ -227,7 +236,6 @@ fn failed_result_wire_fixture_omits_retry_after() {
             result_due_at: Some("2026-11-16T00:01:30Z".into()),
             continuing: false,
             owner_slot_released: None,
-            blocked_retirement_step: None,
             actions: vec![
                 SandboxLifecycleAction::Observe,
                 SandboxLifecycleAction::Retire,
