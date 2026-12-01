@@ -4,7 +4,7 @@ use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
 use layer2_core::sandbox::{
     lifecycle::{MajorOpKind, OpExecPhase},
-    Sandbox, SandboxStatus,
+    Sandbox,
 };
 use layer3_adapter::{RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus};
 use std::time::{Duration, SystemTime};
@@ -43,10 +43,9 @@ impl SandboxWorker {
     }
 
     pub(super) fn is_image_rotation(sandbox: &Sandbox) -> bool {
-        sandbox.status == SandboxStatus::Rotating
-            && sandbox
-                .operation_lease()
-                .is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
+        sandbox
+            .in_flight_operation()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
     }
 
     pub(super) fn retry_decision(
@@ -225,10 +224,9 @@ impl SandboxWorker {
 }
 
 fn is_provisioning_execution(sandbox: &Sandbox) -> bool {
-    sandbox.status == SandboxStatus::Provisioning
-        && sandbox.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
-        })
+    sandbox.in_flight_operation().is_some_and(|lease| {
+        lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
+    })
 }
 
 fn rounded_observation(observed: SystemTime) -> SystemTime {

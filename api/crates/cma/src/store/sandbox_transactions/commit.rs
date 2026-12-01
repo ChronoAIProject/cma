@@ -184,12 +184,11 @@ impl SandboxTransactionStore for MongoSandboxStore {
         &self,
         transaction: SandboxTransaction,
     ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
-        let wake = matches!(&transaction,
-        SandboxTransaction::SaveSandboxAndAppend { sandbox, .. }
-        if sandbox.operation_lease().is_some_and(|lease| {
-            crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
-                .is_ok_and(|status| status.as_str() == sandbox.status.name())
-        })) || matches!(
+        let wake = matches!(
+            &transaction,
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, .. }
+                if sandbox.in_flight_operation().is_some()
+        ) || matches!(
             &transaction,
             SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: Some(_),
