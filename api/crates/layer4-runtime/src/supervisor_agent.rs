@@ -4,7 +4,7 @@ use std::path::Path;
 use layer3_adapter::wire::v4::AgentProcessPlan;
 use layer3_adapter::AgentLaunch;
 
-use super::{Supervisor, MAX_AGENT_SLOTS};
+use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_store::ProcessFilter;
 use crate::paths::{path_is_directory, safe_component};
@@ -16,6 +16,12 @@ pub(super) mod receipts;
 mod resources_tests;
 #[path = "supervisor_slot_v4.rs"]
 pub(super) mod slot_v4;
+
+impl AgentProcess {
+    pub(super) fn verified_writer_identity(&self) -> Option<(i32, u64)> {
+        self.slot.as_ref()?.verified_writer_identity()
+    }
+}
 
 impl receipts::SlotBinding {
     pub(in crate::supervisor) fn require_resource_paths(
