@@ -265,23 +265,21 @@ impl Supervisor {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             };
             let (shutdown, receiver) = tokio::sync::watch::channel(false);
-            let indexed = if let Some(supervisor) = weak.upgrade() {
-                match supervisor.mutations.mutation_ledger() {
-                    Ok(ledger) => ledger.store_id().await.ok(),
-                    Err(_) => None,
-                }
-            } else {
-                return;
-            };
-            let verify = weak.clone();
+            let runtime = tokio::runtime::Handle::current();
+            let custody = weak.clone();
             let legacy = crate::workspace_journal::LegacyTrash {
                 config: config.clone(),
-                indexed: indexed.map(|store_id| crate::workspace_journal::IndexedTrashLedger {
-                    store_id,
-                    verify: Box::new(move || {
-                        verify.upgrade().ok_or_else(unconfirmed)?.mutations.verify()
-                    }),
-                }),
+                read_indexed: Some(Box::new(move |operation| {
+                    let supervisor = custody.upgrade().ok_or_else(unconfirmed)?;
+                    let ledger = match supervisor.mutations.mutation_ledger() {
+                        Ok(ledger) => ledger,
+                        Err(error) if error.code == "runtime_mutation_ledger_required" => {
+                            return Ok(None)
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    runtime.block_on(ledger.trash_receipt_evidence(operation.to_owned()))
+                })),
             };
             let worker = tokio::spawn(trash::run_sweeper(
                 config.home.clone(),

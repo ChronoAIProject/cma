@@ -282,7 +282,7 @@ mod trash_tests {
     use std::fs;
     use std::path::Path;
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
         use crate::workspace_removal_paths::trash_destination;
         use serde_json::json;
@@ -292,12 +292,12 @@ mod trash_tests {
         let selection = crate::ledger_format::select(config).unwrap();
         crate::persistent_home::initialize(config).unwrap();
         let ledger = selection.open(config).await.unwrap().unwrap();
+        let runtime = tokio::runtime::Handle::current();
         let legacy_authority = crate::workspace_journal::LegacyTrash {
             config: config.clone(),
-            indexed: Some(crate::workspace_journal::IndexedTrashLedger {
-                store_id: ledger.store_id().await.unwrap(),
-                verify: Box::new(move || ledger.verify()),
-            }),
+            read_indexed: Some(Box::new(move |operation| {
+                runtime.block_on(ledger.trash_receipt_evidence(operation.to_owned()))
+            })),
         };
         let home = &config.home;
         let root = home.join(".trash");
@@ -417,11 +417,22 @@ mod trash_tests {
         let original_database = database.with_extension("preserved");
         fs::rename(&database, &original_database).unwrap();
         fs::copy(&original_database, &database).unwrap();
+        let replacement = rusqlite::Connection::open(&database).unwrap();
+        let substitute = json!({"kind": "completed", "receipt": {"rt_op_id": "f".repeat(64),
+            "setup_commands": [], "workspace": {"workspace_id": "removed", "name": "wrong-source",
+                "path": "wrong-source", "resolved_commit": "fixture"}}});
+        replacement
+            .execute(
+                "UPDATE mutation_receipts SET outcome=? WHERE operation=?",
+                rusqlite::params![serde_json::to_vec(&substitute).unwrap(), "f".repeat(64)],
+            )
+            .unwrap();
+        drop(replacement);
         assert_eq!(
-            SweepCursor::default()
+            tokio::task::block_in_place(|| SweepCursor::default()
                 .sweep_with_legacy(home, Some(&legacy_authority), 32)
-                .unwrap(),
-            0,
+                .unwrap()),
+            0
         );
         fs::rename(original_database, &database).unwrap();
         for source in [
@@ -436,9 +447,9 @@ mod trash_tests {
         }
         retained.push(legacy("unproven", "unknown-operation", None).0);
         assert_eq!(
-            SweepCursor::default()
+            tokio::task::block_in_place(|| SweepCursor::default()
                 .sweep_with_legacy(home, Some(&legacy_authority), 32)
-                .unwrap(),
+                .unwrap()),
             7
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), retained.len());

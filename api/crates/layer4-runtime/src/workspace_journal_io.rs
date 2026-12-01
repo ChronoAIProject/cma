@@ -109,27 +109,35 @@ impl SharedMove {
     }
 
     fn sync_source_ancestor(&self, home: &Path) -> Result<()> {
-        for (depth, relative) in self.relative.ancestors().skip(1).enumerate() {
-            let ancestor = home.join(relative);
-            match std::fs::symlink_metadata(&ancestor) {
-                Ok(_) => checked_directory(home, relative)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(trash_io_error(error)),
-            };
-            if depth == 0 {
-                match std::fs::symlink_metadata(home.join(&self.relative)) {
-                    Ok(metadata) if (metadata.dev(), metadata.ino()) == self.identity => {
-                        return Err(trash_invalid())
-                    }
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(trash_io_error(error)),
+        let parent = self.relative.parent().ok_or_else(trash_invalid)?;
+        let ancestor = existing_trash_source_ancestor(home, parent)?;
+        if ancestor == home.join(parent) {
+            match std::fs::symlink_metadata(home.join(&self.relative)) {
+                Ok(metadata) if (metadata.dev(), metadata.ino()) == self.identity => {
+                    return Err(trash_invalid())
                 }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(trash_io_error(error)),
             }
-            return crate::fs_durability::sync_directory(&ancestor).map_err(trash_io_error);
         }
-        Err(trash_invalid())
+        crate::fs_durability::sync_directory(&ancestor).map_err(trash_io_error)
     }
+}
+
+pub(super) fn existing_trash_source_ancestor(home: &Path, parent: &Path) -> Result<PathBuf> {
+    for relative in parent.ancestors() {
+        let ancestor = home.join(relative);
+        match std::fs::symlink_metadata(&ancestor) {
+            Ok(_) => {
+                checked_directory(home, relative)?;
+                return Ok(ancestor);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(trash_io_error(error)),
+        }
+    }
+    Err(trash_invalid())
 }
 
 pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Result<()> {
@@ -287,6 +295,18 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|error| corrupt(&format!("decode workspace operation journal: {error}")))
+}
+
+pub(super) fn read_canonical(state_root: &Path, operation: &str) -> Result<Option<Record>> {
+    let directory = journal_directory(state_root);
+    match std::fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => read_record(&canonical_path(&directory, operation)),
+        Ok(_) => Err(corrupt(
+            "workspace operation journal is not a real directory",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error("inspect workspace operation journal", error)),
+    }
 }
 
 pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {

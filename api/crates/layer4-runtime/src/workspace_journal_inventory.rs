@@ -79,11 +79,15 @@ fn reclaim_entry(
         clean_sweep_authorization(root, &entry.path())?;
         return Ok(false);
     }
-    if name.starts_with('.') {
+    let predecessor_held = name.starts_with('.');
+    if predecessor_held && (legacy.is_none() || name.starts_with(".shared-")) {
         return Ok(false);
     }
     let resuming = name.starts_with(RECLAIM_PREFIX);
-    let ready_name = name.strip_prefix(RECLAIM_PREFIX).unwrap_or(name);
+    let ready_name = name
+        .strip_prefix(RECLAIM_PREFIX)
+        .or_else(|| name.strip_prefix('.'))
+        .unwrap_or(name);
     let mut fields = ready_name.rsplitn(4, '-');
     let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
     let inode = number(fields.next()).ok_or_else(unsafe_path)?;
@@ -96,10 +100,23 @@ fn reclaim_entry(
     let path = entry.path();
     let mount = fs_durability::mount_identity(root).map_err(io_error)?;
     require_isolated_identity(&path, (device, inode), mount)?;
+    if predecessor_held {
+        let parent = legacy.ok_or_else(unsafe_path)?.source_parent(
+            &path,
+            operation,
+            digest,
+            (device, inode),
+        )?;
+        let Some(parent) = parent else {
+            return Ok(false);
+        };
+        let ancestor = io::existing_trash_source_ancestor(home, &parent)?;
+        fs_durability::sync_directory(&ancestor).map_err(io_error)?;
+    }
     let isolated = if resuming {
         path.clone()
     } else {
-        reclaim_path(&path)?
+        reclaim_path(&root.join(ready_name))?
     };
     let permit = authorization_path(&isolated)?;
     let isolated_name = isolated
@@ -112,7 +129,9 @@ fn reclaim_entry(
             return Err(unsafe_path());
         }
     } else {
-        authorize_trash_entry(legacy, &path, operation, digest, (device, inode))?;
+        if !predecessor_held {
+            authorize_trash_entry(legacy, &path, operation, digest, (device, inode))?;
+        }
         if !resuming {
             fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
             require_isolated_identity(&isolated, (device, inode), mount)?;
@@ -162,7 +181,10 @@ fn authorize_trash_entry(
         return Ok(());
     }
     let legacy = legacy.ok_or_else(unsafe_path)?;
-    if !legacy.authorizes(path, operation, digest, identity)? {
+    if legacy
+        .source_parent(path, operation, digest, identity)?
+        .is_none()
+    {
         return Err(unsafe_path());
     }
     Ok(())
@@ -368,12 +390,13 @@ mod tests {
         use crate::workspace_removal_paths::trash_destination;
         use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 
-        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let config = crate::config::RuntimeConfig::for_test(home);
-        fs::create_dir(&config.home).unwrap();
+        let fixture = crate::workspace_source::tests::RecoveryFixture::unstarted();
+        let config = &fixture.config;
+        crate::persistent_home::initialize(config).unwrap();
         let root = config.home.join(".trash");
         fs::create_dir(&root).unwrap();
-        let request = WorkspaceRemoveRequest::new("historical:remove", "retired", "workspace");
+        let request =
+            WorkspaceRemoveRequest::new("workspace:retired:remove:v1", "retired", "workspace");
         let Begin::New(ticket) = begin::<WorkspaceRemoveReceipt, _>(
             &config.state_root,
             &config.home,
@@ -395,13 +418,17 @@ mod tests {
                 workspace_id: request.workspace_id,
             })
             .unwrap();
+        let unrelated = io::journal_path(&config.state_root, "workspace:unrelated:remove:v1");
+        fs::write(unrelated, b"unreadable unrelated record").unwrap();
         let mut refused = Vec::new();
-        for (source, lineage, eligible) in [
-            ("workspace", "retired", true),
-            (".cma/preparing/retired", "retired", true),
-            (".cma/removing/retired", "retired", true),
-            ("foreign-source", "retired", false),
-            ("workspace", "successor", false),
+        for (source, lineage, eligible, held) in [
+            ("workspace", "retired", true, false),
+            (".cma/preparing/retired", "retired", true, false),
+            (".cma/removing/retired", "retired", true, false),
+            ("foreign-source", "retired", false, false),
+            ("workspace", "successor", false, false),
+            ("workspace", "retired", true, true),
+            ("foreign-held", "retired", false, true),
         ] {
             let live = config.home.join(source);
             fs::create_dir_all(live.join(".git/info")).unwrap();
@@ -413,7 +440,7 @@ mod tests {
                 target.identity(),
                 "retired",
                 None,
-                false,
+                held,
             )
             .unwrap();
             fs::rename(live, &trash).unwrap();
@@ -423,16 +450,27 @@ mod tests {
         }
         let legacy = LegacyTrash {
             config: config.clone(),
-            indexed: None,
+            read_indexed: None,
         };
+        let mut next = config.clone();
+        next.generation += 1;
+        crate::persistent_home::initialize(&next).unwrap();
         assert_eq!(
             SweepCursor::default()
                 .sweep_with_legacy(&config.home, Some(&legacy), 16)
                 .unwrap(),
-            3
+            0
+        );
+        let current = LegacyTrash {
+            config: next,
+            read_indexed: None,
+        };
+        assert_eq!(
+            SweepCursor::default()
+                .sweep_with_legacy(&config.home, Some(&current), 16)
+                .unwrap(),
+            4
         );
         assert!(refused.iter().all(|path| path.is_dir()));
-        fs::remove_dir_all(&config.home).unwrap();
-        fs::remove_dir_all(&config.state_root).unwrap();
     }
 }
