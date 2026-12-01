@@ -6,6 +6,8 @@ import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
+// Run this against a stamped CMA executable and two releases of the same
+// disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
 const trace = 'cma_sandbox_dispatch';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hexSha = /^[a-f0-9]{64}$/;
@@ -65,6 +67,8 @@ function start(binary, env, rows) {
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({input: stream}).on('line', line => {
       try {
+        assert(!line.includes('Sandbox operation handlers are unregistered'),
+          'the serving Sandbox scheduler has no operation handlers');
         const evidence = parseWitness(line);
         if (evidence) rows.push(evidence);
       } catch (error) {
@@ -189,6 +193,9 @@ async function run(fixture) {
         && detail.sandbox.runtime_update?.current_version === target;
     }, 'Image Update');
     operations.push(await witness('UpdateSandboxImage'));
+    for (const operation of operations) {
+      assert.deepEqual(matchOperation(rows, operation.kind, sandboxHash), operation);
+    }
     assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
     assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
       'successive requests did not advance the Sandbox fence');
