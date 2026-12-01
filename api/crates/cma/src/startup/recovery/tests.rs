@@ -103,7 +103,7 @@ pub(super) mod mongo {
             .database(fixture.db.name());
         control
             .collection::<Document>("sandboxes")
-            .find_one(doc! {"document_schema_version": 1_i64})
+            .find_one(doc! {"retained_sandbox_quarantine": {"$exists": false}})
             .sort(doc! {"_id": 1})
             .await
             .unwrap()

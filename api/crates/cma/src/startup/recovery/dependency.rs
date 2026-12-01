@@ -438,23 +438,20 @@ pub(super) mod profile {
                     .get_document("sort")
                     .ok()
                     .is_some_and(|sort| sort.get_i32("_id").ok() == Some(1))
-                && has_field(filter, "document_schema_version")
-                && !has_field(filter, "work_pending")
-                && !has_field(filter, "owner")
+                && filter
+                    .get_document("retained_sandbox_quarantine")
+                    .and_then(|predicate| predicate.get_bool("$exists"))
+                    .ok()
+                    == Some(false)
+                && filter.keys().all(|key| {
+                    key == "retained_sandbox_quarantine"
+                        || (key == "_id"
+                            && filter
+                                .get_document(key)
+                                .is_ok_and(|id| id.contains_key("$gt")))
+                })
                 && number(entry.get("nreturned")) > 0
         })
-    }
-
-    fn has_field(document: &Document, field: &str) -> bool {
-        document.contains_key(field)
-            || ["$and", "$or"].iter().any(|operator| {
-                document.get_array(*operator).ok().is_some_and(|branches| {
-                    branches
-                        .iter()
-                        .filter_map(Bson::as_document)
-                        .any(|branch| has_field(branch, field))
-                })
-            })
     }
 
     #[test]
