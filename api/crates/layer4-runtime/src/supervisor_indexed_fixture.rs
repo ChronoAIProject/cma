@@ -229,7 +229,10 @@ pub(super) fn open_payload(
 printf 'spawn\n' >> "$HOME/spawned"
 while IFS= read -r request; do
     case "$request" in
-        *session/new*) result='{"sessionId":"test-conversation"}' ;;
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '%s\n' '{"payload":{"id":"test-conversation"}}' > "$HOME/sessions/retained.jsonl" || exit 17
+            result='{"sessionId":"test-conversation"}' ;;
         *session/load*) result='{}' ;;
         *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
     esac
