@@ -97,6 +97,7 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "assistant-avatar.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
@@ -153,6 +154,7 @@ test("a failed first shard cannot skip coverage, hide failure or overwrite evide
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
+    ["'assistant-avatar.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
