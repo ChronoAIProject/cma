@@ -72,9 +72,11 @@ export function DeletionProgress({
             <li key={request.key}>
               <p>
                 {deletionTarget(action)} delete request{' '}
-                {request.accepted
-                  ? 'accepted. Cleanup continues in the background.'
-                  : 'is not confirmed.'}
+                {!request.accepted
+                  ? 'is not confirmed.'
+                  : action.kind === 'delete_sandbox'
+                    ? 'accepted. Open the receipt to check the current cleanup status.'
+                    : 'accepted. Cleanup continues in the background.'}
               </p>
               <code>{id}</code>
               <Button size="sm" onClick={() => onViewStatus(request)}>
