@@ -207,12 +207,19 @@ impl AgentWorkerStore for Store {
         self.observe("live_agent_connections")?;
         self.inner.live_agent_connections(page).await
     }
-    async fn schedule_agent_connection_recovery(
+    async fn live_agent_connections_in(
         &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.observe("schedule_agent_connection_recovery")?;
-        self.inner.schedule_agent_connection_recovery(request).await
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        after: Option<&layer2_core::agent_ownership::ScopedCursor<AgentId>>,
+        limit: u16,
+    ) -> Result<
+        layer2_core::agent_ownership::DuePage<AgentConnectionRecoveryCandidate, AgentId>,
+        SandboxStoreError,
+    > {
+        self.observe("live_agent_connections")?;
+        self.inner
+            .live_agent_connections_in(scope, after, limit)
+            .await
     }
     async fn due_agent_work_filtered(
         &self,
