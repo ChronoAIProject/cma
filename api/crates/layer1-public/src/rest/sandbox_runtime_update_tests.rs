@@ -298,7 +298,7 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
         )
         .unwrap();
     original.validate().unwrap();
-    assert!(original.lifecycle.operation.is_none());
+    assert!(original.operation_lease().is_none());
     assert!(original.runtime_update_request().is_none());
     f.store
         .save_sandbox(active_revision, original.clone())

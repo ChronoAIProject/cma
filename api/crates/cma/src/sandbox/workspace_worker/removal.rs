@@ -224,7 +224,7 @@ pub(super) fn removal_parent_blocker(
                     || original.credential.key_generation != parent.credential.key_generation
                     || original.lifecycle.runtime_generation_high_water
                         != parent.lifecycle.runtime_generation_high_water
-                    || original.lifecycle.operation != parent.lifecycle.operation)
+                    || !super::same_parent_operation(original, parent))
         })
     {
         return Some(WorkerFailure::retryable(
