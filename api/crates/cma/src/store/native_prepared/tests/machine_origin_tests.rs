@@ -87,7 +87,7 @@ async fn managed_machine_origin_uses_the_exact_creation_and_native_home() {
             content.clone(),
             workspace.content.clone(),
             agent_content.clone(),
-            content.nyxid_connection_services(),
+            content.integration_connection_services(),
             machine.warm.runtime_version.clone(),
             machine.warm.execution,
             machine.home_policy.clone(),

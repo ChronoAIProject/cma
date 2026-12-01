@@ -2,16 +2,15 @@ use std::time::SystemTime;
 
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, AgentWorkStep};
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, ConversationChannel, WorktreeRequest};
+use layer3_adapter::{AgentOpenRequest, ConversationChannel};
 use tokio::sync::mpsc;
 
 use super::startup_support::{
     initial_open_request, live_target, registry_failure, valid_conversation_id,
-    valid_worktree_receipt,
 };
 use super::support::{
     adapter_failure, claimed_fence, request_evidence, runtime_capabilities, runtime_options,
-    skill_failure, validate_runtime_skills, validate_skills, AgentContext, WorkerFailure,
+    AgentContext, WorkerFailure,
 };
 use super::AgentWorker;
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentTarget};
@@ -23,213 +22,6 @@ mod attachment;
 pub(super) use attachment::validated_open_request;
 
 impl AgentWorker {
-    pub(super) async fn add_worktree(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let context = match self.startup_context(&agent).await {
-            Ok(context) => context,
-            Err(failure) => {
-                return self
-                    .handle_failure(agent, failure, now + started.elapsed())
-                    .await
-            }
-        };
-        if self
-            .dependencies
-            .store
-            .prepared_agent_replay_matches(
-                &agent,
-                &context.sandbox,
-                &context.workspace,
-                &context.worktree,
-            )
-            .await?
-        {
-            return self
-                .replay_and_open_prepared(agent, context, now + started.elapsed())
-                .await;
-        }
-        let request = WorktreeRequest::new(
-            format!(
-                "worktree:{}:{}:add:v1",
-                context.workspace.name, context.worktree.name
-            ),
-            context.workspace.name.clone(),
-            context.worktree.name.clone(),
-            context.worktree.base_commit.clone(),
-        );
-        let evidence = request_evidence(
-            AgentWorkStep::AddWorktree,
-            &request.operation_id,
-            &request.request_sha256,
-        );
-        let agent = self
-            .prepare_side_effect(
-                agent,
-                &evidence,
-                None,
-                &context.sandbox,
-                now + started.elapsed(),
-            )
-            .await?;
-        let authority_fence = claimed_fence(&agent, &self.config.holder)?;
-        let result = self
-            .dependencies
-            .adapter
-            .add_worktree(&context.runtime, authority_fence, &request)
-            .await;
-        let now = now + started.elapsed();
-        match result {
-            Ok(receipt) if valid_worktree_receipt(&context, &request, &receipt) => {
-                self.startup_progress(
-                    agent,
-                    AgentWorkStep::MaterializeHome,
-                    now,
-                    evidence,
-                    None,
-                    &context.sandbox,
-                )
-                .await
-            }
-            Ok(_) => {
-                self.handle_context_failure(
-                    &context,
-                    agent,
-                    WorkerFailure::terminal(
-                        "agent_runtime_receipt_invalid",
-                        "runtime returned invalid worktree evidence",
-                    ),
-                    now,
-                )
-                .await
-            }
-            Err(error) => {
-                self.handle_context_failure(&context, agent, adapter_failure(error), now)
-                    .await
-            }
-        }
-    }
-
-    pub(super) async fn materialize_home(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let context = match self.startup_context(&agent).await {
-            Ok(context) => context,
-            Err(failure) => {
-                return self
-                    .handle_failure(agent, failure, now + started.elapsed())
-                    .await
-            }
-        };
-        let material = match &agent.work.resolved_skills {
-            Some(material) => material.clone(),
-            None if agent
-                .work
-                .cleanup_debt
-                .iter()
-                .any(|debt| debt.step == AgentWorkStep::MaterializeHome)
-                || agent
-                    .work
-                    .receipts
-                    .iter()
-                    .any(|receipt| receipt.step == AgentWorkStep::MaterializeHome) =>
-            {
-                return self
-                    .handle_context_failure(
-                        &context,
-                        agent,
-                        WorkerFailure::terminal(
-                            "agent_skill_material_missing",
-                            "durable home intent has no immutable skill selection",
-                        ),
-                        now,
-                    )
-                    .await;
-            }
-            None => match self
-                .dependencies
-                .skills
-                .resolve(&context.sandbox, &agent.profile.content.skills)
-                .await
-            {
-                Ok(material) => material,
-                Err(error) => {
-                    return self
-                        .handle_context_failure(&context, agent, skill_failure(error), now)
-                        .await
-                }
-            },
-        };
-        if let Err(failure) = validate_skills(&agent.profile.content.skills, &material) {
-            return self
-                .handle_context_failure(&context, agent, failure, now)
-                .await;
-        }
-        let skills = match self.dependencies.skills.runtime_skills(&material) {
-            Ok(skills) => skills,
-            Err(error) => {
-                return self
-                    .handle_context_failure(&context, agent, skill_failure(error), now)
-                    .await
-            }
-        };
-        if let Err(failure) = validate_runtime_skills(&material, &skills) {
-            return self
-                .handle_context_failure(&context, agent, failure, now)
-                .await;
-        }
-        let request = AgentHomeRequest::new(
-            format!("agent:{}:home:create:v1", agent.id),
-            runtime_options(&agent, &context.sandbox, &context.worktree),
-            agent.profile.content.system_prompt.clone(),
-            skills,
-        );
-        let evidence = request_evidence(
-            AgentWorkStep::MaterializeHome,
-            &request.operation_id,
-            &request.request_sha256,
-        );
-        let agent = self
-            .prepare_side_effect(
-                agent,
-                &evidence,
-                Some(material),
-                &context.sandbox,
-                now + started.elapsed(),
-            )
-            .await?;
-        let authority_fence = claimed_fence(&agent, &self.config.holder)?;
-        let result = self
-            .dependencies
-            .adapter
-            .materialize_agent_home(&context.runtime, authority_fence, &request)
-            .await;
-        let now = now + started.elapsed();
-        match result {
-            Ok(()) => {
-                self.startup_progress(
-                    agent,
-                    AgentWorkStep::OpenConversation,
-                    now,
-                    evidence,
-                    None,
-                    &context.sandbox,
-                )
-                .await
-            }
-            Err(error) => {
-                self.handle_context_failure(&context, agent, adapter_failure(error), now)
-                    .await
-            }
-        }
-    }
-
     pub(super) async fn open_conversation(
         &self,
         agent: Agent,
@@ -245,6 +37,13 @@ impl AgentWorker {
         prepared: Option<AgentContext>,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        // Prepared retention can attach only to the conversation already
+        // established by its owning Sandbox operation. StartAgent owns cold Open.
+        if agent.work.warm_conversation_id.is_none() {
+            return Err(SandboxStoreError::Unavailable(
+                "Agent startup requires its scoped StartAgent operation".into(),
+            ));
+        }
         let started = tokio::time::Instant::now();
         let attempt_now = now;
         let mut timing = super::startup_timing::StartupTiming::new(&agent);
@@ -293,7 +92,7 @@ impl AgentWorker {
         timing.completed("open_intent");
         let authority_fence = claimed_fence(&agent, &self.config.holder)?;
         let opened = self
-            .open_starting(
+            .attach_retained_startup(
                 &mut agent,
                 &context,
                 authority_fence,

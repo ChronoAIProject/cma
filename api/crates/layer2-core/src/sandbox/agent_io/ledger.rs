@@ -379,7 +379,7 @@ fn ordered_times(start: &str, end: &str) -> bool {
 }
 
 impl CommandReservation {
-    /// Historical channel receipts remain readable; CMAEG admits new work through provider bindings.
+    /// Historical channel receipts remain readable; the channel gateway admits new work through provider bindings.
     pub fn require_non_channel(&self) -> Result<(), CommandLedgerError> {
         if matches!(self.envelope.actor, super::AgentActor::Channel { .. })
             || self.envelope.source.kind == super::AgentSourceKind::Channel
