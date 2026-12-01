@@ -132,6 +132,7 @@ pub(super) async fn retirement_inventory(
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
+    let mut guarded_mint_prepared = false;
     let predecessor: Option<ActiveOpLease> = parent
         .get("op_lease")
         .filter(|lease| **lease != Bson::Null)
@@ -212,6 +213,7 @@ pub(super) async fn retirement_inventory(
                 debt_key: key.to_owned(),
                 mint_key,
             });
+            guarded_mint_prepared = row.get_document("prepared").is_ok();
             continue;
         }
         historical.record(&row, kind, migrated_release == Some(fence))?;
@@ -245,7 +247,9 @@ pub(super) async fn retirement_inventory(
                 ) && guard.origin.op_id == lease.op_id
                     && guard.origin.op_fence == lease.originating_fence()
             });
-        if !covered {
+        // A guard without a dispatch reservation proves only that its own
+        // mint never ran. It cannot account for an existing issuance marker.
+        if !guarded_mint_prepared || !covered {
             return Err(invalid(
                 "retirement credential issuance fence has no original intent",
             ));
