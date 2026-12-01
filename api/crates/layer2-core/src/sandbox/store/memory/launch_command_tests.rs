@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
-use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox};
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
 use crate::sandbox::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxEventStore,
     SandboxLaunchCommand, SandboxLaunchCommandDisposition, SandboxLaunchCommandResult,
     SandboxLaunchCommandStore, SandboxStore, SandboxStoreError, SandboxWorkerStore,
 };
 use crate::sandbox::{
-    RuntimeBinding, Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxOrigin,
-    SandboxReviveCause, SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure,
+    ProvisioningExecution, RuntimeBinding, Sandbox, SandboxEventKind, SandboxLifecycleOperation,
+    SandboxOrigin, SandboxReviveCause, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    TypedFailure,
 };
 use crate::{SandboxId, ServiceId, SubjectId};
 
@@ -59,8 +61,13 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
     let stored = store.get_sandbox(&failed.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, failed.revision + 1);
     assert_eq!(stored.status, SandboxStatus::Provisioning);
-    assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
+    let lease = stored.in_flight_operation().unwrap();
+    failed
+        .validate_operation_successor(lease, MajorOpKind::ProvisionSandbox)
+        .unwrap();
     assert_eq!(stored.runtime, failed.runtime);
+    assert_eq!(stored.lifecycle.home, failed.lifecycle.home);
+    assert_eq!(stored.work.execution, failed.work.execution);
     let events = store.sandbox_events(&failed.id, 0, 10).await.unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(
@@ -84,7 +91,7 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(claimed.in_flight_operation().unwrap().op_id, lease.op_id);
     assert_eq!(claimed.runtime, failed.runtime);
 }
 
@@ -266,14 +273,16 @@ async fn admit_failed(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
         detail: "github".into(),
     });
     failed.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
+    failed.lifecycle.home = Some(Box::new(retained_launch_home(&failed.id)));
     failed.work = SandboxWorkState::settled(COMMAND_AT.into());
+    failed.work.execution = Some(ProvisioningExecution::default());
     failed.updated_at = COMMAND_AT.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();

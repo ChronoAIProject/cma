@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
-
 use crate::profiles::store::InMemoryProfileStore;
 use crate::{Authorization, Caller, Capability, SandboxId, ServiceId, SubjectId};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::lifecycle_test_support::{checkpoint, sandbox};
+use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
 use super::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxStore};
 use super::*;
 
@@ -394,30 +392,6 @@ async fn admit_failed(
     failed.validate().unwrap();
     store.save_sandbox(1, failed.clone()).await.unwrap();
     failed
-}
-
-fn retained_launch_home(id: &SandboxId) -> SandboxHome {
-    let mut home = SandboxHome::reserve(
-        id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 8,
-            template_name: "fixture-template".into(),
-            template_generation: "fixture-seed".into(),
-        },
-    )
-    .unwrap();
-    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "fixture-home-generation".into(),
-    })
-    .unwrap();
-    home
 }
 
 async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
