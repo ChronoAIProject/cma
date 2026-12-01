@@ -1,5 +1,6 @@
 use crate::ids::{AgentId, SandboxId};
-use crate::sandbox::{Agent, AgentStatus, AgentWorkStep};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default)]
@@ -11,19 +12,17 @@ pub enum StartupWorkFilter<'a> {
 }
 
 impl StartupWorkFilter<'_> {
-    pub const STEPS: [AgentWorkStep; 6] = [
-        AgentWorkStep::InstallSkill,
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-    ];
-
     pub fn can_hold(agent: &Agent) -> bool {
         // An unreconciled lease or cleanup debt can represent an effect that
         // has already started. Keep these and explicit controls eligible.
-        Self::STEPS.contains(&agent.work.step)
+        agent.status == AgentStatus::Starting
+            && agent.requested_stop_reason.is_none()
+            && agent.operation_lease().is_some_and(|lease| {
+                lease.op_kind == MajorOpKind::StartAgent
+                    && lease.op_fence == agent.operation_fence()
+                    && lease.phase == OpExecPhase::Executing
+                    && lease.owner_member == "unclaimed"
+            })
             && agent.work.lease.is_none()
             && agent.work.cleanup_debt.is_empty()
     }
@@ -42,8 +41,10 @@ impl StartupWorkFilter<'_> {
 /// Identifies the pending task associated with a local acquisition refusal.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PendingAgentWork {
-    pub step: AgentWorkStep,
     pub status: AgentStatus,
+    pub operation: Option<(MajorOpKind, String, u64, OpExecPhase)>,
+    pub skill: Option<(String, u64)>,
+    pub first_message: Option<(String, u32, u32, u64)>,
     pub ready_at: String,
     pub attempts: u32,
     pub next_fence: u64,
@@ -53,16 +54,61 @@ pub struct PendingAgentWork {
 impl PendingAgentWork {
     pub fn from_agent(agent: &Agent) -> Option<Self> {
         let work = &agent.work;
-        let startup =
-            agent.status == AgentStatus::Starting && agent.requested_stop_reason.is_none();
-        (startup || work.step.is_pending()).then(|| Self {
-            step: work.step,
+        let kind = match agent.status {
+            AgentStatus::Starting if agent.requested_stop_reason.is_none() => {
+                Some(MajorOpKind::StartAgent)
+            }
+            AgentStatus::Stopping => Some(MajorOpKind::StopAgent),
+            AgentStatus::Restarting => Some(MajorOpKind::RestartAgent),
+            AgentStatus::Deleting => Some(MajorOpKind::DeleteAgent),
+            _ => None,
+        };
+        let operation = agent
+            .operation_lease()
+            .filter(|lease| {
+                Some(lease.op_kind) == kind && lease.op_fence == agent.operation_fence()
+            })
+            .map(|lease| {
+                (
+                    lease.op_kind,
+                    lease.op_id.clone(),
+                    lease.op_fence,
+                    lease.phase,
+                )
+            });
+        let background =
+            agent.status == AgentStatus::Ready && agent.requested_stop_reason.is_none();
+        let skill = work
+            .pending_skill()
+            .filter(|_| background)
+            .and_then(|skill| skill.origin.as_ref())
+            .map(|origin| (origin.operation_id.clone(), origin.originating_fence));
+        let first_message = agent
+            .conversation
+            .first_message
+            .as_ref()
+            .filter(|first| background && !first.is_terminal())
+            .map(|first| {
+                (
+                    first.origin_key.clone(),
+                    first.attempt,
+                    first.recovery_generation,
+                    first.dispatch_generation,
+                )
+            });
+        (kind == Some(MajorOpKind::StartAgent)
+            || operation.is_some()
+            || skill.is_some()
+            || first_message.is_some())
+        .then(|| Self {
             status: agent.status,
+            operation,
+            skill,
+            first_message,
             ready_at: work.ready_at.clone(),
             attempts: work.attempts,
             next_fence: work.next_fence,
-            control_revision: (startup || !AgentWorkStep::RECEIVER_PACED.contains(&work.step))
-                .then_some(agent.revision),
+            control_revision: kind.map(|_| agent.revision),
         })
     }
 }
