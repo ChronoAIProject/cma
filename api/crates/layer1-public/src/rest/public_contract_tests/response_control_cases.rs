@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use axum::{Extension, Router};
+use axum::{
+    http::{Method, StatusCode},
+    Extension, Router,
+};
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     sandbox::{
@@ -11,14 +14,14 @@ use layer2_core::{
         store::{AgentStore, Page},
         AgentReadService,
     },
-    AgentId, RuntimeCapabilities, RuntimeCapability, SubjectId,
+    AgentId, Authorization, RuntimeCapabilities, RuntimeCapability, SubjectId,
 };
 
 use super::Scenario;
 use crate::{
     conversation::command_test_support::Authority,
     responses::v2::{
-        controls::fixtures::{context, fixture, fixture_with_receipt, Fixture, SOURCE},
+        controls::fixtures::{call, context, fixture, fixture_with_receipt, Fixture, SOURCE},
         ResponsesV2State,
     },
 };
@@ -32,6 +35,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "owner",
         "foreign",
         "anonymous",
+        "owner_without_access",
         "unsupported",
         "queued",
         "stale"
@@ -64,7 +68,10 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     } else {
         "owner-a"
     };
-    let caller = context(subject);
+    let mut caller = context(subject);
+    if mode == "owner_without_access" {
+        caller.caller.authorization = Authorization::none();
+    }
     let router = if review.is_some() {
         review_router(f).await
     } else {
@@ -78,6 +85,40 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         authorization: caller.caller.authorization,
         symbols: Default::default(),
     })
+}
+
+// The public client only sends valid cursors and does not expose the limit.
+// Exercise the raw HTTP query contract through the same router as the corpus.
+pub(super) async fn verify_raw_command_review_queries() -> (&'static str, &'static str) {
+    const PATH: &str = "/api/v2/agents/agt_fixture/command-reviews";
+    const CODE: &str = "invalid_command_review_page";
+    let router = review_router(fixture(true).await).await;
+    for limit in 1..=MAX_COMMAND_REVIEW_PAGE {
+        let path = format!("{PATH}?limit={limit}");
+        let (status, page) = call(&router, Method::GET, &path, "owner-a", None, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(page["data"][0]["command_id"], SOURCE, "{path}");
+        assert_eq!(page["data"].as_array().unwrap().len(), 1, "{path}");
+        assert!(page["next_after"].is_null(), "{path}");
+    }
+    for query in ["limit=0", "limit=5", "limit=invalid", "after=invalid"] {
+        let path = format!("{PATH}?{query}");
+        let (status, problem) = call(&router, Method::GET, &path, "owner-a", None, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        assert_eq!(
+            problem,
+            serde_json::json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": CODE,
+                    "message": "Supply a positive decimal cursor and a page limit from 1 to 4.",
+                    "param": "query"
+                }
+            }),
+            "{path}"
+        );
+    }
+    ("GET /api/v2/agents/{agent_id}/command-reviews", CODE)
 }
 
 async fn review_router(f: Fixture) -> Router {
@@ -112,11 +153,12 @@ impl AgentCommandStore for ReviewPage {
     ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
         assert_eq!(agent, &self.0.receipt.envelope.agent_id);
         assert_eq!(owner.as_str(), "owner-a");
-        assert_eq!(limit, MAX_COMMAND_REVIEW_PAGE);
+        assert!((1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit));
         Ok(Page {
             items: (after < self.0.receipt.agent_order)
                 .then(|| self.0.clone())
                 .into_iter()
+                .take(limit)
                 .collect(),
             next: None,
         })
