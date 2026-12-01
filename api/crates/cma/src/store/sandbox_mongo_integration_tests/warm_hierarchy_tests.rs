@@ -49,6 +49,7 @@ async fn fixture() -> (
     )
     .unwrap();
     warm.state = WarmSandboxState::Claimed;
+    warm.home = Some(Box::new(native_home(&warm.id)));
     warm.installed_request_sha256 = Some("a".repeat(64));
     warm.runtime = Some(RuntimeBinding {
         runtime_id: "agent-sandbox:member:sandbox-uid".into(),
@@ -64,7 +65,7 @@ async fn fixture() -> (
     warm.validate().unwrap();
     parent.id = warm.id.clone();
     parent.runtime = warm.runtime.clone();
-    parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
+    parent.lifecycle.home = warm.home.clone();
     parent.lifecycle.runtime_generation_high_water = 1;
     candidate.sandbox_id = parent.id.clone();
     let name_request = SandboxAdmissionName::Exact(parent.name.clone());
