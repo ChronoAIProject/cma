@@ -4,9 +4,8 @@ use layer2_core::sandbox::agent_io::{
     validate_command_reservation, AgentCommand, CommandLedgerError, CommandReservation,
     CommandReservationResult,
 };
-use layer2_core::sandbox::lifecycle::{
-    admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
-};
+use layer2_core::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
@@ -163,24 +162,13 @@ async fn apply_reservation(
     require_sandbox_fence(&parent_row, sandbox_fence)?;
     let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
-    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
-        let status = |row: &mongodb::bson::Document| {
-            row.get("status")
-                .cloned()
-                .ok_or(CommandLedgerError::Corrupt)
-        };
-        let parent_status: SandboxStatus =
-            mongodb::bson::deserialize_from_bson(status(&parent_row)?)
-                .map_err(|_| CommandLedgerError::NotAdmissible)?;
-        let agent_status: AgentStatus = mongodb::bson::deserialize_from_bson(status(&agent_row)?)
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        if admit(
-            AdmissionState::new(parent_status),
-            AdmissionRequest::Turn(agent_status),
+    if matches!(request.envelope.command, AgentCommand::Message { .. })
+        && admit(
+            AdmissionState::new(parent.status),
+            AdmissionRequest::Turn(agent.status),
         ) != AdmissionDecision::Admit
-        {
-            return Err(CommandLedgerError::NotAdmissible.into());
-        }
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
     }
     if agent.bootstrap_operation(&parent).is_some() {
         let workspace = store
