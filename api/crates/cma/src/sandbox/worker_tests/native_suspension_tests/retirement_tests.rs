@@ -779,7 +779,7 @@ mod b5_mongo_contracts {
                 .await
                 .unwrap();
             parent.hydrate_operation_lease(predecessor.clone());
-            parent.hydrate_owner_slot_released(prior_release.is_some());
+            parent.lifecycle.owner_slot_released = prior_release.is_some();
             assert_eq!(
                 store.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())
