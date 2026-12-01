@@ -34,8 +34,8 @@ fn failed_open_requires_exact_atomic_settlement_of_the_undispatched_message() {
     let failed = publication(
         &current,
         next,
-        vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::OpenConversation,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::OpenConversation,
             failure,
         }],
         Some(SandboxEventKind::AgentStatusChanged {
