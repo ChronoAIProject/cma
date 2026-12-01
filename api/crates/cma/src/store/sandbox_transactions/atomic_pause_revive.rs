@@ -403,6 +403,17 @@ impl MongoSandboxStore {
                     next.validate().map_err(|error| corrupt(error.to_string()))?;
                 }
             }
+            let unpaused = self.agents.find_one(doc! {
+                "sandbox_id": previous.id.as_str(),
+                "status": {"$in": ["starting", "ready", "working", "waiting_approval"]},
+            })
+            .projection(doc! {"_id": 1})
+            .session(&mut session)
+            .await
+            .map_err(ApplyError::Driver)?;
+            if unpaused.is_some() {
+                return Err(conflict());
+            }
             let agents = self.read_paused_revive_agents(&previous, &mut session).await?;
             let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_rollback_sha256", proof_sha256);
@@ -664,7 +675,7 @@ impl MongoSandboxStore {
             .agents
             .find(doc! {
                 "sandbox_id": sandbox.id.as_str(),
-                "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+                "status": "paused",
             })
             .sort(doc! {"_id": 1})
             .limit(MAX_SANDBOX_LIFECYCLE_AGENTS as i64 + 1)
