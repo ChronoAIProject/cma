@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import RichDocumentEditor from './RichDocumentEditor';
 
@@ -155,3 +155,26 @@ it.each([
     if (type === 'text/html') expect(screen.getByRole('heading', { level: 2 })).toBeVisible();
   },
 );
+
+it('accepts image paste only in Edit and reopens the saved image in Reading view', async () => {
+  const onChange = vi.fn<(markdown: string) => void>();
+  const props = { source: '\n', onChange, onSave: vi.fn() };
+  const view = render(<RichDocumentEditor {...props} editable={false} />);
+  const content = screen.getByRole('textbox', { name: 'Document content' });
+  const image = new File([new Uint8Array([137, 80, 78, 71])], 'Pasted image', {
+    type: 'image/png',
+  });
+  const paste = () =>
+    fireEvent.paste(content, { clipboardData: { files: [image], getData: () => '' } });
+  paste();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img', { name: image.name })).not.toBeInTheDocument();
+  view.rerender(<RichDocumentEditor {...props} editable />);
+  paste();
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+  const saved = onChange.mock.lastCall![0];
+  expect(saved).toContain('![Pasted image](data:image/png;base64,');
+  view.unmount();
+  render(<RichDocumentEditor {...props} source={saved} editable={false} />);
+  expect(screen.getByRole('img', { name: image.name })).toBeVisible();
+});
