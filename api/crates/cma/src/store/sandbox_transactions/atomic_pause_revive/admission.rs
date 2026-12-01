@@ -22,6 +22,19 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         request: RetainedPause<'_>,
     ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
+        self.stage_retained_pause_at(session, expected, request, None, |_| Ok(()))
+            .await
+    }
+
+    /// Check caller-owned policy against the issued lease before the first write.
+    pub(in crate::store) async fn stage_retained_pause_at(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+        admitted_at_ms: Option<i64>,
+        preflight: impl FnOnce(&ActiveOpLease) -> Result<(), ApplyError> + Send,
+    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
         let row = self
             .read_retained_admission(session, expected, AdmissionRequest::Pause)
             .await?;
@@ -31,9 +44,10 @@ impl MongoSandboxStore {
                 MajorOpKind::PauseSandbox,
                 request.operation_id,
                 request.owner_member,
-                None,
+                admitted_at_ms,
             )
             .await?;
+        preflight(&lease)?;
         let pausing = self
             .stage_retained_pause_parent(session, expected, &row, request, &lease)
             .await?;
