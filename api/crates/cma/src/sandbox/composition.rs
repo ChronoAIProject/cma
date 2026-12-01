@@ -16,6 +16,7 @@ use super::{
         AgentWorkerDependencies,
     },
     credential::SandboxCredentialController,
+    deferred_agent_operations::DeferredAgentOperations,
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     live_agent_stopper::DurableLiveAgentStopper,
     reconciliation::SandboxReconciler,
@@ -32,91 +33,6 @@ use super::{
 use crate::store::MongoSandboxStore;
 
 mod spawn;
-
-mod deferred_agent_operations {
-    use std::{collections::BTreeSet, time::SystemTime};
-
-    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
-    use layer2_core::{
-        sandbox::store::{AgentStartupReady, SandboxStoreError},
-        AgentId,
-    };
-
-    use crate::sandbox::{
-        agent_worker::{
-            support::effects::{AgentOperationClaim, ScopedAgentConnections, ScopedAgentControls},
-            ConnectionSweep,
-        },
-        worker::fenced_timeout::{Confirmed, ExecError, Outcome},
-    };
-
-    pub(super) struct DeferredAgentOperations;
-
-    #[async_trait::async_trait]
-    impl ScopedAgentControls for DeferredAgentOperations {
-        async fn due_control_in(
-            &self,
-            _scope: &WorkScope<'_>,
-            _now: SystemTime,
-            _limit: u16,
-            _receiver_holds: &BTreeSet<AgentId>,
-        ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-            Ok(Vec::new())
-        }
-
-        async fn claim_control_in(
-            &self,
-            _scope: &WorkScope<'_>,
-            _candidate: &ScopedCandidate<AgentId>,
-            _now: SystemTime,
-            _workspace_wait_revision: Option<u64>,
-        ) -> Result<Option<AgentOperationClaim>, SandboxStoreError> {
-            Ok(None)
-        }
-
-        async fn confirm_claim(
-            &self,
-            _claim: &AgentOperationClaim,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            Err(SandboxStoreError::InvalidTransaction(
-                "Scoped Agent controls are deferred",
-            ))
-        }
-
-        async fn run_control(&self, _claim: &AgentOperationClaim) -> Result<Outcome, ExecError> {
-            Err(SandboxStoreError::InvalidTransaction("Scoped Agent controls are deferred").into())
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl ScopedAgentConnections for DeferredAgentOperations {
-        async fn reconcile_in(
-            &self,
-            _scope: &WorkScope<'_>,
-            _now: SystemTime,
-        ) -> Result<usize, SandboxStoreError> {
-            Ok(0)
-        }
-
-        async fn reconcile_slice_in(
-            &self,
-            _scope: &WorkScope<'_>,
-            _now: SystemTime,
-            _sweep: &mut ConnectionSweep,
-        ) -> Result<bool, SandboxStoreError> {
-            Ok(true)
-        }
-
-        async fn attach_ready(
-            &self,
-            _claim: &AgentOperationClaim,
-            _receipt: &AgentStartupReady,
-        ) -> Result<(), SandboxStoreError> {
-            // Phase C has already committed Ready. C3f owns attachment and wake.
-            Ok(())
-        }
-    }
-}
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
@@ -408,7 +324,7 @@ impl SandboxLifecycleComposition {
                 .store
                 .scoped_agent_startup_writes()
                 .ok_or("Scoped Agent startup requires the Mongo ownership store")?;
-            let deferred = Arc::new(deferred_agent_operations::DeferredAgentOperations);
+            let deferred = Arc::new(DeferredAgentOperations);
             agent_worker
                 .install_scoped_operations(
                     ScopedAgentOperations {
