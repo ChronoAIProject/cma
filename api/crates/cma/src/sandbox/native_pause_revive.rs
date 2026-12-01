@@ -57,6 +57,10 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
     payload_sha256: String,
     credential: SandboxCredentialState,
     renewed_credential: Option<SandboxCredentialAuthority>,
+    credential_custody: Option<(
+        std::sync::Arc<crate::store::MongoSandboxCredentialStore>,
+        SandboxCredentialAuthority,
+    )>,
     dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
@@ -208,39 +212,47 @@ impl RetainedReviveBatch {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let result = format!("{:x}", Sha256::digest(encoded));
         store
-            .publish_retained_revive(ctx, &self.payload_sha256, &result, |current| {
-                if current.sandbox.credential != self.credential
-                    || current.credential_renewal
-                        != self
-                            .renewed_credential
-                            .as_ref()
-                            .map(|authority| authority.generation)
-                {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                let authority = super::reopen_owned::ReopenAuthority {
-                    lease: &current.lease,
-                    originating_fence: ctx.lease.originating_fence(),
-                    owner_epoch: ctx.owner_epoch,
-                    runtime: current.receiver,
-                    attempt: super::reopen_owned::ReopenAttempt::Revive,
-                    now_ms,
-                };
-                let verified = self
-                    .dispatched
-                    .verify_publication(&authority, &current.runtime, &current.agents)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                let reopen = VerifiedReviveBatch {
-                    sandbox: current.sandbox,
-                    agents: current.agents,
-                    runtime: authority.runtime,
-                    handle: current.runtime,
-                    renewed_credential: self.renewed_credential,
-                    verified,
-                };
-                let mutation = reopen.prepare_publication(at)?;
-                Ok((mutation, reopen.verified.acknowledged_tombstones().to_vec()))
-            })
+            .publish_retained_revive(
+                ctx,
+                &self.payload_sha256,
+                &result,
+                self.credential_custody
+                    .as_ref()
+                    .map(|(custody, authority)| (custody.as_ref(), authority)),
+                |current| {
+                    if current.sandbox.credential != self.credential
+                        || current.credential_renewal
+                            != self
+                                .renewed_credential
+                                .as_ref()
+                                .map(|authority| authority.generation)
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    let authority = super::reopen_owned::ReopenAuthority {
+                        lease: &current.lease,
+                        originating_fence: ctx.lease.originating_fence(),
+                        owner_epoch: ctx.owner_epoch,
+                        runtime: current.receiver,
+                        attempt: super::reopen_owned::ReopenAttempt::Revive,
+                        now_ms,
+                    };
+                    let verified = self
+                        .dispatched
+                        .verify_publication(&authority, &current.runtime, &current.agents)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    let reopen = VerifiedReviveBatch {
+                        sandbox: current.sandbox,
+                        agents: current.agents,
+                        runtime: authority.runtime,
+                        handle: current.runtime,
+                        renewed_credential: self.renewed_credential,
+                        verified,
+                    };
+                    let mutation = reopen.prepare_publication(at)?;
+                    Ok((mutation, reopen.verified.acknowledged_tombstones().to_vec()))
+                },
+            )
             .await
     }
 }
@@ -270,7 +282,7 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         managed: &crate::sandbox::credential::ManagedSandboxCredentials,
-        custody: &crate::store::MongoSandboxCredentialStore,
+        custody: &std::sync::Arc<crate::store::MongoSandboxCredentialStore>,
     ) -> std::result::Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
 
@@ -346,6 +358,7 @@ impl SandboxWorker {
                 .ok_or(PhaseBError::Fatal)?;
             (material, None)
         };
+        let delivered_authority = material.authority.clone();
         let credential = CredentialPlan {
             value: RuntimeCredential::new(material.value.expose()),
             custody_generation: Some(material.authority.generation),
@@ -420,6 +433,7 @@ impl SandboxWorker {
             .await
             .map_err(retained_phase_b_error)?;
         dispatched.renewed_credential = renewed_credential;
+        dispatched.credential_custody = Some((custody.clone(), delivered_authority));
         Ok(dispatched)
     }
 
@@ -920,6 +934,7 @@ impl SandboxWorker {
                     payload_sha256: dispatch.payload_sha256,
                     credential: sandbox.credential.clone(),
                     renewed_credential: None,
+                    credential_custody: None,
                     dispatched,
                 })
             }

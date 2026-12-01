@@ -1098,6 +1098,10 @@ impl MongoSandboxStore {
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
         dispatch_sha256: &str,
         receipt_sha256: &str,
+        credential: Option<(
+            &crate::store::MongoSandboxCredentialStore,
+            &layer2_core::sandbox::SandboxCredentialAuthority,
+        )>,
         verify: impl FnOnce(
             CurrentRevivePublication,
         ) -> Result<
@@ -1245,6 +1249,22 @@ impl MongoSandboxStore {
                 FenceCheck::Current => {}
                 FenceCheck::StaleFence => return Err(conflict()),
                 FenceCheck::Superseded => return Err(conflict()),
+            }
+            if let Some((custody, authority)) = credential {
+                let material = custody.get_in_session(&current.id, authority.generation, session)
+                    .await
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
+                    .ok_or_else(conflict)?;
+                if material.sandbox_id != current.id
+                    || material.owner != current.owner
+                    || material.source != current.credential.source
+                    || material.authority != *authority
+                    || !material.matches_source()
+                    || !material.matches_connection(&current)
+                    || mutation.sandbox.credential.current.as_ref() != Some(authority)
+                {
+                    return Err(conflict());
+                }
             }
             let next = &mutation.sandbox;
             let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
