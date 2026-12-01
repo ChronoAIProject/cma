@@ -39,47 +39,90 @@ fn connection_recovery_request(agent: &Agent) -> AgentConnectionRecoveryRequest 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
+    use layer2_core::agent_ownership::{ScopedCursor, WorkScope, PROTOCOL_VERSION};
+
     let (client, name) = database("agent_connection_recovery").await;
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let ready = idle_connection_fixture(&store, "recovery_ready", AgentStatus::Ready).await;
     let working = idle_connection_fixture(&store, "recovery_working", AgentStatus::Working).await;
     let paused = idle_connection_fixture(&store, "recovery_paused", AgentStatus::Paused).await;
+    let mut buckets = [&ready, &working, &paused]
+        .map(|agent| layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()))
+        .to_vec();
+    buckets.sort_unstable();
+    buckets.dedup();
+    let scope = WorkScope {
+        member_instance_id: "recovery-a",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
 
     let first = store
-        .live_agent_connections(&PageRequest::new(2, None).unwrap())
+        .live_agent_connections_in(&scope, None, 2)
         .await
         .unwrap();
-    assert_eq!(first.items.len(), 2);
+    assert_eq!(first.candidates.len(), 2);
+    let cursor = first.next.as_ref().unwrap();
+    assert_eq!(cursor.placement_revision, scope.placement_revision);
+    let stale_cursor = ScopedCursor {
+        placement_revision: scope.placement_revision + 1,
+        after: cursor.after.clone(),
+    };
+    assert!(matches!(
+        store
+            .live_agent_connections_in(&scope, Some(&stale_cursor), 2)
+            .await,
+        Err(SandboxStoreError::InvalidPage)
+    ));
     let second = store
-        .live_agent_connections(&PageRequest::new(2, first.next).unwrap())
+        .live_agent_connections_in(&scope, Some(cursor), 2)
         .await
         .unwrap();
     assert!(second.next.is_none());
-    let scanned: Vec<_> = first.items.into_iter().chain(second.items).collect();
+    let scanned: Vec<_> = first
+        .candidates
+        .into_iter()
+        .chain(second.candidates)
+        .collect();
     assert_eq!(scanned.len(), 3);
     for (agent, eligible) in [(&ready, true), (&working, true), (&paused, false)] {
-        let mut matching = scanned.iter().filter(|row| row.agent_id == agent.id);
+        let mut matching = scanned.iter().filter(|row| row.id.agent_id == agent.id);
         let candidate = matching.next().expect("live Agent appears in the scan");
         assert!(matching.next().is_none());
+        assert!(scope.accepts(candidate));
         assert_eq!(candidate.sandbox_id, agent.sandbox_id);
-        assert_eq!(candidate.revision, agent.revision);
+        assert_eq!(candidate.id.sandbox_id, agent.sandbox_id);
+        assert_eq!(candidate.id.revision, agent.revision);
         assert_eq!(
-            Some(candidate.conversation_id.as_str()),
+            Some(candidate.id.conversation_id.as_str()),
             agent.conversation.conversation_id.as_deref()
         );
         assert_eq!(
-            Some(candidate.runtime_generation),
+            Some(candidate.id.runtime_generation),
             agent.conversation.runtime_generation
         );
-        assert_eq!(candidate.recovery_eligible, eligible);
+        assert_eq!(candidate.id.recovery_eligible, eligible);
     }
-
+    let candidate = scanned
+        .iter()
+        .find(|row| row.id.agent_id == working.id)
+        .unwrap();
     let request = connection_recovery_request(&working);
+    let mut obsolete = candidate.clone();
+    obsolete.placement_revision += 1;
+    assert_eq!(
+        store
+            .schedule_agent_connection_recovery_in(&scope, &obsolete, request.clone())
+            .await
+            .unwrap(),
+        AgentConnectionRecoveryOutcome::Superseded
+    );
     let mut obsolete = request.clone();
     obsolete.runtime_generation += 1;
     assert_eq!(
         store
-            .schedule_agent_connection_recovery(obsolete)
+            .schedule_agent_connection_recovery_in(&scope, candidate, obsolete)
             .await
             .unwrap(),
         AgentConnectionRecoveryOutcome::Superseded
@@ -88,10 +131,16 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
         store.get_agent(&working.id).await.unwrap().as_ref(),
         Some(&working)
     );
-    let left = store.schedule_agent_connection_recovery(request.clone());
+
     let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let right = peer.schedule_agent_connection_recovery(request.clone());
-    let (left, right) = tokio::join!(left, right);
+    let peer_scope = WorkScope {
+        member_instance_id: "recovery-b",
+        ..scope
+    };
+    let (left, right) = tokio::join!(
+        store.schedule_agent_connection_recovery_in(&scope, candidate, request.clone()),
+        peer.schedule_agent_connection_recovery_in(&peer_scope, candidate, request.clone())
+    );
     let outcomes = [left.unwrap(), right.unwrap()];
     assert_eq!(
         outcomes
@@ -107,19 +156,19 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
             .count(),
         1
     );
-    let scheduled = store.get_agent(&working.id).await.unwrap().unwrap();
+    let scheduled = peer.get_agent(&working.id).await.unwrap().unwrap();
     assert_eq!(scheduled.status, AgentStatus::Working);
     assert_eq!(scheduled.conversation, working.conversation);
     assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(scheduled.work.next_fence, working.work.next_fence);
     assert_eq!(scheduled.revision, working.revision + 1);
     assert_eq!(
-        peer.schedule_agent_connection_recovery(request)
+        peer.schedule_agent_connection_recovery_in(&peer_scope, candidate, request)
             .await
             .unwrap(),
         AgentConnectionRecoveryOutcome::AlreadyScheduled
     );
-    assert_eq!(peer.get_agent(&working.id).await.unwrap(), Some(scheduled));
-
+    assert_eq!(store.get_agent(&working.id).await.unwrap(), Some(scheduled));
     client.database(&name).drop().await.unwrap();
 }
 
