@@ -277,7 +277,10 @@ pub(in crate::store) async fn pin_effect_target(
     let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
     {
         doc! {"$or": [
-            {"workspace_effect_target": {"$exists": false}},
+            {
+                "workspace_effect_target": {"$exists": false},
+                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+            },
             {"workspace_effect_target": &target},
         ]}
     } else {

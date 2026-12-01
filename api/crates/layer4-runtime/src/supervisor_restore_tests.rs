@@ -701,4 +701,51 @@ done
             assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
         }
     }
+
+    #[tokio::test]
+    async fn v4_batch_successor_reloads_conversations_before_receipting() {
+        let (mut fixture, original, mut request) = retained_batch().await;
+        let first: RestoreAndReopenBatchResponse =
+            receipt(&original, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &first).unwrap();
+        for slot in ["left", "right"] {
+            // Reap the old processes without clearing their durable writer records.
+            original
+                .bridge(slot)
+                .await
+                .unwrap()
+                .terminate()
+                .await
+                .unwrap();
+        }
+        drop(original);
+
+        fixture.config.generation += 1;
+        let successor = fixture.start_before_sweeper().await;
+        assert!(successor.bridge("left").await.is_none());
+        assert!(successor.bridge("right").await.is_none());
+        assert!(
+            !super::post(&successor, RESTORE_AND_REOPEN_BATCH_PATH, &request)
+                .await
+                .0
+                .is_success()
+        );
+
+        let provenance = request.provenance.as_mut().unwrap();
+        provenance.runtime.generation = fixture.config.generation;
+        provenance.runtime.boot_id = successor.boot_id().into();
+        request.authority_fence += 1;
+        let replay: RestoreAndReopenBatchResponse =
+            receipt(&successor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &replay).unwrap();
+        assert_eq!(replay.receipt, first.receipt);
+        assert!(successor.bridge("left").await.is_some());
+        assert!(successor.bridge("right").await.is_some());
+        for slot in ["left", "right", "bad"] {
+            assert_eq!(
+                std::fs::read(fixture.root.join(slot)).unwrap(),
+                b"load\nload\n"
+            );
+        }
+    }
 }

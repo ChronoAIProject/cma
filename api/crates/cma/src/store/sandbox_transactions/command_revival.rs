@@ -206,6 +206,7 @@ impl MongoSandboxStore {
         layer2_core::sandbox::lifecycle::ActiveOpLease,
         layer2_core::sandbox::Agent,
         layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+        Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
     ) {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
         use crate::store::sandbox_maintenance::mongo_integration_tests::{
@@ -216,6 +217,7 @@ impl MongoSandboxStore {
         };
         use layer2_core::sandbox::agent_io::AgentCommandStore;
         use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
+        use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 
         let paused = self
             .seed_retained_paused_sandbox("sbx_retained_batch")
@@ -244,6 +246,35 @@ impl MongoSandboxStore {
             Err(ApplyError::Domain(error)) => panic!("retained reopen admission: {error}"),
             Err(ApplyError::Driver(error)) => panic!("retained reopen admission: {error}"),
         };
+        let tombstone = RetainedDirectoryTombstone {
+            home_identity: reviving
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+            incarnation_id: "wkt_retired".into(),
+            path: "/home/cma/retired".into(),
+        };
+        let entry = mongodb::bson::serialize_to_document(&tombstone).unwrap();
+        let seeded = self
+            .sandboxes
+            .update_one(
+                doc! { "_id": reviving.id.as_str() },
+                doc! { "$set": { "pending_dir_tombstones": [entry] } },
+            )
+            .session(&mut tx)
+            .await
+            .unwrap();
+        assert_eq!(seeded.matched_count, 1);
+        let requested = match self
+            .read_retained_reopen_tombstones(&mut tx, &reviving, lease.op_fence)
+            .await
+        {
+            Ok(entries) => entries,
+            Err(ApplyError::Domain(error)) => panic!("read retained reopen tombstones: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("read retained reopen tombstones: {error}"),
+        };
+        assert_eq!(requested, [tombstone]);
         assert!(matches!(
             commit_transaction(&mut tx).await,
             CommitOutcome::Committed
@@ -251,7 +282,7 @@ impl MongoSandboxStore {
         // The command arrives during Reviving and joins this exact operation.
         let request = live_request(&agent, &reviving, "first-retained-input");
         let command = record(self.reserve_command(request).await.unwrap());
-        (reviving, lease, agent, command)
+        (reviving, lease, agent, command, requested)
     }
 
     pub(crate) async fn replace_reopen_fixture_owner(

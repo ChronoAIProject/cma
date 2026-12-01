@@ -8,6 +8,7 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::AgentSlot;
 
 use super::agent::receipts::SlotBinding;
+use super::workspace_reconciliation::verified_writer_worktree;
 use super::Supervisor;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -273,16 +274,9 @@ fn require_tombstone_writers_stopped(
         let Some(binding) = SlotBinding::read(config, &slot)? else {
             continue;
         };
-        if binding.writer.is_none() {
+        let Some(worktree) = verified_writer_worktree(config, &binding)? else {
             continue;
-        }
-        safe_component(&binding.worktree.workspace, "workspace")?;
-        safe_component(&binding.worktree.name, "worktree")?;
-        let worktree = crate::worktree::expected_path(
-            &config.home,
-            &binding.worktree.workspace,
-            &binding.worktree.name,
-        );
+        };
         let home = config.agent_home(slot.as_str());
         if targets.iter().any(|(tombstone, _)| {
             let path = Path::new(&tombstone.path);

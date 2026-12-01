@@ -320,7 +320,8 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             || parent.retirement_archive_pending()
             || parent.lifecycle.checkpoint_capture.is_some()
             || parent.status == SandboxStatus::Rotating
-            || parent.defers_lifecycle_workspace(current)
+            || (parent.defers_lifecycle_workspace(current)
+                && !current.profile_bootstrap_is_ready(parent))
         {
             return Ok(None);
         }
@@ -377,7 +378,8 @@ impl InMemorySandboxStore {
             || parent.retirement_archive_pending()
             || !current.work.is_due(now)
             || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.defers_lifecycle_workspace(current)
+            || (parent.defers_lifecycle_workspace(current)
+                && !current.profile_bootstrap_is_ready(parent))
             || parent.status == SandboxStatus::Rotating
         {
             return Ok(None);

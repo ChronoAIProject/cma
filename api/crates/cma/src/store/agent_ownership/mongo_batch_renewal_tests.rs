@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
 use layer2_core::agent_ownership::RenewalBatch;
 use mongodb::options::ClientOptions;
 
@@ -24,7 +25,7 @@ fn parent_assigned_to(member: &str, membership: &Membership) -> SandboxId {
     (0..layer2_core::SHARD_BUCKET_COUNT)
         .map(|index| SandboxId(format!("batch-parent-{index}")))
         .find(|parent| {
-            crate::agent_manager::shard_router::preferred_member(parent, membership)
+            preferred_member(parent, membership)
                 .unwrap()
                 .is_some_and(|preferred| preferred.instance_id == member)
         })
@@ -758,11 +759,12 @@ async fn containment_and_default_both_use_bulk_renewal() {
         let hints = coordinator.maintain().await.unwrap();
         assert_eq!(hints.len(), 4);
         let membership = store.membership().await.unwrap();
-        // At least one hint must move an Agent the former placement would keep.
+        // At least one handoff depends on the stored parent rather than the Agent ID.
         assert!(hints.iter().any(|authority| {
-            candidates(&authority.token.agent_id, &membership, Some(INSTANCE)).unwrap()[0]
-                .instance_id
-                == INSTANCE
+            let unrelated_parent = SandboxId(authority.token.agent_id.as_str().into());
+            preferred_member(&unrelated_parent, &membership)
+                .unwrap()
+                .is_some_and(|preferred| preferred.instance_id == INSTANCE)
         }));
         for authority in hints {
             assert!(authority.is_current());
@@ -771,6 +773,10 @@ async fn containment_and_default_both_use_bulk_renewal() {
                 .expect("handoff uses persisted lineage");
             assert_eq!(target.sandbox_id, parent);
             assert_eq!(target.agent_id, authority.token.agent_id);
+            let preferred = preferred_member(&target.sandbox_id, &membership)
+                .unwrap()
+                .unwrap();
+            assert_eq!(preferred.instance_id, peer);
         }
         store.database.drop().await.unwrap();
     }
