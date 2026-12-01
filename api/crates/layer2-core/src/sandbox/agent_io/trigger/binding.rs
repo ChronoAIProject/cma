@@ -58,6 +58,7 @@ impl TriggerFirstMessageBinding {
         parent: &Sandbox,
         policy: ResourcePolicyFence,
         owner: ResourceOwner,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
         let protocol = launch
             .input_protocol
@@ -90,6 +91,7 @@ impl TriggerFirstMessageBinding {
                 reference: launch.id.to_string(),
             },
             format!("trigger-first:{}", launch.id),
+            ids,
         )?;
         binding.launch_id = Some(launch.id.clone());
         binding.protocol = Some(protocol);
@@ -103,6 +105,7 @@ impl TriggerFirstMessageBinding {
         parent: &Sandbox,
         policy: ResourcePolicyFence,
         owner: ResourceOwner,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
         let AgentOrigin::Lifecycle { operation_id } = &admission.origin else {
             return Err(CommandLedgerError::Invalid);
@@ -128,6 +131,7 @@ impl TriggerFirstMessageBinding {
                 reference: operation_id.clone(),
             },
             format!("onboarding-first:{}", agent.creation_key),
+            ids,
         )?;
         binding_and_request.0.onboarding = Some(Onboarding {
             operation_id: operation_id.clone(),
@@ -148,6 +152,7 @@ impl TriggerFirstMessageBinding {
         actor: AgentActor,
         source: AgentCommandSource,
         authority_id: String,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
         let first = agent
             .conversation
@@ -204,7 +209,7 @@ impl TriggerFirstMessageBinding {
             envelope: AgentCommandEnvelope {
                 continuation: None,
                 schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: AgentCommandId::generate(),
+                command_id: ids.0,
                 agent_id: agent.id.clone(),
                 owner,
                 actor,
@@ -222,7 +227,7 @@ impl TriggerFirstMessageBinding {
                 command,
             },
             key_sha256: command_key_digest(&binding_key)?,
-            response_id: Some(AgentResponseId::generate()),
+            response_id: Some(ids.1),
             admitted_at: admission.event_at.clone(),
             queue_deadline,
             queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
