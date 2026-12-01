@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use super::state::{runtime_home, safe_identity, successful_commands};
+use super::state::{runtime_home, runtime_identity, safe_identity, successful_commands};
 use super::{process, workspace, MemoryRuntime};
 use crate::wire::v4::{
     AgentFault, AgentReopenOutcome, BootstrapRuntimePayload, BootstrapRuntimeReceipt, CommandPlan,
     CredentialPlan, RestoreAndReopenBatchPayload, RestoreAndReopenBatchReceipt,
+    RetainedDirectoryTombstone,
 };
 use crate::AdapterError;
 
@@ -122,32 +124,58 @@ pub(super) fn restore_and_reopen(
     }
 
     // Validate every tombstone before making any changes.
-    let tombstones = request
-        .pending_dir_tombstones
+    let identity = runtime_identity(runtime)?;
+    let protected_paths: Vec<_> = request
+        .agents
         .iter()
-        .map(|path| tombstone(runtime_home(runtime), path))
-        .collect::<crate::Result<Vec<_>>>()?;
+        .flat_map(|agent| [&agent.cwd, &agent.home])
+        .chain(
+            runtime
+                .worktrees
+                .values()
+                .filter(|resource| {
+                    runtime
+                        .agents
+                        .get(&resource.agent_id)
+                        .is_some_and(|agent| agent.running)
+                })
+                .flat_map(|resource| [&resource.worktree_path, &resource.home]),
+        )
+        .collect();
+    let mut tombstones = Vec::new();
+    for entry in &request.pending_dir_tombstones {
+        if let Some(target) = tombstone(runtime, &identity.home_identity, entry)? {
+            if protected_paths
+                .iter()
+                .any(|protected| Path::new(protected).starts_with(&entry.path))
+            {
+                return Err(AdapterError::Rejected(
+                    "tombstone overlaps a retained or live slot".into(),
+                ));
+            }
+            tombstones.push(target);
+        }
+    }
     for target in tombstones {
         match target {
             Tombstone::Workspace(name) => {
-                let slots: Vec<_> = runtime
-                    .worktrees
-                    .iter()
-                    .filter(|((workspace, _), _)| workspace == name)
-                    .map(|(_, resource)| resource.agent_id.clone())
-                    .collect();
-                for slot in slots {
-                    process::purge(runtime, &slot);
-                }
+                runtime.worktrees.retain(|(workspace, _), resource| {
+                    if workspace != name {
+                        return true;
+                    }
+                    runtime.worktree_incarnations.remove(&resource.agent_id);
+                    false
+                });
                 workspace::retire(runtime, name);
             }
             Tombstone::Worktree(workspace, name) => {
-                if let Some(resource) = runtime.worktrees.get(&(workspace.into(), name.into())) {
-                    let slot = resource.agent_id.clone();
-                    process::purge(runtime, &slot);
+                if let Some(resource) = runtime.worktrees.remove(&(workspace.into(), name.into())) {
+                    runtime.worktree_incarnations.remove(&resource.agent_id);
                 }
             }
-            Tombstone::Agent(slot) => process::purge(runtime, &crate::AgentSlot(slot.into())),
+            Tombstone::Agent(slot) => {
+                runtime.homes.remove(&crate::AgentSlot::new(slot));
+            }
         }
     }
     publish_credential(runtime, &request.credential);
@@ -174,19 +202,54 @@ enum Tombstone<'a> {
     Agent(&'a str),
 }
 
-fn tombstone<'a>(home: &str, path: &'a str) -> crate::Result<Tombstone<'a>> {
-    let parts = path
-        .strip_prefix(home)
+fn tombstone<'a>(
+    runtime: &MemoryRuntime,
+    home_identity: &str,
+    entry: &'a RetainedDirectoryTombstone,
+) -> crate::Result<Option<Tombstone<'a>>> {
+    if entry.home_identity != home_identity {
+        return Err(AdapterError::Rejected(
+            "tombstone names another retained home".into(),
+        ));
+    }
+    let incarnation = &entry.incarnation_id;
+    if !safe_identity(incarnation) {
+        return Err(AdapterError::Rejected(
+            "invalid retained directory incarnation".into(),
+        ));
+    }
+    let parts = entry
+        .path
+        .strip_prefix(runtime_home(runtime))
         .and_then(|suffix| suffix.strip_prefix('/'))
         .map(|relative| relative.split('/').collect::<Vec<_>>());
     match parts.as_deref() {
-        Some([name]) if safe_identity(name) => Ok(Tombstone::Workspace(name)),
+        Some([name]) if safe_identity(name) => Ok(runtime
+            .workspaces
+            .get(*name)
+            .filter(|workspace| workspace.workspace_id == *incarnation)
+            .map(|_| Tombstone::Workspace(name))),
         Some([workspace, ".worktrees", name])
             if safe_identity(workspace) && safe_identity(name) =>
         {
-            Ok(Tombstone::Worktree(workspace, name))
+            let Some(resource) = runtime
+                .worktrees
+                .get(&((*workspace).into(), (*name).into()))
+            else {
+                return Ok(None);
+            };
+            let current = runtime
+                .worktree_incarnations
+                .get(&resource.agent_id)
+                .ok_or_else(|| {
+                    AdapterError::Rejected("worktree incarnation is unconfirmed".into())
+                })?;
+            Ok((current == incarnation).then_some(Tombstone::Worktree(workspace, name)))
         }
-        Some([".cma", "agents", slot, "home"]) if safe_identity(slot) => Ok(Tombstone::Agent(slot)),
+        Some([".cma", "agents", slot, "home"]) if *slot == incarnation => Ok(runtime
+            .homes
+            .contains_key(&crate::AgentSlot::new(*slot))
+            .then_some(Tombstone::Agent(slot))),
         _ => Err(AdapterError::Rejected(
             "invalid retained directory tombstone".into(),
         )),
