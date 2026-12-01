@@ -9,7 +9,7 @@ use crate::{
     mutation_ledger::{Fenced, Mutation, MutationLifetime},
     supervisor::MutationObservation,
 };
-use layer3_adapter::wire::{v4::AgentStartupAccessTool, FencedReceipt, FencedRequest};
+use layer3_adapter::wire::{AgentStartupAccessTool, FencedReceipt, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
 
 tokio::task_local! {

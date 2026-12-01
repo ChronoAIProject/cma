@@ -169,8 +169,8 @@ impl HostedAccessToolBinding {
         )
     }
 
-    pub(super) fn startup_tool(&self) -> crate::wire::v4::AgentStartupAccessTool {
-        crate::wire::v4::AgentStartupAccessTool::new(self.endpoint.clone(), self.credential.clone())
+    pub(super) fn startup_tool(&self) -> crate::wire::AgentStartupAccessTool {
+        crate::wire::AgentStartupAccessTool::new(self.endpoint.clone(), self.credential.clone())
     }
 
     pub(super) fn clone_admitted(
