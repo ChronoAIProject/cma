@@ -19,7 +19,6 @@ use crate::lanes;
 mod agent_resources;
 #[path = "link_workspace_recovery_tests.rs"]
 mod workspace_recovery;
-use sha2::{Digest as _, Sha256};
 
 fn add_worktree_request(request: WorktreeRequest) -> RequestFrame {
     RequestFrame::AddWorktree(FencedRequest::new(1, request))
