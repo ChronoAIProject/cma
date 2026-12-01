@@ -2,90 +2,156 @@ use super::*;
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryClass, WorkRetryFailure};
 use std::time::{Duration, SystemTime};
 
-fn stamp(seconds: u64) -> String {
-    layer2_core::rfc3339_at(
-        SystemTime::UNIX_EPOCH
-            + Duration::from_secs(layer2_core::seconds_from_rfc3339(NOW).unwrap() + seconds),
-    )
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() {
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::agent_ownership::{
+        Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use std::collections::BTreeSet;
+
     let (client, name) = database("retry_policy_agent").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (_, _, mut current) = claimed_agent_work_fixture(&store, "retry_policy").await;
-    // The existing fixture establishes the lineage and initial log evidence.
-    current.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
-    current.work.step = AgentWorkStep::CloseProcess;
-    replace_agent_fixture(&store, &current).await;
-    let mut seconds = 0;
-    for attempt in 0..14 {
-        let fence = current.work.lease.as_ref().unwrap().fence;
-        let decision = work_retry_policy(
-            WorkRetryClass::Maintenance,
-            WorkRetryFailure::Transient,
-            current.work.attempts,
-            Duration::from_secs(30),
+    let ready = ready_conversation_fixture(&store, "retry_policy").await;
+    let admitted = store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let current = admitted.agent();
+    assert_eq!(current.status, AgentStatus::Stopping);
+    let mut authority = Authority::new(
+        OwnershipToken {
+            agent_id: current.id.clone(),
+            instance_id: "worker".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + Duration::from_secs(120),
+    );
+    let candidate = ScopedCandidate {
+        id: current.id.clone(),
+        sandbox_id: current.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(current.sandbox_id.as_str()),
+        placement_revision: 1,
+    };
+    let buckets = [candidate.shard_id];
+    let initial_scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let (mut current, _, _, _, mut lease, _, _) = authority
+        .run(store.claim_scoped_agent_control(&initial_scope, &candidate, SystemTime::now()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    let origin = lease.originating_fence();
+    let history = store.agent_log(&current.id, 0, 20).await.unwrap();
+    let mut member = "worker";
+    let mut store = store;
+    for attempt in 0..14_u32 {
+        assert_eq!(current.work.attempts, attempt);
+        assert_eq!(
+            authority
+                .run(store.retry_scoped_agent_control(
+                    &current,
+                    &lease,
+                    history.last(),
+                    "agent_runtime_unavailable",
+                    Duration::from_secs(30),
+                ))
+                .await
+                .unwrap()
+                .unwrap(),
+            TransitionOutcome::Applied
         );
-        let due = seconds + decision.delay.as_secs();
-        let mut next = current.clone();
-        next.work.retry("worker", fence, stamp(due)).unwrap();
-        next.revision += 1;
-        next.updated_at = stamp(seconds);
-        next.conversation.last_seq += 1;
-        store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: current.revision,
-                holder: "worker".into(),
-                fence,
-                agent: next.clone(),
-                worktree: None,
-                appended_at: stamp(seconds),
-                sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepFailed {
-                    step: current.work.step,
-                    failure: TypedFailure {
-                        class: "agent_runtime_unavailable".into(),
-                        detail: "fixture".into(),
-                    },
-                }],
-            })
-            .await
-            .unwrap();
         let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-        assert_eq!(reopened.get_agent(&current.id).await.unwrap(), Some(next));
+        let saved = reopened.get_agent(&current.id).await.unwrap().unwrap();
+        assert_eq!(saved.revision, current.revision + 1);
+        assert_eq!(saved.work.attempts, attempt + 1);
+        assert_eq!(saved.conversation, current.conversation);
+        assert_eq!(
+            reopened.agent_log(&current.id, 0, 20).await.unwrap(),
+            history
+        );
+        let updated = layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap();
+        let due_seconds = layer2_core::seconds_from_rfc3339(&saved.work.ready_at).unwrap();
+        let expected_delay = 30_u64.saturating_mul(1 << attempt.min(4)).min(300);
+        assert_eq!(due_seconds - updated, expected_delay);
+        let due = SystemTime::UNIX_EPOCH + Duration::from_secs(due_seconds);
+        let scope = WorkScope {
+            member_instance_id: member,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
         assert!(reopened
-            .due_agent_work(&stamp(due - 1), 10)
+            .due_scoped_agent_controls(&scope, due - Duration::from_secs(1), 10, &BTreeSet::new())
             .await
             .unwrap()
             .is_empty());
         assert_eq!(
-            reopened.due_agent_work(&stamp(due), 10).await.unwrap(),
-            vec![current.id.clone()]
+            reopened
+                .due_scoped_agent_controls(&scope, due, 10, &BTreeSet::new())
+                .await
+                .unwrap(),
+            vec![candidate.clone()]
         );
-        current = reopened
-            .claim_agent_work(&current.id, "worker", stamp(due), stamp(due + 60))
+        let (next, _, _, _, renewed, _, _) = authority
+            .run(reopened.claim_scoped_agent_control(&scope, &candidate, due))
             .await
             .unwrap()
+            .unwrap()
             .unwrap();
-        assert_eq!(current.work.attempts, attempt + 1);
+        assert_eq!(next.work.attempts, attempt + 1);
+        assert_eq!(renewed.op_id, lease.op_id);
+        assert_eq!(renewed.originating_fence(), origin);
+        current = next;
+        lease = renewed;
         if attempt == 12 {
-            let stale = current.clone();
-            current = reopened
-                .claim_agent_work(&current.id, "worker", stamp(due + 60), stamp(due + 120))
+            // Expire only this fixture's exact operation lease on Mongo's clock.
+            let matched = reopened.agents.update_one(
+                doc! {"_id": current.id.as_str(), "op_lease": mongodb::bson::serialize_to_bson(&lease).unwrap()},
+                doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+            ).await.unwrap();
+            assert_eq!(matched.matched_count, 1);
+            member = "replacement";
+            authority = Authority::new(
+                OwnershipToken {
+                    agent_id: current.id.clone(),
+                    instance_id: member.into(),
+                    epoch: 2,
+                    protocol: PROTOCOL_VERSION,
+                },
+                tokio::time::Instant::now() + Duration::from_secs(120),
+            );
+            let replacement = WorkScope {
+                member_instance_id: member,
+                ..scope
+            };
+            let (next, _, _, _, takeover, _, _) = authority
+                .run(reopened.claim_scoped_agent_control(&replacement, &candidate, due))
                 .await
                 .unwrap()
+                .unwrap()
                 .unwrap();
-            assert!(
-                current.work.lease.as_ref().unwrap().fence
-                    > stale.work.lease.as_ref().unwrap().fence
-            );
-            assert_eq!(current.work.attempts, stale.work.attempts);
-            seconds = due + 60;
-        } else {
-            seconds = due;
+            assert!(takeover.op_fence > lease.op_fence);
+            assert_eq!(takeover.op_id, lease.op_id);
+            assert_eq!(takeover.originating_fence(), origin);
+            assert_eq!(next.work.attempts, current.work.attempts);
+            current = next;
+            lease = takeover;
         }
+        store = reopened;
     }
     client.database(&name).drop().await.unwrap();
 }

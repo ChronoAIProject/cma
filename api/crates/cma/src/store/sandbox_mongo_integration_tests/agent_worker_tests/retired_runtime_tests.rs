@@ -75,7 +75,6 @@ async fn retired_delete_cleanup_is_parent_fenced_and_rejects_unsafe_parent_evide
             .advance("worker", fence, AgentWorkStep::RemoveHome, NOW.into())
             .unwrap();
         next.revision += 1;
-        next.conversation.last_seq += 1;
         let worktree_revision = worktree.revision;
         worktree.transition(WorktreeStatus::Removing).unwrap();
         let result = store
@@ -90,9 +89,7 @@ async fn retired_delete_cleanup_is_parent_fenced_and_rejects_unsafe_parent_evide
                 }),
                 appended_at: NOW.into(),
                 sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::EnsureProcessClosed,
-                }],
+                agent_logs: Vec::new(),
             })
             .await;
         let after_parent = store
@@ -108,7 +105,12 @@ async fn retired_delete_cleanup_is_parent_fenced_and_rejects_unsafe_parent_evide
                 Some(next.clone())
             );
             assert_eq!(next.work.receipts, claimed.work.receipts);
-            assert_eq!(store.agent_log(&claimed.id, 0, 10).await.unwrap().len(), 1);
+            assert_eq!(next.conversation, claimed.conversation);
+            assert!(store
+                .agent_log(&claimed.id, 0, 10)
+                .await
+                .unwrap()
+                .is_empty());
             assert_eq!(
                 after_parent.get_i64("runtime_writer_claim_fence").unwrap(),
                 before_parent
@@ -203,7 +205,6 @@ async fn retired_runtime_close_is_parent_fenced_and_rejects_unsafe_parent_eviden
             .advance("worker", fence, AgentWorkStep::PublishStopped, NOW.into())
             .unwrap();
         next.revision += 1;
-        next.conversation.last_seq += 1;
         let mutation = AgentWorkMutation {
             expected_agent_revision: claimed.revision,
             holder: "worker".into(),
@@ -212,9 +213,7 @@ async fn retired_runtime_close_is_parent_fenced_and_rejects_unsafe_parent_eviden
             worktree: None,
             appended_at: NOW.into(),
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::CloseProcess,
-            }],
+            agent_logs: Vec::new(),
         };
         let result = store.commit_agent_work(mutation).await;
         let after_parent = store
@@ -230,7 +229,12 @@ async fn retired_runtime_close_is_parent_fenced_and_rejects_unsafe_parent_eviden
                 Some(next.clone())
             );
             assert_eq!(next.work.receipts, claimed.work.receipts);
-            assert_eq!(store.agent_log(&claimed.id, 0, 10).await.unwrap().len(), 1);
+            assert_eq!(next.conversation, claimed.conversation);
+            assert!(store
+                .agent_log(&claimed.id, 0, 10)
+                .await
+                .unwrap()
+                .is_empty());
             assert_eq!(
                 after_parent.get_i64("runtime_writer_claim_fence").unwrap(),
                 before_parent
