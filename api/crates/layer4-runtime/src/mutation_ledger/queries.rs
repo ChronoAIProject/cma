@@ -1,17 +1,24 @@
 //! Read-only point/range queries: terminal history is never recovery work.
+#[cfg(test)]
 use std::sync::Arc;
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
-use super::{authority, invalid, journal, storage_error, Ledger};
+#[cfg(test)]
+use super::{authority, journal};
+use super::{invalid, storage_error, Ledger};
 use crate::failure::Result;
+#[cfg(test)]
 use crate::mutation_authority as v1;
+#[cfg(test)]
 use crate::mutation_journal::{process_history, Operation, Record, Status, Subject};
 
+#[cfg(test)]
 pub(super) const STARTED_PAGE: &str = "SELECT identity,record FROM operations INDEXED BY outstanding WHERE scope=? AND status IN (0,1) AND status=1 AND operation_id>? ORDER BY operation_id LIMIT 64";
 
 pub(crate) enum ProcessFilter {
+    #[cfg(test)]
     Any,
     Agent(String),
     Worktree(String),
@@ -33,31 +40,17 @@ pub(crate) struct Snapshot {
 }
 
 impl Ledger {
+    #[cfg(test)]
     pub(crate) async fn admitted(&self, operation: Operation) -> Result<bool> {
         Ok(self.read_status(operation).await?.is_some())
     }
 
+    #[cfg(test)]
     pub(crate) async fn completed(&self, operation: Operation) -> Result<bool> {
         Ok(self.read_status(operation).await? == Some(Status::Completed))
     }
 
-    pub(crate) async fn find_operation(
-        &self,
-        operation_id: String,
-        scope_subject: Subject,
-    ) -> Result<Option<Record>> {
-        self.verify()?;
-        let config = Arc::clone(&self.config);
-        self.storage
-            .call(move |db| {
-                let scope = crate::mutation_scope::generation(&config, &scope_subject)
-                    .unwrap_or(0)
-                    .to_be_bytes();
-                journal::load_id(db, &config, &scope, &operation_id)
-            })
-            .await
-    }
-
+    #[cfg(test)]
     async fn read_status(&self, operation: Operation) -> Result<Option<Status>> {
         self.verify()?;
         crate::mutation_journal::validate_operation(&self.config, &operation)?;
@@ -77,6 +70,7 @@ impl Ledger {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn recovery_fence(&self, operation: Operation) -> Result<Option<u64>> {
         self.verify()?;
         crate::mutation_journal::validate_operation(&self.config, &operation)?;
@@ -109,17 +103,7 @@ impl Ledger {
             .await
     }
 
-    pub(crate) async fn has_process_writer(&self, key: v1::ResourceKey) -> Result<bool> {
-        self.verify()?;
-        let config = Arc::clone(&self.config);
-        self.storage
-            .call(move |db| {
-                let scope = config.generation.to_be_bytes();
-                Ok(!authority::load(db, &config, &key, &scope)?.is_empty())
-            })
-            .await
-    }
-
+    #[cfg(test)]
     pub(crate) async fn started_page(&self, generation: u64, after: String) -> Result<Vec<Record>> {
         self.verify()?;
         if (generation != 0
@@ -181,6 +165,7 @@ impl Ledger {
             .to_be_bytes();
         self.storage.call(move |db| {
             let result=match filter {
+                #[cfg(test)]
                 ProcessFilter::Any=>db.query_row("SELECT EXISTS(SELECT 1 FROM logical_processes WHERE scope=?)",[scope.as_slice()],|r|r.get(0)),
                 ProcessFilter::Agent(agent)=>db.query_row("SELECT EXISTS(SELECT 1 FROM logical_processes WHERE scope=? AND agent=?)",params![scope.as_slice(),bounded(agent)?],|r|r.get(0)),
                 ProcessFilter::Worktree(cwd)=>db.query_row("SELECT EXISTS(SELECT 1 FROM logical_processes WHERE scope=? AND cwd=?)",params![scope.as_slice(),bounded(cwd)?],|r|r.get(0)),
