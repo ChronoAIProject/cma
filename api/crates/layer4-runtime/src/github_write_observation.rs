@@ -6,7 +6,10 @@ use axum::{
 use layer3_adapter::GithubCredentialRoute;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::time::Instant;
+
+static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy)]
 pub(in crate::upstream) enum Phase {
@@ -60,7 +63,7 @@ impl<'a> WriteObservation<'a> {
             connection_id.map(|id| format!("{:x}", Sha256::digest(id.as_bytes())));
         let span = tracing::debug_span!(
             "github_write",
-            attempt = %uuid::Uuid::new_v4(),
+            attempt = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed),
             connection_sha256 = connection_sha256.as_deref(),
             credential_generation = generation,
             caller_budget_known = false,

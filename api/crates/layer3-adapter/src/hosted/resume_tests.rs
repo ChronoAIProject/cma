@@ -1,13 +1,9 @@
 use super::*;
-use crate::hosted::{HostedAgentOpenSettings, HostedBackend, HostedDeployment};
+use crate::hosted::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest,
-};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
 use std::sync::Mutex;
-use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct ResumeBackend(Mutex<Vec<(ProviderSandboxRequest, ProviderSandboxRequest)>>);
@@ -33,15 +29,12 @@ impl HostedBackend for ResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume must not issue a control request")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("resume must not open an Agent")
+        _: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        panic!("resume must not issue a runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("resume must not delete the retained runtime")
@@ -248,14 +241,11 @@ impl HostedBackend for HomeResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume only")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
         panic!("resume only")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {

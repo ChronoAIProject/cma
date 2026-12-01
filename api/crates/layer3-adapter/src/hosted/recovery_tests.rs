@@ -1,9 +1,7 @@
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::{
-    AdapterError, CredentialFrame, InstallRequest, RestoreBootstrapRequest, RestoreRequest,
-    RuntimeAdoptionRequest, RuntimeCredential, RuntimeImage, RuntimeProvisionRequest,
-    SandboxAdapter, SandboxSpec, WorkspaceRequest, WorkspaceSource, RUNTIME_CONTRACT_LABEL,
-    RUNTIME_CONTRACT_VERSION,
+    AdapterError, RuntimeAdoptionRequest, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter,
+    SandboxSpec, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 
 use super::{HostedDeployment, InMemoryHostedBackend};
@@ -173,165 +171,87 @@ async fn new_deployment_adopts_the_exact_persisted_old_image_before_rotation() {
 }
 
 #[tokio::test]
-async fn restore_bootstrap_replays_exactly_and_fences_work_until_exact_restore() {
-    let backend = InMemoryHostedBackend::default();
-    let adapter = adapter(backend.clone(), "runtime:new");
-    let original = adapter.provision(&spec()).await.unwrap();
-    adapter
-        .run_install(
-            &original,
-            &InstallRequest::new("initial-install", Vec::new()),
-        )
-        .await
-        .unwrap();
-    adapter
-        .deliver_credential(
-            &original,
-            CredentialFrame {
-                operation_id: "initial-credential".into(),
-                value: RuntimeCredential::new("opaque-runtime-key"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-        )
-        .await
-        .unwrap();
-    let checkpoint = adapter
-        .checkpoint(
-            &original,
-            &crate::CheckpointRequest {
-                epoch: 1,
-                exclusions: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
-    let handle = adapter
-        .provision_runtime(&RuntimeProvisionRequest::new(2, spec()))
-        .await
-        .unwrap();
-    let restore = RestoreRequest {
-        object_reference: checkpoint.object_reference,
-        sha256: checkpoint.sha256,
-    };
-    let bootstrap = RestoreBootstrapRequest::new(
-        "sandbox:sbx-recovery:restore-bootstrap:v1",
-        "sbx-recovery",
-        restore.clone(),
-    );
-    backend.lose_next_response(crate::wire::WireOperation::BootstrapRestore);
-    assert!(matches!(
-        adapter.bootstrap_restore(&handle, &bootstrap).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-    let receipt = adapter
-        .bootstrap_restore(&handle, &bootstrap)
-        .await
-        .unwrap();
-    assert_eq!(
-        adapter
-            .bootstrap_restore(&handle, &bootstrap)
-            .await
-            .unwrap(),
-        receipt
-    );
+async fn retained_reopen_replays_exactly_and_rejects_another_home() {
+    use super::memory::lifecycle_tests::{bootstrap_request, fixture};
+    use super::receipt_tests::open_request;
+    use crate::wire::{v4::*, FencedRequest};
+    use crate::RuntimeCredential;
 
-    let install = adapter
-        .run_install(
-            &handle,
-            &InstallRequest::new("must-not-run", vec!["false".into()]),
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(install, AdapterError::Rejected(_)));
+    let (adapter, backend, handle, receiver) = fixture().await;
     adapter
-        .deliver_credential(
-            &handle,
-            CredentialFrame {
-                operation_id: "credential-replacement".into(),
-                value: RuntimeCredential::new("secret"),
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "retained-reopen"))
+        .await
+        .unwrap();
+    let open = open_request(&receiver);
+    let opened = adapter.open_agent_complete(&handle, &open).await.unwrap();
+    let running = backend.snapshot(&handle).await.unwrap();
+    let mut stop_origin = open.provenance.clone().unwrap();
+    stop_origin.originating_fence = 2;
+    let stop = FencedRequest::new_v4(
+        2,
+        StopAgentPayload {
+            rt_op_id: "b".repeat(64),
+            slot: opened.receipt.resources.agent_id.clone(),
+        },
+        stop_origin,
+    );
+    adapter.stop_agent(&handle, &stop).await.unwrap();
+    let mut reopen = FencedRequest::new_v4(
+        3,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: "c".repeat(64),
+            credential: CredentialPlan {
+                value: RuntimeCredential::new("fixture-reopen-credential"),
                 custody_generation: Some(2),
                 github_route: None,
             },
-        )
-        .await
-        .unwrap();
+            pending_dir_tombstones: vec![],
+            agents: vec![ReopenAgent {
+                agent_id: opened.receipt.resources.agent_id.clone(),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                cwd: opened.receipt.resources.worktree_path,
+                home: opened.receipt.resources.home,
+                launch: open.request.launch,
+            }],
+        },
+        MutationProvenance {
+            originating_fence: 3,
+            runtime: receiver,
+            workspace_id: None,
+        },
+    );
+    let before = backend.snapshot(&handle).await.unwrap();
 
-    let blocked = adapter
-        .prepare_workspace(
-            &handle,
-            &WorkspaceRequest::new(
-                "workspace:wks-blocked:prepare:v1",
-                "wks-blocked",
-                "blocked",
-                WorkspaceSource::Init,
-            ),
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(blocked, AdapterError::Rejected(_)));
-
-    let mut changed = restore.clone();
-    changed.sha256 = "b".repeat(64);
-    changed.object_reference = format!("home-{}.cma", changed.sha256);
-    assert!(matches!(
-        adapter.restore(&handle, &changed).await,
-        Err(AdapterError::Rejected(_))
-    ));
-    adapter.restore(&handle, &restore).await.unwrap();
-    adapter
-        .prepare_workspace(
-            &handle,
-            &WorkspaceRequest::new(
-                "workspace:wks-after-restore:prepare:v1",
-                "wks-after-restore",
-                "after-restore",
-                WorkspaceSource::Init,
-            ),
-        )
-        .await
-        .unwrap();
-    adapter.restore(&handle, &restore).await.unwrap();
-    assert!(backend
-        .snapshot(&handle)
-        .await
+    let mut wrong_home = reopen.clone();
+    wrong_home
+        .provenance
+        .as_mut()
         .unwrap()
-        .workspaces
-        .contains_key("after-restore"));
-}
+        .runtime
+        .home_identity = "d".repeat(43);
+    assert_eq!(
+        adapter.restore_and_reopen_batch(&handle, &wrong_home).await,
+        Err(AdapterError::AccessRevoked)
+    );
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
 
-#[tokio::test]
-async fn missing_archive_is_not_acknowledged_as_a_successful_restore() {
-    let backend = InMemoryHostedBackend::default();
-    let adapter = adapter(backend, "runtime:new");
-    let handle = adapter.provision(&spec()).await.unwrap();
-    adapter
-        .run_install(&handle, &InstallRequest::new("install", Vec::new()))
+    let first = adapter
+        .restore_and_reopen_batch(&handle, &reopen)
         .await
         .unwrap();
-    adapter
-        .deliver_credential(
-            &handle,
-            CredentialFrame {
-                operation_id: "credential".into(),
-                value: RuntimeCredential::new("opaque-runtime-key"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-        )
+    assert_eq!(
+        first.receipt.agents,
+        vec![AgentReopenOutcome::Reopened(Reopened {
+            agent_id: opened.receipt.resources.agent_id,
+            conversation_id: opened.receipt.conversation_id,
+        })]
+    );
+    reopen.authority_fence = 4;
+    let replay = adapter
+        .restore_and_reopen_batch(&handle, &reopen)
         .await
         .unwrap();
-    let digest = "a".repeat(64);
-    assert!(matches!(
-        adapter
-            .restore(
-                &handle,
-                &RestoreRequest {
-                    object_reference: format!("home-{digest}.cma"),
-                    sha256: digest,
-                }
-            )
-            .await,
-        Err(AdapterError::Rejected(_))
-    ));
+    assert_eq!(replay.authority_fence, 4);
+    assert_eq!(replay.receipt, first.receipt);
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), running);
 }

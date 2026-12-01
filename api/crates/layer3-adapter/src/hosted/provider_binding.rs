@@ -30,6 +30,7 @@ impl ProviderHostedControlTransport {
             .ok_or_else(|| AdapterError::Unavailable("runtime has no sandbox binding".into()))
     }
 
+    #[cfg(test)]
     pub(super) async fn archive(
         &self,
         handle: &RuntimeHandle,
@@ -94,11 +95,14 @@ impl ProviderHostedControlTransport {
                 .as_ref()
                 .map(|factory| factory.for_sandbox(sandbox_id))
                 .transpose()?;
+            #[cfg(not(test))]
+            drop(store);
             state.bindings.insert(
                 handle.clone(),
                 BoundRuntime {
                     sandbox_id: sandbox_id.into(),
                     request_sha256: None,
+                    #[cfg(test)]
                     store,
                 },
             );

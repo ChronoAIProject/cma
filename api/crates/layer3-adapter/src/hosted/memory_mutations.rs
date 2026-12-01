@@ -1,388 +1,338 @@
-use super::state::{
-    fingerprint, refused, remember_operation, replay_operation, runtime_home, safe_identity,
-    safe_name, valid_sha256,
+use super::state::{self, require_credential, runtime_home, safe_identity, safe_name};
+use super::{
+    process, HostedBackend, HostedMutation, HostedMutationReceipt, InMemoryHostedBackend,
+    MemoryRuntime,
 };
-use super::{authority, MemoryRuntime};
-use crate::wire::{
-    AgentHomeReceipt, AgentHomeRemoveReceipt, FencedReceipt, FencedRequest, ResponseFrame,
-    WireOperation,
+use crate::wire::v4::{
+    self, AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, PreparedAgentResources,
 };
-use crate::{
-    AgentHomePlan, AgentHomeRemoveRequest, WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt,
-    WorktreeRequest,
-};
+use crate::{AdapterError, AgentHomePlan, RuntimeHandle};
 
-#[cfg(test)]
-#[path = "memory_skill_tests.rs"]
-mod skill_tests;
-
-pub(super) fn add_worktree(
-    runtime: &mut MemoryRuntime,
-    request: FencedRequest<WorktreeRequest>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::AddWorktree;
-    let authority_fence = request.authority_fence;
-    let request = request.request;
-    let expected = format!("worktree:{}:{}:add:v1", request.workspace, request.name);
-    validate(
-        request.has_valid_sha256(),
-        request.operation_id == expected,
-        operation,
-    )?;
-    let payload = fingerprint(&request)?;
-    authority::admit(
-        runtime,
-        authority::ResourceKey::Worktree(request.workspace.clone(), request.name.clone()),
-        authority::Disposition::Present,
-        authority_fence,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )?;
-    if let Some(response) = replay_operation(
-        runtime,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::AddWorktree(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = authority_fence;
-        return Ok(ResponseFrame::AddWorktree(response));
+impl InMemoryHostedBackend {
+    /// Route fixture wrappers through the same admission and effect as the typed methods.
+    pub(super) async fn dispatch_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        match request {
+            HostedMutation::Bootstrap(request) => self
+                .bootstrap_runtime(handle, request)
+                .await
+                .map(HostedMutationReceipt::Bootstrap),
+            HostedMutation::InitializeWorkspace(request) => self
+                .initialize_workspace(handle, request)
+                .await
+                .map(HostedMutationReceipt::InitializeWorkspace),
+            HostedMutation::RemoveWorkspace(request) => self
+                .remove_workspace(handle, request)
+                .await
+                .map(HostedMutationReceipt::RemoveWorkspace),
+            HostedMutation::OpenComplete(request) => self
+                .open_agent_complete(handle, request)
+                .await
+                .map(HostedMutationReceipt::OpenComplete),
+            HostedMutation::PurgeSlot(request) => self
+                .purge_agent_slot(handle, request)
+                .await
+                .map(HostedMutationReceipt::PurgeSlot),
+            HostedMutation::RestoreAndReopen(request) => self
+                .restore_and_reopen_batch(handle, request)
+                .await
+                .map(HostedMutationReceipt::RestoreAndReopen),
+            HostedMutation::PrepareResources(request) => self
+                .prepare_agent_resources(handle, request)
+                .await
+                .map(HostedMutationReceipt::PrepareResources),
+            HostedMutation::Restart(request) => self
+                .restart_agent(handle, request)
+                .await
+                .map(HostedMutationReceipt::Restart),
+            HostedMutation::Stop(request) => self
+                .stop_agent(handle, request)
+                .await
+                .map(HostedMutationReceipt::Stop),
+            HostedMutation::InstallSkill(request) => self
+                .install_skill(handle, request)
+                .await
+                .map(HostedMutationReceipt::InstallSkill),
+            HostedMutation::RotateCredential(request) => self
+                .rotate_credential(handle, request)
+                .await
+                .map(HostedMutationReceipt::RotateCredential),
+        }
     }
-    if !safe_name(&request.name)
-        || !runtime.workspaces.contains_key(&request.workspace)
+}
+
+pub(super) fn plan_resources(
+    runtime: &MemoryRuntime,
+    plan: &AgentResourcePlan,
+    worktree_operation: &str,
+) -> crate::Result<PreparedAgentResources> {
+    let key = (plan.worktree.workspace.clone(), plan.worktree.name.clone());
+    if runtime.homes.contains_key(&plan.agent_id)
+        || runtime.worktrees.contains_key(&key)
         || runtime
-            .worktrees
-            .contains_key(&(request.workspace.clone(), request.name.clone()))
+            .agents
+            .get(&plan.agent_id)
+            .is_some_and(|agent| agent.running)
     {
-        return refused(operation, "invalid_or_existing_worktree");
+        return Err(AdapterError::Rejected(
+            "agent slot or worktree is unavailable".into(),
+        ));
     }
-    let receipt = WorktreeReceipt {
-        operation_id: request.operation_id.clone(),
-        request_sha256: request.request_sha256.clone(),
-        workspace: request.workspace.clone(),
-        name: request.name.clone(),
-        path: format!(
+    expected_resources(runtime, plan, worktree_operation)
+}
+
+pub(super) fn expected_resources(
+    runtime: &MemoryRuntime,
+    plan: &AgentResourcePlan,
+    worktree_operation: &str,
+) -> crate::Result<PreparedAgentResources> {
+    if !safe_identity(plan.agent_id.as_str())
+        || !safe_identity(&plan.worktree.workspace)
+        || !safe_identity(&plan.worktree.name)
+        || runtime.purged_slots.contains(&plan.agent_id)
+    {
+        return Err(AdapterError::Rejected(
+            "invalid or purged agent slot".into(),
+        ));
+    }
+    let workspace = runtime
+        .workspaces
+        .get(&plan.worktree.workspace)
+        .ok_or_else(|| AdapterError::Rejected("agent workspace is absent".into()))?;
+    let base_commit = if plan.base == "HEAD" || plan.base.is_empty() {
+        workspace.resolved_commit.clone()
+    } else if crate::hosted::reply::valid_git_commit(&plan.base) {
+        plan.base.clone()
+    } else {
+        return Err(AdapterError::Rejected(
+            "agent worktree base is unresolved".into(),
+        ));
+    };
+    validate_home(plan)?;
+    Ok(PreparedAgentResources {
+        agent_id: plan.agent_id.clone(),
+        worktree_path: format!(
             "{}/{}/.worktrees/{}",
             runtime_home(runtime),
-            request.workspace,
-            request.name
+            plan.worktree.workspace,
+            plan.worktree.name
         ),
-        branch: format!("cma/{}", request.name),
-        base_commit: request.base,
-    };
-    runtime
-        .worktrees
-        .insert((request.workspace, request.name), receipt.clone());
-    finish(
-        runtime,
-        request.operation_id,
-        request.request_sha256,
-        payload,
-        ResponseFrame::AddWorktree(FencedReceipt::new(authority_fence, receipt)),
-    )
+        branch: format!("cma/{}-{worktree_operation}", plan.worktree.name),
+        base_commit,
+        home: process::expected_home(runtime, &plan.agent_id),
+    })
 }
 
-pub(super) fn remove_worktree(
-    runtime: &mut MemoryRuntime,
-    request: FencedRequest<WorktreeRef>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::RemoveWorktree;
-    let authority_fence = request.authority_fence;
-    let request = request.request;
-    let expected = format!("worktree:{}:{}:remove:v1", request.workspace, request.name);
-    validate(
-        request.has_valid_sha256(),
-        request.operation_id == expected
-            && safe_identity(&request.workspace)
-            && safe_identity(&request.name),
-        operation,
-    )?;
-    let payload = fingerprint(&request)?;
-    authority::admit(
-        runtime,
-        authority::ResourceKey::Worktree(request.workspace.clone(), request.name.clone()),
-        authority::Disposition::Absent,
-        authority_fence,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )?;
-    let path = format!(
-        "{}/{}/.worktrees/{}",
-        runtime_home(runtime),
-        request.workspace,
-        request.name
-    );
-    if runtime
-        .agents
-        .values()
-        .any(|agent| agent.running && agent.launch.cwd == path)
+fn validate_home(plan: &AgentResourcePlan) -> crate::Result<()> {
+    let mut paths = std::collections::BTreeSet::new();
+    if plan
+        .files
+        .iter()
+        .map(|file| &file.path)
+        .chain(plan.symlinks.iter().map(|link| &link.path))
+        .any(|path| path.split('/').any(|part| !safe_name(part)) || !paths.insert(path))
+        || plan.skills.iter().any(|skill| !safe_identity(&skill.id))
     {
-        return refused(operation, "worktree_agent_open");
+        return Err(AdapterError::Rejected(
+            "invalid agent home destination".into(),
+        ));
     }
-    if let Some(response) = replay_operation(
-        runtime,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::RemoveWorktree(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = authority_fence;
-        return Ok(ResponseFrame::RemoveWorktree(response));
-    }
-    let key = (request.workspace.clone(), request.name.clone());
-    runtime.worktrees.remove(&key);
-    let response = ResponseFrame::RemoveWorktree(FencedReceipt::new(
-        authority_fence,
-        WorktreeRemoveReceipt {
-            operation_id: request.operation_id.clone(),
-            request_sha256: request.request_sha256.clone(),
-            workspace: request.workspace,
-            name: request.name,
-        },
-    ));
-    finish(
-        runtime,
-        request.operation_id,
-        request.request_sha256,
-        payload,
-        response,
-    )
+    Ok(())
 }
 
-pub(super) fn materialize_home(
+pub(super) fn publish_resources(
     runtime: &mut MemoryRuntime,
-    plan: FencedRequest<AgentHomePlan>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::MaterializeAgentHome;
-    let authority_fence = plan.authority_fence;
-    let plan = plan.request;
-    let expected = format!("agent:{}:home:create:v1", plan.agent_id.as_str());
-    validate(
-        valid_sha256(&plan.request_sha256),
-        plan.operation_id == expected,
-        operation,
-    )?;
-    let payload = plan.payload_sha256();
-    authority::admit(
-        runtime,
-        authority::ResourceKey::AgentHome(plan.agent_id.clone()),
-        authority::Disposition::Present,
-        authority_fence,
-        &plan.operation_id,
-        &plan.request_sha256,
-        &payload,
-        operation,
-    )?;
-    if let Some(response) = replay_operation(
-        runtime,
-        &plan.operation_id,
-        &plan.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::MaterializeAgentHome(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = authority_fence;
-        return Ok(ResponseFrame::MaterializeAgentHome(response));
-    }
-    if plan.agent_id.0.is_empty() || runtime.homes.contains_key(&plan.agent_id) {
-        return refused(operation, "invalid_or_existing_agent_home");
-    }
-    let receipt = AgentHomeReceipt {
-        operation_id: plan.operation_id.clone(),
-        request_sha256: plan.request_sha256.clone(),
+    rt_op_id: &str,
+    plan: &AgentResourcePlan,
+    resources: &PreparedAgentResources,
+) {
+    let mut home = AgentHomePlan {
+        operation_id: rt_op_id.to_owned(),
+        request_sha256: String::new(),
         agent_id: plan.agent_id.clone(),
-        path: format!(
-            "{}/.cma/agents/{}/home",
-            runtime_home(runtime),
-            plan.agent_id.as_str()
-        ),
+        files: plan.files.clone(),
+        symlinks: plan.symlinks.clone(),
+        skills: plan.skills.clone(),
     };
-    runtime.homes.insert(plan.agent_id.clone(), plan);
-    finish(
-        runtime,
-        receipt.operation_id.clone(),
-        receipt.request_sha256.clone(),
-        payload,
-        ResponseFrame::MaterializeAgentHome(FencedReceipt::new(authority_fence, receipt)),
-    )
-}
-
-pub(super) fn remove_home(
-    runtime: &mut MemoryRuntime,
-    request: FencedRequest<AgentHomeRemoveRequest>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::RemoveAgentHome;
-    let authority_fence = request.authority_fence;
-    let request = request.request;
-    let expected = format!("agent:{}:home:remove:v1", request.agent_id.as_str());
-    validate(
-        request.has_valid_sha256(),
-        request.operation_id == expected && safe_identity(request.agent_id.as_str()),
-        operation,
-    )?;
-    let payload = fingerprint(&request)?;
-    authority::admit(
-        runtime,
-        authority::ResourceKey::AgentHome(request.agent_id.clone()),
-        authority::Disposition::Absent,
-        authority_fence,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )?;
-    if runtime
-        .agents
-        .get(&request.agent_id)
-        .is_some_and(|agent| agent.running)
-    {
-        return refused(operation, "agent_running");
-    }
-    if let Some(response) = replay_operation(
-        runtime,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::RemoveAgentHome(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = authority_fence;
-        return Ok(ResponseFrame::RemoveAgentHome(response));
-    }
-    runtime.homes.remove(&request.agent_id);
-    let response = ResponseFrame::RemoveAgentHome(FencedReceipt::new(
-        authority_fence,
-        AgentHomeRemoveReceipt {
-            operation_id: request.operation_id.clone(),
-            request_sha256: request.request_sha256.clone(),
-            agent_id: request.agent_id.clone(),
-        },
-    ));
-    finish(
-        runtime,
-        request.operation_id,
-        request.request_sha256,
-        payload,
-        response,
-    )
-}
-
-pub(super) fn finish(
-    runtime: &mut MemoryRuntime,
-    operation_id: String,
-    request_sha256: String,
-    payload_sha256: String,
-    response: ResponseFrame,
-) -> crate::Result<ResponseFrame> {
-    remember_operation(
-        runtime,
-        operation_id,
-        request_sha256,
-        payload_sha256,
-        response.clone(),
+    home.request_sha256 = home.payload_sha256();
+    runtime.homes.insert(plan.agent_id.clone(), home);
+    runtime.worktrees.insert(
+        (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
+        resources.clone(),
     );
-    Ok(response)
-}
-
-pub(super) fn validate(
-    digest_valid: bool,
-    identity_valid: bool,
-    operation: WireOperation,
-) -> crate::Result<()> {
-    if digest_valid && identity_valid {
-        Ok(())
-    } else {
-        refused(operation, "operation_request_invalid")
-    }
 }
 
 pub(super) fn install_skill(
     runtime: &mut MemoryRuntime,
-    fenced: FencedRequest<crate::AgentSkillInstallRequest>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::InstallAgentSkill;
-    let fence = fenced.authority_fence;
-    let request = fenced.request;
-    validate(
-        request.has_valid_sha256(),
-        request.operation_id == request.expected_operation_id(),
-        operation,
-    )?;
-    let payload = request.request_sha256.clone();
-    authority::admit(
-        runtime,
-        authority::ResourceKey::AgentSkill(request.agent_id.clone(), request.skill.id.clone()),
-        authority::Disposition::Present,
-        fence,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )?;
-    if let Some(response) = replay_operation(
-        runtime,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::InstallAgentSkill(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = fence;
-        return Ok(ResponseFrame::InstallAgentSkill(response));
+    payload: &InstallSkillPayload,
+) -> crate::Result<InstallSkillReceipt> {
+    require_credential(runtime)?;
+    let request = &payload.install;
+    if !request.has_valid_sha256()
+        || !safe_identity(request.agent_id.as_str())
+        || !safe_identity(&request.skill.id)
+    {
+        return Err(AdapterError::Rejected("invalid skill installation".into()));
     }
-    let Some(home) = runtime.homes.get_mut(&request.agent_id) else {
-        return refused(operation, "agent_home_missing");
-    };
-    if !safe_name(&request.skill.id) {
-        return refused(operation, "skill_destination_invalid");
-    }
-    match &request.upgrade {
-        Some(upgrade) => {
-            let Some(previous) = home.skills.iter_mut().find(|s| s.id == request.skill.id) else {
-                return Err(crate::AdapterError::OperationIdentityConflict(
-                    "agent_skill_upgrade_conflict: previous installation differs".into(),
-                ));
-            };
-            // Initial home plans may omit display names; the runtime proves archive content.
-            if previous.id != upgrade.previous.id
-                || previous.version != upgrade.previous.version
-                || previous.archive_sha256 != upgrade.previous.archive_sha256
-            {
-                return Err(crate::AdapterError::OperationIdentityConflict(
-                    "agent_skill_upgrade_conflict: previous installation differs".into(),
-                ));
-            }
+    let home = runtime
+        .homes
+        .get_mut(&request.agent_id)
+        .ok_or_else(|| AdapterError::Rejected("agent home is missing".into()))?;
+    let installed = home
+        .skills
+        .iter_mut()
+        .find(|skill| skill.id == request.skill.id);
+    match (&request.upgrade, installed) {
+        (Some(upgrade), Some(previous))
+            if previous.id == upgrade.previous.id
+                && previous.version == upgrade.previous.version
+                && previous.archive_sha256 == upgrade.previous.archive_sha256 =>
+        {
             *previous = request.skill.clone();
         }
-        None => {
-            if home.skills.iter().any(|s| s.id == request.skill.id) {
-                return refused(operation, "skill_destination_exists");
-            }
-            home.skills.push(request.skill.clone());
+        (None, None) => home.skills.push(request.skill.clone()),
+        _ => {
+            return Err(AdapterError::OperationIdentityConflict(
+                "existing agent skill differs from the requested predecessor".into(),
+            ));
         }
     }
-    let receipt = crate::AgentSkillInstallReceipt::from_request(&request);
-    finish(
-        runtime,
-        request.operation_id,
-        request.request_sha256,
-        payload,
-        ResponseFrame::InstallAgentSkill(FencedReceipt::new(fence, receipt)),
-    )
+    Ok(InstallSkillReceipt {
+        rt_op_id: payload.rt_op_id.clone(),
+        installed: crate::AgentSkillInstallReceipt::from_request(request),
+    })
+}
+
+pub(super) trait MutationPayload {
+    fn rt_op_id(&self) -> &str;
+    fn fingerprint(&self) -> crate::Result<String>;
+
+    fn workspace_name(&self) -> Option<&str> {
+        None
+    }
+}
+
+macro_rules! mutation_payload {
+    ($kind:ident) => {
+        impl MutationPayload for v4::$kind {
+            fn rt_op_id(&self) -> &str {
+                &self.rt_op_id
+            }
+
+            fn fingerprint(&self) -> crate::Result<String> {
+                state::fingerprint(self)
+            }
+        }
+    };
+    ($kind:ident, $payload:ident => $fingerprint:expr) => {
+        impl MutationPayload for v4::$kind {
+            fn rt_op_id(&self) -> &str {
+                &self.rt_op_id
+            }
+
+            fn fingerprint(&self) -> crate::Result<String> {
+                let $payload = self;
+                state::fingerprint(&$fingerprint)
+            }
+        }
+    };
+}
+
+mutation_payload!(InitializeWorkspacePayload);
+mutation_payload!(RemoveWorkspacePayload);
+impl MutationPayload for v4::OpenAgentCompletePayload {
+    fn rt_op_id(&self) -> &str {
+        &self.rt_op_id
+    }
+
+    fn fingerprint(&self) -> crate::Result<String> {
+        state::fingerprint(self)
+    }
+
+    fn workspace_name(&self) -> Option<&str> {
+        Some(&self.resources.worktree.workspace)
+    }
+}
+
+impl MutationPayload for v4::PurgeAgentSlotPayload {
+    fn rt_op_id(&self) -> &str {
+        &self.rt_op_id
+    }
+
+    fn fingerprint(&self) -> crate::Result<String> {
+        state::fingerprint(self)
+    }
+
+    fn workspace_name(&self) -> Option<&str> {
+        self.worktree
+            .as_ref()
+            .map(|worktree| worktree.workspace.as_str())
+    }
+}
+mutation_payload!(RestartAgentPayload);
+mutation_payload!(StopAgentPayload);
+mutation_payload!(BootstrapRuntimePayload, payload => (
+    &payload.rt_op_id,
+    credential_identity(&payload.credential),
+    &payload.install,
+    &payload.default_workspace,
+));
+mutation_payload!(RestoreAndReopenBatchPayload, payload => (
+    &payload.rt_op_id,
+    credential_identity(&payload.credential),
+    &payload.pending_dir_tombstones,
+    &payload.agents,
+));
+impl MutationPayload for v4::PrepareAgentResourcesPayload {
+    fn rt_op_id(&self) -> &str {
+        &self.rt_op_id
+    }
+
+    fn fingerprint(&self) -> crate::Result<String> {
+        state::fingerprint(&(
+            &self.rt_op_id,
+            credential_identity(&self.credential),
+            &self.resources,
+            &self.conversation_id,
+            &self.launch,
+        ))
+    }
+
+    fn workspace_name(&self) -> Option<&str> {
+        Some(&self.resources.worktree.workspace)
+    }
+}
+
+mutation_payload!(RotateCredentialPayload, payload => (
+    &payload.rt_op_id,
+    credential_identity(&payload.credential),
+));
+
+impl MutationPayload for v4::InstallSkillPayload {
+    fn rt_op_id(&self) -> &str {
+        &self.rt_op_id
+    }
+
+    fn fingerprint(&self) -> crate::Result<String> {
+        if !self.install.has_valid_sha256() {
+            return Err(AdapterError::Rejected(
+                "invalid skill content fingerprint".into(),
+            ));
+        }
+        // The capability URL can be refreshed while the archive identity stays pinned.
+        state::fingerprint(&(
+            &self.rt_op_id,
+            &self.install.operation_id,
+            &self.install.request_sha256,
+        ))
+    }
+}
+
+fn credential_identity(
+    credential: &v4::CredentialPlan,
+) -> (Option<u64>, &Option<crate::GithubCredentialRoute>) {
+    (credential.custody_generation, &credential.github_route)
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::wire::v4;
 use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
 
 #[async_trait::async_trait]
@@ -197,6 +198,10 @@ impl SandboxAdapter for HostedAdapter {
         self.inventory_exact().await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        self.backend.runtime_exists_for_sandbox(sandbox_id).await
+    }
+
     async fn adopt_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -208,36 +213,84 @@ impl SandboxAdapter for HostedAdapter {
         self.reclaim_exact(observation).await
     }
 
-    async fn run_install(
+    async fn bootstrap_runtime(
         &self,
         handle: &RuntimeHandle,
-        request: &InstallRequest,
-    ) -> Result<InstallReceipt> {
-        self.run_install_request(handle, request).await
+        request: &v4::BootstrapRuntimeRequest,
+    ) -> Result<v4::BootstrapRuntimeResponse> {
+        self.bootstrap_exact(handle, request).await
     }
 
-    async fn bootstrap_restore(
+    async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
-        request: &RestoreBootstrapRequest,
-    ) -> Result<RestoreBootstrapReceipt> {
-        self.bootstrap_restore_exact(handle, request).await
+        request: &v4::RestoreAndReopenBatchRequest,
+    ) -> Result<v4::RestoreAndReopenBatchResponse> {
+        self.reopen_batch_exact(handle, request).await
     }
 
-    async fn deliver_credential(
+    async fn rotate_credential(
         &self,
         handle: &RuntimeHandle,
-        frame: CredentialFrame,
-    ) -> Result<()> {
-        self.deliver_credential_exact(handle, frame).await
+        request: &v4::RotateCredentialRequest,
+    ) -> Result<v4::RotateCredentialResponse> {
+        self.rotate_credential_exact(handle, request).await
     }
 
-    async fn prepare_workspace(
+    async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,
-        request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt> {
-        workspace::prepare(self, handle, request).await
+        request: &v4::InitializeWorkspaceRequest,
+    ) -> Result<v4::InitializeWorkspaceResponse> {
+        workspace::initialize(self, handle, request).await
+    }
+
+    async fn remove_workspace(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::RemoveWorkspaceRequest,
+    ) -> Result<v4::RemoveWorkspaceResponse> {
+        workspace::remove(self, handle, request).await
+    }
+
+    async fn prepare_agent_resources(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::PrepareAgentResourcesRequest,
+    ) -> Result<v4::PrepareAgentResourcesResponse> {
+        agent_resources::prepare(self, handle, request).await
+    }
+
+    async fn open_agent_complete(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::OpenAgentCompleteRequest,
+    ) -> Result<v4::OpenAgentCompleteResponse> {
+        agent::open_complete(self, handle, request).await
+    }
+
+    async fn restart_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::RestartAgentRequest,
+    ) -> Result<v4::RestartAgentResponse> {
+        agent::restart(self, handle, request).await
+    }
+
+    async fn purge_agent_slot(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::PurgeAgentSlotRequest,
+    ) -> Result<v4::PurgeAgentSlotResponse> {
+        agent::purge(self, handle, request).await
+    }
+
+    async fn stop_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::StopAgentRequest,
+    ) -> Result<v4::StopAgentResponse> {
+        agent::stop(self, handle, request).await
     }
 
     async fn cache_skill_archive(
@@ -257,109 +310,12 @@ impl SandboxAdapter for HostedAdapter {
         }
     }
 
-    async fn recover_workspace_prepare(
+    async fn install_skill(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::WorkspacePrepareRecoveryRequest,
-    ) -> Result<crate::WorkspacePrepareRecoveryReceipt> {
-        workspace::recover_prepare(self, handle, request).await
-    }
-
-    async fn run_workspace_setup(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt> {
-        workspace::setup(self, handle, request).await
-    }
-
-    async fn remove_workspace(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceRemoveRequest,
-    ) -> Result<()> {
-        workspace::remove(self, handle, request).await
-    }
-
-    async fn workspace_removal_support(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> Result<crate::WorkspaceRemovalSupport> {
-        workspace::removal_support(self, handle).await
-    }
-
-    async fn reconcile_workspace_removal(
-        &self,
-        handle: &RuntimeHandle,
-        expected_runtime: &crate::RuntimeStatus,
-        request: &WorkspaceRemoveRequest,
-    ) -> Result<crate::WorkspaceRemovalObservation> {
-        workspace::reconcile_removal(self, handle, expected_runtime, request).await
-    }
-
-    async fn prepare_agent_resources(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        worktree: &WorktreeRequest,
-        home: &AgentHomeRequest,
-    ) -> Result<WorktreeReceipt> {
-        agent_resources::prepare(self, handle, authority_fence, worktree, home).await
-    }
-
-    async fn add_worktree(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt> {
-        agent::add_worktree(self, handle, authority_fence, request).await
-    }
-
-    async fn remove_worktree(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRef,
-    ) -> Result<()> {
-        agent::remove_worktree(self, handle, authority_fence, request).await
-    }
-
-    async fn materialize_agent_home(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRequest,
-    ) -> Result<()> {
-        agent::materialize_home(self, handle, authority_fence, request).await
-    }
-
-    async fn install_agent_skill(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &crate::AgentSkillInstallRequest,
-    ) -> Result<()> {
-        agent::install_skill(self, handle, authority_fence, request).await
-    }
-
-    async fn remove_agent_home(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRemoveRequest,
-    ) -> Result<()> {
-        agent::remove_home(self, handle, authority_fence, request).await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentOpenRequest,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel> {
-        agent::open_agent(self, handle, authority_fence, request, None, updates).await
+        request: &v4::InstallSkillRequest,
+    ) -> Result<v4::InstallSkillResponse> {
+        agent::install_skill(self, handle, request).await
     }
 
     async fn reconnect_agent(
@@ -430,63 +386,12 @@ impl SandboxAdapter for HostedAdapter {
         .await
     }
 
-    async fn close_agent(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentCloseRequest,
-    ) -> Result<()> {
-        agent::close_agent(self, handle, authority_fence, request).await
-    }
-
-    async fn capture_agent(
-        &self,
-        handle: &RuntimeHandle,
-        agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot> {
-        self.capture_agent_exact(handle, agent).await
-    }
-
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
         agent: &AgentSlot,
     ) -> Result<Vec<u8>> {
         self.backend.export_agent_history(handle, agent).await
-    }
-
-    async fn checkpoint(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt> {
-        self.checkpoint_exact(handle, request).await
-    }
-    async fn checkpoint_for_teardown(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<CheckpointHoldReceipt> {
-        self.checkpoint_hold(handle, request, checkpoint::HoldPurpose::Capture)
-            .await
-    }
-    async fn verify_checkpoint_hold(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<CheckpointHoldReceipt> {
-        self.checkpoint_hold(handle, request, checkpoint::HoldPurpose::VerifyPublished)
-            .await
-    }
-    async fn resume_checkpoint_writers(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointWriterResumeRequest,
-    ) -> Result<CheckpointWriterResumeReceipt> {
-        self.resume_checkpoint_writers_exact(handle, request).await
-    }
-    async fn restore(&self, handle: &RuntimeHandle, request: &RestoreRequest) -> Result<()> {
-        self.restore_checkpoint(handle, request).await
     }
 
     async fn resources(&self, handle: &RuntimeHandle) -> Result<ResourceReading> {
