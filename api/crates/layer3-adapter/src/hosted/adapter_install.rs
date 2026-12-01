@@ -1,6 +1,7 @@
 use super::exchange::require_mutation_receipt;
 use super::workspace::validate_published_workspace;
 use super::HostedAdapter;
+use crate::hosted::control_correlation::prepared_install_evidence_matches;
 use crate::hosted::reply::validate_command_receipts;
 use crate::wire::v4::{
     BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, BootstrapRuntimeRequest,
@@ -39,10 +40,7 @@ impl HostedAdapter {
             response.authority_fence,
             &response.receipt.rt_op_id,
         )?;
-        if !super::control_correlation::prepared_install_evidence_matches(
-            &request.request.install,
-            &response.receipt,
-        ) {
+        if !prepared_install_evidence_matches(&request.request.install, &response.receipt) {
             return Err(crate::AdapterError::Rejected(
                 "runtime returned mismatched prepared installation evidence".into(),
             ));
@@ -78,7 +76,6 @@ impl HostedAdapter {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::hosted::memory::lifecycle_tests::{envelope, fixture};
     use crate::wire::v4::{BootstrapPreparedRuntimePayload, CommandPlan};
     use crate::{AdapterError, SandboxAdapter};
