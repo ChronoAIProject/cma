@@ -3,9 +3,11 @@ use super::*;
 use crate::store::agent_log_segments::{
     incarnation, publication, schema, writer_control, writer_gate,
 };
-use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{
+    execution_authority, AgentPlacementTarget, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentLogPublicationIdentity};
-use layer2_core::sandbox::{AgentRuntimeTarget, TypedFailure};
+use layer2_core::sandbox::{AgentRuntimeTarget, SandboxStatus, TypedFailure};
 use mongodb::bson;
 
 async fn allow_segmented_adoption(store: &MongoSandboxStore, agent: &Agent) {
@@ -121,6 +123,177 @@ pub(super) fn loss_identity(agent: &Agent) -> LiveAgentAttachmentIdentity {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RouteObservation {
+    candidate: AgentConnectionRecoveryCandidate,
+    action: ReconnectAction,
+    placement: Option<AgentPlacementTarget>,
+    member: Option<String>,
+}
+
+/// Observe the candidate at the real restart router without replacing its
+/// decision. A scoped call also carries the production execution authority.
+struct ObservedReconnect {
+    store: MongoSandboxStore,
+    inner: Arc<dyn CapacityRecoveryReconnect>,
+    routes: std::sync::Mutex<Vec<RouteObservation>>,
+}
+
+impl ObservedReconnect {
+    fn new(store: &MongoSandboxStore, inner: Arc<dyn CapacityRecoveryReconnect>) -> Arc<Self> {
+        Arc::new(Self {
+            store: store.clone(),
+            inner,
+            routes: Default::default(),
+        })
+    }
+
+    fn take(&self) -> Vec<RouteObservation> {
+        std::mem::take(&mut *self.routes.lock().unwrap())
+    }
+}
+
+#[async_trait::async_trait]
+impl CapacityRecoveryReconnect for ObservedReconnect {
+    async fn route(&self, id: &AgentId) -> Result<ReconnectAction, RecoveryError> {
+        let agent = self
+            .store
+            .get_agent(id)
+            .await
+            .unwrap()
+            .expect("routed Agent exists");
+        let candidate =
+            AgentConnectionRecoveryCandidate::from_agent(&agent).expect("routed live candidate");
+        let authority = execution_authority();
+        let action = self.inner.route(id).await?;
+        self.routes.lock().unwrap().push(RouteObservation {
+            candidate,
+            action,
+            placement: authority
+                .as_ref()
+                .and_then(|authority| authority.placement_target().cloned()),
+            member: authority
+                .as_ref()
+                .map(|authority| authority.token.instance_id.clone()),
+        });
+        Ok(action)
+    }
+}
+
+fn expected_route(agent: &Agent, scoped: bool) -> RouteObservation {
+    let candidate =
+        AgentConnectionRecoveryCandidate::from_agent(agent).expect("eligible retained Agent");
+    assert!(candidate.recovery_eligible);
+    RouteObservation {
+        candidate,
+        action: ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        },
+        placement: scoped.then(|| AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        }),
+        member: scoped.then(|| "current-restart".to_owned()),
+    }
+}
+
+/// Use an unavailable parent to exercise the real scoped recovery admission
+/// and its durable refusal marker without opening a receiver in this fixture.
+async fn assert_scoped_recovery(
+    store: &Arc<MongoSandboxStore>,
+    worker: &Arc<AgentWorker>,
+    observer: &ObservedReconnect,
+    agent: &Agent,
+) {
+    use crate::store::agent_failure_pacing::ConnectionRetryAdmission;
+
+    let placement = store.fixture_agent_placement(agent).await;
+    let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    parent.status = SandboxStatus::Failed;
+    parent.failure = Some(TypedFailure {
+        class: "fixture_parent_failed".into(),
+        detail: "fixture".into(),
+    });
+    parent.revision += 1;
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!row.contains_key("retained_connection_retry_v1"));
+    let buckets = [layer2_core::sandbox_shard_id(placement.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "current-restart",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
+    let page = store
+        .live_agent_connections_in(&scope, None, 100)
+        .await
+        .unwrap();
+    assert!(page.candidates.iter().any(|entry| entry.id == candidate));
+    observer.take();
+    let connections = worker.scoped_connections(store.clone());
+    connections
+        .reconcile_in(&scope, SystemTime::now())
+        .await
+        .unwrap();
+    let routes = observer.take();
+    let target_routes: Vec<_> = routes
+        .into_iter()
+        .filter(|route| route.candidate.agent_id == agent.id)
+        .collect();
+    assert_eq!(target_routes, vec![expected_route(agent, true)]);
+
+    // This marker is written only after the production scoped recovery path
+    // revalidates the complete candidate and admits its parent observation.
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = row
+        .get_document("retained_connection_retry_v1")
+        .expect("exact candidate reached retained recovery");
+    assert_eq!(marker.get_str("class").unwrap(), "agent_parent_not_ready");
+    assert_eq!(
+        marker.get("agent_revision"),
+        Some(&bson::serialize_to_bson(&agent.revision).unwrap())
+    );
+    assert_eq!(
+        marker.get("sandbox_revision"),
+        Some(&bson::serialize_to_bson(&parent.revision).unwrap())
+    );
+    assert_eq!(
+        marker.get("attempts"),
+        Some(&bson::serialize_to_bson(&1_u32).unwrap())
+    );
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate, SystemTime::now())
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
@@ -162,45 +335,72 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
         ReconnectAction::Deferred
     );
 
-    // 2. Missing attachment recovery preserves the Working segmented Agent.
+    let observer = ObservedReconnect::new(&store, router.clone());
+    let worker_store = Arc::new(
+        store
+            .clone()
+            .enable_agent_ownership("current-restart".into())
+            .await
+            .unwrap(),
+    );
+    let coordinator = OwnershipCoordinator::register(
+        worker_store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: "current-restart".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 32,
+        },
+    )
+    .await
+    .unwrap();
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: worker_store.clone(),
+            adapter: Arc::new(CodexAdapter::with_backend(
+                InMemoryHostedBackend::default(),
+                CodexSandboxSpec::default(),
+            )),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(worker_store.clone()),
+            operations: AgentOperationService::new(worker_store.clone(), registry.clone()),
+            registry: registry.clone(),
+        },
+        AgentWorkerConfig::new("current-restart", "capacity-test")
+            .with_ownership(Some(coordinator))
+            .with_parent_not_ready_pacing(true),
+    );
+    worker.install_capacity_restart_for_test(observer.clone());
+
+    // 2. Missing attachment recovery selects the exact Working segmented Agent.
     let working = segmented_agent(&store, "path-missing", AgentStatus::Working).await;
-    let registry = LiveAgentRegistry::default();
-    let handler = loss_handler(&store, router.clone());
+    let handler = loss_handler(&store, observer.clone());
     handler
         .missing_attachment(&runtime_target(&working), &registry)
         .await;
+    assert_eq!(observer.take(), vec![expected_route(&working, false)]);
     let after_missing = store.get_agent(&working.id).await.unwrap().unwrap();
     assert_eq!(after_missing, working);
     assert_eq!(after_missing.status, AgentStatus::Working);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &working).await;
 
-    // 3. The scoped sweep reconciles the retained Ready Agent.
+    // 3. The scoped sweep selects and admits the retained Ready Agent itself.
     let sweep_agent = segmented_agent(&store, "path-reconcile", AgentStatus::Ready).await;
-    let worker = later::support::worker(&store, router.clone());
-    let connections = worker.scoped_connections(Arc::new(store.clone()));
-    let buckets = [layer2_core::sandbox_shard_id(
-        sweep_agent.sandbox_id.as_str(),
-    )];
-    let scope = WorkScope {
-        member_instance_id: "current-restart",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
-    assert!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
-            .await
-            .unwrap()
-            >= 1
-    );
+    assert_scoped_recovery(&worker_store, &worker, &observer, &sweep_agent).await;
     let after_sweep = store.get_agent(&sweep_agent.id).await.unwrap().unwrap();
     assert_eq!(after_sweep, sweep_agent);
 
-    // 4. Connection loss preserves the original Working Agent for reconciliation.
+    // 4. Connection loss routes the original Working Agent to reconciliation.
     let lost_agent = segmented_agent(&store, "path-lost", AgentStatus::Working).await;
     handler.connection_lost(loss_identity(&lost_agent)).await;
+    assert_eq!(observer.take(), vec![expected_route(&lost_agent, false)]);
     let after_lost = store.get_agent(&lost_agent.id).await.unwrap().unwrap();
     assert_eq!(after_lost, lost_agent);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &lost_agent).await;
     assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
 
     // 5. Verify the surviving-publication range query uses the compound index
