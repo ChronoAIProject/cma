@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 352,
+  "openapi_operations": 353,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -3334,6 +3334,17 @@
         "invalid_json",
         "json_content_type_required",
         "missing_idempotency_key",
+        "not_authenticated"
+      ]
+    },
+    "GET /api/v1/documents/quota": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/documents/quota.rs# Authenticated account quota and optional owned deletion status.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "document_not_found",
+        "document_unavailable",
+        "invalid_document_request",
         "not_authenticated"
       ]
     },

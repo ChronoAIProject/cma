@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn external_native_bot_capability_is_advertised() {
+async fn channel_configuration_and_native_bot_capabilities_are_advertised() {
     let fixture = Fixture::new().await;
     let response = crate::http::connections::capabilities(
         State(fixture.service()),
@@ -17,7 +17,10 @@ async fn external_native_bot_capability_is_advertised() {
         .await
         .unwrap();
     let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["source_features"], json!(["native_bot_mentions_v1"]));
+    assert_eq!(
+        value["source_features"],
+        json!(["channel_configuration_view_v1", "native_bot_mentions_v1"])
+    );
 }
 
 #[tokio::test]

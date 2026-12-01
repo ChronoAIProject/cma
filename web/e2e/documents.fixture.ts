@@ -49,6 +49,7 @@ export class LocalDocuments {
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
+      if (method === 'GET' && url.pathname === '/api/v1/documents/quota') return route.fallback();
       const body = method === 'GET' ? {} : (request.postDataJSON() as Record<string, unknown>);
       const reply = (json: unknown, status = 200) => route.fulfill({ status, json });
       if (method !== 'GET')

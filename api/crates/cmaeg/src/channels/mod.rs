@@ -5,6 +5,7 @@ mod audit_pages;
 pub mod audit_routing;
 pub mod audit_routing_clear;
 pub mod cache;
+pub(crate) mod configuration_view;
 mod consumers;
 pub mod creation;
 mod custom_execution;

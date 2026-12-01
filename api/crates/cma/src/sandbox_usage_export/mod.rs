@@ -10,6 +10,8 @@ use crate::store::sandbox_usage_export::{
 #[cfg(test)]
 pub(crate) use contract::MissingRange;
 pub(crate) use contract::{Cursor, Receipt};
+#[cfg(test)]
+pub(crate) use worker::SweepCursor;
 pub(crate) use worker::UsageExporter;
 
 #[cfg(test)]

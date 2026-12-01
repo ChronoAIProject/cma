@@ -1,5 +1,5 @@
 import type { CommandOptions, ReadOptions } from './client';
-import type { DocumentShareRecipient } from '@cma/client';
+import type { DocumentQuota, DocumentShareRecipient } from '@cma/client';
 
 export type DocumentPermission = 'read' | 'comment';
 export interface DocumentView {
@@ -66,6 +66,7 @@ export interface DocumentPageOptions extends DocumentReadOptions {
   readonly limit?: number;
 }
 export interface DocumentsClient {
+  quota?(options?: ReadOptions & { readonly deletedDocumentId?: string }): Promise<DocumentQuota>;
   list(
     options?: DocumentPageOptions & {
       readonly scope?: 'all' | 'owned' | 'shared';
@@ -149,10 +150,26 @@ export class DocumentError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly limitReasons: readonly DocumentLimitReason[] = [],
   ) {
     super(message);
     this.name = 'DocumentError';
   }
+}
+
+const documentLimitReasons = [
+  'document_count',
+  'retained_bytes',
+  'retained_objects',
+  'document_source_bytes',
+  'other',
+] as const;
+
+export type DocumentLimitReason = (typeof documentLimitReasons)[number];
+
+export function readDocumentLimitReasons(value: unknown): readonly DocumentLimitReason[] {
+  if (!Array.isArray(value)) return [];
+  return documentLimitReasons.filter((reason) => value.includes(reason));
 }
 
 /** Keep link authority in the URL fragment, never in an HTTP query or referrer. */
