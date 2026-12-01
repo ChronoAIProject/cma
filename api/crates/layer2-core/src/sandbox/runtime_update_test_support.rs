@@ -1,6 +1,6 @@
 use super::*;
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
-use layer3_adapter::{RuntimeImage, RUNTIME_CONTRACT_LABEL};
+use layer3_adapter::{RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION};
 
 pub(super) fn native() -> Sandbox {
     let mut sandbox = super::lifecycle_test_support::sandbox();
@@ -38,7 +38,10 @@ fn home(id: &crate::SandboxId) -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.to_string(),
+                        ),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
