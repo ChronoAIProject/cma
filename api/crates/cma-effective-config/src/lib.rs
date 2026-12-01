@@ -5,6 +5,7 @@ mod canonical;
 mod descriptor;
 mod lookup;
 mod observation;
+pub mod readback;
 mod redaction;
 mod snapshot;
 #[cfg(test)]

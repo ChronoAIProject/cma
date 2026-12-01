@@ -27,8 +27,8 @@ pub enum EncodeError {
 #[derive(Serialize)]
 pub struct StartupMetadata {
     build_revision: String,
-    snapshot_id: Uuid,
-    captured_at: String,
+    pub(crate) snapshot_id: Uuid,
+    pub(crate) captured_at: String,
 }
 
 impl StartupMetadata {
@@ -61,7 +61,7 @@ impl StartupMetadata {
 }
 
 #[derive(Serialize)]
-struct Coverage {
+pub(crate) struct Coverage {
     unresolved_public: Vec<&'static str>,
     errors: Vec<CoverageError>,
 }
@@ -92,6 +92,9 @@ struct WireSnapshot {
 pub struct SanitizedSnapshot {
     bytes: Box<[u8]>,
     hash_complete: bool,
+    pub(crate) metadata: StartupMetadata,
+    pub(crate) effective_hash: String,
+    pub(crate) coverage: Coverage,
 }
 
 impl SanitizedSnapshot {
@@ -245,6 +248,9 @@ impl Recorder {
         Ok(SanitizedSnapshot {
             bytes: bytes.into_boxed_slice(),
             hash_complete,
+            metadata: wire.metadata,
+            effective_hash: wire.effective_hash,
+            coverage: wire.coverage,
         })
     }
 }
