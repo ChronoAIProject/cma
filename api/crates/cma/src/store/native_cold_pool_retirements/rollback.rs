@@ -12,6 +12,8 @@ use mongodb::{
 use serde::Serialize;
 use std::{fs::File, io::Read};
 
+use crate::config::effective::operator;
+
 use super::{
     journal::attempts,
     malformed,
@@ -256,9 +258,9 @@ async fn run(args: &[String]) -> Result<Receipt, StoreError> {
     };
     let scope = serde_json::from_value(serde_json::Value::String(scope.clone()))
         .map_err(|_| malformed())?;
-    let uri =
-        std::env::var("CHRONO_MONGODB_URI").map_err(|_| unavailable("read rollback Mongo URI"))?;
-    let database = std::env::var("CHRONO_MONGODB_DATABASE")
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI)
+        .map_err(|_| unavailable("read rollback Mongo URI"))?;
+    let database = operator::read(&operator::CHRONO_MONGODB_DATABASE)
         .map_err(|_| unavailable("read rollback Mongo database"))?;
     let client = mongodb::Client::with_uri_str(uri)
         .await
