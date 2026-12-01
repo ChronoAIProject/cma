@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { generateHTML } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
 
@@ -42,6 +43,17 @@ it('blocks executable and unsupported image URL schemes', () => {
   expect(JSON.stringify(manager.parse('![unsafe](javascript:alert)'))).not.toContain(
     '"type":"image"',
   );
+});
+
+it('renders headings as programmatic focus targets without adding tab stops or Markdown attributes', () => {
+  const extensions = documentExtensions();
+  const manager = new MarkdownManager({ extensions });
+  const source = '# First heading\n\n###### Deep heading';
+  const parsed = manager.parse(source);
+  expect(generateHTML(parsed, extensions)).toBe(
+    '<h1 tabindex="-1">First heading</h1><h6 tabindex="-1">Deep heading</h6>',
+  );
+  expect(manager.serialize(parsed).trim()).toBe(source);
 });
 
 it('round-trips collapsible details without silently removing their contents', () => {

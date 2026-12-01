@@ -105,6 +105,7 @@ export function documentExtensions() {
   return [
     StarterKit.configure({
       codeBlock: false,
+      heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,
     }),
     DocumentCodeBlock,

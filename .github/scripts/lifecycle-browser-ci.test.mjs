@@ -164,6 +164,7 @@ const documentFiles = [
   "documents-legacy-history.check.ts",
   "documents-creation.check.ts",
   "documents-image-insertion.check.ts",
+  "documents-outline.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 

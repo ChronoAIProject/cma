@@ -16,7 +16,6 @@ export function DocumentOutline({
   const headings = useMemo(() => {
     const items: { position: number; level: number; text: string }[] = [];
     document?.descendants((node, position) => {
-      if (items.length >= 64) return false;
       if (node.type.name === 'heading')
         items.push({
           position,
@@ -38,13 +37,14 @@ export function DocumentOutline({
                 title={heading.text}
                 onClick={() => {
                   const node = editor?.view.nodeDOM(heading.position);
-                  if (node instanceof HTMLElement)
-                    node.scrollIntoView({
-                      block: 'start',
-                      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                        ? 'instant'
-                        : 'smooth',
-                    });
+                  if (!(node instanceof HTMLElement)) return;
+                  node.focus({ preventScroll: true });
+                  node.scrollIntoView({
+                    block: 'start',
+                    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                      ? 'instant'
+                      : 'smooth',
+                  });
                 }}
               >
                 {heading.text}

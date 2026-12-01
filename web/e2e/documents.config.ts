@@ -13,6 +13,7 @@ export default defineConfig({
     'documents-legacy-history.check.ts',
     'documents-creation.check.ts',
     'documents-image-insertion.check.ts',
+    'documents-outline.check.ts',
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
   ],
