@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
@@ -12,12 +13,18 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     harness.backend.record_credential_requests();
     let created = harness.create().await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
+    let admitted = created.operation_lease().unwrap();
+    assert_eq!(admitted.op_kind, MajorOpKind::ProvisionSandbox);
     let active = harness
         .drive_active(&created.id, start_time(&created))
         .await;
 
     assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    let completed = active.operation_lease().unwrap();
+    assert_eq!(completed.op_id, admitted.op_id);
+    assert_eq!(completed.originating_fence(), admitted.originating_fence());
+    assert!(active.in_flight_operation().is_none());
+    assert!(active.credential.delivered);
     assert_eq!(active.credential.key_generation, 1);
     assert!(active.credential.current.is_some());
     assert!(active.credential.pending.is_none());
@@ -138,7 +145,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let paused = harness.stored(&active.id).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none());
-    assert!(paused.lifecycle.operation.is_none());
+    assert!(paused.in_flight_operation().is_none());
+    assert_eq!(
+        paused.operation_lease().unwrap().op_kind,
+        MajorOpKind::PauseSandbox
+    );
     assert_eq!(
         paused
             .lifecycle
@@ -167,7 +178,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     }
     let revived = harness.stored(&paused.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(revived.lifecycle.operation.is_none());
+    assert!(revived.in_flight_operation().is_none());
+    assert_eq!(
+        revived.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     assert!(revived.lifecycle.paused_notice.is_none());
     assert_ne!(revived.runtime.as_ref().unwrap().runtime_id, old_runtime.0);
     assert_eq!(

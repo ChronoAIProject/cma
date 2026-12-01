@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore, WorkspaceStore};
 use layer2_core::sandbox::{
     CreateWorkspace, ProvisioningExecution, WorkspaceService, WorkspaceStatus,
@@ -102,15 +103,13 @@ async fn pending_bootstrap_replays_the_persisted_policy_after_deployment_changes
         Arc::new(harness.policy.clone()),
         custom_execution(),
     );
-    original.run_one(&created.id, now).await.unwrap();
-    assert_eq!(
-        harness.stored(&created.id).await.work.execution,
-        Some(custom_execution())
-    );
     lose_reply.store(true, Ordering::SeqCst);
     original.run_one(&created.id, now).await.unwrap();
     let pending = harness.stored(&created.id).await;
-    assert_ne!(pending.status, SandboxStatus::Active);
+    assert_eq!(pending.status, SandboxStatus::Provisioning);
+    let pending_lease = pending.operation_lease().unwrap();
+    assert_eq!(pending_lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(pending_lease.phase, OpExecPhase::Executing);
     assert_eq!(pending.work.execution, Some(custom_execution()));
     let restarted = harness.worker_with_execution(
         "replacement",
@@ -131,10 +130,21 @@ async fn pending_bootstrap_replays_the_persisted_policy_after_deployment_changes
     assert_eq!(first.request, retry.request);
     assert_eq!(first.provenance, retry.provenance);
     assert!(retry.authority_fence >= first.authority_fence);
+    assert_eq!(
+        first.provenance.as_ref().unwrap().originating_fence,
+        pending_lease.originating_fence()
+    );
     assert_eq!(retry.request.install.timeout_seconds, 20);
     assert_eq!(retry.request.install.total_timeout_seconds, 30);
     let current = harness.stored(&created.id).await;
     assert_eq!(current.status, SandboxStatus::Active);
+    let completed = current.operation_lease().unwrap();
+    assert_eq!(completed.op_id, pending_lease.op_id);
+    assert_eq!(
+        completed.originating_fence(),
+        pending_lease.originating_fence()
+    );
+    assert_eq!(retry.authority_fence, completed.op_fence);
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = None;
