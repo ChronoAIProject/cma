@@ -34,8 +34,7 @@ pub(super) async fn finish(
     parents: Option<&AgentWorkPublicationParents>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
-    if current.status != AgentStatus::Restarting || next.status != AgentStatus::Ready
-    {
+    if current.status != AgentStatus::Restarting || next.status != AgentStatus::Ready {
         return Ok(());
     }
 
@@ -60,7 +59,7 @@ pub(super) async fn finish(
         || snapshot.worktree.revision != parents.worktree_revision
         || snapshot.worktree.revision != source.worktree_revision
         || snapshot.sandbox.status != SandboxStatus::Active
-        || snapshot.sandbox.lifecycle.operation.is_some()
+        || snapshot.sandbox.operation_lease().is_some()
         || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
         || !snapshot.sandbox.credential.delivered
         || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)

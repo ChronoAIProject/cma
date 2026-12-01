@@ -27,7 +27,7 @@ use layer2_core::{
             AgentRestartTeardownProof, AgentRestartTeardownPublication,
             AgentWorkPublicationLineage,
         },
-        AgentStatus, AgentStopReason, AgentWorkStep,
+        AgentStatus, AgentStopReason,
     },
     seconds_from_rfc3339,
 };
@@ -382,8 +382,7 @@ fn settled_agent(
         Some(reason),
     )
     .map_err(|_| SandboxStoreError::Conflict)?;
-    next.work
-        .schedule(AgentWorkStep::None, input.published_at.clone());
+    next.work.settle(input.published_at.clone());
     next.work.cleanup_debt.clear();
     let mut fields = Document::new();
     record_stop_receipt(current, operation, &mut fields)?;

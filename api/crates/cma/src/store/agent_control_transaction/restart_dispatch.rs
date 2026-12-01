@@ -127,7 +127,7 @@ async fn apply(
         || request.open.options
             != crate::sandbox::runtime_options(&current.agent, &current.sandbox, &current.worktree)
         || current.sandbox.status != SandboxStatus::Active
-        || current.sandbox.lifecycle.operation.is_some()
+        || current.sandbox.operation_lease().is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
         || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
