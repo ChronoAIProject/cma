@@ -201,3 +201,55 @@ fn review_digest_binds_exact_inputs_and_role_decisions() {
         Verdict::Fail
     );
 }
+
+#[test]
+fn composed_scenarios_register_the_mandatory_catalog() {
+    use crate::alv2::{
+        create,
+        evidence::tests as fixture,
+        idempotency, multireplica, sandbox,
+        types::{CaseClass, PlanCase, Purpose},
+        workspace_agent,
+    };
+
+    let mut registered = create::cases();
+    registered.extend(workspace_agent::cases());
+    registered.extend(sandbox::cases());
+    registered.extend(multireplica::cases());
+    registered.extend(idempotency::cases());
+
+    for row_id in coverage::ROW_IDS {
+        let row = coverage::requirement(row_id);
+        let mut manifest = fixture::manifest();
+        manifest.purpose = Purpose::RowDiagnostic;
+        manifest.cases.clear();
+        for spec in registered.iter().filter(|spec| spec.row == row_id) {
+            let count = match spec.class {
+                CaseClass::Realism | CaseClass::Warmup => 1,
+                CaseClass::Sla => catalog::MIN_SLA_CASES,
+                CaseClass::Workload | CaseClass::Fault | CaseClass::Conformance => {
+                    catalog::MIN_TRIALS
+                }
+            };
+            manifest.cases.extend((1..=count).map(|ordinal| PlanCase {
+                case_id: timing::id(format!("{}.{}.{}", row.id, spec.variant, ordinal)),
+                row_id,
+                variant: fixture::id(spec.variant),
+                population: fixture::id(spec.population),
+                class: spec.class,
+                fixture_id: fixture::id("fixture"),
+                ordinal: fixture::uint(ordinal as u64),
+                max_observation_ns: fixture::ns(1),
+                expected_fault_kinds: spec.expected_fault_kinds.to_vec(),
+                scenario_offset_tolerance_ns: fixture::ns(0),
+                max_observation_gap_ns: fixture::ns(0),
+            }));
+        }
+        assert_eq!(
+            coverage::validate(&manifest, &Scope::Row(row), &registered),
+            Ok(()),
+            "catalog registration for {}",
+            row.id
+        );
+    }
+}
