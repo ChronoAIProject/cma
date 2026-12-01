@@ -311,6 +311,15 @@ use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOut
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
+    async fn commit_sandbox_lifecycle_command(
+        &self,
+        current: &layer2_core::sandbox::Sandbox,
+        command: &layer2_core::sandbox::store::SandboxLifecycleCommand,
+    ) -> Result<layer2_core::sandbox::store::SandboxLifecycleCommandResult, SandboxStoreError> {
+        self.commit_retained_lifecycle_command(current, command)
+            .await
+    }
+
     async fn admit_operator_retirement(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
