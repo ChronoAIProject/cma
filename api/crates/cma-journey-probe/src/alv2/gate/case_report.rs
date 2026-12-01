@@ -30,7 +30,7 @@ pub(super) fn assess(
 
     let findings = match case.row_id {
         Row::Row812 | Row::Row813 | Row::Row814 | Row::Row815 => {
-            workspace_agent::assess(case, result, &manifest.clocks)
+            workspace_agent::assess_manifest(manifest, case, result)
                 .into_iter()
                 .map(|finding| match finding {
                     workspace_agent::Rejection::Missing(reason) => (Verdict::Blocked, reason),
@@ -93,6 +93,10 @@ fn sandbox_findings(
     let Some(definition) = definition else {
         return vec![(Verdict::Fail, "unregistered_sandbox_case")];
     };
+    if sandbox::replay_expectation(definition).is_some() {
+        // The row-level check verifies the independent trials together.
+        return Vec::new();
+    }
 
     use sandbox::Operation::{IdlePause, ManualPause, Retire};
     let findings = match definition.operation {

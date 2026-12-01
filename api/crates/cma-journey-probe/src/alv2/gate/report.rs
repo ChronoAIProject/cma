@@ -4,9 +4,10 @@ use crate::alv2::{
     create::{self, CreationVariant},
     evidence::{self, Error, EvidenceBundle, Result},
     reconcile::combine,
+    sandbox,
     types::{
-        Check, CheckOperator, Execution, FactValue, Id, PlanCase, PreflightStatus, Purpose, Report,
-        ReportCoverage, Row, RowReport, Sample, Verdict,
+        CaseClass, Check, CheckOperator, Execution, FactValue, Id, OperationResult, PlanCase,
+        PreflightStatus, Purpose, Report, ReportCoverage, Row, RowReport, Sample, Verdict,
     },
     workspace_agent,
 };
@@ -185,17 +186,17 @@ fn assess_row(
             }
         }
     }
-    for operation in required.replay_operations {
-        let name = format!("operation_replay_{operation}");
-        let trials = plan
-            .iter()
-            .filter(|case| {
-                case.variant.as_str() == name
-                    && case.class == crate::alv2::types::CaseClass::Conformance
-            })
-            .count();
-        if trials < super::catalog::MIN_TRIALS {
-            checks.push(missing(&name));
+    if matches!(row, Row::Row816 | Row::Row817 | Row::Row818 | Row::Row819) {
+        for operation in required.replay_operations {
+            let name = format!("operation_replay_{operation}");
+            let trials: Vec<_> = plan
+                .iter()
+                .filter(|case| {
+                    case.variant.as_str() == name && case.class == CaseClass::Conformance
+                })
+                .filter_map(|case| bundle.case_result(&case.case_id))
+                .collect();
+            checks.push(sandbox_replays(root, bundle, row, &name, &trials));
         }
     }
     if matches!(row, Row::Row811A | Row::Row811B) {
@@ -264,6 +265,42 @@ fn assess_row(
         populations,
         checks,
     }
+}
+
+fn sandbox_replays(
+    root: &Path,
+    bundle: &EvidenceBundle,
+    row: Row,
+    variant: &str,
+    trials: &[OperationResult],
+) -> Check {
+    let mut check = missing(variant);
+    let definition = sandbox::definitions().iter().find(|case| {
+        case.row == row && case.variant == variant && case.class == CaseClass::Conformance
+    });
+    let (verdict, reason) = match definition
+        .and_then(|case| sandbox::replay_expectation(case).map(|expectation| (case, expectation)))
+        .map(|(case, expectation)| {
+            sandbox::validate_imported_replay(case, &bundle.manifest, &expectation, trials, root)
+        }) {
+        Some(Ok(_)) => (Verdict::Pass, "replay_verified"),
+        Some(Err(sandbox::Finding::Failed(reason))) => (Verdict::Fail, reason),
+        Some(Err(sandbox::Finding::Blocked(reason))) => (Verdict::Blocked, reason),
+        None => (Verdict::Fail, "unregistered_sandbox_replay"),
+    };
+    check.verdict = verdict;
+    check.observed =
+        (verdict != Verdict::Blocked).then_some(FactValue::Bool(verdict == Verdict::Pass));
+    check.reason_code = timing::id(reason);
+    check.sample_ids = trials
+        .iter()
+        .map(|trial| trial.sample.sample_id.clone())
+        .collect();
+    check.evidence_refs = trials
+        .iter()
+        .flat_map(|trial| trial.sample.raw_refs.iter().cloned())
+        .collect();
+    check
 }
 
 fn candidate(manifest: &crate::alv2::types::Manifest) -> Check {

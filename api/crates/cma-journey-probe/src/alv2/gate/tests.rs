@@ -116,6 +116,33 @@ fn report_recomputes_thresholds_and_provenance() {
 }
 
 #[test]
+fn sandbox_rows_require_each_independent_replay_group() {
+    use super::validator_fixtures::empty_bundle;
+    use crate::alv2::types::{Purpose, Row, Verdict};
+
+    let root = tempfile::tempdir().unwrap();
+    let report = report::compute(root.path(), &empty_bundle(Purpose::FullGate)).unwrap();
+    for (id, variants) in [
+        (Row::Row816, ["pause_manual", "pause_idle"]),
+        (Row::Row817, ["revive_manual", "revive_message"]),
+        (Row::Row818, ["update_active", "update_paused"]),
+        (Row::Row819, ["retire", "account_erasure"]),
+    ] {
+        let row = report.rows.iter().find(|row| row.row_id == id).unwrap();
+        for variant in variants {
+            let id = format!("operation_replay_{variant}");
+            let check = row
+                .checks
+                .iter()
+                .find(|check| check.check_id.as_str() == id)
+                .unwrap();
+            assert_eq!(check.verdict, Verdict::Blocked);
+            assert_eq!(check.reason_code.as_str(), "operation_replay_trials");
+        }
+    }
+}
+
+#[test]
 fn review_digest_binds_exact_inputs_and_role_decisions() {
     use super::validator_fixtures::empty_bundle;
     use crate::alv2::{evidence, types::Verdict};
