@@ -287,8 +287,34 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         if let Some(routing) = routing {
+            use layer2_core::sandbox::store::SandboxReconciliationStore;
+            let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+            let scope = view.work_scope().unwrap();
+            self.claim_global_reconciliation("fixture-quarantine", &scope)
+                .await
+                .unwrap()
+                .unwrap();
+            let rows = db.collection::<mongodb::bson::Document>("native_cold_pool_retirements");
+            let key =
+                doc! {"_id": {"deployment": "fixture-quarantine", "orphan_reconciliation": true}};
+            let valid = rows.find_one(key.clone()).await.unwrap().unwrap();
+            let mut damaged = valid.clone();
+            damaged.insert("lease_until", mongodb::bson::Bson::Null);
+            rows.replace_one(key.clone(), &damaged).await.unwrap();
             let reconciler =
                 reconciler.with_dispatch_routing(routing, Arc::new(self.clone()), true);
+            assert!(reconciler.run_due(SystemTime::now()).await.unwrap());
+            assert!(homes.removed.lock().await.is_empty());
+            assert_eq!(
+                HostedBackend::inventory(provider.as_ref())
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(provider.inventory_claims().await.unwrap().len(), 2);
+            assert_eq!(rows.find_one(key.clone()).await.unwrap(), Some(damaged));
+            rows.replace_one(key, valid).await.unwrap();
             for _ in 0..8 {
                 if reconciler.run_due(SystemTime::now()).await.unwrap() {
                     break;

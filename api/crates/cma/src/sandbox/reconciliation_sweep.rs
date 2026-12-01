@@ -412,6 +412,12 @@ mod b6_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn malformed_global_claims_hold_orphans() {
+        super::tests::schedule_tests::malformed_global_claims_hold_orphans().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b6_mongo_scope_filters_owned_buckets_before_page_and_resume() {
         super::tests::cadence_tests::mongo_owned_pages().await;
     }

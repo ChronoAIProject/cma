@@ -88,7 +88,7 @@ pub(super) async fn reconcile(
 }
 
 use layer2_core::agent_ownership::WorkScope;
-use mongodb::bson::{DateTime, Document};
+use mongodb::bson::Document;
 use mongodb::options::ReturnDocument;
 use mongodb::Collection;
 
@@ -128,10 +128,35 @@ pub(super) async fn claim_global(
     let placement = signed(scope.placement_revision, "reconciliation placement")
         .map_err(SandboxStoreError::Corrupt)?;
     let member = scope.member_instance_id;
+    if member.is_empty() {
+        return Err(SandboxStoreError::Corrupt(
+            "global reconciliation member is empty".into(),
+        ));
+    }
+    let scalar_authority = doc! {"$and": [
+        {"$eq": [{"$type": "$member"}, "string"]},
+        {"$ne": ["$member", ""]},
+        {"$in": [{"$type": "$placement"}, ["int", "long"]]},
+        {"$gte": ["$placement", 0_i64]},
+        {"$eq": [{"$type": "$lease_until"}, "date"]},
+    ]};
     let same_owner = doc! {"$and": [
+        &scalar_authority,
         {"$eq": ["$member", {"$literal": member}]},
+        {"$gt": ["$fence", 0_i64]},
         {"$eq": ["$placement", placement]},
         {"$gt": ["$lease_until", "$$NOW"]},
+    ]};
+    let seed = doc! {"$and": [
+        {"$eq": ["$fence", 0_i64]},
+        {"$eq": [{"$type": "$member"}, "missing"]},
+        {"$eq": [{"$type": "$placement"}, "missing"]},
+        {"$eq": [{"$type": "$lease_until"}, "missing"]},
+    ]};
+    let expired_authority = doc! {"$and": [
+        scalar_authority,
+        {"$gt": ["$fence", 0_i64]},
+        {"$lte": ["$lease_until", "$$NOW"]},
     ]};
     let row = rows
         .find_one_and_update(
@@ -141,7 +166,8 @@ pub(super) async fn claim_global(
                 {"$lt": ["$fence", i64::MAX]},
                 {"$or": [
                     &same_owner,
-                    {"$lte": [{"$ifNull": ["$lease_until", DateTime::from_millis(0)]}, "$$NOW"]},
+                    &seed,
+                    &expired_authority,
                 ]},
             ]}},
             vec![doc! {"$set": {
@@ -154,13 +180,12 @@ pub(super) async fn claim_global(
         .return_document(ReturnDocument::After)
         .await
         .map_err(global_unavailable)?;
-    row.map(|row| {
-        let fence = row.get_i64("fence").map_err(|_| {
-            SandboxStoreError::Corrupt("global reconciliation fence is malformed".into())
-        })?;
-        u64::try_from(fence).map_err(|_| {
-            SandboxStoreError::Corrupt("global reconciliation fence is negative".into())
-        })
+    row.map(|row| match row.get("fence") {
+        Some(Bson::Int32(fence)) if *fence > 0 => Ok(*fence as u64),
+        Some(Bson::Int64(fence)) if *fence > 0 => Ok(*fence as u64),
+        _ => Err(SandboxStoreError::Corrupt(
+            "global reconciliation fence is malformed".into(),
+        )),
     })
     .transpose()
 }
@@ -171,16 +196,25 @@ pub(super) async fn confirm_global(
     scope: &WorkScope<'_>,
     fence: u64,
 ) -> Result<bool, SandboxStoreError> {
+    if fence == 0 || scope.member_instance_id.is_empty() {
+        return Ok(false);
+    }
     let placement = signed(scope.placement_revision, "reconciliation placement")
         .map_err(SandboxStoreError::Corrupt)?;
     let fence = signed(fence, "global reconciliation fence").map_err(SandboxStoreError::Corrupt)?;
     global_rows(store)
         .find_one(doc! {
             "_id": global_id(deployment),
-            "member": scope.member_instance_id,
-            "placement": placement,
-            "fence": fence,
-            "$expr": {"$gt": ["$lease_until", {"$add": ["$$NOW", ORPHAN_EFFECT_MS]}]},
+            "$expr": {"$and": [
+                {"$eq": [{"$type": "$member"}, "string"]},
+                {"$eq": ["$member", {"$literal": scope.member_instance_id}]},
+                {"$in": [{"$type": "$placement"}, ["int", "long"]]},
+                {"$eq": ["$placement", placement]},
+                {"$in": [{"$type": "$fence"}, ["int", "long"]]},
+                {"$eq": ["$fence", fence]},
+                {"$eq": [{"$type": "$lease_until"}, "date"]},
+                {"$gt": ["$lease_until", {"$add": ["$$NOW", ORPHAN_EFFECT_MS]}]},
+            ]},
         })
         .projection(doc! {"_id": 1})
         .await

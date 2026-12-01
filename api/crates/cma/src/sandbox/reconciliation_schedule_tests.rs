@@ -384,3 +384,100 @@ pub(in crate::sandbox::reconciliation::sweep) async fn resumes_slow_fleet_invent
     assert!(backend.runtimes.lock().await.is_empty());
     db.drop().await.unwrap();
 }
+
+pub(in crate::sandbox::reconciliation::sweep) async fn malformed_global_claims_hold_orphans() {
+    use super::fixtures::mongo::*;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use layer2_core::sandbox::store::SandboxReconciliationStore;
+    use mongodb::bson::{doc, Bson, DateTime, Document};
+    use std::sync::Arc;
+
+    let (db, store, _) = traced_mongo().await;
+    let store = Arc::new(store);
+    let routing = DispatchRouting::fixture();
+    let placement = routing.snapshot(Instant::now()).unwrap();
+    let scope = placement.work_scope().unwrap();
+    let (reconciler, orphan) = reconciler(store.clone(), routing, false).await;
+    let rows = db.collection::<Document>("native_cold_pool_retirements");
+    let key = doc! {"_id": {"deployment": "test", "orphan_reconciliation": true}};
+    let fence = store
+        .claim_global_reconciliation("test", &scope)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fence, 1);
+    let saved = rows.find_one(key.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        store
+            .claim_global_reconciliation("test", &scope)
+            .await
+            .unwrap(),
+        Some(fence)
+    );
+    assert!(store
+        .confirm_global_reconciliation("test", &scope, fence)
+        .await
+        .unwrap());
+    let past = DateTime::from_millis(0);
+    for invalid in [
+        Some(doc! {"lease_until": Bson::Null}),
+        Some(doc! {"lease_until": Bson::MaxKey}),
+        Some(doc! {"lease_until": [past]}),
+        Some(doc! {"member": [scope.member_instance_id]}),
+        Some(doc! {"placement": [scope.placement_revision as i64]}),
+        Some(doc! {"fence": [fence as i64]}),
+        Some(doc! {"fence": 0_i64}),
+        None,
+    ] {
+        let mut damaged = saved.clone();
+        if let Some(invalid) = invalid {
+            damaged.extend(invalid);
+        } else {
+            damaged.remove("lease_until");
+        }
+        rows.replace_one(key.clone(), &damaged).await.unwrap();
+        assert!(store
+            .claim_global_reconciliation("test", &scope)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(!store
+            .confirm_global_reconciliation("test", &scope, fence)
+            .await
+            .unwrap());
+        finish(&reconciler).await;
+        assert!(contains_runtime(&reconciler, &orphan).await);
+        assert_eq!(rows.find_one(key.clone()).await.unwrap().unwrap(), damaged);
+    }
+    let mut repaired = saved;
+    repaired.insert("lease_until", past);
+    rows.replace_one(key, repaired).await.unwrap();
+    let successor = layer2_core::agent_ownership::WorkScope {
+        member_instance_id: "fixture-successor",
+        placement_revision: scope.placement_revision + 1,
+        ..scope
+    };
+    let new_fence = store
+        .claim_global_reconciliation("test", &successor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(new_fence, fence + 1);
+    assert!(!store
+        .confirm_global_reconciliation("test", &scope, fence)
+        .await
+        .unwrap());
+    assert!(store
+        .confirm_global_reconciliation("test", &successor, new_fence)
+        .await
+        .unwrap());
+    rows.update_one(
+        doc! {"_id.orphan_reconciliation": true},
+        doc! {"$set": {"lease_until": past}},
+    )
+    .await
+    .unwrap();
+    finish(&reconciler).await;
+    assert!(!contains_runtime(&reconciler, &orphan).await);
+    db.drop().await.unwrap();
+}
