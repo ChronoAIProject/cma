@@ -1,5 +1,5 @@
 //! Owner-selected files uploaded into the Agent's retained environment.
-use super::{AgentStatus, Sandbox, SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use super::{AgentStatus, Sandbox, WorkspaceStatus, WorktreeStatus};
 use crate::{
     resource_access::{
         AuthorizedResource, CallerContext, ResourceAccessError, ResourceAccessService,
@@ -351,8 +351,7 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
 
 fn available(snapshot: &ResourceAccessSnapshot) -> Result<(), AttachmentError> {
     let lineage = &snapshot.lineage;
-    if lineage.sandbox.status != SandboxStatus::Active
-        || lineage.sandbox.lifecycle.operation.is_some()
+    if !lineage.sandbox.status.accepts_work()
         || !lineage.agent.as_ref().is_some_and(|a| {
             matches!(
                 a.status,
