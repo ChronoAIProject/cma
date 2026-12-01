@@ -443,6 +443,20 @@ impl SandboxWorker {
                 "pause.suspend",
             )
             .await?;
+        let agents = self
+            .lifecycle_agents(sandbox)
+            .await
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+        for agent in agents
+            .iter()
+            .filter(|agent| agent.status == layer2_core::sandbox::AgentStatus::Paused)
+        {
+            self.dependencies.registry.fence(
+                &agent.id,
+                agent.conversation.runtime_generation,
+                agent.work.next_fence,
+            );
+        }
         self.dependencies
             .adapter
             .suspend_runtime_with_permit(&adoption, &permit)
