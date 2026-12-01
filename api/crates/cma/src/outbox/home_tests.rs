@@ -1,0 +1,308 @@
+use std::sync::Mutex;
+
+use axum::{
+    body::Body,
+    extract::State,
+    http::{Method, Request, StatusCode},
+    Json, Router,
+};
+use layer3_adapter::{
+    agent_sandbox::{
+        AgentSandboxClient, AgentSandboxConfig, NativeHomeVolumes, NativePoolBinding,
+        NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin, NativePoolSpec,
+    },
+    runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
+    HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, RuntimeImage,
+    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+};
+use serde_json::{json, Value};
+
+use super::*;
+
+const NAMESPACE: &str = "fixture";
+const ALLOCATION: &str = "original-member";
+
+#[derive(Clone, Copy, Debug)]
+enum Hold {
+    None,
+    Claim,
+    Member,
+    OwnedPod,
+    ReplacementPvc,
+    Timeout,
+    PartialList,
+}
+
+#[derive(Default)]
+struct Record {
+    calls: Mutex<Vec<(Method, String)>>,
+}
+
+struct Fixture {
+    client: AgentSandboxClient,
+    storage: NativeHomeVolumes,
+    record: Arc<Record>,
+    original: NativePoolCleanup,
+    attachment: HomeVolumeAttachment,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Fixture {
+    async fn new(hold: Hold) -> Self {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let record = Arc::new(Record::default());
+        let router = Router::new()
+            .fallback(response)
+            .with_state((record.clone(), hold));
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let wire = kube::Client::try_from(kube::Config::new(
+            format!("http://{address}").parse().unwrap(),
+        ))
+        .unwrap();
+        let config = AgentSandboxConfig {
+            namespace: NAMESPACE.into(),
+            deployment: "fixture-controller".into(),
+            runtime_class: None,
+            service_account: "fixture-service".into(),
+            image_pull_secrets: Vec::new(),
+            template_network_policy: None,
+            template_fs_group_change_policy: None,
+            native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
+            runtime_startup_breaker_enabled: false,
+            control_key: "fixture".repeat(8),
+        };
+        let client = AgentSandboxClient::new(wire.clone(), config.clone(), "fixture").unwrap();
+        let storage = NativeHomeVolumes::new(wire, config.clone(), "fixture").unwrap();
+        let home = HomeVolumeRequest {
+            volume_id: "fixture-volume".into(),
+            sandbox_id: "fixture-sandbox".into(),
+            scope: storage.allocation_scope(),
+            policy: HomeVolumePolicy {
+                mode: HomeVolumeMode::NativeVctEmptyV1,
+                storage_class: "fixture-class".into(),
+                capacity_gib: 64,
+                template_name: String::new(),
+                template_generation: String::new(),
+            },
+        };
+        let plan = client
+            .warm_pools()
+            .plan(&NativePoolSpec {
+                cold_canary: false,
+                image: RuntimeImage {
+                    uri: format!("fixture.invalid/runtime@sha256:{}", "a".repeat(64)),
+                    labels: [
+                        (RUNTIME_BOOTSTRAP_LABEL.into(), "1".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.to_string(),
+                        ),
+                    ]
+                    .into(),
+                },
+                cpu_millis: 1000,
+                memory_mib: 1024,
+                home: home.policy.clone(),
+            })
+            .unwrap();
+        let request = NativePoolClaimRequest {
+            home: home.clone(),
+            pool: NativePoolBinding {
+                name: format!("cma-pool-{}", &plan.config_sha256[..48]),
+                uid: "original-pool".into(),
+                template_name: format!("cma-template-{}", &plan.config_sha256[..48]),
+                template_uid: "original-template".into(),
+                spec: plan.spec,
+                pod_policy: plan.pod_policy,
+                config_sha256: plan.config_sha256,
+            },
+            runtime_generation: 1,
+        };
+        let suffix = digest(&(
+            &config.deployment,
+            &home.sandbox_id,
+            request.runtime_generation,
+        ))
+        .unwrap();
+        let claim = NativePoolClaim {
+            request: request.clone(),
+            name: format!("cma-claim-{}", &suffix[..48]),
+            uid: "original-claim".into(),
+            resource_version: "1".into(),
+            sandbox_name: Some(ALLOCATION.into()),
+        };
+        let receipt = HomeVolumeReceipt {
+            volume_id: home.volume_id.clone(),
+            request_sha256: home.computed_sha256(),
+            storage_reference: format!("home-{ALLOCATION}"),
+            storage_generation: "original-pvc".into(),
+            native_authority: Some(Box::new(NativePoolHomeOrigin {
+                claim: claim.clone(),
+                sandbox_uid: "original-sandbox".into(),
+                pvc_uid: "original-pvc".into(),
+            })),
+        };
+        let (original, attachment) = confirmed(
+            &home.sandbox_id,
+            &HomeTarget {
+                allocation_id: ALLOCATION.into(),
+                allocation_uid: "original-sandbox".into(),
+                home: home.clone(),
+                receipt: Some(receipt),
+            },
+        )
+        .unwrap();
+        Self {
+            client,
+            storage,
+            record,
+            original,
+            attachment,
+            task,
+        }
+    }
+
+    async fn verify(&self) -> Result<(), HomeReleaseFailure> {
+        // The fixture begins with an exact provider plan and a previously fenced allocator.
+        clean_and_confirm(
+            self.client.warm_pools(),
+            &self.storage,
+            &self.original,
+            Some(&self.attachment),
+            &|| true,
+        )
+        .await
+    }
+
+    fn calls(&self) -> Vec<(Method, String)> {
+        self.record.calls.lock().unwrap().clone()
+    }
+}
+
+async fn response(
+    State((record, hold)): State<(Arc<Record>, Hold)>,
+    req: Request<Body>,
+) -> (StatusCode, Json<Value>) {
+    let path = req.uri().path();
+    record
+        .calls
+        .lock()
+        .unwrap()
+        .push((req.method().clone(), path.into()));
+    let resource = path.rsplit('/').next().unwrap();
+    if resource == "pods" && matches!(hold, Hold::Timeout) {
+        return status(StatusCode::GATEWAY_TIMEOUT, "Timeout");
+    }
+    if resource.starts_with("cma-claim-") && matches!(hold, Hold::Claim) {
+        return status(StatusCode::CONFLICT, "Conflict");
+    }
+    if resource == ALLOCATION && path.contains("/sandboxes/") && matches!(hold, Hold::Member) {
+        return status(StatusCode::CONFLICT, "Conflict");
+    }
+    if resource == format!("home-{ALLOCATION}") && matches!(hold, Hold::ReplacementPvc) {
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                "metadata": {"name":resource,"namespace":NAMESPACE,"uid":"replacement-pvc","resourceVersion":"9"},
+            })),
+        );
+    }
+    let (api, kind) = match resource {
+        "pods" => ("v1", "PodList"),
+        "sandboxes" => ("agents.x-k8s.io/v1beta1", "SandboxList"),
+        "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
+        _ => return status(StatusCode::NOT_FOUND, "NotFound"),
+    };
+    let pods = if resource == "pods" && matches!(hold, Hold::OwnedPod) {
+        vec![json!({
+            "apiVersion":"v1","kind":"Pod",
+            "metadata":{"name":"unlabeled-owned-pod","namespace":NAMESPACE,"uid":"original-pod",
+                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                    "name":ALLOCATION,"uid":"original-sandbox","controller":true}]}
+        })]
+    } else {
+        Vec::new()
+    };
+    let continuation = if resource == "pods" && matches!(hold, Hold::PartialList) {
+        "incomplete"
+    } else {
+        ""
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "apiVersion":api,"kind":kind,
+            "metadata":{"resourceVersion":"9","continue":continuation},
+            "items":pods
+        })),
+    )
+}
+
+fn status(code: StatusCode, reason: &str) -> (StatusCode, Json<Value>) {
+    (
+        code,
+        Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":reason,"message":reason,"code":code.as_u16()})),
+    )
+}
+
+#[tokio::test]
+async fn d4_outbox_no_home_release_before_claim_crd_and_every_owned_pod_are_gone() {
+    for hold in [Hold::Claim, Hold::Member, Hold::OwnedPod] {
+        let fixture = Fixture::new(hold).await;
+        assert!(fixture.verify().await.is_err(), "{hold:?}");
+        assert!(fixture
+            .calls()
+            .iter()
+            .all(|(_, path)| !path.ends_with("/persistentvolumeclaims")));
+    }
+}
+
+#[tokio::test]
+async fn d4_outbox_pvc_404_requires_fresh_exact_absence_proof() {
+    let fixture = Fixture::new(Hold::None).await;
+    fixture.verify().await.unwrap();
+    let calls = fixture.calls();
+    let volume = calls
+        .iter()
+        .rposition(|(_, path)| path.ends_with("/persistentvolumeclaims"))
+        .unwrap();
+    assert!(calls[..volume]
+        .iter()
+        .any(|(_, path)| path.ends_with("/pods")));
+    assert!(calls[..volume]
+        .iter()
+        .any(|(_, path)| path.ends_with("/sandboxes")));
+    assert!(calls[..volume]
+        .iter()
+        .any(|(_, path)| path.contains("/sandboxclaims/cma-claim-")));
+    assert!(calls
+        .iter()
+        .all(|(method, path)| *method == Method::GET && !path.contains("9090")));
+    fixture.verify().await.unwrap();
+    assert!(fixture.calls().len() > calls.len());
+}
+
+#[tokio::test]
+async fn d4_outbox_mismatched_uid_timeout_and_partial_list_preserve_home() {
+    for hold in [Hold::ReplacementPvc, Hold::Timeout, Hold::PartialList] {
+        let fixture = Fixture::new(hold).await;
+        let result = fixture.verify().await;
+        assert!(result.is_err(), "{hold:?}");
+        assert!(fixture.calls().iter().all(|(method, path)| {
+            (!path.contains("persistentvolumeclaims") || *method == Method::GET)
+                && !path.ends_with("/persistentvolumeclaims")
+        }));
+    }
+}
