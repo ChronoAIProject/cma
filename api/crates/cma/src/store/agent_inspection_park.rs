@@ -5,7 +5,9 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use super::transaction_terminal::GuardedTerminal as _;
-use layer2_core::agent_ownership::{bounded, OwnershipError, OwnershipFailure, OwnershipToken};
+use layer2_core::agent_ownership::{
+    bounded, OwnershipError, OwnershipFailure, OwnershipStore, OwnershipToken,
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, RuntimeBinding};
 use layer2_core::AgentId;
@@ -150,16 +152,24 @@ pub(super) async fn park(
                 Ok(Some(id)) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(Some(id)),
                     CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Unknown(_) => {
+                    CommitOutcome::Unknown(error) => {
                         let mut exact = agent_filter.clone();
                         exact.insert(format!("{FIELD}.id"), &id);
-                        return store
+                        let matches = store
                             .agents
                             .find_one(exact)
                             .projection(doc! {"_id": 1})
                             .await
-                            .map(|row| row.map(|_| id))
-                            .map_err(ownership_unavailable);
+                            .map_err(ownership_unavailable)?
+                            .is_some();
+                        return match ownership.check(owner).await {
+                            Err(OwnershipError::Stale) => Ok(None),
+                            Err(error) => Err(error),
+                            Ok(()) if matches => Ok(Some(id)),
+                            Ok(()) => Err(OwnershipError::Unavailable(format!(
+                                "inspection park commit remained unknown: {error}"
+                            ))),
+                        };
                     }
                     CommitOutcome::Failed(error) => return Err(ownership_unavailable(error)),
                 },
