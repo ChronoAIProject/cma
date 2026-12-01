@@ -169,7 +169,7 @@ fn same_allocation(
         && sandbox.id == workspace.sandbox_id
         && matches!(
             sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
         && sandbox.lifecycle.operation.is_none()
         && sandbox.lifecycle.runtime_provision.is_none()
