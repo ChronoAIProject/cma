@@ -443,6 +443,7 @@ async fn checked_prepared_adoption(
     if response.authority_fence != request.authority_fence
         || response.receipt.rt_op_id != payload.rt_op_id
         || response.receipt.conversation_id != payload.conversation_id
+        || response.receipt.output_stream_id.is_nil()
         || resources.agent_id != plan.agent_id
         || resources.home != home
         || resources.worktree_path != worktree
