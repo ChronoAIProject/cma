@@ -1,12 +1,11 @@
 use super::agentless_idle_refusal;
 use crate::ids::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{IDLE_AT, NOW, agent, sandbox};
 use crate::sandbox::{
-    Agent, AgentStatus, AgentWorkLease, InactivityPauseRefusal as Refusal, QueuedAgentMessage,
-    Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkLease,
-    WorkspaceWorkState,
+    Agent, AgentStatus, AgentWorkLease, AgentWorkStep, InactivityPauseRefusal as Refusal,
+    QueuedAgentMessage, Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkLease, WorkspaceWorkState,
 };
 
 const THRESHOLD: u64 = 900;
@@ -74,17 +73,7 @@ fn retained_agent_must_have_matching_ownership_and_no_pending_activity() {
     }
 
     let activity_cases: [fn(&mut Agent); 4] = [
-        |agent| {
-            let lease = ActiveOpLease::successor(
-                None,
-                "delete-idle-agent".into(),
-                MajorOpKind::DeleteAgent,
-                "worker".into(),
-                0,
-            )
-            .unwrap();
-            agent.hydrate_operation_lease(Some(lease));
-        },
+        |agent| agent.work.step = AgentWorkStep::EnsureProcessClosed,
         |agent| {
             agent.work.lease = Some(AgentWorkLease {
                 holder: "worker".into(),
