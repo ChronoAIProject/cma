@@ -1,4 +1,5 @@
 //! Preserve signed wire credentials across authentication that consumes them.
+use super::{capacity, observation};
 use axum::{
     body::{to_bytes, Body},
     extract::Request,
@@ -6,9 +7,32 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use std::sync::Arc;
+use tokio::sync::{OwnedSemaphorePermit, TryAcquireError};
 
 #[derive(Clone)]
 struct WireHeaders(HeaderMap);
+
+#[derive(Clone)]
+pub(super) struct RefusedBody(pub(super) bool);
+
+#[derive(Clone)]
+struct VerifiedBodyBudget(Arc<OwnedSemaphorePermit>);
+
+pub(super) fn take_body_budget(
+    relay: &super::Relay,
+    request: &mut Request,
+    limit: usize,
+) -> Result<Arc<OwnedSemaphorePermit>, TryAcquireError> {
+    if let Some(VerifiedBodyBudget(permit)) = request.extensions_mut().remove() {
+        return Ok(permit);
+    }
+    relay
+        .body_intake(request.uri().path(), request.method())
+        .clone()
+        .try_acquire_many_owned(limit as u32)
+        .map(Arc::new)
+}
 
 pub(super) async fn file_preview_identity(mut request: Request, next: Next) -> Response {
     if !request.headers().contains_key(super::PROOF) {
@@ -43,7 +67,7 @@ pub(super) fn headers(request: &Request) -> &HeaderMap {
 impl super::Relay {
     pub(crate) async fn classify_audit_hop(
         &self,
-        request: Request,
+        mut request: Request,
     ) -> Result<(Request, bool), StatusCode> {
         let mut proofs = request.headers().get_all(super::PROOF).iter();
         let Some(proof) = proofs
@@ -54,12 +78,24 @@ impl super::Relay {
         else {
             return Ok((request, false));
         };
-        let body_limit = super::http::body_limit(request.uri().path());
-        let capacity = self
-            .body_budget
-            .try_acquire_many(body_limit as u32)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let (parts, body) = request.into_parts();
+        let path = request.uri().path();
+        let method = request.method();
+        let mixed = capacity::mixed_run(path, method);
+        let control = capacity::class(path, method) == capacity::Class::Control;
+        let body_limit = super::http::body_limit(path);
+        let intake = self.body_intake(path, method);
+        let Ok(mut budget) = intake.clone().try_acquire_many_owned(body_limit as u32) else {
+            let observation = self.observation.get().is_some() && observation::eligible(&request);
+            if !mixed && !observation && !control {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            // No signature has been verified. Keep auditing this as a public
+            // arrival and have relay routing return the typed capacity response.
+            let observer = observation && !mixed;
+            request.extensions_mut().insert(RefusedBody(observer));
+            return Ok((request, false));
+        };
+        let (mut parts, body) = request.into_parts();
         let bytes = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             to_bytes(body, body_limit),
@@ -72,7 +108,14 @@ impl super::Relay {
                 .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, &bytes)
                 .is_ok()
         });
-        drop(capacity);
+        if signed && (mixed || control) {
+            let buffered = budget
+                .split(bytes.len())
+                .expect("body is bounded by the permit");
+            parts
+                .extensions
+                .insert(VerifiedBodyBudget(Arc::new(buffered)));
+        }
         Ok((Request::from_parts(parts, Body::from(bytes)), signed))
     }
 }
