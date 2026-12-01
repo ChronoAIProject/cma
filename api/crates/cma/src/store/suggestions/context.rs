@@ -94,17 +94,17 @@ pub(super) async fn current_transaction(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<bool, ContextError> {
-    Ok(current_parent(store, work, session, snapshot)
+    Ok(current_lineage(store, work, session, snapshot)
         .await?
         .is_some())
 }
 
-pub(super) async fn current_parent(
+pub(super) async fn current_lineage(
     store: &MongoSandboxStore,
     work: &SuggestionWork,
     session: &mut ClientSession,
     snapshot: bool,
-) -> Result<Option<Sandbox>, ContextError> {
+) -> Result<Option<(Agent, Sandbox)>, ContextError> {
     let Some(row) = store
         .agents
         .find_one(doc! {"_id":work.agent_id.as_str()})
@@ -146,7 +146,7 @@ pub(super) async fn current_parent(
         snapshot,
     )
     .await?;
-    Ok(work_is_current(work, &agent, &sandbox, &tail, newer).then_some(sandbox))
+    Ok(work_is_current(work, &agent, &sandbox, &tail, newer).then_some((agent, sandbox)))
 }
 
 pub(in crate::store) async fn enqueue(

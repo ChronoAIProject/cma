@@ -14,7 +14,9 @@ use mongodb::options::ReadConcern;
 
 use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
 use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary, TransactionLogError};
-use super::agent_title_claims::current_agent_filter;
+use super::agent_title_claims::{
+    current_agent_filter, title_lineage, title_parent_filter, CLAIM_LINEAGE,
+};
 use super::agent_title_state::{
     automatic_completion_fields, lease_filter, read_title_state, user_completion_fields,
     TitleState, TITLE,
@@ -111,11 +113,16 @@ pub(super) async fn set_user_title(
     if seconds_from_rfc3339(&set_at).is_none() {
         return Err(AgentTitleStoreError::InvalidTimestamp);
     }
+    let operation_token = format!(
+        "agent_title_user_{}",
+        layer2_core::profiles::content_digest(&(id, title.as_str(), &set_at))
+            .map_err(|_| AgentTitleStoreError::Corrupt)?
+    );
     let mutation = TitleMutation::User {
         id: id.clone(),
         title: title.clone(),
         set_at,
-        operation_token: format!("agent_title_user_{}", uuid::Uuid::new_v4().simple()),
+        operation_token,
     };
     match run_title_mutation(store, mutation).await? {
         TitleOutcome::User(outcome) => Ok(outcome),
@@ -217,6 +224,29 @@ async fn apply_title(
     if let Some(outcome) = mutation.settled(&state) {
         return Ok(TitleApply::Settled(outcome));
     }
+    if matches!(mutation, TitleMutation::Automatic { .. }) {
+        let parent = store
+            .sandboxes
+            .find_one(doc! {"_id": current.sandbox_id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(filter) = automatic_parent_filter(&row, &current, parent.as_ref())? else {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        };
+        let guarded = super::work_lease_update::with_fence(
+            &store.sandboxes,
+            filter,
+            None,
+            "title_publication_fence",
+            session,
+        )
+        .await
+        .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        }
+    }
 
     let summary = transaction_log(store, &current, session).await?;
     let (next, entry, stored) = next_title_state(&current, mutation)?;
@@ -266,6 +296,7 @@ async fn apply_title(
     if let TitleMutation::Automatic { claim, .. } = mutation {
         filter.extend(lease_filter(claim, state.stored.is_some()));
         crate::store::agent_title_effect::publication_filter(&mut filter, claim, &state);
+        fence_automatic_agent(&mut filter, &row, &current)?;
     }
     let updated = store
         .agents
@@ -333,6 +364,43 @@ fn next_title_state(
         },
     };
     Ok((next, entry, stored))
+}
+
+fn automatic_parent_filter(
+    agent_row: &Document,
+    agent: &Agent,
+    parent_row: Option<&Document>,
+) -> Result<Option<Document>, ApplyError> {
+    let (Ok(admitted), Some(parent_row)) = (agent_row.get_document(CLAIM_LINEAGE), parent_row)
+    else {
+        return Ok(None);
+    };
+    let current = title_lineage(agent, parent_row).map_err(ApplyError::Domain)?;
+    if current.as_ref() != Some(admitted) {
+        return Ok(None);
+    }
+    title_parent_filter(parent_row, admitted)
+        .map(Some)
+        .map_err(ApplyError::Domain)
+}
+
+fn fence_automatic_agent(
+    filter: &mut Document,
+    row: &Document,
+    agent: &Agent,
+) -> Result<(), ApplyError> {
+    let admitted = row
+        .get_document(CLAIM_LINEAGE)
+        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))?;
+    filter.extend(doc! {
+        CLAIM_LINEAGE:admitted,
+        "owner":agent.owner.as_str(),
+        "sandbox_id":agent.sandbox_id.as_str(),
+        "status":{"$ne":"deleted"},
+        "record.conversation.runtime_generation":admitted.get("agent_generation")
+            .ok_or(ApplyError::Domain(AgentTitleStoreError::Corrupt))?,
+    });
+    Ok(())
 }
 
 async fn load_agent(

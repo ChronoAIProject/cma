@@ -299,13 +299,26 @@ impl AgentTitleGenerator for FencedTitleGenerator {
                 .ok_or_else(refused)?;
         }
         if let Some(budget) = &self.worker.request_budget {
+            let generation = self
+                .authority
+                .agent
+                .conversation
+                .runtime_generation
+                .ok_or_else(refused)?;
+            let operation = format!("title:{}", request.turn_sequence());
+            let request_key = layer2_core::DeterministicKeyTree::new(
+                self.authority.agent.id.as_str(),
+                operation,
+                generation,
+            )
+            .provider_mutation_key("generate_title", request.model(), 0);
             generator =
                 generator.with_request_budget(super::model_request_budget::RequestBudgetContext {
                     budget: budget.clone(),
                     scope: layer2_core::budget::RequestScope {
                         agent_id: self.authority.agent.id.clone(),
                         turn_sequence: request.turn_sequence(),
-                        request_id: format!("title:{}", uuid::Uuid::new_v4()),
+                        request_id: format!("title:{}", request_key.as_str()),
                     },
                 });
         }

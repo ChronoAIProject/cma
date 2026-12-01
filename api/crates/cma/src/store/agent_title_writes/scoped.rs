@@ -32,6 +32,26 @@ pub(super) async fn apply(
     if let Some(outcome) = mutation.settled(&state) {
         return Ok(Some(TitleApply::Settled(outcome)));
     }
+    if matches!(mutation, TitleMutation::Automatic { .. }) {
+        let parent = scope
+            .find_one(&store.sandboxes, doc! {"_id": current.sandbox_id.as_str()})
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(filter) = automatic_parent_filter(&row, &current, parent.as_ref())? else {
+            return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
+        };
+        let guarded = scope
+            .update_one(
+                &store.sandboxes,
+                filter,
+                doc! {"$inc": {"title_publication_fence": 1_i64}},
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
+        }
+    }
     let (next, entry, stored) = next_title_state(&current, mutation)?;
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
     crate::store::agent_conversation_store::carry_checkpoint_fields(
@@ -63,6 +83,7 @@ pub(super) async fn apply(
     if let TitleMutation::Automatic { claim, .. } = mutation {
         filter.extend(lease_filter(claim, state.stored.is_some()));
         crate::store::agent_title_effect::publication_filter(&mut filter, claim, &state);
+        fence_automatic_agent(&mut filter, &row, &current)?;
     }
     // Completion fields bind the exact original claim or user operation token.
     // They are allocated before retry and exclude the changing Agent head.
