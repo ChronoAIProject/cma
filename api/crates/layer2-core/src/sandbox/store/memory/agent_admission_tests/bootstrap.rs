@@ -413,25 +413,26 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
     let (store, _) = pending().await;
     let id = workspace().id;
     let original = store.get_workspace(&id).await.unwrap().unwrap();
-    for status in [SandboxStatus::Provisioning] {
+    assert_eq!(
         store
-            .lock()
-            .sandboxes
-            .get_mut(&sandbox(2).id)
-            .unwrap()
-            .status = status;
-        assert!(store
-            .claim_workspace_work(
-                &id,
-                "workspace-worker",
-                NOW.into(),
-                "2026-09-05T00:01:00Z".into()
-            )
+            .get_sandbox(&sandbox(2).id)
             .await
             .unwrap()
-            .is_none());
-        assert_eq!(store.get_workspace(&id).await.unwrap().unwrap(), original);
-    }
+            .unwrap()
+            .status,
+        SandboxStatus::Provisioning
+    );
+    assert!(store
+        .claim_workspace_work(
+            &id,
+            "workspace-worker",
+            NOW.into(),
+            "2026-09-05T00:01:00Z".into()
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.get_workspace(&id).await.unwrap().unwrap(), original);
     {
         let mut state = store.lock();
         let parent = state.sandboxes.get_mut(&sandbox(2).id).unwrap();
