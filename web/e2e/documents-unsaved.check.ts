@@ -9,6 +9,7 @@ import {
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { registerDocumentCommentDraftCases } from './documents-comment-drafts.cases';
 import { registerDocumentRedesignCases } from './redesign-document.cases';
+import './documents.link-checklist';
 
 registerDocumentRedesignCases();
 registerDocumentCommentDraftCases();

@@ -21,6 +21,11 @@ export const DocumentLink = Link.extend({
     }));
     return helpers.applyMark('link', content, { href: token.href, title: token.title || null });
   },
+  renderMarkdown(node, helpers, context) {
+    // Escape destination delimiters so Markdown can recover the original URL.
+    const href = String(node.attrs?.href ?? '').replace(/[\\()]/g, '\\$&');
+    return this.parent?.({ ...node, attrs: { ...node.attrs, href } }, helpers, context) ?? '';
+  },
   addPasteRules: () => [],
   addProseMirrorPlugins() {
     const { protocols, defaultProtocol, isAllowedUri: validate, shouldAutoLink } = this.options;
