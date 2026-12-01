@@ -1,5 +1,8 @@
 //! Shared reconciliation over independently witnessed scoped observations.
-use super::{evidence::sample_latency, types::*};
+use super::{
+    evidence::{sample_latency, Elapsed},
+    types::*,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const DOMAINS: [Domain; 5] = [Domain::M, Domain::R, Domain::K, Domain::N, Domain::G];
@@ -83,7 +86,7 @@ pub fn scope_complete(
                     && record.stage == stage
             });
             let verdict = match matches.next() {
-                Some(record) if matches.next().is_some() => Verdict::Fail,
+                Some(_) if matches.next().is_some() => Verdict::Fail,
                 Some(record)
                     if record.sample_id != sample.sample_id
                         || record.case_id != sample.case_id
@@ -416,8 +419,7 @@ pub fn rollback_order(
         return Verdict::Fail;
     }
     combine([(fencing, physical), (physical, terminal)].map(|(a, b)| {
-        sample_latency(&a.at, &b.at, clocks)
-            .map_or(Verdict::Blocked, |bounds| bounds.strictly_ordered())
+        sample_latency(&a.at, &b.at, clocks).map_or(Verdict::Blocked, Elapsed::strictly_ordered)
     }))
 }
 
