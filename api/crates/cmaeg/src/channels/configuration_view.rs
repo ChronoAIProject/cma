@@ -7,7 +7,7 @@ use super::{
 use crate::auth::Creator;
 use cmaeg_core::{
     channel::{AdmissionPolicy, ChannelDefinition, Platform, Source},
-    ids::{ChannelId, DEFAULT_CONSUMER_ID},
+    ids::ChannelId,
     seal::MasterKeyRing,
 };
 use serde::Serialize;
@@ -160,7 +160,7 @@ pub(crate) async fn read(
             .iter()
             .map(|source| source_view(&state.master_keys, definition, source))
             .collect::<Result<_, _>>()?,
-        profile_revision: profile_view(state, definition),
+        profile_revision: profile_view(state, definition)?,
     };
     let current = load(state, creator, id).await?;
     // Both reads use the record authority. Cached or later values cannot complete this snapshot.
@@ -336,16 +336,19 @@ fn source_facts(source: &Source) -> (Option<&AdmissionPolicy>, SourceIdentityVer
 fn profile_view(
     state: &ManagementState,
     definition: &ChannelDefinition,
-) -> ProfileRevisionConfigurationView {
+) -> Result<ProfileRevisionConfigurationView, ManagementError> {
     use ConfigurationReasonCode as Reason;
     use ProfileRevisionAvailability as Availability;
+    let consumer = definition
+        .consumer(None)
+        .ok_or_else(|| ManagementError::Internal("default consumer unavailable".into()))?;
     let history = definition.secrets.profile_revisions.as_ref();
     let (availability, reason_code) = if let Some(reason) = channel_restriction(definition) {
         (Availability::Restricted, reason)
     } else if !profile_revision::can_baseline(definition)
         || state
             .providers
-            .require_allowlisted(&definition.provider.slug)
+            .require_allowlisted(&consumer.provider.slug)
             .is_err()
     {
         (
@@ -359,7 +362,7 @@ fn profile_view(
         )
     } else if !state.records.channel_mutation_custody()
         || state.resolver.profile_assignment_store().is_err()
-        || definition.secrets.provider_credential.is_none()
+        || consumer.credential.is_none()
     {
         (
             Availability::Unknown,
@@ -381,13 +384,13 @@ fn profile_view(
         (Availability::Ready, Reason::ProfileRevisionReady)
     };
     let ready = matches!(availability, Availability::Ready);
-    ProfileRevisionConfigurationView {
-        consumer_id: DEFAULT_CONSUMER_ID.to_owned(),
+    Ok(ProfileRevisionConfigurationView {
+        consumer_id: consumer.id.as_str().to_owned(),
         scope: ProfileRevisionScope::FuturePartitionAssignments,
         availability,
         reason_code,
         current_revision: history.map(|value| value.current_revision),
-        profile_digest: definition.profile_digest.clone(),
+        profile_digest: consumer.profile_digest.to_owned(),
         baseline_complete: history.map(|value| value.baseline_complete),
         editable_fields: if ready {
             vec![
@@ -401,5 +404,5 @@ fn profile_view(
         },
         requires_new_agent_key: true,
         restrictions: if ready { Vec::new() } else { vec![reason_code] },
-    }
+    })
 }
