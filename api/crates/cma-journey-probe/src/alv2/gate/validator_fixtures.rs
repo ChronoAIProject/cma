@@ -8,7 +8,8 @@ use super::{coverage, timing};
 use crate::alv2::{
     evidence::{self, tests as fixture},
     types::{
-        CaseClass, Event, Execution, Measure, MeasureUnit, PlanCase, Row, Source, Stats, Verdict,
+        CaseClass, Event, Execution, Manifest, Measure, MeasureUnit, PlanCase, Row, Sample, Sha,
+        Source, Stats, Verdict,
     },
 };
 
@@ -21,64 +22,24 @@ fn assess_observation(
     variant: &str,
     class: CaseClass,
     values: &[(&str, &[u128])],
-    retain: impl Fn(usize, &mut crate::alv2::types::Sample) -> bool,
+    retain: impl Fn(usize, &mut Sample) -> bool,
 ) -> Vec<Stats> {
     let manifest = fixture::manifest();
-    let now = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1);
-    let witness = fixture::witness("runner", Source::Runner);
     let population = fixture::id(variant);
-    let manifest_sha = evidence::digest(b"fixture");
-    let count = values.first().unwrap().1.len();
-    assert!(values.iter().all(|(_, values)| values.len() == count));
-    let cases: Vec<_> = (0..count)
-        .map(|index| {
-            let ordinal = index + 1;
-            let case = PlanCase {
-                case_id: timing::id(format!("case-{ordinal}")),
-                row_id: row,
-                variant: population.clone(),
-                population: population.clone(),
-                class,
-                fixture_id: fixture::id("fixture"),
-                ordinal: fixture::uint(ordinal as u64),
-                max_observation_ns: fixture::ns(400_000_000_000),
-                expected_fault_kinds: vec![],
-                scenario_offset_tolerance_ns: fixture::ns(0),
-                max_observation_gap_ns: fixture::ns(0),
-            };
-            let mut sample = evidence::sample_for_case(
-                &manifest,
-                &manifest_sha,
-                &case,
-                timing::id(format!("sample-{ordinal}")),
-                &now,
-                Execution::Completed,
-                fixture::id("observed"),
-            )
-            .unwrap();
-            for &(key, values) in values {
-                let mut later = now.clone();
-                later.mono_ns = Some(fixture::ns(100 + values[index]));
-                let mut end_witness = witness.clone();
-                end_witness.at = later.clone();
-                sample.measurements.insert(
-                    key.into(),
-                    Measure {
-                        value: fixture::ns(20_000_000),
-                        unit: MeasureUnit::Ns,
-                        start: Event {
-                            at: now.clone(),
-                            witness: witness.clone(),
-                        },
-                        end: Event {
-                            at: later,
-                            witness: end_witness,
-                        },
-                        witness: witness.clone(),
-                    },
-                );
-            }
-            (case, retain(index, &mut sample).then_some(sample))
+    let cases = observations(
+        &manifest,
+        &evidence::digest(b"fixture"),
+        row,
+        variant,
+        class,
+        values,
+    );
+    let cases: Vec<_> = cases
+        .into_iter()
+        .enumerate()
+        .map(|(index, (case, mut sample))| {
+            let sample = retain(index, &mut sample).then_some(sample);
+            (case, sample)
         })
         .collect();
     let required = coverage::requirement(row)
@@ -102,6 +63,72 @@ fn assess_observation(
                 required.minimum_cases,
                 0,
             )
+        })
+        .collect()
+}
+
+fn observations(
+    manifest: &Manifest,
+    manifest_sha: &Sha,
+    row: Row,
+    variant: &str,
+    class: CaseClass,
+    values: &[(&str, &[u128])],
+) -> Vec<(PlanCase, Sample)> {
+    let now = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1);
+    let witness = fixture::witness("runner", Source::Runner);
+    let population = fixture::id(variant);
+    let count = values.first().unwrap().1.len();
+    assert!(values.iter().all(|(_, values)| values.len() == count));
+    (0..count)
+        .map(|index| {
+            let ordinal = index + 1;
+            let case = PlanCase {
+                case_id: timing::id(format!("case-{ordinal}")),
+                row_id: row,
+                variant: population.clone(),
+                population: population.clone(),
+                class,
+                fixture_id: fixture::id("fixture"),
+                ordinal: fixture::uint(ordinal as u64),
+                max_observation_ns: fixture::ns(400_000_000_000),
+                expected_fault_kinds: vec![],
+                scenario_offset_tolerance_ns: fixture::ns(0),
+                max_observation_gap_ns: fixture::ns(0),
+            };
+            let mut sample = evidence::sample_for_case(
+                manifest,
+                manifest_sha,
+                &case,
+                timing::id(format!("sample-{ordinal}")),
+                &now,
+                Execution::Completed,
+                fixture::id("observed"),
+            )
+            .unwrap();
+            for &(key, values) in values {
+                let mut later = now.clone();
+                later.mono_ns = Some(fixture::ns(100 + values[index]));
+                let mut end_witness = witness.clone();
+                end_witness.at = later.clone();
+                sample.measurements.insert(
+                    key.into(),
+                    Measure {
+                        value: fixture::ns(values[index]),
+                        unit: MeasureUnit::Ns,
+                        start: Event {
+                            at: now.clone(),
+                            witness: witness.clone(),
+                        },
+                        end: Event {
+                            at: later,
+                            witness: end_witness,
+                        },
+                        witness: witness.clone(),
+                    },
+                );
+            }
+            (case, sample)
         })
         .collect()
 }
@@ -430,4 +457,49 @@ fn f26_full_required_rows_survive_an_incomplete_manifest() {
             .iter()
             .any(|check| check.check_id.as_str().starts_with("population.")));
     }
+}
+
+#[test]
+fn f27_warmup_and_realism_cannot_replace_an_sla_trial() {
+    use crate::alv2::types::Purpose;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut bundle = empty_bundle(Purpose::RowDiagnostic);
+    let mut seen = observations(
+        &bundle.manifest,
+        &bundle.manifest_sha256,
+        Row::Row814,
+        "turn_admit",
+        CaseClass::Sla,
+        &[("e2e", &[20_000_000; 100])],
+    );
+    let (sla, sample) = seen.last_mut().unwrap();
+    sla.class = CaseClass::Warmup;
+    sample.class = CaseClass::Warmup;
+    let (mut realism, mut sample) = seen.last().unwrap().clone();
+    realism.case_id = fixture::id("realism-case");
+    realism.class = CaseClass::Realism;
+    sample.case_id = realism.case_id.clone();
+    sample.sample_id = fixture::id("realism-sample");
+    sample.class = realism.class;
+    seen.push((realism, sample));
+    (bundle.manifest.cases, bundle.samples) = seen.into_iter().unzip();
+
+    let report = super::report::compute(root.path(), &bundle).unwrap();
+    let row = report
+        .rows
+        .iter()
+        .find(|row| row.row_id == Row::Row814)
+        .unwrap();
+    let stats = row
+        .populations
+        .iter()
+        .find(|stats| stats.population.as_str() == "turn_admit" && stats.metric.as_str() == "e2e")
+        .unwrap();
+    assert_eq!(stats.n_planned.get(), 99);
+    assert_eq!(stats.n.get(), 99);
+    assert_eq!(stats.n_warmup.get(), 1);
+    assert_eq!(stats.n_missing.get(), 0);
+    assert_eq!(stats.p95_ns.unwrap().get(), 20_000_000);
+    assert_eq!(verdict(stats, "minimum_observations"), Verdict::Blocked);
 }
