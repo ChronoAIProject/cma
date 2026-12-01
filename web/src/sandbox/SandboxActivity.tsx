@@ -17,11 +17,13 @@ export function SandboxActivity({
   sandboxId,
   settled = false,
   parked = false,
+  announceConnection = false,
 }: {
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly settled?: boolean;
   readonly parked?: boolean;
+  readonly announceConnection?: boolean;
 }) {
   const [observation, setObservation] = useState<Observation>();
   useEffect(() => {
@@ -103,6 +105,7 @@ export function SandboxActivity({
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return (
     <LiveActivity
+      announceConnection={announceConnection}
       entries={displayedEntries ?? []}
       syncedAt={current?.syncedAt}
       stale={current?.stale}

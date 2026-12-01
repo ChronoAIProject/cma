@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { SandboxEvent } from '../api/types';
@@ -18,6 +18,21 @@ const event = (seq: number, kind: SandboxEvent['kind'] = { type: 'created' }): S
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('announces activity connection changes outside the silent list', async () => {
+  const view = render(<LiveActivity entries={[]} loading announceConnection />);
+  const status = screen.getByRole('status');
+  const records = screen.getByRole('region', { name: 'Recorded activity' });
+  expect(records).toHaveAttribute('aria-live', 'off');
+  records.focus();
+  await waitFor(() => expect(status).toHaveTextContent('Syncing recorded activity.'));
+  view.rerender(<LiveActivity entries={[]} stale announceConnection />);
+  await waitFor(() => expect(status).toHaveTextContent('Activity updates interrupted.'));
+  view.rerender(<LiveActivity entries={[]} syncedAt={at} announceConnection />);
+  await waitFor(() => expect(status).toHaveTextContent('Recorded activity is up to date.'));
+  expect(screen.getByRole('status')).toBe(status);
+  expect(records).toHaveFocus();
 });
 
 it('orders a display copy by real time then source and numeric sequence without changing ingestion', () => {

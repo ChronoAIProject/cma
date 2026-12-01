@@ -9,6 +9,15 @@ const workflow = readFileSync(
 );
 const suites = [
   {
+    name: "Local async status contracts",
+    id: "async_status",
+    timeoutMinutes: 5,
+    config: "async-status",
+    evidence: "CMA_ASYNC_STATUS_EVIDENCE_DIR",
+    directory: "cma-async-status",
+    files: ["async-status"],
+  },
+  {
     name: "Local Artifacts and Settings focus contracts",
     id: "artifacts_settings_focus",
     timeoutMinutes: 5,

@@ -307,6 +307,23 @@ jobs:
           path: "${{ runner.temp }}/cma-artifacts-settings-focus"
           retention-days: 1
       -
+        name: "Local async status contracts"
+        id: async_status
+        timeout-minutes: 5
+        env:
+          CMA_ASYNC_STATUS_EVIDENCE_DIR: "${{ runner.temp }}/cma-async-status"
+        run: |
+          node node_modules/playwright/cli.js test --config e2e/async-status.config.ts --list
+          node node_modules/playwright/cli.js test --config e2e/async-status.config.ts
+      -
+        name: "Async status failure evidence"
+        if: "failure() && steps.async_status.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "async-status-failure"
+          path: "${{ runner.temp }}/cma-async-status"
+          retention-days: 1
+      -
         name: "Local New agent request isolation"
         id: new_agent_request
         timeout-minutes: 5

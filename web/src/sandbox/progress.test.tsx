@@ -173,12 +173,16 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1500);
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('Progress could not be refreshed');
+  const refreshAlerts = () =>
+    screen
+      .queryAllByRole('alert')
+      .filter((alert) => alert.textContent?.includes('Progress could not be refreshed'));
+  expect(refreshAlerts()).toHaveLength(1);
   expect(screen.getByRole('region', { name: 'Sandbox preparation' })).toBeInTheDocument();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(refreshAlerts()).toHaveLength(0);
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10000);

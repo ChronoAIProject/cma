@@ -64,7 +64,11 @@ describe('Agent profile editing', () => {
       target: { value: '# Plain text\n' + 'a'.repeat(32768) },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Review 4 fields');
+    expect(
+      screen
+        .getAllByRole('alert')
+        .filter((alert) => alert.textContent?.includes('Review 4 fields')),
+    ).toHaveLength(1);
     expect(screen.getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Name')).toHaveFocus();
     expect(screen.queryByRole('heading', { name: 'Plain text' })).not.toBeInTheDocument();

@@ -131,7 +131,12 @@ export function SandboxSections({
               {sandboxQuiet(sandbox) ? (
                 <>
                   <p>No Sandbox operation is in progress.</p>
-                  <SandboxActivity client={client} sandboxId={sandbox.id} settled />
+                  <SandboxActivity
+                    client={client}
+                    sandboxId={sandbox.id}
+                    settled
+                    announceConnection
+                  />
                 </>
               ) : (
                 <LifecycleProgress

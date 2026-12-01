@@ -67,6 +67,6 @@ it('renders Agent editing with explicit catalogue unavailability when no public 
     />,
   );
   await screen.findByRole('heading', { name: AGENT_PROFILE.name });
-  expect(screen.getByText('The skill catalogue is unavailable.')).toBeInTheDocument();
+  expect(await screen.findByText('The skill catalogue is unavailable.')).toBeInTheDocument();
   expect(screen.getByLabelText('Search Ornn skills')).toBeDisabled();
 });

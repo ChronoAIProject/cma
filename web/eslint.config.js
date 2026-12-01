@@ -34,4 +34,24 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
     },
   },
+  {
+    files: [
+      'src/profiles/pickers/SkillPicker.tsx',
+      'src/sandbox/LiveActivity.tsx',
+      'src/sandbox/SandboxAdvanced.tsx',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXAttribute[name.name='role'][value.value=/^(status|alert)$/]",
+          message: 'Use AsyncStatus for announcements on this surface.',
+        },
+        {
+          selector: "JSXAttribute[name.name='aria-live']:not([value.value='off'])",
+          message: 'Keep announcements in AsyncStatus and event lists quiet.',
+        },
+      ],
+    },
+  },
 );

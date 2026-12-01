@@ -1,6 +1,6 @@
-import { Presence } from '../../ui/Presence';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ResourcePage } from '../../api/types';
+import { AsyncStatus, type AsyncStatusState } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
@@ -27,6 +27,7 @@ export function SkillPicker({
   readonly disabled: boolean;
   readonly error?: string;
 }) {
+  const statusId = useId();
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState<string>();
   const [reload, setReload] = useState(0);
@@ -74,6 +75,25 @@ export function SkillPicker({
       abort.abort();
     };
   }, [catalog, query, cursor, reload]);
+  const status: AsyncStatusState =
+    catalog === undefined
+      ? { kind: 'empty', message: 'The skill catalogue is unavailable.' }
+      : state.loading
+        ? { kind: 'pending', message: 'Loading skills' }
+        : state.error !== undefined
+          ? { kind: 'error', message: state.error }
+          : state.items.length === 0
+            ? {
+                kind: 'empty',
+                message: state.next ? 'No skills on this page.' : 'No matching skills',
+              }
+            : {
+                kind: 'success',
+                message: `${state.items.length} ${state.items.length === 1 ? 'skill' : 'skills'} loaded`,
+              };
+  // Continuous typing shares one pending announcement across the debounce.
+  const statusKey = status.kind === 'pending' ? 'search' : JSON.stringify([query, cursor, reload]);
+
   return (
     <div className="skill-picker">
       <label className="sr-only" htmlFor="profile-skill-search">
@@ -97,9 +117,6 @@ export function SkillPicker({
       <p id="profile-skill-search-help" className="profile-field__help">
         Search Ornn, then choose the skills and versions this agent should use.
       </p>
-      <Presence>
-        {catalog === undefined ? <p role="status">The skill catalogue is unavailable.</p> : null}
-      </Presence>
       {value.length === 0 ? (
         <p className="profile-field__help">No skills selected.</p>
       ) : (
@@ -204,30 +221,18 @@ export function SkillPicker({
           );
         })}
       </ul>
-      {state.loading ? <p role="status">Loading skills</p> : null}
-      <>
-        {state.error !== undefined ? null : catalog !== undefined &&
-          !state.loading &&
-          state.items.length === 0 ? (
-          <p>No matching skills</p>
-        ) : null}
-        <Presence>
-          {state.error !== undefined ? (
-            <div role="alert">
-              <p>{state.error}</p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                  setReload((version) => version + 1);
-                }}
-              >
-                Try again
-              </Button>
-            </div>
-          ) : null}
-        </Presence>
-      </>
+      <AsyncStatus id={statusId} state={status} eventKey={statusKey} />
+      {status.kind === 'error' ? (
+        <Button
+          size="sm"
+          onClick={() => {
+            setState((previous) => ({ ...previous, loading: true, error: undefined }));
+            setReload((version) => version + 1);
+          }}
+        >
+          Try again
+        </Button>
+      ) : null}
       {state.next === undefined ? null : (
         <Button
           size="sm"
