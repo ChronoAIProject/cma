@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/browser",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_browser.rs# Current authorized Agent, runtime incarnation and bounded browser context observation; explicit owner enablement and observer release.",
+  "required_problems": [
+    "browser_runtime_conflict",
+    "file_runtime_not_ready",
+    "file_runtime_unsupported",
+    "file_unavailable",
+    "not_authenticated",
+    "resource_not_found",
+    "invalid_file_request"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " - | runtime_incarnation*, observer, context_id | 200 BrowserView |"
+  },
+  "isolation": {
+    "positive": "browser-get-success",
+    "negative": "browser-get-foreign",
+    "proof": "contract"
+  }
+}

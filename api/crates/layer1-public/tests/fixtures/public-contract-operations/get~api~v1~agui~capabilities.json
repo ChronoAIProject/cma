@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agui/capabilities",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [],
+  "documentation": {
+    "section": "ag-ui",
+    "cells": " - | - | 200 JSON |"
+  }
+}

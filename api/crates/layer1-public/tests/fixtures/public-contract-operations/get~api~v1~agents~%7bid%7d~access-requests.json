@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/access-requests",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_access_requests.rs# Authenticated transport projects injected Core durable access decisions and their typed failures.",
+  "required_problems": [
+    "not_authenticated",
+    "agent_access_invalid",
+    "agent_access_forbidden",
+    "agent_access_not_found",
+    "agent_access_conflict",
+    "agent_access_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AgentAccessRequestList |"
+  },
+  "isolation": {
+    "positive": "agent-access-list-success",
+    "negative": "agent-access-list-forbidden",
+    "proof": "mongo-service-access"
+  }
+}

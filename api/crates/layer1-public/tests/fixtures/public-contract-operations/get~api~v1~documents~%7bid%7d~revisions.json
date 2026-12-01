@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/documents/{id}/revisions",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/reads.rs# Authenticated persistent document operation, bounded policy and source access.",
+  "required_problems": [
+    "document_not_found",
+    "document_unavailable",
+    "invalid_document_request",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Page immutable source revision metadata. |"
+  },
+  "isolation": {
+    "positive": "document-revisions-success",
+    "negative": "document-revisions-foreign",
+    "proof": "probe"
+  }
+}

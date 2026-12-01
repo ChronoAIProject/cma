@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/triggers/public/{public_id}/entry-intent",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/trigger_entry.rs# Same-origin consumption clears bounded browser evidence and returns its acceptance and Placement.",
+  "required_problems": [],
+  "non_problem_statuses": {
+    "403": "api/crates/layer1-public/src/rest/trigger_entry.rs# Missing or cross-origin Origin and cross-site fetch metadata cannot consume click evidence.",
+    "404": "api/crates/layer1-public/src/rest/trigger_entry.rs# Malformed public identifiers return an empty not-found response."
+  },
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " - | - | 200 TriggerEntryIntentView |"
+  }
+}

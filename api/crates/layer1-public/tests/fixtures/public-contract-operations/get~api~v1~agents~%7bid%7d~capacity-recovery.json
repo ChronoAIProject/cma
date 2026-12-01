@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/capacity-recovery",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_capacity_recovery/commands.rs# Explicit authorized recovery operations preserve the original request and redact private native facts.",
+  "required_problems": [
+    "capacity_recovery_conflict",
+    "capacity_recovery_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 authorized recovery status |"
+  },
+  "isolation": {
+    "positive": "capacity-read-status-owner",
+    "negative": "capacity-read-status-foreign",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/runtime-binding-holds",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/binding_holds.rs# Authenticated cross-owner readers receive bounded binding observations or a typed refusal.",
+  "required_problems": [
+    "binding_observation_unavailable",
+    "forbidden",
+    "not_authenticated"
+  ],
+  "non_problem_statuses": {
+    "404": "api/crates/layer1-public/src/rest/admin.rs# The admin router omits the diagnostics route when its service is disabled."
+  },
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 BindingHoldOverviewView; 403/503 ProblemDocument; 404 when diagnostics are disabled |"
+  }
+}

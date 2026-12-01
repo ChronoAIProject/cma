@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/responses",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+  "required_problems": [
+    "stream_required",
+    "conversation_previous_response_conflict",
+    "model_mismatch",
+    "responses_field_unsupported",
+    "store_required",
+    "invalid_metadata",
+    "invalid_response_input",
+    "invalid_conversation",
+    "agent_command_key_conflict",
+    "authentication_required",
+    "response_not_found"
+  ],
+  "required_protocol_failures": [
+    "agent_command_authority_revoked"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " CreateV2ResponseRequest | - | 200 SSE |"
+  },
+  "isolation": {
+    "positive": "responses-v2-create-retry",
+    "negative": "responses-v2-create-foreign",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/auth/callback",
+  "classification": "supplemental_auth",
+  "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "login_browser_binding_missing",
+    "login_cancelled",
+    "login_code_missing",
+    "login_state_expired",
+    "login_state_invalid",
+    "login_state_missing",
+    "store_failed"
+  ]
+}

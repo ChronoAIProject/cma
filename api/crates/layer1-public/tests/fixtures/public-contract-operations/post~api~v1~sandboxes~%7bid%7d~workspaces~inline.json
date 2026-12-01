@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandboxes/{id}/workspaces/inline",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/workspaces.rs# Typed lifecycle migration handlers preserve authenticated admission and owner-visible recovery.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "workspaces",
+    "cells": " CreateInlineWorkspaceRequest; key | - | 201 WorkspaceView |"
+  },
+  "isolation": {
+    "positive": "inline-workspace-owner",
+    "negative": "inline-workspace-forbidden",
+    "proof": "probe"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/files/rename",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Same-directory file rename, gated by the Agent file mutation policy.",
+  "required_problems": [
+    "file_name_taken",
+    "file_rename_disabled",
+    "invalid_file_request",
+    "resource_forbidden",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " RenameFileRequest | - | 200 FileRenameView |"
+  },
+  "isolation": {
+    "positive": "filesystem-rename-success",
+    "negative": "filesystem-rename-foreign",
+    "proof": "contract"
+  }
+}

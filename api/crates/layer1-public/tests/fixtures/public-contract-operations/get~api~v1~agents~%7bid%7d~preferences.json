@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/preferences",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_preferences.rs# Explicit owner preference edits and revision-fenced runtime instruction updates.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "agent-preferences",
+    "cells": " - | - | 200 AgentPreferencesView |"
+  },
+  "isolation": {
+    "positive": "agent-preferences-initial-read",
+    "negative": "agent-preferences-read-forbidden",
+    "proof": "probe"
+  }
+}

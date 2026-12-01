@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agent-delegations/identity",
+  "classification": "openapi",
+  "source": "api/crates/cma/src/bot_setups/delegation.rs# CMA-owned binding authentication resolves the admitted source actor and dispatches real consent and resource operations; external dependencies are fixture ports.",
+  "required_problems": [
+    "delegated_operation_refused"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " AgentDelegationIdentityRequest | - | 200 identity or login URL; 400/401/403/404/409/503 problem |"
+  },
+  "isolation": {
+    "positive": "agent-delegation-identity-linked",
+    "negative": "agent-delegation-identity-refused",
+    "proof": "delegation"
+  }
+}

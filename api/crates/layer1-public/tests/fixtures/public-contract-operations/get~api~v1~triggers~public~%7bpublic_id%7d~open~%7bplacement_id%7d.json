@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/triggers/public/{public_id}/open/{placement_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/trigger_entry.rs# External navigation records deliberate click evidence without creating a Launch or resources.",
+  "required_problems": [],
+  "non_problem_statuses": {
+    "404": "api/crates/layer1-public/src/rest/trigger_entry.rs# Invalid, unpublished or retired destinations return an empty not-found response.",
+    "503": "api/crates/layer1-public/src/rest/trigger_entry.rs# Unavailable Trigger or Placement storage returns an empty service-unavailable response."
+  },
+  "documentation": {
+    "section": "triggers",
+    "cells": " - | - | 303 public Trigger page |"
+  }
+}

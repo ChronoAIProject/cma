@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/launches/{id}/cancel",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "launch_changed",
+    "launch_not_found",
+    "launch_not_startable",
+    "launch_service_unavailable",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "store_failed"
+  ],
+  "unreachable_problems": {
+    "invalid_json": "api/crates/layer1-public/src/rest/launches.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "json_content_type_required": "api/crates/layer1-public/src/rest/launches.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "request_too_large": "api/crates/layer1-public/src/rest/launches.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "idempotency_key_reused": "api/crates/layer1-public/src/rest/idempotency.rs# required_empty_command always fingerprints SHA256(empty). Current operation scopes isolate fixed command names and opaque resource IDs, so same-subject/key/scope requests cannot disagree on body fingerprint; pending, recovery and storage failures remain reachable."
+  },
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " -; key | - | 200 LaunchView |"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandboxes/{id}/commands",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_commands.rs# Public lifecycle receipts and typed errors, with current actor authorization.",
+  "required_problems": [
+    "command_authority_required",
+    "idempotency_key_reused",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_sandbox_command",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_forbidden",
+    "resource_not_found",
+    "sandbox_command_busy",
+    "sandbox_command_conflict",
+    "sandbox_command_unavailable"
+  ],
+  "documentation": {
+    "section": "sandboxes",
+    "cells": " SandboxCommandRequest; key | - | 202 SandboxCommandReceiptView |"
+  },
+  "isolation": {
+    "positive": "sandbox-command-owner-admission",
+    "negative": "sandbox-command-revoked",
+    "proof": "contract"
+  }
+}

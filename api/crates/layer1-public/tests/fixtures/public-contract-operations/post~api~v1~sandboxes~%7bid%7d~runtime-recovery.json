@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandboxes/{id}/runtime-recovery",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_retained_recovery.rs# Explicit owner consent and fresh proof admit the existing same-image reopening suffix with immutable request receipts.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "sandbox_not_found",
+    "missing_idempotency_key",
+    "retained_recovery_consent_required",
+    "retained_recovery_authority_changed",
+    "retained_recovery_revision_passed",
+    "retained_recovery_not_proved",
+    "retained_recovery_unavailable",
+    "hierarchy_service_unavailable"
+  ],
+  "documentation": {
+    "section": "sandboxes",
+    "cells": " Idempotency-Key | RecoverRetainedRequest | 202 RetainedReopenView |"
+  },
+  "isolation": {
+    "positive": "retained-reopen-accepted",
+    "negative": "retained-reopen-foreign",
+    "proof": "probe"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/conversations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_limit_reached",
+    "forbidden",
+    "instance_service_unavailable",
+    "invalid_context_override",
+    "invalid_json",
+    "not_authenticated",
+    "provisioning_timeout",
+    "responses_field_unsupported",
+    "sandbox_credential_setup_required",
+    "sandbox_not_found",
+    "sandbox_required",
+    "workspace_not_found"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " CreateConversationRequest | - | 200 Conversation |"
+  },
+  "isolation": {
+    "positive": "responses-create-conversation",
+    "negative": "conversations-create-workspace-missing",
+    "proof": "context-creation"
+  }
+}

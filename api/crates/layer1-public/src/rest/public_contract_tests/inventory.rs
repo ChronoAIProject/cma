@@ -4,98 +4,50 @@ use serde::Deserialize;
 
 use super::{paths, BodyKind, Corpus, ResponseFixture};
 
+use super::super::contract_operations::{
+    declared_openapi, exported_openapi, operations, Classification, Operation,
+};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
+struct Metadata {
     version: u32,
-    openapi_operations: usize,
     shared_capacity_problems: BTreeSet<String>,
-    operations: BTreeMap<String, Operation>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Operation {
-    classification: Classification,
-    source: String,
-    required_problems: BTreeSet<String>,
-    #[serde(default)]
-    required_protocol_failures: BTreeSet<String>,
-    #[serde(default)]
-    opaque_protocol_failures: Option<String>,
-    #[serde(default)]
-    unsupported_success: Option<String>,
-    #[serde(default)]
-    non_problem_statuses: BTreeMap<u16, String>,
-    #[serde(default)]
-    unreachable_problems: BTreeMap<String, String>,
-    #[serde(default)]
-    unreachable_protocol_failures: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum Classification {
-    Openapi,
-    SupplementalAuth,
-    SupplementalAsset,
-    LegacyGateway,
 }
 
 #[test]
 fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
     let document = serde_json::to_value(super::super::openapi::document()).unwrap();
-    let openapi: BTreeSet<_> = document["paths"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .flat_map(|(path, methods)| {
-            methods
-                .as_object()
-                .unwrap()
-                .keys()
-                .filter(|method| {
-                    ["get", "post", "put", "patch", "delete"].contains(&method.as_str())
-                })
-                .map(move |method| format!("{} {path}", method.to_ascii_uppercase()))
-        })
-        .collect();
+    let entries = operations();
+    let openapi = exported_openapi(&document);
+    assert_eq!(
+        openapi,
+        declared_openapi(entries),
+        "OpenAPI operation inventory differs"
+    );
     let path = super::directory().with_file_name("public-contract-inventory.json");
-    let inventory: Inventory = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(inventory.version, 1);
+    let metadata: Metadata = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(metadata.version, 1);
     let advertised = document.to_string();
-    for code in &inventory.shared_capacity_problems {
+    for code in &metadata.shared_capacity_problems {
         assert!(
             advertised.contains(code),
             "OpenAPI must describe shared problem {code}"
         );
     }
-    assert_eq!(inventory.openapi_operations, 352);
-    assert_eq!(
-        openapi.len(),
-        inventory.openapi_operations,
-        "OpenAPI operation count changed"
-    );
-    let declared: BTreeSet<_> = inventory
-        .operations
-        .iter()
-        .filter(|(_, entry)| entry.classification == Classification::Openapi)
-        .map(|(operation, _)| operation.clone())
-        .collect();
-    assert_eq!(openapi, declared, "OpenAPI operation inventory differs");
-    for (operation, entry) in &inventory.operations {
+    for (operation, entry) in entries {
         if entry.classification == Classification::LegacyGateway {
-            assert!(operation
-                .split_once(' ')
-                .unwrap()
-                .1
-                .starts_with("/api/v1/gateway/"));
+            assert!(entry.path.starts_with("/api/v1/gateway/"));
             assert!(
                 !openapi.contains(operation),
                 "retired Gateway storage must not be advertised by Agent Manager"
             );
         }
     }
+    assert_fixture_coverage(entries);
+}
+
+fn assert_fixture_coverage(entries: &BTreeMap<String, Operation>) {
     let mut ids = BTreeSet::new();
     let mut covered: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut protocol_failures: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -106,8 +58,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
         for case in corpus.cases {
             case.response.expected_headers();
             assert!(ids.insert(case.id.clone()), "duplicate case {}", case.id);
-            let entry = inventory
-                .operations
+            let entry = entries
                 .get(&case.operation)
                 .unwrap_or_else(|| panic!("unclassified operation {}", case.operation));
             assert!(
@@ -158,7 +109,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
         }
     }
     let mut missing = Vec::new();
-    for (operation, entry) in &inventory.operations {
+    for (operation, entry) in entries {
         assert_source(&entry.source);
         if !success.contains(operation) && entry.unsupported_success.is_none() {
             missing.push(format!("{operation}: success"));
@@ -210,7 +161,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
     eprintln!(
         "Shared contract: {} cases, {} OpenAPI operations, {} exact named HTTP problem pairs, {} protocol failure pairs",
         ids.len(),
-        openapi.len(),
+        declared_openapi(entries).len(),
         covered.values().map(BTreeSet::len).sum::<usize>(),
         protocol_failures.values().map(BTreeSet::len).sum::<usize>()
     );
@@ -218,8 +169,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
 
 #[test]
 fn fixed_protocol_outcomes_have_complete_reachability_dispositions() {
-    let path = super::directory().with_file_name("public-contract-inventory.json");
-    let inventory: Inventory = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let entries = operations();
     let fixed = BTreeSet::from([
         "agent_deleted",
         "agent_turn_failed",
@@ -239,7 +189,7 @@ fn fixed_protocol_outcomes_have_complete_reachability_dispositions() {
         "GET /api/v1/responses/{response_id}",
         "POST /api/v1/responses",
     ] {
-        let entry = &inventory.operations[operation];
+        let entry = &entries[operation];
         let classified = entry
             .required_protocol_failures
             .iter()

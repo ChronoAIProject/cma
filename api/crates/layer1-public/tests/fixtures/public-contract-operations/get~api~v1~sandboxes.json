@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/sandboxes",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandboxes.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "hierarchy_service_unavailable",
+    "invalid_page",
+    "invalid_query",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "resource_forbidden"
+  ],
+  "documentation": {
+    "section": "sandboxes",
+    "cells": " - | organization, shared, status, cursor, limit | 200 AccessibleSandboxPageView |"
+  },
+  "isolation": {
+    "positive": "sandbox-list",
+    "negative": "sandbox-list-denied",
+    "proof": "filtered-inventory"
+  }
+}

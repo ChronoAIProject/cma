@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/desktop",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/desktop.rs# Owner desktop availability and same-origin stream discovery.",
+  "required_problems": [
+    "not_authenticated",
+    "desktop_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 DesktopDescriptor; 404 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "desktop-discovery",
+    "negative": "desktop-discovery-other_owner",
+    "proof": "contract"
+  }
+}

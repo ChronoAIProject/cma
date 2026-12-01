@@ -1,56 +1,27 @@
 //! This inventory selects actual replayed contracts, not just OpenAPI assertions.
+use super::super::super::contract_operations::{exported_openapi, operations, Isolation};
 use super::super::{paths, Case, Corpus};
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    operation: String,
-    positive: String,
-    negative: String,
-    proof: String,
+fn entries() -> impl Iterator<Item = (&'static str, &'static Isolation)> {
+    operations()
+        .iter()
+        .filter_map(|(key, entry)| entry.isolation.as_ref().map(|proof| (key.as_str(), proof)))
 }
-fn entries() -> &'static [Entry] {
-    static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/tenant-isolation-matrix.json"
-        ))
-        .unwrap()
-    })
-}
+
 pub(super) fn known_not_found(code: &str) -> bool {
-    static INVENTORY: OnceLock<serde_json::Value> = OnceLock::new();
-    let inventory = INVENTORY.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/public-contract-inventory.json"
-        ))
-        .unwrap()
-    });
-    // required_problems lists mandatory examples, not every legal refusal of
-    // each route. Require a known public concealment code; the probe separately
-    // requires exact status/body equivalence for foreign and absent resources.
+    // Require a known concealment code. The probe separately checks that foreign
+    // and absent resources produce exactly the same response.
     (code == "not_found" || code.ends_with("_not_found"))
-        && inventory["operations"]
-            .as_object()
-            .unwrap()
+        && operations()
             .values()
-            .any(|operation| {
-                operation["required_problems"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|expected| expected == code)
-            })
+            .any(|entry| entry.required_problems.contains(code))
 }
 
 pub(super) fn included(case: &Case) -> bool {
-    entries()
-        .iter()
-        .any(|e| e.positive == case.id || e.negative == case.id)
+    entries().any(|(_, entry)| entry.positive == case.id || entry.negative == case.id)
 }
+
 fn in_scope(path: &str) -> bool {
     let path = path
         .strip_prefix("/api/v1/")
@@ -102,38 +73,25 @@ fn every_scoped_operation_has_an_explicit_executable_isolation_contract() {
         })
         .collect();
     let openapi = serde_json::to_value(super::super::super::openapi::document()).unwrap();
-    let documented: BTreeSet<_> = openapi["paths"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .filter(|(path, _)| in_scope(path))
-        .flat_map(|(path, methods)| {
-            methods
-                .as_object()
-                .unwrap()
-                .keys()
-                .filter(|m| ["get", "post", "put", "patch", "delete"].contains(&m.as_str()))
-                .map(move |m| format!("{} {path}", m.to_ascii_uppercase()))
-        })
+    let documented: BTreeSet<_> = exported_openapi(&openapi)
+        .into_iter()
+        .filter(|key| in_scope(key.split_once(' ').unwrap().1))
         .collect();
-    let declared: BTreeSet<_> = entries().iter().map(|e| e.operation.clone()).collect();
-    assert_eq!(
-        declared.len(),
-        entries().len(),
-        "duplicate isolation operation"
-    );
+    let declared: BTreeSet<_> = entries().map(|(key, _)| key.to_owned()).collect();
     assert_eq!(
         documented, declared,
         "new resource operation requires isolation coverage"
     );
-    for entry in entries() {
-        let positive = &cases[&entry.positive];
-        assert_eq!(positive.operation, entry.operation);
+    for (operation, entry) in entries() {
+        let positive = cases
+            .get(&entry.positive)
+            .unwrap_or_else(|| panic!("{operation}: missing isolation case {}", entry.positive));
+        assert_eq!(positive.operation, operation);
         if entry.proof == "probe" {
             assert!(
                 super::selected(positive),
                 "{} must actually be probed",
-                entry.operation
+                operation
             );
         }
         if entry.proof == "unsupported" {
@@ -143,10 +101,12 @@ fn every_scoped_operation_has_an_explicit_executable_isolation_contract() {
         assert!(
             (200..300).contains(&positive.response.status)
                 || positive.response.status == 101
-                || (entry.operation.ends_with("/terminal") && positive.response.status == 501)
+                || (operation.ends_with("/terminal") && positive.response.status == 501)
         );
-        let negative = &cases[&entry.negative];
-        assert_eq!(negative.operation, entry.operation);
+        let negative = cases
+            .get(&entry.negative)
+            .unwrap_or_else(|| panic!("{operation}: missing isolation case {}", entry.negative));
+        assert_eq!(negative.operation, operation);
         assert!(
             [403, 404].contains(&negative.response.status),
             "{} must deny",
@@ -191,8 +151,7 @@ fn mounted_resource_paths_cannot_hide_outside_the_openapi_inventory() {
         }
     }
     let known: BTreeSet<_> = entries()
-        .iter()
-        .map(|e| e.operation.split_once(' ').unwrap().1)
+        .map(|(key, _)| key.split_once(' ').unwrap().1)
         .chain([
             "/api/v1/agents/{id}/history",
             "/api/v1/agent-tools",

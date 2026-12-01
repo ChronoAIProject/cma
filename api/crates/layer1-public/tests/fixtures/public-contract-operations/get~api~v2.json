@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+  "required_problems": [
+    "authentication_required"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 JSON capabilities |"
+  }
+}

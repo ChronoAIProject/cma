@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/gateway/connection-records/{record_id}",
+  "classification": "legacy_gateway",
+  "source": "api/crates/layer1-public/src/rest/gateway_connections.rs# Connection records reuse capability-gated record handlers with an independent namespace; the executable gateway-connections corpus covers success, authority, validation, storage and CAS outcomes.",
+  "required_problems": [
+    "conflict",
+    "forbidden",
+    "gateway_record_not_found",
+    "invalid_gateway_record",
+    "invalid_query",
+    "not_authenticated",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | expected_version | 204 empty; 404/409 ProblemDocument |"
+  }
+}

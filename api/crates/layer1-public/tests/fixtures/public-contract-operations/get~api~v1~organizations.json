@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/organizations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/organizations.rs# Authenticated current organization choices contain presentation roles and no reusable resource evidence.",
+  "required_problems": [
+    "not_authenticated",
+    "resource_forbidden",
+    "organization_authority_unavailable"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | - | 200 OrganizationChoicesView; 401/403/503 ProblemDocument |"
+  }
+}

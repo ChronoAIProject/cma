@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/settings/runtime-switches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_switch_forbidden",
+    "runtime_switch_unavailable",
+    "runtime_switch_incompatible",
+    "runtime_switch_uninitialized"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | ConfigurePlatform | Current runtime switch values, version and freshness |"
+  }
+}

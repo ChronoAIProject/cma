@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandbox-creation-outcomes/lookup",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/creation_outcomes/routes.rs # Read original Sandbox creation provenance with owner authority.",
+  "required_problems": [
+    "invalid_creation_identity",
+    "not_authenticated",
+    "permission_denied",
+    "creation_identity_conflict",
+    "creation_outcome_unavailable"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " Read evidence for an exact owner Sandbox creation. |"
+  },
+  "isolation": {
+    "positive": "creation-outcome-valid",
+    "negative": "creation-outcome-foreign",
+    "proof": "receipt-contract"
+  }
+}

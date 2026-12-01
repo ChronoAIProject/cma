@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/queued_cancellation.rs# Exact unbound source cancellation uses current human/API authority and committed effect receipts.",
+  "required_problems": [
+    "authentication_required",
+    "invalid_queued_cancellation_request",
+    "response_not_found"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 V2QueuedCancellationObservation |"
+  },
+  "isolation": {
+    "positive": "queued-cancellation-v2-owner-observe",
+    "negative": "queued-cancellation-v2-foreign-observe",
+    "proof": "contract"
+  }
+}

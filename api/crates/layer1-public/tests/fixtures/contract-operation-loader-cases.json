@@ -1,0 +1,25 @@
+{
+  "operation": {
+    "version": 1,
+    "method": "GET",
+    "path": "/api/v1/Sample/{item_id}.json",
+    "classification": "openapi",
+    "source": "source.rs# Describes the example.",
+    "required_problems": ["sample_not_found"],
+    "documentation": { "section": "example", "cells": " Read the sample. |" }
+  },
+  "filename": "get~api~v1~%53ample~%7bitem_id%7d%2ejson.json",
+  "invalid": [
+    { "set": { "version": 2 }, "message": "unsupported version" },
+    { "set": { "method": "get" }, "message": "invalid method or path" },
+    { "set": { "path": "/api/{broken" }, "message": "invalid method or path" },
+    { "set": { "path": "/api//example" }, "message": "invalid method or path" },
+    { "set": { "path": "/api/example?mode=all" }, "message": "invalid method or path" },
+    { "set": { "documentation": null }, "message": "missing documentation" },
+    { "set": { "documentation": { "section": "example", "cells": " | |" } }, "message": "invalid documentation row" },
+    { "set": { "isolation": { "positive": "example" } } },
+    { "set": { "classification": "other" } },
+    { "set": { "required_problems": "sample_not_found" } },
+    { "set": { "unrecognized": true } }
+  ]
+}

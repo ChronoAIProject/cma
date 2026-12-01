@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/account/deletion",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/account_deletion.rs# Owner-only account deletion acceptance and safe progress reads use the durable deletion ledger and typed refusals.",
+  "required_problems": [
+    "not_authenticated",
+    "account_deletion_requires_owner_session",
+    "account_deletion_not_found",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "account-deletion",
+    "cells": " Read the authenticated owner's deletion status, including when new requests are disabled. |"
+  }
+}

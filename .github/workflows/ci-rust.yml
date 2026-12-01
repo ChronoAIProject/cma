@@ -101,8 +101,8 @@ jobs:
         working-directory: "."
       -
         name: "API inventory checker regressions"
-        run: "node --test .github/scripts/check-api-docs.test.mjs"
-        if: "inputs.track == 'eg'"
+        run: "node --test .github/scripts/check-api-docs.test.mjs .github/scripts/public-contract-operations.test.mjs"
+        if: "inputs.track == 'am' || inputs.track == 'eg'"
         working-directory: "."
       -
         name: "Gateway diagrams match reviewed Markdown"

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/launches/{id}/events",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "cursor_beyond_end",
+    "invalid_launch_event_query",
+    "launch_not_found",
+    "launch_service_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " - | after, limit | 200 LaunchEventPageView |"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/triggers/public/{public_id}/badge.svg",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/triggers.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "badge-unavailable",
+    "invalid-badge-query"
+  ],
+  "documentation": {
+    "section": "triggers",
+    "cells": " - | label, theme, placement | 200 SVG; 304 empty |"
+  }
+}

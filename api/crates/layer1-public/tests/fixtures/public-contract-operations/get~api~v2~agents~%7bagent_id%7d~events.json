@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/agents/{agent_id}/events",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agent_v2/stream.rs# Authenticated bounded immutable Agent replay uses current-policy frame fences and distinct incarnation-bound cursors; operation-replay.json covers finite read-only catch-up with after_cursor and opt-in cma-tool-output through the real handler and both typed SDKs. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
+  "required_problems": [
+    "agent_cursor_beyond_head",
+    "agent_history_unavailable",
+    "agent_incarnation_changed",
+    "agent_not_found",
+    "agent_read_unavailable",
+    "invalid_agent_cursor",
+    "invalid_agent_events_query",
+    "not_authenticated",
+    "relay_observer_capacity_exhausted"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | after_cursor, follow / Last-Event-ID | 200 Agent event SSE |"
+  },
+  "isolation": {
+    "positive": "agent-events-v2-tail-rich",
+    "negative": "agent-events-v2-events-foreign",
+    "proof": "contract"
+  }
+}

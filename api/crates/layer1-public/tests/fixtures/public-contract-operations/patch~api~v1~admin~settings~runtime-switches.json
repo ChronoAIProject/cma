@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "PATCH",
+  "path": "/api/v1/admin/settings/runtime-switches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+  "required_problems": [
+    "runtime_switch_version_conflict",
+    "runtime_switch_operation_conflict",
+    "runtime_switch_writes_disabled",
+    "not_authenticated",
+    "runtime_switch_forbidden",
+    "runtime_switch_invalid_change",
+    "runtime_switch_request_too_large",
+    "runtime_switch_outcome_unknown",
+    "runtime_switch_unavailable",
+    "runtime_switch_incompatible",
+    "runtime_switch_uninitialized"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " ChangeRequest | ConfigurePlatform | Apply a revision-checked change and return its durable receipt |"
+  }
+}

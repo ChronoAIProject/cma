@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandboxes/{id}/workspaces",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/workspaces.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "hierarchy_service_unavailable",
+    "idempotency_in_flight",
+    "idempotency_key_reused",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_trust_confirmation",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "sandbox_not_ready",
+    "store_failed",
+    "trust_confirmation_required",
+    "workspace_limit_reached",
+    "workspace_name_conflict",
+    "workspace_not_found",
+    "workspace_profile_invalid",
+    "workspace_profile_not_found"
+  ],
+  "unreachable_problems": {
+    "invalid_workspace_origin": "api/crates/layer2-core/src/sandbox/workspace_service.rs# REST calls create, which constructs WorkspaceOrigin::Manual and WorkspaceAdmissionKind::Manual; InvalidOrigin validates the separate create_for_launch launch_id argument.",
+    "workspace_origin_conflict": "api/crates/layer2-core/src/sandbox/store/memory/workspace_lifecycle.rs# REST WorkspaceService::create always admits Manual origin/kind: origin_matches_sandbox_profile returns true for Manual, and origin replay conflicts are checked only for non-Manual admission. The production workspace_admission.rs applies the same branches."
+  },
+  "documentation": {
+    "section": "workspaces",
+    "cells": " CreateWorkspaceRequest; key | - | 201 WorkspaceView |"
+  },
+  "isolation": {
+    "positive": "state-workspace-parent-paused",
+    "negative": "workspace-create-denied",
+    "proof": "probe"
+  }
+}

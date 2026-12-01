@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/browser/control",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_browser_control.rs# Owner-only revision-fenced control mutation with exact operation identity and bounded input.",
+  "required_problems": [
+    "browser_control_conflict",
+    "browser_control_not_ready",
+    "browser_control_unknown",
+    "browser_control_unsupported",
+    "invalid_browser_control",
+    "not_authenticated",
+    "resource_forbidden",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " ControlChange | - | 200 ControlView |"
+  },
+  "isolation": {
+    "positive": "browser-control-acquire",
+    "negative": "browser-control-post-foreign",
+    "proof": "contract"
+  }
+}

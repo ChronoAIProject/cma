@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/responses/{response_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+  "required_problems": [
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "response_not_found",
+    "responses_field_unsupported"
+  ],
+  "required_protocol_failures": [
+    "agent_turn_failed"
+  ],
+  "unreachable_protocol_failures": {
+    "agent_deleted": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Deleted is not converted into a ResponseError.",
+    "failed": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Failed is not converted into a ResponseError.",
+    "operator": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Operator is not converted into a ResponseError.",
+    "owner": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Owner is not converted into a ResponseError.",
+    "provisioning_timeout": "api/crates/layer1-public/src/responses/stream.rs# provisioning_timeout creates a failure frame during POST readiness admission; retrieval has no readiness wait or persisted timeout failure.",
+    "response_unavailable": "api/crates/layer1-public/src/responses/retrieve.rs# GET read failures return typed HTTP refusals; fixed response_unavailable is only produced by the admitted POST stream.",
+    "runtime_lost": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::RuntimeLost is not converted into a ResponseError.",
+    "sandbox_retired": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::SandboxRetired is not converted into a ResponseError.",
+    "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
+  },
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 ResponseObject |"
+  },
+  "isolation": {
+    "positive": "responses-read-completed",
+    "negative": "responses-read-foreign",
+    "proof": "contract"
+  }
+}

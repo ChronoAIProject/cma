@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/sandboxes/{id}/retire",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "not_authenticated",
+    "operator_conflict",
+    "operator_service_unavailable",
+    "sandbox_not_found"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 object |"
+  },
+  "isolation": {
+    "positive": "admin-sandbox-retire-success",
+    "negative": "admin-sandbox-retire-missing-denied",
+    "proof": "operator"
+  }
+}

@@ -4,8 +4,7 @@
 
 | Operation | Behavior |
 |---|---|
-| `GET /api/v1/account/deletion` | Read the authenticated owner's deletion status, including when new requests are disabled. |
-| `POST /api/v1/account/deletion` | Request deletion with explicit confirmation and `Idempotency-Key`; return 202 with a durable receipt. Replays remain available when new requests are disabled. |
+<!-- contract-operations:account-deletion -->
 
 ### Legal consent
 
@@ -14,10 +13,7 @@ privacy notice. Without one, both operations answer 404 `legal_terms_not_configu
 
 | Operation | Behavior |
 |---|---|
-| `GET /api/v1/account/legal-consent` | Read the current terms version, its document URLs and when the verified human owner accepted that version (`null` until accepted). |
-| `PUT /api/v1/account/legal-consent` | Accept the exact current `version`; a repeat keeps the original acceptance time, and any other version is refused with 409 `legal_terms_version_mismatch`. An owner without a recorded browser sign-in gets 409 `legal_consent_sign_in_required` and must sign in again. |
-| `GET /api/v1/account/privacy-export` | Page through the verified personal owner's Agent export inventory when account export is enabled. |
-| `GET /api/v1/account/privacy-export/agents/{id}/transcript` | Deliver a bounded, verified retained-conversation page with a SHA-256 manifest and source-bound continuation. |
+<!-- contract-operations:legal-consent -->
 
 ### Event Worker Profiles
 
@@ -31,12 +27,7 @@ existing Bot snapshots. The `profile` field contains the complete
 
 | Operation | Behavior |
 |---|---|
-| `GET /api/v1/event-worker-profiles` | List active owned profiles using `after` and `limit` (1–200). |
-| `POST /api/v1/event-worker-profiles` | Create and pin the complete configuration; return 201. |
-| `GET /api/v1/event-worker-profiles/{id}` | Read the current owned revision, including retirement. |
-| `PUT /api/v1/event-worker-profiles/{id}` | Save a new revision with `expected_revision` and `source`. |
-| `DELETE /api/v1/event-worker-profiles/{id}` | Retire with query `expected_revision`, preserving history. |
-| `GET /api/v1/event-worker-profiles/{id}/revisions/{revision}` | Read an immutable owned historical revision. |
+<!-- contract-operations:event-worker-profiles -->
 
 
 ### Bots
@@ -53,108 +44,19 @@ returns 409, including changing an omitted default into an explicit reference.
 
 | Operation | Behavior |
 |---|---|
-| `POST /api/v1/bots` | Create a durable owner Bot with an Idempotency-Key; 201 returns creation progress. |
-| `GET /api/v1/bots` | List owned Bots with exclusive `after` and `limit` (1–200). |
-| `GET /api/v1/bots/connections` | List the signed-in owner’s ready Gateway connections as `{connection_ref,label}`. |
-| `GET /api/v1/bots/nyxid-bots` | Compatibility inventory projection; new clients use `/connections`. |
-| `GET /api/v1/bots/{bot_id}` | Read owned Bot state, operation progress, channel endpoints and last synthetic test. |
-| `POST /api/v1/bots/{bot_id}/test` | Run a synthetic provider turn; does not send an external chat message. |
-| `POST /api/v1/bots/{bot_id}/disable` | 202 admits durable denial of all source events. |
-| `POST /api/v1/bots/{bot_id}/enable` | 202 admits restoration of the original source admission policy. |
-| `POST /api/v1/bots/{bot_id}/rotate-keys` | 202 admits rotation of the consumer Agent credential (and the route credential for legacy consumers), with recovery and cleanup. |
-| `DELETE /api/v1/bots/{bot_id}` | 202 admits deletion; GET returns 404 after provider, channel, routes and keys are removed. |
+<!-- contract-operations:bots -->
 
 ### Resource access and share management
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/organizations` | - | - | 200 OrganizationChoicesView; 401/403/503 ProblemDocument |
-| `GET /api/v1/resource-access/{kind}/{id}` | - | - | 200 EffectiveAccessView |
-| `GET /api/v1/resource-shares/{kind}/{id}` | - | - | 200 ActiveShareList |
-| `POST /api/v1/resource-shares/{kind}/{id}` | CreateShareBody; key | - | 200 ShareReceiptView |
-| `GET /api/v1/resource-shares/{kind}/{id}/{share_id}` | - | - | 200 ResourceShareView |
-| `PATCH /api/v1/resource-shares/{kind}/{id}/{share_id}` | UpdateShareBody; key | - | 200 ShareReceiptView |
-| `DELETE /api/v1/resource-shares/{kind}/{id}/{share_id}` | -; key | expected_revision* | 200 ShareReceiptView |
-| `POST /api/v1/resource-revocations` | RevocationBody; key | - | 202 RevocationStatusView |
-| `GET /api/v1/resource-revocations/{operation_id}` | - | kind*, id* | 200 RevocationStatusView |
-| `POST /api/v1/cmaeg/worker-credentials/classify` | WorkerCredentialDigest | Gateway service bearer only | 200 WorkerCredentialClassificationView; 400/401/403/503 ProblemDocument |
-| `PUT /api/v1/cmaeg/bindings/{binding_id}` | PutBindingRequest | - | 200 BindingView; 400/401/403/409/503 ProblemDocument |
-| `GET /api/v1/cmaeg/bindings/{binding_id}` | - | - | 200 BindingView; 401/403/404/409/503 ProblemDocument |
-| `DELETE /api/v1/cmaeg/bindings/{binding_id}` | - | - | 204 empty; 401/403/409/503 ProblemDocument |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/preparation-inspections` | InspectPreparationRequest | - | 200 PreparationInspectionView; 400/401/403/404/409/503 ProblemDocument |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/preparations` | PrepareBindingRequest | Idempotency-Key | 200 PreparationReceiptView; 400/401/403/404/409/503 ProblemDocument |
-| `GET /api/v1/cmaeg/bindings/{binding_id}/conversations` | - | - | 200 BindingConversationCatalogView; 401/403/404/409/503 ProblemDocument |
-| `PUT /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}` | optional empty object | - | 200/201 BindingConversationView; 400/401/403/404/409/503 ProblemDocument |
-| `GET /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}` | - | - | 200 BindingConversationInspectionView; 400/401/403/404/409/503 ProblemDocument |
-| `DELETE /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}` | - | - | 204 empty; 400/401/403/404/409/503 ProblemDocument |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/resets` | ResetConversationRequest; Idempotency-Key | - | 200 ConversationResetView; 400/401/403/404/409/503 ProblemDocument |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-drift` | DesiredProfileRequest | - | 200 DesiredProfileDriftView or null; 401/403/404/409/503 ProblemDocument |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfers` | TransferConversationRequest | Idempotency-Key | 200 ProfileTransferView; 400/401/403/404/409/503 ProblemDocument |
-| `GET /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}` | - | - | 200 EventContext; 401/403/404/503 Responses error |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/attachment` | raw binary; upload query | Content-Type, Content-Length | 201 AgentAttachment; 400/403/409/413/429/503 media error |
-| `GET /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/attachment` | - | - | 200 AgentAttachment; 403/404/503 media error |
-| `POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/supplement` | BindingMediaSupplement | - | 202 supplementary command; 400/403/409/503 media error |
-| `GET /api/v1/gateway/channel-records` | - | owner, after, limit | 200 GatewayRecordPageView |
-| `PUT /api/v1/gateway/channel-records/{record_id}` | PutGatewayRecordRequest | - | 200 PutGatewayRecordView |
-| `GET /api/v1/gateway/channel-records/{record_id}` | - | - | 200 GatewayRecordView; 404 ProblemDocument |
-| `DELETE /api/v1/gateway/channel-records/{record_id}` | - | expected_version | 204 empty; 404/409 ProblemDocument |
-| `GET /api/v1/gateway/connection-records` | - | owner, after, limit | 200 GatewayRecordPageView |
-| `PUT /api/v1/gateway/connection-records/{record_id}` | PutGatewayRecordRequest | - | 200 PutGatewayRecordView |
-| `GET /api/v1/gateway/connection-records/{record_id}` | - | - | 200 GatewayRecordView; 404 ProblemDocument |
-| `DELETE /api/v1/gateway/connection-records/{record_id}` | - | expected_version | 204 empty; 404/409 ProblemDocument |
-| `PUT /api/v1/gateway/interaction-records/{record_id}` | PutInteraction | - | 200 PutGatewayRecordView; 400/403/409/413/503 ProblemDocument |
-| `GET /api/v1/gateway/interaction-records/{record_id}` | - | - | 200 GatewayRecordView; 404 empty; 400/403/503 ProblemDocument |
-| `DELETE /api/v1/gateway/interaction-records/{record_id}` | - | expected_version | 204 empty; 404 empty; 400/403/409/503 ProblemDocument |
-| `POST /api/v1/agent-delegations/identity` | AgentDelegationIdentityRequest | - | 200 identity or login URL; 400/401/403/404/409/503 problem |
-| `POST /api/v1/agent-delegations/operations` | AgentDelegationOperationRequest | - | 200 result envelope; 400/401/403/404/409/503 problem |
-| `POST /api/v1/bot-setups/actions` | AgentSetupAction | - | 200 SetupView; 400/403/404/409/503 ProblemDocument |
-| `POST /api/v1/bot-setups/advance` | AdvanceSetup (compatibility) | - | 200 SetupView; 400/403/404/409/503 ProblemDocument |
+<!-- contract-operations:resource-access-and-share-management -->
 
 ### Administration
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/admin/activity` | - | actor, action, limit, cursor | 200 ActivityPageView |
-| `GET /api/v1/admin/activity/actors` | ReadActivityLog and ReadUserDirectory | q (literal display name or subject) | 200 array<ActivityActorView> (up to 20 matches), 400/401/403/503 ProblemDocument |
-| `GET /api/v1/admin/profiles` | - | kind, visibility, owner, cursor, limit | 200 ProfilePageView |
-| `POST /api/v1/admin/profiles/{kind}/{id}/retire` | - | - | 200 ProfileSummaryView |
-| `GET /api/v1/admin/runtime-inventory` | - | - | 200 RuntimeInventoryView |
-| `GET /api/v1/admin/runtime-binding-holds` | - | - | 200 BindingHoldOverviewView; 403/503 ProblemDocument; 404 when diagnostics are disabled |
-| `PUT /api/v1/admin/runtime-canary-policy` | CanaryPolicyRequest | - | 200 CanaryPolicyView; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/admin/runtime-canary-grants` | CanaryGrantRequest | - | 201 CanaryGrantView; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/admin/runtime-canary-grants/revoke` | CanaryRevokeRequest | - | 200 CanaryGrantView; 401/403/409/422/503 ProblemDocument |
-| `GET /api/v1/admin/sandboxes` | - | owner, status, runtime_version, cursor, limit | 200 SandboxPageView |
-| `GET /api/v1/admin/sandboxes/{id}` | - | - | 200 SandboxDetailView |
-| `POST /api/v1/admin/sandboxes/{id}/always-on` | AdminAlwaysOnRequest | - | 200 SandboxView |
-| `GET /api/v1/admin/sandboxes/{id}/events` | - | after, limit | 200 array<object> |
-| `POST /api/v1/admin/sandboxes/{id}/retire` | - | - | 200 object |
-| `POST /api/v1/admin/sandboxes/{id}/runtime-migration` | CustomRuntimeMigrationRequest | - | 202 SandboxView |
-| `POST /api/v1/admin/sandboxes/{id}/runtime-update` | UpdateSandboxRuntimeRequest | - | 202 SandboxView |
-| `GET /api/v1/admin/sandboxes/{id}/runtime-update/activity` | - | - | 200 object |
-| `GET /api/v1/admin/admission` | - | - | 200 AdmissionReadView |
-| `POST /api/v1/admin/admission/stop` | AdmissionChangeRequest | - | 200 AdmissionView |
-| `PUT /api/v1/admin/admission/ceilings` | ReplaceCeilingsRequest | - | 200 CeilingsStateView |
-| `POST /api/v1/admin/admission/pending-homes/reconcile` | ReconcilePendingHomesRequest | - | 200 PendingHomesReconciliationView |
-| `POST /api/v1/admin/admission/resume` | AdmissionChangeRequest | - | 200 AdmissionView |
-| `GET /api/v1/admin/settings/runtime-switches` | - | ConfigurePlatform | Current runtime switch values, version and freshness |
-| `PATCH /api/v1/admin/settings/runtime-switches` | ChangeRequest | ConfigurePlatform | Apply a revision-checked change and return its durable receipt |
-| `GET /api/v1/admin/settings/runtime-switches/changes` | - | ConfigurePlatform and ReadActivityLog | Page changes after a revision |
-| `GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}` | - | ConfigurePlatform | Read a confirmed operation receipt |
-| `GET /api/v1/cmaeg/platform-runtime-switches` | - | Bound Gateway service bearer | Read the complete Gateway projection and authority age |
-| `GET /api/v1/admin/settings` | - | - | 200 SettingsView |
-| `GET /api/v1/admin/spend` | ConfigurePlatform; no write gate | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 503 platform_spend_unavailable. An absent service precedes the capability check. |
-| `POST /api/v1/admin/spend/observations` | ConfigurePlatform; CHRONO_MODEL_BUDGET_WRITES_ENABLED and CHRONO_PLATFORM_SPEND_WRITES_ENABLED; ObservationRequest | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 422 invalid_request; 503 model_budget_writes_unavailable or platform_spend_unavailable. Identical observations at the same instant are idempotent; conflicting units return 422. |
-| `PUT /api/v1/admin/settings` | ReplaceRequest | - | 200 SettingsView |
-| `PATCH /api/v1/admin/settings` | PatchRequest | - | 200 SettingsView |
-| `POST /api/v1/admin/settings/reset` | ResetRequest | - | 200 SettingsView |
-| `GET /api/v1/admin/auto-pause/preview` | - | - | 200 AutoPausePreviewView |
-| `POST /api/v1/admin/auto-pause/pause-idle-now` | PauseIdleNowRequest | - | 200 PauseIdleNowView |
-| `POST /api/v1/admin/triggers/pause` | - | - | 200 SettingsView |
-| `POST /api/v1/admin/triggers/resume` | - | - | 200 SettingsView |
-| `GET /api/v1/admin/warm-pools` | - | - | 200 WarmPoolList |
-| `POST /api/v1/admin/warm-pools` | ConfigureWarmPoolBody; key | - | 202 WarmPoolView |
-| `PUT /api/v1/admin/warm-pools/{id}` | ResizeWarmPoolBody | - | 202 WarmPoolView |
-| `POST /api/v1/admin/warm-pools/{id}/reconcile` | ReconcileWarmPoolBody | - | 202 WarmPoolView |
+<!-- contract-operations:administration -->
 
 All admission endpoints require `ConfigurePlatform`. `AdmissionView` is
 `{revision, operator_stop, last_change, writes_available}`; GET returns
@@ -191,61 +93,13 @@ pools and retained homes keep their admitted templates.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agent-profiles` | - | cursor, limit | 200 AgentProfilePageView |
-| `POST /api/v1/agent-profiles` | CreateAgentProfileRequest; key | - | 201 AgentProfileView |
-| `GET /api/v1/agent-profiles/{id}` | - | - | 200 AgentProfileView |
-| `PUT /api/v1/agent-profiles/{id}` | UpdateAgentProfileRequest; key | - | 200 AgentProfileView |
-| `POST /api/v1/agent-profiles/{id}/retire` | -; key | - | 200 AgentProfileView |
-| `GET /api/v1/agent-profiles/{id}/revisions` | - | cursor, limit | 200 AgentProfileRevisionPageView |
-| `POST /api/v1/agent-profiles/{id}/revisions` | PublishProfileRequest; key | - | 201 AgentProfileRevisionView |
-| `GET /api/v1/agent-profiles/{id}/revisions/{revision}` | - | - | 200 AgentProfileRevisionView |
-| `PUT /api/v1/agent-profiles/{id}/visibility` | SetProfileVisibilityRequest; key | - | 200 AgentProfileView |
+<!-- contract-operations:agent-profiles -->
 
 ### Agents
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/desktop-capability` | - | workspace_id, sandbox_id | 200 DesktopCapabilityView |
-| `POST /api/v1/agents` | AgentLifecycleCreateRequest; key | - | 202 AgentLifecycleCreateReceipt |
-| `GET /api/v1/agent-lifecycle/{id}` | - | - | 200 AgentLifecycleOperationView |
-| `POST /api/v1/agent-lifecycle/{id}/cancel` | - | - | 200 AgentLifecycleOperationView |
-| `POST /api/v1/runtime-canary-redemptions` | CanaryRedeemRequest; Idempotency-Key | - | 202 AgentLifecycleCreateReceipt; 400/401/403/409/422/503 ProblemDocument |
-| `GET /api/v1/agents` | - | organization, sandbox, workspace, status, cursor, limit | 200 AccessibleAgentPageView |
-| `GET /api/v1/agents/{id}` | - | - | 200 AccessibleAgentView |
-| `GET /api/v1/agents/{id}/capacity-recovery/dry-run` | - | - | 200 authorized recovery metadata |
-| `GET /api/v1/agents/{id}/capacity-recovery` | - | - | 200 authorized recovery status |
-| `POST /api/v1/agents/{id}/capacity-recovery/status` | Original recovery request | - | 200 original recovery status |
-| `POST /api/v1/agents/{id}/capacity-recovery/admit` | Original recovery request | - | 200 recorded result; 202 unknown commit |
-| `POST /api/v1/agents/{id}/capacity-recovery/resume` | Original recovery request | - | 200 recorded result; 202 unknown commit |
-| `DELETE /api/v1/agents/{id}` | -; key | - | 202 empty |
-| `GET /api/v1/agents/{id}/events` | - | after, limit | 200 AgentEventPageView |
-| `GET /api/v1/agents/{id}/suggestions` | - | turn_sequence, answer_sequence | 200 SuggestionReadingView |
-| `GET /api/v1/agents/{id}/message-feedback` | - | after, limit | 200 MessageFeedbackPageView |
-| `GET /api/v1/agents/{id}/messages/{message_id}/feedback` | - | - | 200 FeedbackDetailsView |
-| `PUT /api/v1/agents/{id}/messages/{message_id}/feedback/reasons` | SetFeedbackReasonsRequest | - | 200 FeedbackDetailsView; 409 stale version; 422 invalid reasons |
-| `PUT /api/v1/agents/{id}/messages/{message_id}/feedback` | SetMessageFeedbackRequest | - | 200 MessageFeedbackView |
-| `GET /api/v1/agents/provenance` | `shared`, `organization`, `sandbox`, `workspace`, `status`, `task_status`, `creation_origin`, `cursor`, `limit` | - | 200 AgentProvenanceInventoryPageView |
-| `GET /api/v1/agents/{id}/provenance` | - | - | 200 AgentProvenanceView |
-| `PUT /api/v1/agents/{id}/service-access` | ReplaceAgentServiceAccess; key | - | 202 AgentAccessRequestView |
-| `POST /api/v1/agents/{id}/attachments` | Raw binary bytes; key | name* | 201 AgentAttachmentView |
-| `GET /api/v1/agents/{id}/access-requests` | - | - | 200 AgentAccessRequestList |
-| `POST /api/v1/agents/{id}/access-requests/{request_id}/approve` | ApproveAgentAccessRequest; key | - | 200 AgentAccessRequestView |
-| `POST /api/v1/agents/{id}/access-requests/{request_id}/deny` | DenyAgentAccessRequest; key | - | 200 AgentAccessRequestView |
-| `GET /api/v1/agents/{id}/settings` | - | - | 200 AgentSettingsView |
-| `PATCH /api/v1/agents/{id}/settings` | UpdateAgentSettingsRequest; key | - | 200 AgentSettingsView |
-| `GET /api/v1/agents/{id}/models` | - | - | 200 AgentModelsView |
-| `GET /api/v1/agents/{id}/skills` | - | - | 200 AgentSkillsView |
-| `POST /api/v1/agents/{id}/skills` | InstallAgentSkillRequest; key | - | 202 AgentSkillsView |
-| `GET /api/v1/agents/{id}/source` | - | - | 200 AccessibleAgentSourceView |
-| `POST /api/v1/agents/{id}/stop` | StopAgentRequest; key | - | 202 empty |
-| `POST /api/v1/agents/{id}/restart` | Required key | - | 202 AgentRestartReceipt |
-| `POST /api/v1/agents/{id}/recover-worktree` | -; required key | - | 202 AgentView |
-| `GET /api/v1/agents/{id}/terminal` | - | - | 404 ProblemDocument; 501 ProblemDocument |
-| `GET /api/v1/agents/{id}/desktop` | - | - | 200 DesktopDescriptor; 404 ProblemDocument |
-| `GET /api/v1/agents/{id}/desktop/ws` | WebSocket upgrade; browser Origin | - | 101 RFB stream; 400/403 refusal; 404/409/503 ProblemDocument |
-| `GET /api/v1/agents/{id}/transcript` | - | - | 200 AgentTranscriptView |
-| `GET /api/v1/agents/{id}/retained-output` | - | cursor | 200 RetainedOutputPageView |
-| `POST /api/v1/workspaces/{id}/agents` | CreateAgentRequest; key | - | 201 AgentView |
+<!-- contract-operations:agents -->
 
 `recover-worktree` admits another initial worktree preparation attempt for a
 failed Agent that has never become ready. The Agent ID and persistent volume are
@@ -285,18 +139,7 @@ Directory creation uses `directory: true`. File operations do not require an
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agents/{id}/environment` | - | - | 200 EnvironmentView |
-| `GET /api/v1/agents/{id}/browser` | - | runtime_incarnation*, observer, context_id | 200 BrowserView |
-| `PUT /api/v1/agents/{id}/browser` | BrowserEnablement | - | 200 BrowserView |
-| `DELETE /api/v1/agents/{id}/browser` | - | runtime_incarnation*, observer* | 200 BrowserView |
-| `GET /api/v1/agents/{id}/browser/control` | - | runtime_incarnation*, context_id*, client_id*, operation_id | 200 ControlView |
-| `POST /api/v1/agents/{id}/browser/control` | ControlChange | - | 200 ControlView |
-| `GET /api/v1/agents/{id}/files/tree` | - | path | 200 FileListView |
-| `GET /api/v1/agents/{id}/files/content` | - | path*, max_bytes | 200 FileReadView |
-| `GET /api/v1/agents/{id}/files/download` | - | path* | 200 application/octet-stream |
-| `POST /api/v1/agents/{id}/files` | WriteFileRequest | - | 200 FileMutationView |
-| `DELETE /api/v1/agents/{id}/files` | - | path*, recursive | 200 FileMutationView |
-| `POST /api/v1/agents/{id}/files/rename` | RenameFileRequest | - | 200 FileRenameView |
+<!-- contract-operations:agent-home-files -->
 
 `GET /api/v1/agents/{id}/environment` returns a read-only capability observation
 under current `view_details` authority. It contains `agent_id`, `policy_revision`,
@@ -441,20 +284,13 @@ See [Agent sharing](Agent_Sharing.md) for audience and permission semantics.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agents/{id}/share-links` | - | - | 200 ShareLinkList |
-| `POST /api/v1/agents/{id}/share-links` | CreateLinkBody; key | - | 200 ShareLinkView |
-| `DELETE /api/v1/agents/{id}/share-links/{share_id}` | -; key | expected_revision* | 200 ShareLinkView |
-| `GET /api/v1/agents/{id}/share-recipients` | - | q* | 200 RecipientList |
-| `POST /api/v1/agent-share-links/{share_id}/redeem` | RedeemLinkBody | - | 200 ShareLinkView |
+<!-- contract-operations:agent-sharing-links -->
 
 ### Agent operations
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `POST /api/v1/agents/{id}/approvals/{request_id}` | ApprovalDecisionRequest; key | - | 202 empty |
-| `POST /api/v1/agents/{id}/input` | AgentTextRequest; key | - | 202 InputAcceptedView |
-| `POST /api/v1/agents/{id}/interrupt` | -; key | - | 202 empty |
-| `POST /api/v1/agents/{id}/steer` | AgentTextRequest; key | - | 202 empty |
+<!-- contract-operations:agent-operations -->
 
 ### Sandbox allocation usage
 
@@ -466,12 +302,7 @@ billing integration and TypeScript examples. Responses are private and no-store.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/usage` | - | - | 200 UsageSummaryView |
-| `GET /api/v1/usage/sandboxes` | - | cursor, limit | 200 UsagePageView |
-| `GET /api/v1/usage/sandboxes/{id}` | - | - | 200 SandboxUsageView |
-| `GET /api/v1/usage/sandboxes/{id}/events` | - | cursor, limit | 200 UsageEventsView |
-| `GET /api/v1/admin/usage` | - | owner | 200 UsageSummaryView |
-| `GET /api/v1/admin/usage/sandboxes` | - | owner, cursor, limit | 200 UsagePageView |
+<!-- contract-operations:sandbox-allocation-usage -->
 
 ### Measured Sandbox usage
 
@@ -483,145 +314,67 @@ All report, row, chart and owner-search reads reauthorize current access.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
-| `GET /api/v1/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
-| `POST /api/v1/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
-| `GET /api/v1/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
-| `GET /api/v1/usage/metrics/reports/{report}/sandboxes` | - | limit, cursor, sort, order | 200 UsageMetricPage |
-| `GET /api/v1/usage/metrics/reports/{report}/series` | - | metric*, group_by, series_id, top | 200 UsageMetricSeries |
-| `GET /api/v1/usage/metrics/reports/{report}/sandboxes/{sandbox}` | - | - | 200 UsageMetricRow |
-| `GET /api/v1/admin/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
-| `GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
-| `POST /api/v1/admin/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
-| `POST /api/v1/admin/usage/metrics/options` | UsageFilterOptionsQuery | - | 200 UsageFilterOptions |
-| `GET /api/v1/admin/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
-| `GET /api/v1/admin/usage/metrics/reports/{report}/sandboxes` | - | limit, cursor, sort, order | 200 UsageMetricPage |
-| `GET /api/v1/admin/usage/metrics/reports/{report}/series` | - | metric*, group_by, series_id, top | 200 UsageMetricSeries |
-| `GET /api/v1/admin/usage/metrics/reports/{report}/sandboxes/{sandbox}` | - | - | 200 UsageMetricRow |
-| `GET /api/v1/admin/usage/metrics/reports/{report}/owners` | - | search, cursor, limit | 200 UsageMetricOwners |
-| `GET /api/v1/admin/usage/metrics/reports/{report}/owner-allocations` | - | metric, cursor, limit | 200 UsageOwnerAllocations |
+<!-- contract-operations:measured-sandbox-usage -->
 
 ### Agent usage
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agents/{id}/resources` | - | - | 200 AgentResourcesView |
-| `GET /api/v1/agents/{id}/usage` | - | - | 200 AgentUsageView |
+<!-- contract-operations:agent-usage -->
 
 ### Ag-ui
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agui/agents/{id}/sandbox` | - | - | 200 JSON |
-| `GET /api/v1/agui/capabilities` | - | - | 200 JSON |
-| `GET /api/v1/agui/events` | - | thread_id*, starting_after, after, follow | 200 SSE |
-| `POST /api/v1/agui/run` | RunRequest | - | 200 SSE |
-| `POST /api/v1/agui/run/receipt` | RunRequest / required Idempotency-Key | - | 200 InputReceipt or null |
+<!-- contract-operations:ag-ui -->
 
 ### Trigger launches
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agui/launches/{id}/events` | - | starting_after, after, limit, follow | 200 SSE |
-| `GET /api/v1/launches` | - | trigger, state, cursor, limit | 200 LaunchPageView |
-| `GET /api/v1/launches/{id}` | - | - | 200 LaunchView |
-| `POST /api/v1/launches/{id}/cancel` | -; key | - | 200 LaunchView |
-| `GET /api/v1/launches/{id}/events` | - | after, limit | 200 LaunchEventPageView |
-| `GET /api/v1/launches/{id}/requirements` | - | - | 200 RequirementsSnapshotView |
-| `POST /api/v1/launches/{id}/start` | StartLaunchRequest; key | - | 202 LaunchView |
-| `POST /api/v1/triggers/public/{public_id}/launches` | CreateLaunchRequest; key | - | 201 LaunchView; 202 LaunchView |
-| `POST /api/v2/triggers/public/{public_id}/launches` | Require canonical `X-CMA-Expected-Subject` matching the authenticated caller before operation or quota access. Preserve v1 key/body/receipts and verify `X-CMA-Verified-Subject` before accepting terminal results. |
-| `POST /api/v1/triggers/public/{public_id}/entry-intent` | - | - | 200 TriggerEntryIntentView |
+<!-- contract-operations:trigger-launches -->
 
 ### Discovery
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/conformance` | - | - | 200 ConformanceDocument |
-| `GET /auth/signup-options` | - | - | 200 SignupOptions |
+<!-- contract-operations:discovery -->
 
 ### Responses
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `POST /api/v1/conversations` | CreateConversationRequest | - | 200 Conversation |
-| `GET /api/v1/conversations/{id}` | - | - | 200 Conversation |
-| `GET /api/v1/conversations/{id}/items` | - | after, limit | 200 ConversationItemList |
-| `GET /api/v2/ui/transport` | - | - | 200 UiTransportView |
-| `GET /api/v2/ui/task-experience` | - | - | 200 TaskExperienceView |
-| `GET /api/v2/agents/{agent_id}/events/head` | - | - | 200 EventHead |
-| `GET /api/v2/agents/{agent_id}/events/snapshot` | - | limit, page_cursor | 200 EventPage |
-| `GET /api/v2/agents/{agent_id}/events` | - | after_cursor, follow / Last-Event-ID | 200 Agent event SSE |
-| `GET /api/v2` | - | - | 200 JSON capabilities |
-| `POST /api/v2/responses` | CreateV2ResponseRequest | - | 200 SSE |
-| `POST /api/v2/agents/{agent_id}/responses` | CreateV2ResponseRequest | - | 200 SSE |
-| `POST /api/v2/agents/{agent_id}/responses/receipt` | CreateV2ResponseRequest / required Idempotency-Key | - | 200 V2CommandStatus or null |
-| `GET /api/v2/responses/{response_id}` | - | - | 200 V2ResponseObject |
-| `POST /api/v2/responses/{response_id}/cancel` | - | - | 422 `response_cancel_unsupported` for readable responses |
-| `GET /api/v2/responses/{response_id}/events` | - | starting_after | 200 SSE |
-| `GET /api/v2/responses/{response_id}/output` | - | after | 200 JSON output page |
-| `GET /api/v2/responses/{response_id}/retained-output` | - | cursor | 200 RetainedOutputPageView |
-| `GET /api/v2/conversations/{conversation_id}` | - | - | 200 Conversation |
-| `GET /api/v2/conversations/{conversation_id}/items` | - | after, before, limit, order | 200 JSON items |
-| `GET /api/v2/agents/{agent_id}/responses/{response_id}/controls` | - | - | 200 V2ResponseControls |
-| `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls` | V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |
-| `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup` | V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |
-| `POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt` | V2InterruptRequest / required Idempotency-Key | - | 202 V2Interruption; atomic cancellation and distinct replacement response |
-| `GET /api/v2/agents/{agent_id}/command-reviews` | - | after, limit | 200 V2CommandReviewPage |
-| `GET /api/v2/agents/{agent_id}/queued-inputs` | - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |
-| `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input` | V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |
-| `GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation` | - | - | 200 V2QueuedCancellationObservation |
-| `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation` | V2QueuedCancellationRequest / required Idempotency-Key | - | 200 V2QueuedCancellation |
-| `GET /api/v2/commands/{command_id}` | - | - | 200 V2CommandStatus |
-| `POST /api/v1/responses` | CreateResponseRequest | - | 200 SSE |
-| `GET /api/v1/responses/{response_id}` | - | - | 200 ResponseObject |
-| `DELETE /api/v1/responses/{response_id}` | - | - | 422 ProblemDocument |
-| `POST /api/v1/responses/{response_id}/cancel` | - | - | 422 ProblemDocument |
+<!-- contract-operations:responses -->
 
 ### Profiles
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/defaults` | - | - | 200 DefaultProfilesView |
+<!-- contract-operations:profiles -->
 
 ### Profile authoring
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/profile-authoring/bounds` | - | - | 200 ProfileCapacityBoundsView |
-| `GET /api/v1/profile-authoring/services` | - | - | 200 array<AuthoringServiceView> |
-| `GET /api/v1/profile-authoring/skills` | - | q, limit, cursor | 200 AuthoringSkillPage |
-| `POST /api/v1/profile-authoring/repositories/resolve` | ResolveRepositoryRequest | - | 200 RepositoryResolutionView |
+<!-- contract-operations:profile-authoring -->
 
 ### Profile marketplace
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/marketplace/{kind}` | - | q, cursor, limit | 200 MarketplacePageView |
-| `GET /api/v1/marketplace/{kind}/{id}` | - | - | 200 MarketplaceEntryView |
-| `POST /api/v1/marketplace/{kind}/{id}/fork` | ForkProfileRequest; key | - | 201 ForkedProfileView |
+<!-- contract-operations:profile-marketplace -->
 
 ### Sandbox profiles
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/sandbox-profiles` | - | cursor, limit | 200 SandboxProfilePageView |
-| `POST /api/v1/sandbox-profiles` | CreateSandboxProfileRequest; key | - | 201 SandboxProfileView |
-| `GET /api/v1/sandbox-profiles/{id}` | - | - | 200 SandboxProfileView |
-| `PUT /api/v1/sandbox-profiles/{id}` | UpdateSandboxProfileRequest; key | - | 200 SandboxProfileView |
-| `POST /api/v1/sandbox-profiles/{id}/retire` | -; key | - | 200 SandboxProfileView |
-| `GET /api/v1/sandbox-profiles/{id}/revisions` | - | cursor, limit | 200 SandboxProfileRevisionPageView |
-| `POST /api/v1/sandbox-profiles/{id}/revisions` | PublishProfileRequest; key | - | 201 SandboxProfileRevisionView |
-| `GET /api/v1/sandbox-profiles/{id}/revisions/{revision}` | - | - | 200 SandboxProfileRevisionView |
-| `PUT /api/v1/sandbox-profiles/{id}/visibility` | SetProfileVisibilityRequest; key | - | 200 SandboxProfileView |
+<!-- contract-operations:sandbox-profiles -->
 
 ### Agent channel usage
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agents/{id}/channel-usage` | - | - | 200 AgentChannelUsageView |
-| `GET /api/v1/agents/{id}/channel-usage/history` | - | cursor, limit | 200 AgentChannelUsageHistoryView |
-| `GET /api/v1/agents/{id}/provider-associations` | - | cursor, limit | 200 AgentProviderAssociationsView |
+<!-- contract-operations:agent-channel-usage -->
 
 Channel usage is separate from immutable creation origin. An authorized summary
 contains `agent_id` and `channel_usage` with `active`, `has_history`, nullable
@@ -653,10 +406,7 @@ inventory rows and exports.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/agents/{id}/artifacts` | - | cursor, limit (1–50) | 200 AgentArtifactPageView |
-| `POST /api/v1/agents/{id}/artifacts` | PublishAgentArtifactRequest; key | - | 201 AgentArtifactView, including idempotent replay |
-| `GET /api/v1/agents/{id}/artifacts/{artifact_id}` | - | - | 200 AgentArtifactView |
-| `GET /api/v1/agents/{id}/artifacts/{artifact_id}/download` | - | - | 200 application/octet-stream attachment |
+<!-- contract-operations:approved-agent-artifacts -->
 
 Publication requires current `manage_sharing` authority and an explicit selected
 `{name, media_type, content_base64}` body. No caller owner, actor, filesystem path
@@ -685,11 +435,7 @@ volume; CMA does not expose a Sandbox snapshot archive endpoint.
 
 | Operation | Body | Query | Response |
 |---|---|---|---|
-| `POST /api/v1/agents/{id}/deliverable-references` | Explicit resource selector | - | 200 DeliverableDescriptionView |
-| `GET /api/v1/agents/{id}/answers/{answer_id}/deliverables` | - | - | 200 AnswerDeliverablesView |
-| `GET /api/v1/agents/{id}/answers/{answer_id}/deliverables/{delivery_id}` | - | `verify` (default false) | 200 AnswerDeliverableReadingView |
-| `GET /api/v1/agents/{id}/answers/{answer_id}/deliverables/{delivery_id}/download` | - | - | 200 opaque attachment; 409 changed bytes |
-| `POST /api/v1/agents/{id}/answers/{answer_id}/deliverables/{delivery_id}/confirmation` | TaskDeliveryConfirmation | - | 200 TaskAcceptanceView |
+<!-- contract-operations:answer-deliverables -->
 
 Selectors are `{kind:"agent_artifact",id}`, `{kind:"document",id,revision}` or
 `{kind:"live_file",path}`. The descriptor validates the resource's own access and
@@ -741,21 +487,7 @@ conversation, and listing does not download file bodies. See
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/sandboxes` | - | organization, shared, status, cursor, limit | 200 AccessibleSandboxPageView |
-| `GET /api/v1/sandboxes/capacity` | Observe authenticated owner Sandbox quota. |
-| `POST /api/v1/sandboxes` | CreateSandboxRequest; key | - | 201 SandboxView |
-| `GET /api/v1/sandboxes/{id}` | - | - | 200 AccessibleSandboxDetailView |
-| `DELETE /api/v1/sandboxes/{id}` | -; key | - | 202 SandboxView |
-| `GET /api/v1/sandboxes/{id}/events` | - | after, limit | 200 array<SandboxEventView> |
-| `POST /api/v1/sandboxes/{id}/pause` | -; key | - | 202 SandboxView |
-| `POST /api/v1/sandboxes/{id}/commands` | SandboxCommandRequest; key | - | 202 SandboxCommandReceiptView |
-| `GET /api/v1/sandbox-commands/{id}` | - | - | 200 SandboxCommandReceiptView |
-| `POST /api/v1/sandboxes/{id}/revive` | -; key | - | 202 SandboxView |
-| `POST /api/v1/sandboxes/{id}/always-on` | AlwaysOnRequest | - | 200 SandboxView |
-| `POST /api/v1/sandboxes/{id}/runtime-update` | UpdateSandboxRuntimeRequest; key | - | 202 SandboxView |
-| `GET /api/v1/sandboxes/{id}/runtime-recovery` | - | - | 200 RetainedRecoveryView |
-| `POST /api/v1/sandboxes/{id}/runtime-recovery` | Idempotency-Key | RecoverRetainedRequest | 202 RetainedReopenView |
-| `POST /api/v1/sandboxes/{id}/service-access` | GrantSandboxServiceAccessRequest; key | - | 200 SandboxView; new grants require fully Paused, existing grants replay without change |
+<!-- contract-operations:sandboxes -->
 
 The read-only `runtime-recovery` assessment returns a fixed `disposition` and
 `admission_enabled`, which describes the deployment gate rather than eligibility.
@@ -801,12 +533,7 @@ SDKs expose this scope through their accessible Sandbox list method.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/sandboxes/{id}/workspaces` | - | - | 200 AccessibleWorkspaceListView |
-| `POST /api/v1/sandboxes/{id}/workspaces/inline` | CreateInlineWorkspaceRequest; key | - | 201 WorkspaceView |
-| `POST /api/v1/sandboxes/{id}/workspaces` | CreateWorkspaceRequest; key | - | 201 WorkspaceView |
-| `GET /api/v1/workspaces/{id}` | - | - | 200 AccessibleWorkspaceDetailView |
-| `DELETE /api/v1/workspaces/{id}` | -; key | - | 202 WorkspaceView |
-| `POST /api/v1/workspaces/{id}/recover-prepare` | -; required key | - | 202 WorkspaceView |
+<!-- contract-operations:workspaces -->
 
 `recover-prepare` admits another preparation attempt for the same failed Workspace;
 HTTP 202 confirms admission, not readiness. The Workspace must never have reached
@@ -828,25 +555,13 @@ original Workspace to observe eventual preparation success or failure.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `POST /api/v1/service-connections` | CreateServiceConnectionRequest; key | - | 201 CreatedServiceConnectionView |
-| `GET /api/v1/service-connections/{handoff_id}` | - | - | 200 ServiceConnectionStatusView |
+<!-- contract-operations:service-connections -->
 
 ### Triggers
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/triggers` | - | cursor, limit | 200 TriggerPageView |
-| `POST /api/v1/triggers` | CreateTriggerRequest; key | - | 201 TriggerView |
-| `GET /api/v1/triggers/public/{public_id}` | - | - | 200 TriggerPreviewView |
-| `GET /api/v1/triggers/public/{public_id}/badge.svg` | - | label, theme, placement | 200 SVG; 304 empty |
-| `GET /api/v1/triggers/public/{public_id}/open/{placement_id}` | - | - | 303 public Trigger page |
-| `GET /api/v1/triggers/{id}` | - | - | 200 TriggerView |
-| `PUT /api/v1/triggers/{id}` | UpdateTriggerRequest; key | - | 200 TriggerView |
-| `DELETE /api/v1/triggers/{id}` | -; key | - | 204 empty |
-| `POST /api/v1/triggers/{id}/publish` | PublishTriggerRequest; key | - | 201 PublishedTriggerRevisionView |
-| `POST /api/v1/triggers/{id}/retire` | -; key | - | 200 TriggerView |
-| `GET /api/v1/triggers/{id}/revisions` | - | - | 200 array<TriggerRevisionView> |
-| `GET /api/v1/triggers/{id}/stats` | - | - | 200 TriggerStatisticsView |
+<!-- contract-operations:triggers -->
 
 Trigger deletion removes unpublished drafts and archives previously published
 Triggers. Archived records disappear from owner reads/listing and refuse new
@@ -857,31 +572,19 @@ The exact successful deletion command remains replayable with its original key.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/triggers/{id}/embed` | - | placement_id* | 200 EmbedDescriptor |
-| `GET /api/v1/triggers/{id}/placements` | - | include_retired | 200 array<PlacementView> |
-| `POST /api/v1/triggers/{id}/placements` | CreatePlacementRequest; key | - | 201 PlacementView |
-| `POST /api/v1/triggers/{id}/placements/{placement_id}/retire` | -; key | - | 200 PlacementView |
+<!-- contract-operations:trigger-placements -->
 
 ### Workspace profiles
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/workspace-profiles` | - | cursor, limit | 200 WorkspaceProfilePageView |
-| `POST /api/v1/workspace-profiles` | CreateWorkspaceProfileRequest; key | - | 201 WorkspaceProfileView |
-| `GET /api/v1/workspace-profiles/{id}` | - | - | 200 WorkspaceProfileView |
-| `PUT /api/v1/workspace-profiles/{id}` | UpdateWorkspaceProfileRequest; key | - | 200 WorkspaceProfileView |
-| `POST /api/v1/workspace-profiles/{id}/retire` | -; key | - | 200 WorkspaceProfileView |
-| `GET /api/v1/workspace-profiles/{id}/revisions` | - | cursor, limit | 200 WorkspaceProfileRevisionPageView |
-| `POST /api/v1/workspace-profiles/{id}/revisions` | PublishProfileRequest; key | - | 201 WorkspaceProfileRevisionView |
-| `GET /api/v1/workspace-profiles/{id}/revisions/{revision}` | - | - | 200 WorkspaceProfileRevisionView |
-| `PUT /api/v1/workspace-profiles/{id}/visibility` | SetProfileVisibilityRequest; key | - | 200 WorkspaceProfileView |
+<!-- contract-operations:workspace-profiles -->
 
 ### Worktrees
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/workspaces/{id}/worktrees` | - | - | 200 AccessibleWorktreeListView |
-| `GET /api/v1/worktrees/{id}` | - | - | 200 AccessibleWorktreeView |
+<!-- contract-operations:worktrees -->
 
 
 
@@ -901,44 +604,13 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 
 | Operation | Behavior |
 |---|---|
-| `GET /api/v1/documents` | List/search owned and explicitly shared documents. |
-| `POST /api/v1/documents` | Create owned Markdown document. |
-| `GET /api/v1/documents/{id}` | Read effective document metadata. |
-| `PATCH /api/v1/documents/{id}` | Owner source/title compare-and-swap. |
-| `DELETE /api/v1/documents/{id}` | Owner logical deletion with expected revision and durable receipt. |
-| `GET /api/v1/documents/{id}/source` | Read current or specific source revision. |
-| `GET /api/v1/documents/{id}/revisions` | Page immutable source revision metadata. |
-| `GET /api/v1/documents/{id}/shares` | Owner direct recipient inventory. |
-| `GET /api/v1/documents/{id}/share-recipients` | Owner search for eligible direct recipients. |
-| `PUT /api/v1/documents/{id}/shares/{subject}` | Grant/update read or comment access. |
-| `DELETE /api/v1/documents/{id}/shares/{subject}` | Revoke direct recipient access. |
-| `GET /api/v1/documents/{id}/share-links` | Owner link metadata, never secrets. |
-| `POST /api/v1/documents/{id}/share-links` | Register authenticated token link. |
-| `DELETE /api/v1/documents/{id}/share-links/{link_id}` | Revoke authenticated token link. |
-| `GET /api/v1/documents/{id}/comments` | Page document comments. |
-| `POST /api/v1/documents/{id}/comments` | Add comment under current grant. |
-| `DELETE /api/v1/documents/{id}/comments/{comment_id}` | Owner or author comment removal. |
+<!-- contract-operations:personal-document-artifacts -->
 
 SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). Read/comment options accept an explicit share token only in the header. Full and focused AgentManager OpenAPI documents include all 15 operations.
 
 
 
-| `GET /api/v1/agents/{id}/preferences` | - | - | 200 AgentPreferencesView |
-| `PATCH /api/v1/agents/{id}/preferences` | UpdateAgentPreferencesRequest; key | - | 200 AgentPreferencesView |
+<!-- contract-operations:agent-preferences -->
 
-| `POST /api/v1/telemetry/browser` | Anonymous, bounded browser diagnostic category; no durable receipt. |
-| `POST /api/v1/usage/metrics/initial/reports` | UsageInitialCreate | - | 200 complete initial data / 202 descriptor only |
-| `POST /api/v1/usage/metrics/initial/view` | UsageInitialViewInput | - | 200 complete initial data / 202 descriptor only |
-| `POST /api/v1/usage/metrics/initial/reports/{report}` | UsageInitialProjection | - | 200 complete initial data / 202 descriptor only |
-| `POST /api/v1/admin/usage/metrics/initial/reports` | UsageInitialCreate | - | 200 complete initial data / 202 descriptor only |
-| `POST /api/v1/admin/usage/metrics/initial/view` | UsageInitialViewInput | - | 200 complete initial data / 202 descriptor only |
-| `POST /api/v1/admin/usage/metrics/initial/reports/{report}` | UsageInitialProjection | - | 200 complete initial data / 202 descriptor only |
-| `GET /api/v1/agents/{id}/original-request` | Read the current owner’s exact admitted Task request without scanning history. |
-| `GET /api/v1/agents/{id}/reply-preview` | Read a bounded certified preview of the latest persisted assistant message. |
-| `POST /api/v1/sandbox-creation-outcomes/lookup` | Read evidence for an exact owner Sandbox creation. |
-| `PUT /api/v1/admin/retained-runtime-policy` | CanaryPolicyRequest | - | 200 CanaryPolicyView; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/admin/retained-runtime-preview` | RetainedRuntimeProposal | - | 200 RetainedRuntimePreview; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/admin/retained-runtime-grants` | RetainedRuntimeGrantRequest | - | 201 RetainedRuntimeGrantView; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/retained-runtime-redemptions` | RetainedRuntimeRedemption | - | 202 RetainedRuntimeReceipt; 401/403/409/422/503 ProblemDocument |
-| `POST /api/v1/admin/retained-runtime-grants/abort` | RetainedRuntimeAbort | - | 200 RetainedRuntimeGrantView; 401/403/409/422/503 ProblemDocument |
+<!-- contract-operations:additional-operations -->
 <!-- openapi-operations:end -->

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/gateway/interaction-records/{record_id}",
+  "classification": "legacy_gateway",
+  "source": "api/crates/layer1-public/src/rest/gateway_interactions.rs# Real REST fixtures exercise opaque records, permission checks, expiry admission, optimistic concurrency and store failures.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "invalid_gateway_record",
+    "store_failed",
+    "conflict",
+    "gateway_record_too_large"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " PutInteraction | - | 200 PutGatewayRecordView; 400/403/409/413/503 ProblemDocument |"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/input",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agents.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_capability_unsupported",
+    "agent_delivery_ambiguous",
+    "agent_message_queue_full",
+    "agent_not_found",
+    "agent_not_ready",
+    "agent_operation_in_flight",
+    "forbidden",
+    "idempotency_in_flight",
+    "idempotency_key_reused",
+    "idempotency_recovery_required",
+    "instance_service_unavailable",
+    "invalid_agent_request",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "sandbox_checkpoint_in_progress",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "agent-operations",
+    "cells": " AgentTextRequest; key | - | 202 InputAcceptedView |"
+  },
+  "isolation": {
+    "positive": "agent-runtime-input",
+    "negative": "agent-input-unavailable-denied",
+    "proof": "probe"
+  }
+}

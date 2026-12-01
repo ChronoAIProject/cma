@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/sandbox-profiles",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profiles_sandbox.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "invalid_profile_page",
+    "not_authenticated",
+    "profile_store_unavailable"
+  ],
+  "documentation": {
+    "section": "sandbox-profiles",
+    "cells": " - | cursor, limit | 200 SandboxProfilePageView |"
+  }
+}

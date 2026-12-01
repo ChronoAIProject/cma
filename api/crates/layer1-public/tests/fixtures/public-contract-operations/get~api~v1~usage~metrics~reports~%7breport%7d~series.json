@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/usage/metrics/reports/{report}/series",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Principal-scoped report routes reauthorize every request and map typed reporting problems.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "not_found",
+    "invalid_query",
+    "reporting_budget_exceeded",
+    "usage_unavailable",
+    "report_expired"
+  ],
+  "documentation": {
+    "section": "measured-sandbox-usage",
+    "cells": " - | metric*, group_by, series_id, top | 200 UsageMetricSeries |"
+  },
+  "isolation": {
+    "positive": "metrics-0--report-series-ready",
+    "negative": "metrics-0--report-series-forbidden",
+    "proof": "mongo-report"
+  }
+}

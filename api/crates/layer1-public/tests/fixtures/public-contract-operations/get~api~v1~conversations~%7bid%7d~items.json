@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/conversations/{id}/items",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "conversation_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "responses_field_unsupported"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | after, limit | 200 ConversationItemList |"
+  },
+  "isolation": {
+    "positive": "responses-items-first-page",
+    "negative": "responses-items-foreign",
+    "proof": "contract"
+  }
+}

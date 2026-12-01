@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/deliverable-references",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/answer_deliverables.rs# Explicit selected-resource descriptors and completed-answer deliveries retain independent resource authority, revision/hash identity, opaque downloads and named refusals. Shared cases replay the real composition for documents, artifacts and mounted-home files.",
+  "required_problems": [
+    "agent_not_found",
+    "deliverable_unavailable",
+    "invalid_deliverable_reference",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "answer-deliverables",
+    "cells": " Explicit resource selector | - | 200 DeliverableDescriptionView |"
+  },
+  "isolation": {
+    "positive": "deliverables-owner-describe-document",
+    "negative": "deliverables-revoked-describe-document",
+    "proof": "contract"
+  }
+}

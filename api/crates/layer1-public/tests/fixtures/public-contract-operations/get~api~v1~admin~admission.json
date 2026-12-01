@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/admission",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/admission.rs# ConfigurePlatform protects the shared control snapshot and its at most twenty newest immutable changes; writes require the independent rollout gate and revision CAS.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "admission_control_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 AdmissionReadView |"
+  }
+}

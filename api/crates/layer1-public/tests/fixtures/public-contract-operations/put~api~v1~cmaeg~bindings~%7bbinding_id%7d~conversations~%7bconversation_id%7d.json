@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "binding_not_found",
+    "binding_not_ready"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " optional empty object | - | 200/201 BindingConversationView; 400/401/403/404/409/503 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "binding-conversation-put",
+    "negative": "binding-put-conversation-forbidden",
+    "proof": "binding-contract"
+  }
+}

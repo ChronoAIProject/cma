@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/gateway/channel-records/{record_id}",
+  "classification": "legacy_gateway",
+  "source": "api/crates/layer1-public/src/rest/gateway_records.rs# Opaque record creation and compare-and-set updates are exercised by the gateway contract fixture.",
+  "required_problems": [],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " PutGatewayRecordRequest | - | 200 PutGatewayRecordView |"
+  }
+}

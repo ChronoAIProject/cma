@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/capacity-recovery/dry-run",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_capacity_recovery.rs# Explicit authorized recovery operations preserve the original request and redact private native facts.",
+  "required_problems": [
+    "not_authenticated",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 authorized recovery metadata |"
+  },
+  "isolation": {
+    "positive": "capacity-dry-run-owner",
+    "negative": "capacity-dry-run-foreign",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/artifacts",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_artifacts.rs# Explicit approved artifacts preserve current publication and viewing authority across durable storage and downloads.",
+  "required_problems": [
+    "artifact_capacity",
+    "idempotency_key_reused",
+    "invalid_artifact_request",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_forbidden",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "approved-agent-artifacts",
+    "cells": " PublishAgentArtifactRequest; key | - | 201 AgentArtifactView, including idempotent replay |"
+  },
+  "isolation": {
+    "positive": "artifact-owner-publish",
+    "negative": "artifact-revoked-publication",
+    "proof": "contract"
+  }
+}

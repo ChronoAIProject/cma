@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/browser/control",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_browser_control.rs# Current authorized control status and original operation recovery, scoped to Agent, incarnation and browser context.",
+  "required_problems": [
+    "browser_control_conflict",
+    "browser_control_not_ready",
+    "browser_control_unknown",
+    "browser_control_unsupported",
+    "invalid_browser_control",
+    "not_authenticated",
+    "resource_forbidden",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " - | runtime_incarnation*, context_id*, client_id*, operation_id | 200 ControlView |"
+  },
+  "isolation": {
+    "positive": "browser-control-read",
+    "negative": "browser-control-get-foreign",
+    "proof": "contract"
+  }
+}

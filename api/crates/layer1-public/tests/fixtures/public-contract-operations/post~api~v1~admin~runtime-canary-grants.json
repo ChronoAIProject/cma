@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/runtime-canary-grants",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/runtime_canary.rs# Issue consent-bound authority for the specified owner and exact release.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " CanaryGrantRequest | - | 201 CanaryGrantView; 401/403/409/422/503 ProblemDocument |"
+  }
+}

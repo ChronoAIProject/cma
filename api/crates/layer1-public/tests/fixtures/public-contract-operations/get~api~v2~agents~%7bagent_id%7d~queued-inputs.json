@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/agents/{agent_id}/queued-inputs",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/public_contract_tests/queued_input_cases.rs# Real queued input handlers share the durable source fixture with queued_input/tests.rs and cover current authority, exact edit replay, and revision refusal.",
+  "required_problems": [
+    "authentication_required",
+    "invalid_queued_input_request",
+    "response_not_found"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |"
+  },
+  "isolation": {
+    "positive": "queued-input-v2-owner-list",
+    "negative": "queued-input-v2-foreign-list",
+    "proof": "contract"
+  }
+}

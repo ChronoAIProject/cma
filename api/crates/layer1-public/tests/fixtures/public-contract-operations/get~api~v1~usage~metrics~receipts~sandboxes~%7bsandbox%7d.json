@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/usage/metrics/receipts/sandboxes/{sandbox}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Receipt reads authorize the requested Sandbox and honor the reporting budget and rollout gate.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "not_found",
+    "invalid_query",
+    "reporting_budget_exceeded",
+    "usage_unavailable",
+    "usage_receipts_disabled"
+  ],
+  "documentation": {
+    "section": "measured-sandbox-usage",
+    "cells": " - | at_ms*, revision | 200 UsageReceiptView |"
+  },
+  "isolation": {
+    "positive": "metrics-receipt-owner-corrected",
+    "negative": "metrics-receipt-owner-foreign",
+    "proof": "probe"
+  }
+}

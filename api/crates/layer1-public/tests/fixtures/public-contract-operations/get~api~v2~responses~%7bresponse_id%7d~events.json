@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/responses/{response_id}/events",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "invalid_replay_cursor"
+  ],
+  "required_protocol_failures": [
+    "agent_command_authority_revoked",
+    "agent_log_capacity_exceeded",
+    "agent_turn_failed"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | starting_after | 200 SSE |"
+  },
+  "isolation": {
+    "positive": "responses-v2-replay",
+    "negative": "responses-v2-replay-foreign",
+    "proof": "contract"
+  }
+}

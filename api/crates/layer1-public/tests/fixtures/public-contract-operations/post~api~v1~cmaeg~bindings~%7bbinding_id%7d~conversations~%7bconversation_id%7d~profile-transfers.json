@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfers",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings/reset.rs# Explicit profile transfer records the original and successor binding receipt.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "invalid_binding",
+    "binding_not_found",
+    "binding_not_ready",
+    "binding_unavailable"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " TransferConversationRequest | Idempotency-Key | 200 ProfileTransferView; 400/401/403/404/409/503 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "binding-profile-transfer-reserved",
+    "negative": "binding-profile-transfer-forbidden",
+    "proof": "binding-contract"
+  }
+}

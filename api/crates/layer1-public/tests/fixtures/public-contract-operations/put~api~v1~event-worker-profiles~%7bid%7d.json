@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/event-worker-profiles/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/event_workers/mod.rs# Public Event Worker Profile management; the web uses these same operations.",
+  "required_problems": [
+    "event_worker_profile_conflict"
+  ],
+  "documentation": {
+    "section": "event-worker-profiles",
+    "cells": " Save a new revision with `expected_revision` and `source`. |"
+  }
+}

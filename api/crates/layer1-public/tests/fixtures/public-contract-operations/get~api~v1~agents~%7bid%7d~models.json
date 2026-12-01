@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/models",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_models.rs# Owner authority, exact runtime support, and durable admission define the customization contract.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "runtime_request_capacity_exhausted"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AgentModelsView |"
+  },
+  "isolation": {
+    "positive": "agent-models-owner",
+    "negative": "agent-models-foreign",
+    "proof": "probe"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/usage/metrics/reports/{report}/owner-allocations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Principal-scoped owner allocations reauthorize every page, resolve cohort-wide labels with current directory precision authority, and map typed reporting problems.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "not_found",
+    "invalid_query",
+    "reporting_budget_exceeded",
+    "usage_unavailable",
+    "report_expired"
+  ],
+  "documentation": {
+    "section": "measured-sandbox-usage",
+    "cells": " - | metric, cursor, limit | 200 UsageOwnerAllocations |"
+  },
+  "isolation": {
+    "positive": "metrics-1--report-owner-allocations-ready",
+    "negative": "metrics-1--report-owner-allocations-forbidden",
+    "proof": "operator"
+  }
+}

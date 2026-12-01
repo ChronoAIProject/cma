@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/event-worker-profiles/{id}/revisions/{revision}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/event_workers/mod.rs# Public Event Worker Profile management; the web uses these same operations.",
+  "required_problems": [],
+  "documentation": {
+    "section": "event-worker-profiles",
+    "cells": " Read an immutable owned historical revision. |"
+  }
+}

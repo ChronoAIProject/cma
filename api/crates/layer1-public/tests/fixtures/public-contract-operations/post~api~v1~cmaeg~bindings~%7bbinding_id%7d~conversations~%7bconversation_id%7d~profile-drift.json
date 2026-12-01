@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-drift",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings/inspection.rs# Owner profile drift inspection preserves a provisioning unknown result.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "binding_not_found"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " DesiredProfileRequest | - | 200 DesiredProfileDriftView or null; 401/403/404/409/503 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "binding-drift-provisioning",
+    "negative": "binding-drift-forbidden",
+    "proof": "binding-contract"
+  }
+}

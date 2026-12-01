@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/profile-authoring/services",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profile_authoring.rs# Owner-visible service catalog projects Core validated source data and typed refusal.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "profile_services_unavailable"
+  ],
+  "documentation": {
+    "section": "profile-authoring",
+    "cells": " - | - | 200 array<AuthoringServiceView> |"
+  }
+}

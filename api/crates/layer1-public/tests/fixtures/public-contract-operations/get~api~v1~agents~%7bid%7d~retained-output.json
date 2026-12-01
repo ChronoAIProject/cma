@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/retained-output",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_retained_output.rs# async fn read(",
+  "required_problems": [
+    "agent_capability_unsupported",
+    "agent_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "invalid_instance_query"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | cursor | 200 RetainedOutputPageView |"
+  },
+  "isolation": {
+    "positive": "retained-agent-transcript",
+    "negative": "retained-shared-agent-revoked-transcript",
+    "proof": "probe"
+  }
+}

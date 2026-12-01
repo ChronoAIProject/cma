@@ -109,6 +109,8 @@ pub use desktop::{
 };
 mod documents;
 pub use documents::documents_router;
+#[cfg(test)]
+mod contract_operations;
 mod embed;
 #[cfg(test)]
 mod embed_tests;

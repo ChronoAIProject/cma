@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/responses/{response_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "responses_field_unsupported"
+  ],
+  "required_protocol_failures": [
+    "agent_command_authority_revoked",
+    "agent_log_capacity_exceeded",
+    "agent_turn_failed"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 V2ResponseObject |"
+  },
+  "isolation": {
+    "positive": "responses-v2-retrieve",
+    "negative": "responses-v2-retrieve-foreign",
+    "proof": "contract"
+  }
+}

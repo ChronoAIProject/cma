@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agents.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "invalid_instance_query",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "resource_forbidden"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | organization, sandbox, workspace, status, cursor, limit | 200 AccessibleAgentPageView |"
+  },
+  "isolation": {
+    "positive": "agent-list",
+    "negative": "agent-list-denied",
+    "proof": "filtered-inventory"
+  }
+}

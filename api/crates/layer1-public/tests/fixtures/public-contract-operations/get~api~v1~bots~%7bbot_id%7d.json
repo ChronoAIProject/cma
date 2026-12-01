@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/bots/{bot_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bots/mod.rs# Owner Bot operations use durable core admission and expose typed lifecycle problems without credential custody.",
+  "required_problems": [
+    "not_authenticated",
+    "bot_forbidden",
+    "bot_unavailable",
+    "bot_not_found"
+  ],
+  "documentation": {
+    "section": "bots",
+    "cells": " Read owned Bot state, operation progress, channel endpoints and last synthetic test. |"
+  }
+}

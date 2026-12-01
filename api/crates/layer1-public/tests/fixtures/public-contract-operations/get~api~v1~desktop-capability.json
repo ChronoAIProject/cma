@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/desktop-capability",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/desktop_creation.rs# Read-only verified creation capability; no resource allocation.",
+  "required_problems": [
+    "not_authenticated",
+    "permission_denied",
+    "invalid_instance_query",
+    "invalid_request",
+    "temporarily_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | workspace_id, sandbox_id | 200 DesktopCapabilityView |"
+  },
+  "isolation": {
+    "positive": "desktop-capability-owner-200",
+    "negative": "desktop-capability-forbidden-403",
+    "proof": "mongo-lifecycle"
+  }
+}

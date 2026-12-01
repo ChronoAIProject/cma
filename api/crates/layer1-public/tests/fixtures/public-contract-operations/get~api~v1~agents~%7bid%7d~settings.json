@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/settings",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_settings.rs# Owner settings projection and durable absolute runtime configuration.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AgentSettingsView |"
+  },
+  "isolation": {
+    "positive": "agent-settings-initial-read",
+    "negative": "agent-settings-read-forbidden",
+    "proof": "probe"
+  }
+}

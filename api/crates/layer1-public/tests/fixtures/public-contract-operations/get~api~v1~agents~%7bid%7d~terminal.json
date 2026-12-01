@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/terminal",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/pty/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_not_found",
+    "capability_unsupported",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated"
+  ],
+  "unsupported_success": "api/crates/layer1-public/src/pty/mod.rs# The terminal handler always returns capability_unsupported after successful ownership lookup; terminal attachment is not implemented.",
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 404 ProblemDocument; 501 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "terminal-unsupported",
+    "negative": "terminal-missing",
+    "proof": "probe"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/cmaeg/platform-runtime-switches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+  "required_problems": [
+    "runtime_switch_auth_required",
+    "runtime_switch_uninitialized"
+  ],
+  "unreachable_problems": {
+    "runtime_switch_forbidden": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # The service authentication middleware refuses unbound authority before the handler.",
+    "runtime_switch_unavailable": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # Verification failure is emitted by the outer service authentication middleware."
+  },
+  "documentation": {
+    "section": "administration",
+    "cells": " - | Bound Gateway service bearer | Read the complete Gateway projection and authority age |"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/marketplace/{kind}/{id}/fork",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profiles_marketplace.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "idempotency_in_flight",
+    "idempotency_key_reused",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "marketplace_disabled",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "profile_not_found",
+    "profile_store_unavailable",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "profile-marketplace",
+    "cells": " ForkProfileRequest; key | - | 201 ForkedProfileView |"
+  }
+}

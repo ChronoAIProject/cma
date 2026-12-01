@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/retained-runtime-preview",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/retained_runtime_transition.rs# Observe the exact stopped predecessor for an otherwise eligible retained home.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " RetainedRuntimeProposal | - | 200 RetainedRuntimePreview; 401/403/409/422/503 ProblemDocument |"
+  }
+}

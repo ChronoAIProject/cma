@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/provider-associations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_provider_associations.rs# Retained associations require current Agent management authority and never infer event-use history.",
+  "required_problems": [
+    "invalid_query",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "resource_forbidden",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agent-channel-usage",
+    "cells": " - | cursor, limit | 200 AgentProviderAssociationsView |"
+  },
+  "isolation": {
+    "positive": "provider-associations-owner",
+    "negative": "provider-associations-revoked",
+    "proof": "contract"
+  }
+}

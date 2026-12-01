@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/usage/metrics/initial/reports",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_metrics/initial/mod.rs# Strict initial projections require current authority, bounded complete responses and typed refusal.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "not_found",
+    "invalid_query",
+    "reporting_budget_exceeded",
+    "usage_unavailable",
+    "report_expired"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " UsageInitialCreate | - | 200 complete initial data / 202 descriptor only |"
+  },
+  "isolation": {
+    "positive": "initial-admin-create-ready",
+    "negative": "initial-admin-create-forbidden",
+    "proof": "operator"
+  }
+}

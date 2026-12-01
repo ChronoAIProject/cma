@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/ui/task-experience",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agent_v2/task_experience.rs# Current caller policy is private/no-store and separate from environment capability or accepted recovery.",
+  "required_problems": [
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 TaskExperienceView |"
+  }
+}

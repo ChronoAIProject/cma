@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/triggers/public/{public_id}/launches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "idempotency_in_flight",
+    "idempotency_key_reused",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_launch_request",
+    "json_content_type_required",
+    "launch_changed",
+    "launch_quota_unavailable",
+    "launch_service_unavailable",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "resource_quota",
+    "sandbox_credential_setup_required",
+    "store_failed",
+    "trigger_not_found",
+    "trigger_repeat_choice_required",
+    "trigger_retired",
+    "triggers_disabled"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " CreateLaunchRequest; key | - | 201 LaunchView; 202 LaunchView |"
+  }
+}

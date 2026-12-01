@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/preparations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings/preparation.rs# Authenticated fresh-event inspection and exact-key reservation retain named refusals and never expose supplied credentials.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "binding_not_found",
+    "invalid_binding",
+    "invalid_json",
+    "binding_not_ready",
+    "binding_unavailable"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " PrepareBindingRequest | Idempotency-Key | 200 PreparationReceiptView; 400/401/403/404/409/503 ProblemDocument |"
+  }
+}

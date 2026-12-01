@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/attachment",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/binding_media.rs# Bound event file publication requires authorization before bounded body reception.",
+  "required_problems": [
+    "runtime_request_capacity_exhausted"
+  ],
+  "non_problem_statuses": {
+    "400": "api/crates/layer1-public/src/rest/binding_media.rs# Media handlers retain the agreed JSON string error envelope for this refusal.",
+    "403": "api/crates/layer1-public/src/rest/binding_media.rs# Media handlers retain the agreed JSON string error envelope for this refusal.",
+    "409": "api/crates/layer1-public/src/rest/binding_media.rs# Media handlers retain the agreed JSON string error envelope for this refusal.",
+    "413": "api/crates/layer1-public/src/rest/binding_media.rs# Media handlers retain the agreed JSON string error envelope for this refusal.",
+    "503": "api/crates/layer1-public/src/rest/binding_media.rs# Media handlers retain the agreed JSON string error envelope for this refusal."
+  },
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " raw binary; upload query | Content-Type, Content-Length | 201 AgentAttachment; 400/403/409/413/429/503 media error |"
+  },
+  "isolation": {
+    "positive": "binding-media-upload",
+    "negative": "binding-media-upload-forbidden",
+    "proof": "binding-contract"
+  }
+}

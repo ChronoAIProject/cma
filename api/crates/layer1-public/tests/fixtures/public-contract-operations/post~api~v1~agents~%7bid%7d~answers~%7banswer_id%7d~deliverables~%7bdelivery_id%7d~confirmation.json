@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/answers/{answer_id}/deliverables/{delivery_id}/confirmation",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/answer_deliverables.rs# Verify a required output against its bound turn and current owner.",
+  "required_problems": [
+    "agent_not_found",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "answer-deliverables",
+    "cells": " TaskDeliveryConfirmation | - | 200 TaskAcceptanceView |"
+  },
+  "isolation": {
+    "positive": "task-delivery-confirmation-owner",
+    "negative": "task-delivery-confirmation-foreign",
+    "proof": "contract"
+  }
+}

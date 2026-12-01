@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/share-links",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_share_links.rs # Authenticated Agent link management, audience redemption, and canonical recipient search use the resource access service.",
+  "required_problems": [
+    "idempotency_key_reused",
+    "invalid_share_command",
+    "not_authenticated",
+    "resource_not_found",
+    "share_recipient_unavailable"
+  ],
+  "documentation": {
+    "section": "agent-sharing-links",
+    "cells": " CreateLinkBody; key | - | 200 ShareLinkView |"
+  },
+  "isolation": {
+    "positive": "typed-link-create",
+    "negative": "typed-link-create-not-owner",
+    "proof": "contract"
+  }
+}

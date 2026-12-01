@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/triggers/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/triggers.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "description_too_long",
+    "first_message_too_long",
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_profile_reference",
+    "invalid_title",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "signup_hint_too_long",
+    "store_failed",
+    "trigger_draft_changed",
+    "trigger_not_found",
+    "trigger_retired",
+    "trigger_service_unavailable",
+    "trigger_version_overflow"
+  ],
+  "documentation": {
+    "section": "triggers",
+    "cells": " UpdateTriggerRequest; key | - | 200 TriggerView |"
+  }
+}

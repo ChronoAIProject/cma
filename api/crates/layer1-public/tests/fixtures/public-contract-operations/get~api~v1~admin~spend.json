@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/spend",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/spend.rs# Existing operator spend handlers preserve capability, availability, validation and write-gate precedence.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "platform_spend_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " ConfigurePlatform; no write gate | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 503 platform_spend_unavailable. An absent service precedes the capability check. |"
+  }
+}

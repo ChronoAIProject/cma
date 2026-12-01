@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/conversations/{conversation_id}/items",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "invalid_items_limit",
+    "invalid_items_order",
+    "invalid_items_cursor"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | after, before, limit, order | 200 JSON items |"
+  },
+  "isolation": {
+    "positive": "responses-v2-items",
+    "negative": "responses-v2-items-foreign",
+    "proof": "contract"
+  }
+}

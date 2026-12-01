@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/auto-pause/preview",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/auto_pause.rs# Operator preview evaluates the same maintenance eligibility proof without persisting a pause.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 AutoPausePreviewView |"
+  }
+}

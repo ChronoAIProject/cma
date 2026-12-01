@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/account/deletion",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/account_deletion.rs# Owner-only account deletion acceptance and safe progress reads use the durable deletion ledger and typed refusals.",
+  "required_problems": [
+    "not_authenticated",
+    "account_deletion_unavailable",
+    "account_deletion_acknowledgement_required",
+    "account_deletion_requires_owner_session",
+    "missing_idempotency_key",
+    "invalid_idempotency_key",
+    "idempotency_recovery_required",
+    "invalid_json",
+    "json_content_type_required",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "account-deletion",
+    "cells": " Request deletion with explicit confirmation and `Idempotency-Key`; return 202 with a durable receipt. Replays remain available when new requests are disabled. |"
+  }
+}

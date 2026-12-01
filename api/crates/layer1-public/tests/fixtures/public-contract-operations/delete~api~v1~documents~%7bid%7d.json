@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/documents/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/writes.rs# Authenticated persistent document operation, bounded policy and source access.",
+  "required_problems": [
+    "account_deletion_in_progress",
+    "document_capacity",
+    "document_not_found",
+    "document_revision_conflict",
+    "document_unavailable",
+    "idempotency_key_reused",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated"
+  ],
+  "unreachable_problems": {
+    "invalid_document_request": "api/crates/layer1-public/src/rest/documents/writes.rs# The required key extractor and typed revision body reject invalid input before the service; revision mismatches return a conflict."
+  },
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Owner logical deletion with expected revision and durable receipt. |"
+  },
+  "isolation": {
+    "positive": "document-delete-success",
+    "negative": "document-delete-foreign",
+    "proof": "probe"
+  }
+}

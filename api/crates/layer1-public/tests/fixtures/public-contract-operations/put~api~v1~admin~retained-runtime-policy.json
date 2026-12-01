@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/admin/retained-runtime-policy",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/retained_runtime_transition.rs# Compare-and-set the independent retained admission policy under platform authority.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " CanaryPolicyRequest | - | 200 CanaryPolicyView; 401/403/409/422/503 ProblemDocument |"
+  }
+}

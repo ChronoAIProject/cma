@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/auth/login",
+  "classification": "supplemental_auth",
+  "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "identity_discovery_failed",
+    "store_failed"
+  ],
+  "non_problem_statuses": {
+    "400": "api/crates/cma-am-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
+  }
+}

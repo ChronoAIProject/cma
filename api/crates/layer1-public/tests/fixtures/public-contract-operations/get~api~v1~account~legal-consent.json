@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/account/legal-consent",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/legal_consent.rs# Owner-only legal consent reads and acceptance of the exact published version use typed refusals.",
+  "required_problems": [
+    "not_authenticated",
+    "legal_consent_requires_owner_session",
+    "legal_terms_not_configured",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "legal-consent",
+    "cells": " Read the current terms version, its document URLs and when the verified human owner accepted that version (`null` until accepted). |"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/commands/{command_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "controls_field_unsupported"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 V2CommandStatus |"
+  },
+  "isolation": {
+    "positive": "response-controls-v2-cancel-status",
+    "negative": "response-controls-v2-foreign-status",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/workspaces/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/workspaces.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "hierarchy_service_unavailable",
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "store_failed",
+    "workspace_not_found"
+  ],
+  "unreachable_problems": {
+    "workspace_has_live_agents": "api/crates/layer2-core/src/sandbox/store/memory/workspace_lifecycle.rs# Workspace removal now fences new admission and schedules durable child cleanup, including live Agents. The legacy typed refusal is retained for compatibility but neither production nor in-memory admission emits it.",
+    "invalid_json": "api/crates/layer1-public/src/rest/workspaces.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "json_content_type_required": "api/crates/layer1-public/src/rest/workspaces.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "request_too_large": "api/crates/layer1-public/src/rest/workspaces.rs# This bodyless command has no RequestBody or Json extractor and calls execute_empty_command; request bytes and Content-Type are not decoded or subject to an extractor body limit.",
+    "idempotency_key_reused": "api/crates/layer1-public/src/rest/idempotency.rs# required_empty_command always fingerprints SHA256(empty). Current operation scopes isolate fixed command names and opaque resource IDs, so same-subject/key/scope requests cannot disagree on body fingerprint; pending, recovery and storage failures remain reachable."
+  },
+  "documentation": {
+    "section": "workspaces",
+    "cells": " -; key | - | 202 WorkspaceView |"
+  },
+  "isolation": {
+    "positive": "workspace-live-agent-removal",
+    "negative": "workspace-live-agent-conflict-denied",
+    "proof": "probe"
+  }
+}

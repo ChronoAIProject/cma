@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/auth/signup-options",
+  "classification": "openapi",
+  "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [],
+  "documentation": {
+    "section": "discovery",
+    "cells": " - | - | 200 SignupOptions |"
+  }
+}

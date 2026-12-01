@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/auto-pause/pause-idle-now",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/auto_pause.rs# Confirmed operator action schedules eligible idle Sandboxes through the durable maintenance lifecycle.",
+  "required_problems": [
+    "forbidden",
+    "invalid_admin_request",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " PauseIdleNowRequest | - | 200 PauseIdleNowView |"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/retained-runtime-redemptions",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/retained_runtime_transition.rs# Consume an exact scoped grant as its authorized owner and replay the durable receipt.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " RetainedRuntimeRedemption | - | 202 RetainedRuntimeReceipt; 401/403/409/422/503 ProblemDocument |"
+  }
+}

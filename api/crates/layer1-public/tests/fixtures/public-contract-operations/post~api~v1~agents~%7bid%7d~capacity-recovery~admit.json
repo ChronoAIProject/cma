@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/capacity-recovery/admit",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_capacity_recovery/commands.rs# Explicit authorized recovery operations preserve the original request and redact private native facts.",
+  "required_problems": [
+    "capacity_recovery_conflict",
+    "capacity_recovery_disabled",
+    "capacity_recovery_unavailable",
+    "not_authenticated"
+  ],
+  "non_problem_statuses": {
+    "409": "api/crates/layer1-public/src/rest/agent_capacity_recovery/commands.rs# A recorded known-abort disposition preserves the original request identity."
+  },
+  "documentation": {
+    "section": "agents",
+    "cells": " Original recovery request | - | 200 recorded result; 202 unknown commit |"
+  },
+  "isolation": {
+    "positive": "capacity-admit-owner",
+    "negative": "capacity-admit-foreign",
+    "proof": "contract"
+  }
+}

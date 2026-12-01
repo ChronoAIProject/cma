@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/service-connections",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/service_connections.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_service_connection",
+    "json_content_type_required",
+    "launch_service_unavailable",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "service_connection_changed",
+    "service_connection_intent_reused",
+    "service_connection_not_found",
+    "service_connection_unavailable",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "service-connections",
+    "cells": " CreateServiceConnectionRequest; key | - | 201 CreatedServiceConnectionView |"
+  }
+}

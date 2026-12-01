@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/resource-revocations/{operation_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/resource_revocations.rs# Owner-authorized revocation creation and status preserve pending outcomes and original keys.",
+  "required_problems": [
+    "not_authenticated",
+    "resource_not_found",
+    "resource_revocation_unavailable"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | kind*, id* | 200 RevocationStatusView |"
+  }
+}

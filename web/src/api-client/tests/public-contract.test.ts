@@ -3,7 +3,7 @@ import { capacityRecoveryDispatch } from './public-contract/capacity-recovery.js
 import { documentDispatch } from './public-contract/documents.js';
 import { isReceiptRead, metricsDispatch } from './public-contract/metrics.js';
 import { usageDispatch } from './public-contract/usage.js';
-import { readFileSync } from 'node:fs';
+import { loadContractOperations } from '../../../../.github/scripts/public-contract-operations.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createClient,
@@ -156,19 +156,9 @@ describe('shared public contract', () => {
   });
 
   it('replays every required protocol failure pair through a typed wire operation', () => {
-    const inventory = JSON.parse(
-      readFileSync(
-        new URL(
-          '../../../../api/crates/layer1-public/tests/fixtures/public-contract-inventory.json',
-          import.meta.url,
-        ),
-        'utf8',
-      ),
-    ) as { operations: Record<string, { required_protocol_failures?: string[] }> };
-    const required = Object.entries(inventory.operations).flatMap(([operation, contract]) =>
+    const required = [...loadContractOperations()].flatMap(([operation, contract]) =>
       (contract.required_protocol_failures ?? []).map((code) => ({ operation, code })),
     );
-    expect(required).toHaveLength(24);
     for (const { operation, code } of required) {
       const fixtures = corpus.filter(
         (fixture) =>

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/account/legal-consent",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/legal_consent.rs# Owner-only legal consent reads and acceptance of the exact published version use typed refusals.",
+  "required_problems": [
+    "not_authenticated",
+    "legal_consent_requires_owner_session",
+    "legal_terms_not_configured",
+    "legal_terms_version_mismatch",
+    "legal_consent_sign_in_required",
+    "invalid_json",
+    "json_content_type_required",
+    "store_failed"
+  ],
+  "documentation": {
+    "section": "legal-consent",
+    "cells": " Accept the exact current `version`; a repeat keeps the original acceptance time, and any other version is refused with 409 `legal_terms_version_mismatch`. An owner without a recorded browser sign-in gets 409 `legal_consent_sign_in_required` and must sign in again. |"
+  }
+}

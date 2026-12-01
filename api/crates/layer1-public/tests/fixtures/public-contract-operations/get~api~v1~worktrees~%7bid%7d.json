@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/worktrees/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/worktrees.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "hierarchy_service_unavailable",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "worktree_not_found"
+  ],
+  "documentation": {
+    "section": "worktrees",
+    "cells": " - | - | 200 AccessibleWorktreeView |"
+  },
+  "isolation": {
+    "positive": "worktree-read",
+    "negative": "shared-hierarchy-4-revoked",
+    "proof": "probe"
+  }
+}

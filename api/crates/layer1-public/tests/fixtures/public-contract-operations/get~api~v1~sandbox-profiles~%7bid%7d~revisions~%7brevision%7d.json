@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/sandbox-profiles/{id}/revisions/{revision}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profiles_sandbox.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "profile_not_found",
+    "profile_store_unavailable"
+  ],
+  "documentation": {
+    "section": "sandbox-profiles",
+    "cells": " - | - | 200 SandboxProfileRevisionView |"
+  }
+}

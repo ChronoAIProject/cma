@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/resources",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agents.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_capability_unsupported",
+    "agent_not_found",
+    "agent_resources_unsupported",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "organization_authority_unavailable"
+  ],
+  "documentation": {
+    "section": "agent-usage",
+    "cells": " - | - | 200 AgentResourcesView |"
+  },
+  "isolation": {
+    "positive": "agent-resources",
+    "negative": "shared-agent-revoked-resources",
+    "proof": "probe"
+  }
+}

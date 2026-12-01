@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/resource-shares/{kind}/{id}/{share_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/resource_access.rs# Authenticated service checks current ancestry, ownership and fresh organization evidence; permanent share receipts preserve CAS and retry outcomes.",
+  "required_problems": [
+    "invalid_share_command",
+    "not_authenticated",
+    "resource_access_unavailable",
+    "resource_forbidden",
+    "resource_not_found",
+    "resource_revocation_pending"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " -; key | expected_revision* | 200 ShareReceiptView |"
+  },
+  "isolation": {
+    "positive": "share-revoke-success",
+    "negative": "share-revoke-not-found",
+    "proof": "contract"
+  }
+}

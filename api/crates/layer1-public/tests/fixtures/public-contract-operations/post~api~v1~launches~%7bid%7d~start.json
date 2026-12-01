@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/launches/{id}/start",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_launch_request",
+    "json_content_type_required",
+    "launch_changed",
+    "launch_not_found",
+    "launch_not_startable",
+    "launch_requirements_not_met",
+    "launch_service_unavailable",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "sandbox_credential_setup_required",
+    "store_failed",
+    "triggers_disabled",
+    "trust_confirmation_mismatch"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " StartLaunchRequest; key | - | 202 LaunchView |"
+  }
+}

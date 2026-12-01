@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/triggers/resume",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "operator_conflict",
+    "operator_service_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 SettingsView |"
+  }
+}

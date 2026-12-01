@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agui/run/receipt",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agui/run.rs# Current authorization and the exact original input identify a retained command without admission.",
+  "required_problems": [
+    "thread_not_found",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "ag-ui",
+    "cells": " RunRequest / required Idempotency-Key | - | 200 InputReceipt or null |"
+  },
+  "isolation": {
+    "positive": "agui-input-receipt-unknown",
+    "negative": "agui-input-receipt-foreign",
+    "proof": "contract"
+  }
+}
