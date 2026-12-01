@@ -444,7 +444,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.origin = SandboxOrigin::Trigger {
         launch_id: launch_id.into(),
     };
-    value.profile.content.nyxid_services = vec![ServiceId::new("github")];
+    value.profile.content.service_scopes = vec![ServiceId::new("github")];
     value.status = SandboxStatus::Provisioning;
     value.failure = None;
     value.runtime = None;
