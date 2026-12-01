@@ -5,7 +5,9 @@ use std::{
 
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{AgentWorkMutation, SandboxStoreError, MAX_AGENT_CLEANUP_DEBT};
+use layer2_core::sandbox::store::{
+    AgentStartupReady, AgentWorkMutation, SandboxStoreError, MAX_AGENT_CLEANUP_DEBT,
+};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentWorkStep, ResolvedAgentSkill, Sandbox};
 use layer2_core::{rfc3339_at, AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{
@@ -44,10 +46,10 @@ pub(crate) struct AgentPurgePlan {
 
 /// Only a reply that matches the admitted open can reach Ready publication.
 #[derive(Debug)]
-pub(crate) struct VerifiedAgentOpen(OpenAgentCompleteResponse);
+pub(crate) struct VerifiedAgentOpen(AgentStartupReady);
 
 impl VerifiedAgentOpen {
-    pub(crate) fn response(&self) -> &OpenAgentCompleteResponse {
+    pub(crate) fn proof(&self) -> &AgentStartupReady {
         &self.0
     }
 }
@@ -191,7 +193,8 @@ impl AgentOperationClaim {
                     return Ok(Confirmed::Superseded);
                 }
                 tracing::debug!(
-                    action_key = %receipt.response().receipt.rt_op_id,
+                    action_key = %receipt.proof().effect_key,
+                    authority_fence = receipt.proof().authority_fence,
                     write_fence = context.lease.op_fence,
                     "Agent open receipt verified"
                 );
@@ -298,7 +301,16 @@ impl AgentOperationClaim {
         {
             return Err(PhaseBError::Fatal);
         }
-        Ok(VerifiedAgentOpen(reply))
+        Ok(VerifiedAgentOpen(AgentStartupReady {
+            agent_id: AgentId(slot.clone()),
+            effect_key: reply.receipt.rt_op_id,
+            authority_fence: reply.authority_fence,
+            runtime_generation: self.context.runtime_generation,
+            conversation_id: reply.receipt.conversation_id.0,
+            worktree_path: reply.receipt.resources.worktree_path,
+            worktree_branch: reply.receipt.resources.branch,
+            worktree_base_commit: reply.receipt.resources.base_commit,
+        }))
     }
 
     pub(super) fn matches_provenance(

@@ -82,9 +82,21 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     *authority_fence += 1;
     assert!(claim.verify_open_reply(original.clone()).is_err());
     let mut replay = OpenAgentCompleteResponse::new(10, original.receipt);
+    let verified = claim.verify_open_reply(replay.clone()).unwrap();
+    let proof = verified.proof();
     assert_eq!(
-        claim.verify_open_reply(replay.clone()).unwrap().response(),
-        &replay
+        proof.agent_id.as_str(),
+        replay.receipt.resources.agent_id.as_str()
+    );
+    assert_eq!(proof.effect_key, replay.receipt.rt_op_id);
+    assert_eq!(proof.authority_fence, replay.authority_fence);
+    assert_eq!(proof.runtime_generation, claim.context.runtime_generation);
+    assert_eq!(proof.conversation_id, replay.receipt.conversation_id.0);
+    assert_eq!(proof.worktree_path, replay.receipt.resources.worktree_path);
+    assert_eq!(proof.worktree_branch, replay.receipt.resources.branch);
+    assert_eq!(
+        proof.worktree_base_commit,
+        replay.receipt.resources.base_commit
     );
     let mut incomplete = replay.clone();
     incomplete.receipt.resources.branch.clear();
