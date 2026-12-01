@@ -8,8 +8,8 @@ use layer2_core::{
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
     sandbox::{
-        Agent, AgentLogKind, AgentSkillInstallStatus as Status, AgentWorkStep, SandboxStatus,
-        WorkspaceStatus, WorktreeStatus,
+        Agent, AgentLogKind, AgentSkillInstallStatus as Status, SandboxStatus, WorkspaceStatus,
+        WorktreeStatus,
     },
 };
 use layer3_adapter::owner_protocol::TransportAuthority;
@@ -43,7 +43,7 @@ impl AgentWorker {
             }
             Err(failure) if failure.is_runtime_hold() => {
                 return self
-                    .handle_failure(agent, failure, now + started.elapsed())
+                    .retry_skill_hold(agent, &failure, now + started.elapsed())
                     .await;
             }
             _ => return self.retry_skill(agent, now + started.elapsed()).await,
@@ -287,9 +287,9 @@ impl AgentWorker {
                 | layer3_adapter::AdapterError::RuntimeStartupHold(_)),
             ) => {
                 return self
-                    .handle_failure(
+                    .retry_skill_hold(
                         agent,
-                        super::support::adapter_failure(error),
+                        &super::support::adapter_failure(error),
                         now + started.elapsed(),
                     )
                     .await;
@@ -299,8 +299,25 @@ impl AgentWorker {
         self.publish_skill_result(observed, error.as_deref(), now + started.elapsed())
             .await
     }
+
+    async fn retry_skill_hold(
+        &self,
+        agent: Agent,
+        failure: &super::support::WorkerFailure,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let delay = self.failure_retry_delay(&agent, failure);
+        self.retry_runtime_hold_at(
+            agent,
+            now,
+            now + delay,
+            failure.class() == layer2_core::sandbox::store::AGENT_RUNTIME_STARTUP_HOLD,
+        )
+        .await
+    }
+
     async fn retry_skill(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        // Lifecycle reconnection can reset work-step attempts; the admitted skill
+        // Lifecycle reconnection can reset worker attempts; the admitted skill
         // owns its preparation budget. Pinned material requires runtime evidence.
         let preparing = agent
             .work
@@ -385,7 +402,10 @@ impl AgentWorker {
             skill_id: installation.reference.id.as_str().into(),
             status: installation.status,
         };
-        next.work.schedule(AgentWorkStep::None, rfc3339_at(now));
+        next.work.lease = None;
+        next.work.ready_at = rfc3339_at(now);
+        next.work.attempts = 0;
+        next.work.cleanup_not_before = None;
         let mutation = self.skill_mutation(agent, next, vec![log], now)?;
         self.dependencies
             .store
