@@ -14,30 +14,28 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady};
-use layer3_adapter::codex::CodexConfig;
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, OpenAgentSignInNotice,
 };
 
-pub(super) fn install(
-    worker: &Arc<AgentWorker>,
+pub(in crate::sandbox::agent_worker_tests) fn memory_startup_persistence(
+    store: Arc<InMemorySandboxStore>,
+) -> Box<dyn AgentStartupPersistence> {
+    Box::new(MemoryStartup(store))
+}
+
+pub(super) fn effects(
     store: Arc<InMemorySandboxStore>,
     targets: &[Agent],
-) {
+) -> ScopedAgentOperations {
     let effects = Arc::new(FixtureEffects {
-        store: store.clone(),
+        store,
         targets: targets.iter().map(|agent| agent.id.clone()).collect(),
     });
-    worker
-        .install_agent_persistence(
-            ScopedAgentOperations {
-                controls: effects.clone(),
-                connections: effects,
-            },
-            Box::new(MemoryStartup(store)),
-            CodexConfig::default(),
-        )
-        .unwrap();
+    ScopedAgentOperations {
+        controls: effects.clone(),
+        connections: effects,
+    }
 }
 
 struct FixtureEffects {

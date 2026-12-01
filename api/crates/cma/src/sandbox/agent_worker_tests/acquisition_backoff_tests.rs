@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 #[path = "acquisition_backoff_fixture.rs"]
 mod scoped_fixture;
+pub(in crate::sandbox::agent_worker_tests) use scoped_fixture::memory_startup_persistence;
 
 struct AcquisitionFault {
     inner: MemoryOwnershipStore,
@@ -133,7 +134,13 @@ async fn fault(
     .await
     .unwrap();
     let worker = runner(h, store.clone(), Some(coordinator.clone()));
-    scoped_fixture::install(&worker, store.inner.clone(), targets);
+    worker
+        .install_agent_persistence(
+            scoped_fixture::effects(store.inner.clone(), targets),
+            memory_startup_persistence(store.inner.clone()),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     (worker, coordinator, ownership)
 }
 
