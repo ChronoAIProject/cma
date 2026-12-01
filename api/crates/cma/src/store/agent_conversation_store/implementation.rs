@@ -339,6 +339,12 @@ pub(super) mod mongo_cases {
                 only.outcome
             );
         }
+        let mut preempted = running.clone();
+        preempted.hydrate_operation_fence(running.operation_fence() + 1);
+        assert_eq!(
+            scoped::require_checkpoint_replay_agent(&running, &preempted, &only, &only),
+            Err(SandboxStoreError::Conflict),
+        );
         let at = layer2_core::now_rfc3339();
         let mut ready = running.clone();
         ready

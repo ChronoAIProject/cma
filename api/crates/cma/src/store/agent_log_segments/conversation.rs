@@ -58,9 +58,17 @@ pub(in crate::store) fn require_checkpoint_replay_agent(
         || expected.status != actual.status
         || !actual.status.is_live()
         || expected.requested_stop_reason != actual.requested_stop_reason
+        || expected.conversation.conversation_id != actual.conversation.conversation_id
+        || expected.conversation.runtime_generation != actual.conversation.runtime_generation
         || expected.conversation.turn_timeout != actual.conversation.turn_timeout
         || expected.conversation.active_turn != actual.conversation.active_turn
         || !saved.matches(actual)
+        || (!request.outcome.turn_closed
+            && actual
+                .conversation
+                .turn_timeout
+                .as_ref()
+                .is_some_and(|timeout| timeout.blocks_dispatch()))
         || (request.outcome.turn_closed && request.after_seq != actual.conversation.last_seq)
     {
         return Err(SandboxStoreError::Conflict);
