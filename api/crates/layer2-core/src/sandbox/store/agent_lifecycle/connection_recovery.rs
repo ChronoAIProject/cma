@@ -1,7 +1,7 @@
 use super::{Agent, AgentId, SandboxStoreError};
 use crate::sandbox::{AgentStatus, AgentWorkStep};
-use crate::SandboxId;
 use crate::seconds_from_rfc3339;
+use crate::SandboxId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentConnectionRecoveryCause {
