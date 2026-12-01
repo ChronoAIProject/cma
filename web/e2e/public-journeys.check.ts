@@ -6,6 +6,7 @@ import { publisherFixture } from './public-journeys.fixture';
 import { publishCurrentTrigger } from './publisher-current';
 import { routePolicy } from './shell-layout.fixture';
 import { assertNewAgentCommandSemantics } from './shell-new-agent-a11y.cases';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -97,13 +98,12 @@ test('LOCAL Trigger title error is exposed as an alert and clears after correcti
   const message = 'Enter a title of 1 to 120 bytes.';
   const error = page.getByRole('alert').filter({ hasText: message });
   await expect(title).toBeFocused();
-  await expect(title).toHaveAttribute('aria-invalid', 'true');
-  await expect(title).toHaveAccessibleDescription(message);
+  await expectFieldError(title, message);
   await expect(error).toMatchAriaSnapshot(`- alert: ${message}`);
 
   await page.keyboard.type('Project notes');
   await expect(title).toHaveValue('Project notes');
-  await expect(title).toHaveAttribute('aria-invalid', 'false');
+  await expectFieldErrorCleared(title);
   await expect(title).toHaveAccessibleDescription('');
   await expect(error).toHaveCount(0);
   expect(harness.commands).toEqual([]);
