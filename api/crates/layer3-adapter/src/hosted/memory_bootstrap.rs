@@ -121,6 +121,7 @@ pub(super) fn bootstrap(
 pub(super) fn restore_and_reopen(
     runtime: &mut MemoryRuntime,
     request: &RestoreAndReopenBatchPayload,
+    fence: u64,
 ) -> crate::Result<RestoreAndReopenBatchReceipt> {
     validate_replacement(runtime, &request.credential)?;
     let mut agents = BTreeSet::new();
@@ -191,7 +192,7 @@ pub(super) fn restore_and_reopen(
             .agents
             .iter()
             .map(
-                |agent| match process::reopen(runtime, &request.rt_op_id, agent) {
+                |agent| match process::reopen(runtime, &request.rt_op_id, agent, fence) {
                     Ok(reopened) => AgentReopenOutcome::Reopened(reopened),
                     Err(error) => AgentReopenOutcome::AgentFault(AgentFault {
                         agent_id: agent.agent_id.clone(),

@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub(super) fn open(
     runtime: &mut MemoryRuntime,
     request: &OpenAgentCompletePayload,
+    fence: u64,
 ) -> crate::Result<OpenAgentCompleteReceipt> {
     super::state::require_credential(runtime)?;
     validate_launch(&request.launch)?;
@@ -25,6 +26,7 @@ pub(super) fn open(
         &resources,
         &conversation_id,
         &request.launch,
+        fence,
     );
     Ok(OpenAgentCompleteReceipt {
         rt_op_id: request.rt_op_id.clone(),
@@ -36,6 +38,7 @@ pub(super) fn open(
 pub(super) fn adopt_prepared(
     runtime: &mut MemoryRuntime,
     request: &PrepareAgentResourcesPayload,
+    fence: u64,
 ) -> crate::Result<PrepareAgentResourcesReceipt> {
     super::bootstrap::validate_replacement(runtime, &request.credential)?;
     validate_launch(&request.launch)?;
@@ -75,6 +78,7 @@ pub(super) fn adopt_prepared(
                 && home_matches
         }) {
         agent.rt_op_id.clone_from(&request.rt_op_id);
+        agent.accepted_fence = fence;
         agent.output_stream_id
     } else {
         publish_process(
@@ -83,6 +87,7 @@ pub(super) fn adopt_prepared(
             &resources,
             &request.conversation_id,
             &request.launch,
+            fence,
         )
     };
     runtime
@@ -101,6 +106,7 @@ pub(super) fn reopen(
     runtime: &mut MemoryRuntime,
     rt_op_id: &str,
     agent: &ReopenAgent,
+    fence: u64,
 ) -> crate::Result<Reopened> {
     super::state::require_credential(runtime)?;
     validate_launch(&agent.launch)?;
@@ -137,6 +143,7 @@ pub(super) fn reopen(
         &resource,
         &agent.conversation_id,
         &agent.launch,
+        fence,
     );
     Ok(Reopened {
         agent_id: agent.agent_id.clone(),
@@ -150,6 +157,7 @@ fn publish_process(
     resources: &PreparedAgentResources,
     conversation: &ConversationId,
     launch: &AgentProcessPlan,
+    fence: u64,
 ) -> Uuid {
     let stream_name = format!(
         "{}\0{}\0{}",
@@ -167,6 +175,7 @@ fn publish_process(
             conversation_id: conversation.clone(),
             rt_op_id: rt_op_id.to_owned(),
             boot_id: runtime.boot_id.clone(),
+            accepted_fence: fence,
             launch: launch.clone(),
             output_stream_id,
             running: true,
