@@ -38,10 +38,13 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     .await;
     let mut scheduled = 0;
     let mut replayed = 0;
+    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let stored = replacement.get_sandbox(&failed.id).await.unwrap().unwrap();
     for result in results {
         let SandboxLaunchCommandResult::Accepted(outcome) = result.unwrap() else {
             panic!("eligible repair was refused");
         };
+        assert_eq!(outcome.sandbox, stored);
         match outcome.disposition {
             SandboxLaunchCommandDisposition::Scheduled => scheduled += 1,
             SandboxLaunchCommandDisposition::AlreadyScheduled => replayed += 1,
@@ -52,10 +55,11 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     }
     assert_eq!((scheduled, replayed), (1, 15));
 
-    let stored = store.get_sandbox(&failed.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, failed.revision + 1);
     assert_eq!(stored.status, SandboxStatus::Installing);
     assert_eq!(stored.failure, None);
+    assert_eq!(stored.origin, failed.origin);
+    assert_eq!(stored.credential, failed.credential);
     assert_eq!(stored.runtime, failed.runtime);
     assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
     let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
@@ -69,10 +73,10 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
         }
     );
     assert_eq!(
-        store.due_sandbox_work(MINUTE, 10).await.unwrap(),
+        replacement.due_sandbox_work(MINUTE, 10).await.unwrap(),
         vec![failed.id.clone()]
     );
-    let claimed = store
+    let claimed = replacement
         .claim_sandbox_work(
             &failed.id,
             "launch-repair-worker",
