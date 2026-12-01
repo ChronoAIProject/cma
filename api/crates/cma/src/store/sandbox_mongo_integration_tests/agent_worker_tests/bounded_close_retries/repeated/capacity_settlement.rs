@@ -100,12 +100,7 @@ async fn warm(f: &mut Fixture) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+    for (step, operation) in CLEANUP_CASES {
         for conflict in [false, true] {
             let mut f = seeded(step).await;
             let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
@@ -144,7 +139,7 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                 let (scan, bounded) = scans::isolated_test(reads::isolated_test(async {
                     f.store.commit_agent_work(mutation).await.unwrap();
                     (
-                        scans::snapshot(ScanCaller::CapacitySettlement(step), true),
+                        scans::snapshot(ScanCaller::CapacitySettlement(operation), true),
                         reads::snapshot(AGENT_LOG),
                     )
                 }))
@@ -244,7 +239,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation.clone()).await.unwrap();
             assert_eq!(
-                scans::snapshot(ScanCaller::CapacitySettlement(f.agent.work.step), true)[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
                 1,
                 "{mode}"
             );

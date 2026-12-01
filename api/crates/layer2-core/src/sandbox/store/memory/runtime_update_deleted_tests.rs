@@ -264,9 +264,7 @@ async fn progress(
             to: next.status,
         }]
     } else {
-        vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }]
+        Vec::new()
     };
     store
         .commit_sandbox_lifecycle(SandboxLifecycleMutation {

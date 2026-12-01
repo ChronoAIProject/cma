@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use layer2_core::agent_ownership::{execution_authority, Authority};
 use layer2_core::sandbox::store::{AgentSkillResultGuard, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentSkillInstallStatus, AgentStatus, AgentWorkStep, Sandbox, Workspace, Worktree,
+    Agent, AgentSkillInstallStatus, AgentStatus, Sandbox, Workspace, Worktree,
 };
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::owner_protocol::TransportAuthority;
@@ -81,6 +81,14 @@ impl Parents {
 }
 
 impl AgentWorker {
+    pub(super) async fn confirm_skill_dispatch(
+        &self,
+        observed: &SkillPublication,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.current_skill_claim(observed, now).await.map(drop)
+    }
+
     pub(super) async fn publish_skill_result(
         &self,
         observed: SkillPublication,
@@ -88,53 +96,10 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        if self.config.ownership.is_some() && observed.authority.is_none() {
-            return Err(SandboxStoreError::Conflict);
-        }
         for attempt in 0..MAX_ATTEMPTS {
-            let current = self
-                .dependencies
-                .store
-                .get_agent(&observed.original.id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
-            let (sandbox, workspace, worktree) = tokio::join!(
-                self.dependencies
-                    .store
-                    .get_sandbox(&observed.original.sandbox_id),
-                self.dependencies
-                    .store
-                    .get_workspace(&observed.original.workspace_id),
-                self.dependencies
-                    .store
-                    .get_worktree(&observed.original.worktree_id),
-            );
-            let parents = Parents {
-                sandbox: sandbox?.ok_or(SandboxStoreError::NotFound)?,
-                workspace: workspace?.ok_or(SandboxStoreError::NotFound)?,
-                worktree: worktree?.ok_or(SandboxStoreError::NotFound)?,
-            };
-            if !observed.parents.compatible(&parents, &current) {
-                return Err(SandboxStoreError::Conflict);
-            }
-            if let Some(authority) = &observed.authority {
-                if authority.token.agent_id != observed.original.id || !authority.is_current() {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                if self.config.ownership.is_some() {
-                    authority
-                        .check()
-                        .await
-                        .map_err(|_| SandboxStoreError::Conflict)?;
-                }
-            }
-            let durable_at = seconds_from_rfc3339(&current.updated_at)
-                .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
-                .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
-            let at = (now + started.elapsed()).max(durable_at);
-            if !same_claim(&observed.original, &current, &self.config.holder, at) {
-                return Err(SandboxStoreError::Conflict);
-            }
+            let (current, at) = self
+                .current_skill_claim(&observed, now + started.elapsed())
+                .await?;
             // This loop owns only the fixed native result. Conflict denotes a
             // known abort; unknown commit/Unavailable stays with store receipt
             // reconciliation and never authorizes a fresh publication proposal.
@@ -147,15 +112,65 @@ impl AgentWorker {
         }
         Err(SandboxStoreError::Conflict)
     }
+
+    async fn current_skill_claim(
+        &self,
+        observed: &SkillPublication,
+        now: SystemTime,
+    ) -> Result<(Agent, SystemTime), SandboxStoreError> {
+        let started = tokio::time::Instant::now();
+        if self.config.ownership.is_some() && observed.authority.is_none() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let store = &self.dependencies.store;
+        let original = &observed.original;
+        let (current, sandbox, workspace, worktree) = tokio::join!(
+            store.get_agent(&original.id),
+            store.get_sandbox(&original.sandbox_id),
+            store.get_workspace(&original.workspace_id),
+            store.get_worktree(&original.worktree_id),
+        );
+        let current = current?.ok_or(SandboxStoreError::NotFound)?;
+        let parents = Parents {
+            sandbox: sandbox?.ok_or(SandboxStoreError::NotFound)?,
+            workspace: workspace?.ok_or(SandboxStoreError::NotFound)?,
+            worktree: worktree?.ok_or(SandboxStoreError::NotFound)?,
+        };
+        if !observed.parents.compatible(&parents, &current) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if let Some(authority) = &observed.authority {
+            if authority.token.agent_id != original.id || !authority.is_current() {
+                return Err(SandboxStoreError::Conflict);
+            }
+            if self.config.ownership.is_some() {
+                authority
+                    .check()
+                    .await
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+            }
+        }
+        let durable_at = seconds_from_rfc3339(&current.updated_at)
+            .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+            .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
+        let at = (now + started.elapsed()).max(durable_at);
+        if !same_claim(original, &current, &self.config.holder, at) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok((current, at))
+    }
 }
 
 fn same_claim(original: &Agent, current: &Agent, holder: &str, now: SystemTime) -> bool {
     if current.status != AgentStatus::Ready
-        || current.work.step != AgentWorkStep::InstallSkill
         || current.requested_stop_reason.is_some()
         || current.deleted_at.is_some()
         || current.work.live_skills.last().is_none_or(|skill| {
-            skill.status != AgentSkillInstallStatus::Pending || skill.material.is_none()
+            skill.status != AgentSkillInstallStatus::Pending
+                || skill.material.is_none()
+                || skill.origin.as_ref().is_none_or(|origin| {
+                    origin.operation_id.is_empty() || origin.originating_fence == 0
+                })
         })
         || current.revision < original.revision
         || (current.revision == original.revision && current != original)

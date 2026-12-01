@@ -467,6 +467,18 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
     let restarting = harness.stored(&ready.id).await;
     let lease = fixture.lease(&ready.id).await;
+    let receiver_requests = harness.backend.requests().await.len();
+    assert_eq!(restarting.status, AgentStatus::Restarting);
+    assert_eq!(
+        service
+            .restart(&caller, &ready.id, "restart-first-prompt")
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(fixture.lease(&ready.id).await, lease);
+    assert_eq!(harness.stored(&ready.id).await, restarting);
+    assert_eq!(harness.backend.requests().await.len(), receiver_requests);
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": ready.id.as_str(), "op_lease.op_id": &lease.op_id};
     assert_eq!(

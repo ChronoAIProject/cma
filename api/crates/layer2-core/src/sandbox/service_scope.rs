@@ -2,9 +2,7 @@
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
 
 use super::credential::ServiceConnectionSelection;
-use super::{
-    Sandbox, SandboxModelError, SandboxServiceScopeRevision, SandboxStatus, SandboxWorkStep,
-};
+use super::{Sandbox, SandboxModelError, SandboxServiceScopeRevision, SandboxStatus};
 
 impl Sandbox {
     pub(super) fn validate_service_scope(&self) -> Result<(), SandboxModelError> {
@@ -88,12 +86,6 @@ impl Sandbox {
                     .provision_generation
                     .is_none_or(|generation| generation == 0)
             })
-            || !matches!(
-                self.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
-            || self.work.lease.is_some()
-            || self.lifecycle.operation.is_some()
             || self.lifecycle.background_checkpoint.is_some()
             || self.lifecycle.checkpoint_capture.is_some()
             || !self.credential.delivered
