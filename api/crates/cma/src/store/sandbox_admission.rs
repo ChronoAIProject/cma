@@ -11,6 +11,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxOrigin};
 use mongodb::bson::{doc, Bson};
 
+use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
@@ -206,6 +207,17 @@ where
                 .unwrap_or(live_limit),
         );
     }
+    store
+        .outbox_debts()
+        .offset_quota_release(session, &admission.sandbox.owner)
+        .await
+        .map_err(|error| match error {
+            WriterError::Mongo(error) => AdmissionError::Driver(error),
+            WriterError::StaleFence | WriterError::Superseded => {
+                AdmissionError::Domain(SandboxStoreError::Conflict)
+            }
+            error => AdmissionError::Domain(SandboxStoreError::Corrupt(error.to_string())),
+        })?;
     let live = store
         .sandboxes
         .count_documents(super::sandboxes::capacity::charged_owner_slots(owner))
