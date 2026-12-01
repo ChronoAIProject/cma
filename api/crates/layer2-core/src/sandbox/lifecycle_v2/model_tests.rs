@@ -94,6 +94,7 @@ fn operation_deadlines_and_serialized_names_are_stable() {
 
 #[test]
 fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let document = json!({
         "status": "reviving",
         "op_lease": {
@@ -107,13 +108,20 @@ fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
         },
         "rollback_image": "image-a",
         "pending_dir_tombstones": ["workspaces/previous"],
-        "pending_followup_update": "image-b",
+        "pending_followup_update": target,
         "owner_slot_released": false,
     });
     let sandbox = from_value::<SandboxLifecycle>(document.clone()).unwrap();
     let lease = sandbox.op_lease.as_ref().unwrap();
     assert_eq!(lease.op_fence, 7);
     assert_eq!(lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(
+        sandbox
+            .pending_followup_update
+            .as_ref()
+            .map(super::PendingFollowupUpdate::as_str),
+        Some(target.as_str())
+    );
     assert_eq!(to_value(sandbox).unwrap(), document);
     assert_eq!(
         to_value(OpExecPhase::Executing).unwrap(),
@@ -213,6 +221,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     )
     .unwrap();
     original.phase = OpExecPhase::FencingRollback;
+    assert_eq!(original.originating_fence(), 1);
     let original_keys = original.effect_keys("sandbox-a");
     let first = original.take_over("member-b".into(), 51_000).unwrap();
     assert_eq!(first.op_fence, 2);
@@ -227,6 +236,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     assert_eq!(restored, first);
     let second = restored.take_over("member-c".into(), 57_000).unwrap();
     assert_eq!(second.op_fence, 3);
+    assert_eq!(second.originating_fence(), 1);
     assert_eq!(second.op_id, original.op_id);
     assert_eq!(second.op_kind, original.op_kind);
     assert_eq!(second.phase, original.phase);
@@ -243,6 +253,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     )
     .unwrap();
     assert_eq!(next.op_fence, 4);
+    assert_eq!(next.originating_fence(), 4);
     assert_eq!(
         next.effect_keys("sandbox-a"),
         crate::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)
@@ -326,4 +337,22 @@ fn lease_changes_reject_fence_and_clock_overflow() {
     assert!(previous.reacquire_expired(i64::MAX).is_none());
     assert!(previous.take_over(String::new(), 0).is_none());
     assert!(previous.take_over("a".into(), 0).is_none());
+}
+
+#[test]
+fn sandbox_hydrates_the_followup_digest_without_duplication_or_partial_mutation() {
+    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+    let before = to_value(&sandbox).unwrap();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    sandbox
+        .hydrate_pending_followup_update(Some(target.clone()))
+        .unwrap();
+    assert_eq!(sandbox.pending_followup_update(), Some(target.as_str()));
+    assert_eq!(to_value(&sandbox).unwrap(), before);
+    assert!(sandbox
+        .hydrate_pending_followup_update(Some("registry.example/runtime:latest".into()))
+        .is_err());
+    assert_eq!(sandbox.pending_followup_update(), Some(target.as_str()));
+    sandbox.hydrate_pending_followup_update(None).unwrap();
+    assert!(sandbox.pending_followup_update().is_none());
 }
