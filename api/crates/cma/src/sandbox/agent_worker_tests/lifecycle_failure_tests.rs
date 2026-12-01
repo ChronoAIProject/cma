@@ -8,7 +8,7 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 #[path = "acquisition_backoff_tests.rs"]
-mod acquisition_backoff;
+pub(super) mod acquisition_backoff;
 #[path = "lifecycle_failure_store.rs"]
 pub(super) mod fixture;
 #[path = "scheduled_timing_tests.rs"]
