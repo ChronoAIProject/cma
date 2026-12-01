@@ -16,8 +16,15 @@ pub(super) fn open(
     super::state::require_credential(runtime)?;
     let resources =
         super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
-    let conversation_id =
-        ConversationId::new(format!("conversation-{}", resources.agent_id.as_str()));
+    let conversation_name = format!(
+        "conversation\0{}\0{}\0{}",
+        runtime.boot_id,
+        request.rt_op_id,
+        resources.agent_id.as_str()
+    );
+    let conversation_id = ConversationId::new(
+        Uuid::new_v5(&Uuid::NAMESPACE_OID, conversation_name.as_bytes()).to_string(),
+    );
     super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
     publish_process(
         runtime,

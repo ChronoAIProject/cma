@@ -43,6 +43,7 @@ pub(crate) struct AgentPurgePlan {
 #[derive(Debug)]
 pub(crate) enum AgentOpenError {
     Effect(PhaseBError),
+    StartupHold,
     Write(SandboxStoreError),
     StaleFence,
     Superseded,
@@ -70,9 +71,9 @@ impl From<AdapterError> for AgentOpenError {
         match error {
             AdapterError::StaleFence { .. } => Self::StaleFence,
             AdapterError::AccessRevoked => Self::Superseded,
+            AdapterError::RuntimeStartupHold(_) => Self::StartupHold,
             AdapterError::Unavailable(_)
             | AdapterError::RuntimeLedgerHold(_)
-            | AdapterError::RuntimeStartupHold(_)
             | AdapterError::RuntimeCapacity(_)
             | AdapterError::AtCapacity(_) => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()
@@ -149,7 +150,7 @@ pub(crate) struct ScopedAgentOperations {
 }
 
 impl AgentOperationClaim {
-    pub(in crate::sandbox::agent_worker) fn from_startup(
+    pub(in crate::sandbox) fn from_startup(
         startup: AgentStartupClaim,
     ) -> Result<Self, SandboxStoreError> {
         const INVALID_TARGET: SandboxStoreError =
@@ -322,6 +323,20 @@ impl AgentOperationClaim {
                 match opened {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
+                    Err(AgentOpenError::StartupHold) => {
+                        use layer2_core::sandbox::store::{
+                            AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
+                        };
+                        let failure = super::WorkerFailure::retryable(
+                            AGENT_RUNTIME_STARTUP_HOLD,
+                            AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
+                        );
+                        let delay = worker.failure_retry_delay(&startup.agent, &failure);
+                        persistence.observe_startup_hold(clock().saturating_add(
+                            i64::try_from(delay.as_millis()).unwrap_or(i64::MAX),
+                        ));
+                        Err(PhaseBError::RetryAfter(delay))
+                    }
                     Err(AgentOpenError::StaleFence) => stop(Ok(Outcome::StaleFence)),
                     Err(AgentOpenError::Superseded) => stop(Ok(Outcome::Superseded)),
                     Err(AgentOpenError::Write(error)) => stop(Err(error)),
