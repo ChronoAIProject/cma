@@ -9,7 +9,9 @@ use std::time::Duration;
 
 #[path = "work_retry_policy_tests.rs"]
 mod work_retry_policy_tests;
-pub(super) use work_retry_policy_tests::assert_standalone_retry_after_lease_expiry;
+pub(super) use work_retry_policy_tests::{
+    assert_sealed_retirement_retries, assert_standalone_retry_after_lease_expiry,
+};
 
 pub(super) async fn assert_delayed_effect_retry_preserves_the_admission_clock() {
     let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;

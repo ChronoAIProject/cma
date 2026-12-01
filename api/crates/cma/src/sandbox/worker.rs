@@ -26,8 +26,6 @@ use super::live_agents::LiveAgentRegistry;
 #[cfg(test)]
 use layer2_core::sandbox::SandboxPolicy;
 
-#[cfg(test)]
-mod authority;
 pub(crate) mod credential_rotation;
 mod execute;
 #[path = "execution.rs"]
@@ -39,6 +37,8 @@ mod initial_runtime;
 mod install_failure;
 mod installing_publication;
 pub(super) mod lifecycle;
+#[path = "native_create.rs"]
+pub(in crate::sandbox) mod native_create;
 mod provision_timing;
 mod provisioning;
 pub(crate) mod retirement;
@@ -123,7 +123,6 @@ pub(crate) struct SandboxWorkerDependencies {
     pub adapter: Arc<dyn SandboxAdapter>,
     pub credentials: Arc<dyn SandboxCredentialController>,
     pub workspaces: Arc<dyn ProfileWorkspaceProvisioner>,
-    pub agents: Arc<dyn LiveAgentStopper>,
     pub registry: Arc<LiveAgentRegistry>,
     pub updates: Arc<dyn AgentUpdateRecorder>,
     pub operations: Arc<AgentOperationService>,

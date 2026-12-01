@@ -71,6 +71,13 @@ fn corrupt() -> CredentialCustodyError {
 
 impl MongoSandboxCredentialStore {
     #[cfg(test)]
+    pub(crate) async fn seed_managed_material_fixture(&self, material: &CredentialMaterial) {
+        assert!(material.source.is_managed());
+        let document = self.document(material).unwrap();
+        self.collection.insert_one(document).await.unwrap();
+    }
+
+    #[cfg(test)]
     pub(crate) async fn open_maintenance_fixture(client: &mongodb::Client, database: &str) -> Self {
         let key = crate::store::AuthEncryptionKey::from_base64(
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",

@@ -23,7 +23,10 @@ mod b1_mongo_contracts {
     };
     use mongodb::bson::{self, doc};
 
-    struct ActiveCredentialReceiver;
+    #[derive(Default)]
+    struct ActiveCredentialReceiver {
+        stale: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
 
     #[async_trait::async_trait]
     impl SandboxReceiverCustody for ActiveCredentialReceiver {
@@ -47,7 +50,8 @@ mod b1_mongo_contracts {
             Ok(Some(CredentialReceiverProof {
                 runtime: RuntimeIdentity {
                     sandbox_id: sandbox.id.to_string(),
-                    generation: binding.provision_generation.unwrap(),
+                    generation: binding.provision_generation.unwrap()
+                        - u64::from(self.stale.load(std::sync::atomic::Ordering::Relaxed)),
                     boot_id: binding.boot_id.clone().unwrap(),
                     home_identity: "fixture-home".into(),
                 },
@@ -194,7 +198,7 @@ mod b1_mongo_contracts {
             ),
         );
         worker
-            .install_credential_receiver(store, Arc::new(ActiveCredentialReceiver))
+            .install_credential_receiver(store, Arc::new(ActiveCredentialReceiver::default()))
             .unwrap();
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
@@ -591,15 +595,17 @@ mod b1_mongo_contracts {
         use crate::sandbox::credential::tests::{
             sandbox as managed_sandbox, RoutedCredentialProvider,
         };
+        use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
         use crate::store::MongoSandboxCredentialStore;
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
             RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkStep,
         };
+        use std::sync::atomic::Ordering;
         use std::sync::Arc;
         use std::time::{Duration, SystemTime};
 
-        for cause in ["scope", "age", "expiry"] {
+        for cause in ["scope", "age", "expiry", "historical"] {
             let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
             fixture
                 .rows
@@ -653,7 +659,35 @@ mod b1_mongo_contracts {
             sandbox.credential.current = Some(previous.clone());
             sandbox.credential.key_generation = 1;
             sandbox.credential.delivered = true;
+            let displaced = (cause == "historical").then(|| SandboxCredentialAuthority {
+                generation: 2,
+                provider_key_id: "fixture-historical-pending".into(),
+                // Provider-domain grant from the pre-cutover format.
+                grant_fingerprint:
+                    "34de009b3661f958d0a3f28d82b985ae3603004ff69874c584686153bf568496".into(),
+                ..previous.clone()
+            });
+            if let Some(displaced) = &displaced {
+                sandbox.credential.pending = Some(displaced.clone());
+                sandbox.credential.key_generation = displaced.generation;
+                custody
+                    .seed_managed_material_fixture(&CredentialMaterial {
+                        sandbox_id: sandbox.id.clone(),
+                        owner: sandbox.owner.clone(),
+                        source: sandbox.credential.source.clone(),
+                        authority: displaced.clone(),
+                        github_route: None,
+                        value: crate::auth::persistence::SecretValue::new(
+                            "fixture-historical-custody".into(),
+                        ),
+                    })
+                    .await;
+            }
             fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
+            if displaced.is_some() {
+                sandbox = migrate_legacy_credential_rotation(&fixture, &sandbox).await;
+                assert_eq!(sandbox.credential.pending, displaced);
+            }
             fixture
                 .rows
                 .update_one(
@@ -677,13 +711,16 @@ mod b1_mongo_contracts {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(before.credential.pending.is_none());
+            assert_eq!(before.credential.pending, displaced);
             let generation = before.credential.next_generation().unwrap();
             let store = Arc::new(fixture.store.clone());
+            let adapter = Arc::new(CredentialDeliveryAdapter::new(fixture.rows.clone()));
+            let receiver = ActiveCredentialReceiver::default();
+            let stale = receiver.stale.clone();
             let worker = super::SandboxWorker::new(
                 harness.worker_dependencies(
                     store.clone(),
-                    Arc::new(CredentialDeliveryAdapter::new(fixture.rows.clone())),
+                    adapter.clone(),
                     provider.controller.clone(),
                 ),
                 super::SandboxWorkerConfig::new(
@@ -696,14 +733,34 @@ mod b1_mongo_contracts {
             worker
                 .install_scoped_operations(
                     store,
-                    ActiveCredentialReceiver,
+                    receiver,
                     fenced_rollback::unused_revive_effects(&fixture),
                 )
                 .unwrap();
             worker
-                .install_managed_credential_maintenance(provider.controller.clone(), custody)
+                .install_managed_credential_maintenance(
+                    provider.controller.clone(),
+                    custody.clone(),
+                )
                 .unwrap();
 
+            if displaced.is_some() {
+                stale.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    worker
+                        .run_due_in(SystemTime::now(), &routing)
+                        .await
+                        .unwrap(),
+                    0
+                );
+                assert!(provider.mint_requests().is_empty());
+                assert_eq!(adapter.calls.load(Ordering::Relaxed), 0);
+                assert_eq!(
+                    fixture.store.get_sandbox(&sandbox.id).await.unwrap(),
+                    Some(before.clone())
+                );
+                stale.store(false, Ordering::Relaxed);
+            }
             if cause == "scope" {
                 qualify_previous_unknown_mint(&fixture, &worker, &routing, &before, &provider)
                     .await;
@@ -745,6 +802,7 @@ mod b1_mongo_contracts {
                 cause == "scope"
             );
             assert!(provider.revoked().is_empty());
+            assert_eq!(adapter.calls.load(Ordering::Relaxed), 0);
 
             assert_eq!(
                 worker
@@ -762,20 +820,31 @@ mod b1_mongo_contracts {
                 .unwrap();
             assert_eq!(delivered.credential.current.as_ref(), Some(authority));
             assert!(delivered.credential.pending.is_none());
-            assert_eq!(
-                delivered.credential.revoke_debt[0].provider_key_id,
-                previous.provider_key_id
-            );
+            let expected_revokes = displaced
+                .iter()
+                .map(|authority| authority.provider_key_id.clone())
+                .chain(std::iter::once(previous.provider_key_id.clone()))
+                .collect::<Vec<_>>();
+            let queued = delivered
+                .credential
+                .revoke_debt
+                .iter()
+                .map(|debt| debt.provider_key_id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(queued, expected_revokes);
+            assert_eq!(adapter.calls.load(Ordering::Relaxed), 1);
             assert!(provider.revoked().is_empty());
 
-            assert_eq!(
-                worker
-                    .run_due_in(SystemTime::now(), &routing)
-                    .await
-                    .unwrap(),
-                1,
-                "{cause}"
-            );
+            for _ in &expected_revokes {
+                assert_eq!(
+                    worker
+                        .run_due_in(SystemTime::now(), &routing)
+                        .await
+                        .unwrap(),
+                    1,
+                    "{cause}"
+                );
+            }
             let settled = fixture
                 .store
                 .get_sandbox(&sandbox.id)
@@ -795,7 +864,14 @@ mod b1_mongo_contracts {
                 0,
                 "{cause}"
             );
-            assert_eq!(provider.revoked(), [previous.provider_key_id]);
+            assert_eq!(provider.revoked(), expected_revokes);
+            if let Some(displaced) = &displaced {
+                assert!(custody
+                    .get(&sandbox.id, displaced.generation)
+                    .await
+                    .unwrap()
+                    .is_none());
+            }
             assert_eq!(provider.mint_requests(), requests);
             fixture.drop_database().await;
         }
@@ -1186,6 +1262,7 @@ mod b1_mongo_contracts {
             0,
         );
         fixture.drop_database().await;
+        super::super::lifecycle_failure_clock_tests::assert_sealed_retirement_retries().await;
     }
 
     #[tokio::test]
@@ -1715,9 +1792,6 @@ fn renewable_for(
             adapter: h.adapter.clone(),
             credentials,
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: h.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: h.actions.clone(),
             }),
             registry: h.registry.clone(),

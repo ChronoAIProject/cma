@@ -1,7 +1,7 @@
 //! Durable no-resend custody for a managed credential obligation.
 use super::*;
 use crate::sandbox::worker::credential_rotation::{
-    CredentialIssuanceFence, CredentialMaintenanceGrant,
+    retained_pending_requires_replacement, CredentialIssuanceFence, CredentialMaintenanceGrant,
 };
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
@@ -153,7 +153,9 @@ impl ManagedSandboxCredentials {
         if sandbox.validate().is_err()
             || sandbox.status != layer2_core::sandbox::SandboxStatus::Active
             || !sandbox.credential.source.is_managed()
-            || sandbox.credential.pending.is_some()
+            || (sandbox.credential.pending.is_some()
+                && !retained_pending_requires_replacement(sandbox)
+                    .map_err(|_| CredentialError::Uncertain)?)
         {
             return Err(CredentialError::Uncertain);
         }
