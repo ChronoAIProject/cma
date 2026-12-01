@@ -1,8 +1,9 @@
 use std::{future::Future, io, path::Path, pin::Pin};
 
 use layer3_adapter::wire::v4::{
-    OpenAgentCompletePayload, OpenAgentCompleteReceipt, RotateCredentialPayload,
-    RotateCredentialReceipt, RuntimeIdentity, WorktreeTarget,
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt, OpenAgentCompletePayload,
+    OpenAgentCompleteReceipt, RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity,
+    WorktreeTarget,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
@@ -99,6 +100,14 @@ impl Supervisor {
             on_replay: |supervisor, permit, receipt| {
                 Box::pin(supervisor.validate_open_agent_receipt(permit, receipt))
             },
+        }
+    }
+
+    pub(crate) fn prepared_bootstrap_checks(
+    ) -> MutationChecks<BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt> {
+        MutationChecks {
+            before_admission: |supervisor, _| supervisor.require_bootstrap_binding().map(|_| ()),
+            on_replay: |_, _, _| Box::pin(std::future::ready(Ok(()))),
         }
     }
 
