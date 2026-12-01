@@ -207,7 +207,12 @@ pub async fn scope<F: Future>(authority: Arc<dyn TransportAuthority>, operation:
 
 pub fn current_header() -> crate::Result<Option<String>> {
     current_authority()
-        .map(|authority| authority.owner().header())
+        .map(|authority| {
+            if !authority.is_current() {
+                return Err(crate::AdapterError::AccessRevoked);
+            }
+            authority.owner().header()
+        })
         .transpose()
 }
 
@@ -290,3 +295,20 @@ pub struct OwnerAcknowledgement {
 #[cfg(test)]
 #[path = "owner_protocol_test_support.rs"]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+#[tokio::test]
+async fn revoked_authority_cannot_emit_an_ownership_header() {
+    let authority = test_support::TestAuthority::new(7);
+    scope(authority.clone(), async {
+        let header = current_header().unwrap().unwrap();
+        assert_eq!(
+            TransportOwner::from_header(&header).unwrap(),
+            authority.owner
+        );
+        authority.revoke();
+        assert_eq!(current_header(), Err(crate::AdapterError::AccessRevoked));
+    })
+    .await;
+    assert_eq!(current_header(), Ok(None));
+}

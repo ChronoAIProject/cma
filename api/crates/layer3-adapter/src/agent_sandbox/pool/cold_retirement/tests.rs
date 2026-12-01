@@ -22,6 +22,19 @@ impl ColdPoolMutationGuard for MutationSwitch {
     async fn allows(&self, _: &NativePoolBinding) -> Result<bool> {
         Ok(self.0.load(Ordering::SeqCst))
     }
+
+    async fn admit_dispatch(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> Result<Option<String>> {
+        if !self.allows(binding).await? {
+            return Ok(None);
+        }
+        fixture_dispatch_key(binding, operation, namespace, resource_version).map(Some)
+    }
 }
 
 #[derive(Default)]
@@ -36,12 +49,38 @@ impl ColdPoolMutationGuard for TemplateSettlement {
         Ok(true)
     }
 
+    async fn admit_dispatch(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> Result<Option<String>> {
+        fixture_dispatch_key(binding, operation, namespace, resource_version).map(Some)
+    }
+
     async fn observe(
         &self,
-        _: &NativePoolBinding,
+        binding: &NativePoolBinding,
         request: &ColdPoolMutation,
         response: ColdPoolResponse,
     ) -> Result<bool> {
+        let key = fixture_dispatch_key(
+            binding,
+            request.operation,
+            &request.namespace,
+            &request.resource_version,
+        )?;
+        assert_eq!(
+            *request,
+            ColdPoolMutation::from_dispatch_key(
+                binding,
+                request.operation,
+                &request.namespace,
+                &request.resource_version,
+                &key,
+            )?,
+        );
         if request.operation == ColdPoolOperation::TemplateDelete {
             assert!(response.delete_acknowledged);
             self.acknowledgements.fetch_add(1, Ordering::SeqCst);
@@ -61,6 +100,20 @@ impl ColdPoolMutationGuard for TemplateSettlement {
     }
 }
 
+fn fixture_dispatch_key(
+    binding: &NativePoolBinding,
+    operation: ColdPoolOperation,
+    namespace: &str,
+    resource_version: &str,
+) -> Result<String> {
+    crate::provider_request_digest(&(
+        operation,
+        namespace,
+        operation.name_uid(binding),
+        resource_version,
+    ))
+}
+
 fn fenced(fixture: &Fixture) -> AgentSandboxPools {
     let mut client = fixture.client.clone();
     client.set_admission(Arc::new(Admission::default()));
@@ -68,7 +121,12 @@ fn fenced(fixture: &Fixture) -> AgentSandboxPools {
 }
 
 async fn candidate(fixture: &Fixture) -> NativePoolBinding {
-    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    let mut spec = spec();
+    spec.image.labels.insert(
+        crate::RUNTIME_CONTRACT_LABEL.into(),
+        crate::RUNTIME_CONTRACT_VERSION.into(),
+    );
+    let binding = fixture.client.configure(&spec, 0).await.unwrap().binding;
     let mut state = fixture.state.lock().unwrap();
     let row = state.rows.get_mut(&pool_path(&binding)).unwrap();
     row["metadata"]["generation"] = json!(1);

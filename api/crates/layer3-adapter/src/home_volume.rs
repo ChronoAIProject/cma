@@ -239,6 +239,18 @@ impl HomeVolumeAttachment {
     }
 }
 
+/// Exact native home and allocation observed absent by its provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeHomeFinality {
+    home: HomeVolumeAttachment,
+}
+
+impl NativeHomeFinality {
+    pub fn home(&self) -> &HomeVolumeAttachment {
+        &self.home
+    }
+}
+
 /// Control-plane storage effects. Runtime teardown alone never releases a home.
 #[async_trait::async_trait]
 pub trait HomeVolumeStore: Send + Sync {
@@ -247,6 +259,28 @@ pub trait HomeVolumeStore: Send + Sync {
         Err(AdapterError::Unsupported(
             "exact allocation absence is unavailable".into(),
         ))
+    }
+
+    /// Read-only settlement for a native controller-owned home.
+    /// The recorded scope, Claim, Sandbox and storage UIDs travel with the proof.
+    async fn observe_native_home_finality(
+        &self,
+        home: &HomeVolumeAttachment,
+    ) -> Result<NativeHomeFinality> {
+        home.validate_for(&home.request.sandbox_id)?;
+        if !home.request.policy.is_native_vct()
+            || !home
+                .request
+                .scope
+                .as_ref()
+                .is_some_and(|scope| self.accepts_scope(scope))
+        {
+            return Err(invalid(
+                "native home finality has no matching provider scope",
+            ));
+        }
+        self.confirm_allocation_absent(home).await?;
+        Ok(NativeHomeFinality { home: home.clone() })
     }
 
     async fn delete_original_home(
