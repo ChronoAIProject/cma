@@ -338,6 +338,41 @@ it.each([
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+it('announces progress until the first reset actually needs recovery', async () => {
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(inspection))
+    .mockReturnValueOnce(pending);
+  vi.stubGlobal('fetch', fetcher);
+  recovery();
+  inspect();
+  fireEvent.click(await screen.findByRole('button', { name: 'Reset deleted partition' }));
+  const confirm = screen.getByRole('button', { name: 'Confirm reset' });
+  confirm.focus();
+  fireEvent.click(confirm);
+
+  const retry = { name: 'Retry original reset' };
+  const previousReset = /A previous reset is awaiting confirmation/;
+  expect(screen.queryByText(previousReset)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', retry)).not.toBeInTheDocument();
+  const progress = screen.getByText('Resetting partition…');
+  expect(progress).toHaveAttribute('role', 'status');
+  expect(progress).toBeVisible();
+  const inspectButton = screen.getByRole('button', { name: 'Inspect partition' });
+  expect(inspectButton).toHaveFocus();
+
+  respond(Response.json({ code: 'unavailable' }, { status: 503 }));
+  expect(await screen.findByText(/outcome is unknown/)).toBeVisible();
+  expect(screen.queryByText('Resetting partition…')).not.toBeInTheDocument();
+  expect(screen.getByText(previousReset).closest('[role="alert"]')).toBeVisible();
+  expect(screen.getByRole('button', retry)).toBeEnabled();
+  expect(inspectButton).toHaveFocus();
+});
+
 it('requires a fresh inspection when a partition key changes during confirmation', async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(inspection));
   vi.stubGlobal('fetch', fetcher);

@@ -64,7 +64,9 @@ export function ChannelPartitionRecovery({
   const [inspection, setInspection] = useState<Inspection>();
   const [confirmation, setConfirmation] = useState<Inspection>();
   const [message, setMessage] = useState<{ text: string; success?: boolean }>();
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'inspect' | 'reset'>();
+  const busy = operation !== undefined;
+  const resetting = operation === 'reset';
   const running = useRef(false);
   const consumer = consumers.find((item) => item.id === target.consumer);
   const canReset = useChannelWriteGuard(active && writable && can(session, 'channels:update'));
@@ -133,7 +135,7 @@ export function ChannelPartitionRecovery({
   async function inspect() {
     if (!canInspect() || running.current || !consumer || !validPartitionKey(target.key)) return;
     running.current = true;
-    setBusy(true);
+    setOperation('inspect');
     setConfirmation(undefined);
     setInspection(undefined);
     setMessage(undefined);
@@ -149,7 +151,7 @@ export function ChannelPartitionRecovery({
       });
     } finally {
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
     }
   }
 
@@ -158,9 +160,13 @@ export function ChannelPartitionRecovery({
       return;
     setConfirmation(undefined);
     resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
-    if (reviewingReset && resetFocusOrigin.current) inspectButton.current?.focus();
+    if (resetFocusOrigin.current) {
+      const inspect = inspectButton.current;
+      if (inspect && !inspect.disabled) inspect.focus();
+      else summary.current?.focus();
+    }
     running.current = true;
-    setBusy(true);
+    setOperation('reset');
     setMessage(undefined);
     let intent: Retained;
     let replay = false;
@@ -172,7 +178,7 @@ export function ChannelPartitionRecovery({
         setInspection(undefined);
         setMessage({ text: 'The saved reset request changed. Inspect the current mapping again.' });
         running.current = false;
-        setBusy(false);
+        setOperation(undefined);
         return;
       }
       if (!intent && inspection) {
@@ -193,7 +199,7 @@ export function ChannelPartitionRecovery({
     } catch {
       setMessage({ text: 'This browser could not retain the request. Reset was not sent.' });
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
       return;
     }
     try {
@@ -233,7 +239,7 @@ export function ChannelPartitionRecovery({
     } finally {
       setInspection(undefined);
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
     }
   }
 
@@ -323,7 +329,10 @@ export function ChannelPartitionRecovery({
         {saved.unavailable ? (
           <Alert tone="warning">This browser could not read the saved reset request.</Alert>
         ) : null}
-        {retained ? (
+        <p role="status" className={resetting ? undefined : 'sr-only'}>
+          {resetting ? 'Resetting partition…' : null}
+        </p>
+        {!resetting && retained ? (
           <Alert tone="warning">
             A previous reset is awaiting confirmation. Retrying uses its original partition, Agent,
             version and key.
@@ -344,7 +353,7 @@ export function ChannelPartitionRecovery({
             onConfirm={(event) => void reset(event.currentTarget)}
             autoFocusCancel
           />
-        ) : resetAllowed && (retained || canConfirm) ? (
+        ) : !resetting && resetAllowed && (retained || canConfirm) ? (
           <div>
             <Button
               ref={resetButton}

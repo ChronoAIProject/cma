@@ -161,15 +161,24 @@ export function registerChannelPartitionRecoveryCases() {
         await page.keyboard.press('Tab');
         await expect(review).toBeFocused();
         await expect(review).toHaveAccessibleDescription(explanation);
+        const progress = view.getByRole('status').filter({ hasText: 'Resetting partition…' });
+        const previousReset = view.getByText(/A previous reset is awaiting confirmation/);
+        const retry = view.getByRole('button', { name: 'Retry original reset' });
         try {
           await page.keyboard.press('Enter');
           await expect(inspect).toBeFocused();
           await expect(inspect).toBeDisabled();
+          await expect(progress).toBeVisible();
+          await expect(previousReset).toHaveCount(0);
+          await expect(retry).toHaveCount(0);
           await expect(review).toHaveCount(0);
         } finally {
           releaseReset();
         }
         await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
+        await expect(progress).toHaveCount(0);
+        await expect(previousReset).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
         await expect(reset).toHaveCount(0);
         await expect(inspect).toBeFocused();
         await page.keyboard.press('Tab');
