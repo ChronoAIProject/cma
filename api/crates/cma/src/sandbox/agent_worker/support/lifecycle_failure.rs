@@ -135,6 +135,25 @@ impl AgentStartupWrites {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn reconcile_open_for_test(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+        mut witness: Document,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        witness.insert("op_lease.phase", "executing");
+        ScopedTimeout {
+            writes: self,
+            claim,
+            scope_is_current,
+            startup_hold: std::sync::OnceLock::new(),
+        }
+        .reconcile_update(context, witness)
+        .await
+    }
+
     async fn begin(&self) -> Result<ClientSession, SandboxStoreError> {
         let mut session = self
             .client
@@ -241,6 +260,31 @@ pub(in crate::sandbox) fn startup_origin_predicate(
     Ok(fields
         .remove("admitted_fence")
         .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})))
+}
+
+fn open_fields_match(row: &Document, witness: &Document) -> bool {
+    ["startup_open_payload", "startup_open_provenance"]
+        .into_iter()
+        .all(|field| {
+            witness
+                .get(field)
+                .is_none_or(|expected| row.get(field) == Some(expected))
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn ambiguous_open_readback_rejects_array_wrapped_fields() {
+    let identity = doc! {
+        "startup_open_payload": {"rt_op_id": "fixture-open"},
+        "startup_open_provenance": {"originating_fence": 1_i64},
+    };
+    assert!(open_fields_match(&identity, &identity));
+    for field in ["startup_open_payload", "startup_open_provenance"] {
+        let mut wrapped = identity.clone();
+        wrapped.insert(field, vec![identity[field].clone()]);
+        assert!(!open_fields_match(&wrapped, &identity), "{field}");
+    }
 }
 
 fn unconfirmed_startup_write() -> SandboxStoreError {
