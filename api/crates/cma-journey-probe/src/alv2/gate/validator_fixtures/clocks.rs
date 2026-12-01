@@ -86,3 +86,86 @@ fn f38_readiness_cross_clock_one_extra_nanosecond_fails_cap() {
     assert_eq!(stats.max_ns.unwrap().get(), 2_000_000_001);
     assert_eq!(verdict(&stats, "max.case-1"), Verdict::Fail);
 }
+
+#[test]
+fn f43_absent_clock_blocks_and_conflicting_incarnation_fails() {
+    for (conflicting, expected, reason) in [
+        (false, Verdict::Blocked, "missing_clock_descriptor.case-1"),
+        (true, Verdict::Fail, "conflicting_clock_descriptor.case-1"),
+    ] {
+        let stats = assess_observation(
+            Row::Row821,
+            "startup_50k",
+            CaseClass::Workload,
+            &[("readyz", &[2_000_000_000])],
+            |_, sample| {
+                if conflicting {
+                    let mut official = fixture::clock("runner", Source::Runner);
+                    official.incarnation_ref = fixture::id("different-process");
+                    sample.observed_clocks.push(official);
+                } else {
+                    let measure = sample.measurements.get_mut("readyz").unwrap();
+                    let at = fixture::stamp("new-process", "2026-01-01T00:00:02Z", None, 1);
+                    measure.end.at = at.clone();
+                    measure.end.witness.at = at;
+                }
+                true
+            },
+        )
+        .pop()
+        .unwrap();
+        assert_eq!(verdict(&stats, reason), expected);
+        assert_eq!(stats.n.get(), 0);
+    }
+}
+
+#[test]
+fn f44_gaps_and_counter_resets_block_the_actual_process_series() {
+    use crate::alv2::multireplica::{
+        metrics::{Point, Series},
+        CheckError, Process,
+    };
+    let process = Process {
+        replica: "fixture-am",
+        incarnation: "fixture-am-process",
+    };
+    let gap = [
+        Point {
+            time_ns: 0,
+            value: 100,
+        },
+        Point {
+            time_ns: 9,
+            value: 110,
+        },
+        Point {
+            time_ns: 15,
+            value: 111,
+        },
+    ];
+    let reset = [
+        Point {
+            time_ns: 0,
+            value: 100,
+        },
+        Point {
+            time_ns: 7,
+            value: 10,
+        },
+        Point {
+            time_ns: 15,
+            value: 111,
+        },
+    ];
+    for (points, reason) in [
+        (&gap[..], "metric_observation_gap"),
+        (&reset[..], "counter_reset_or_inconsistent_incarnation"),
+    ] {
+        let series = Series { process, points };
+        assert_eq!(series.process.incarnation, "fixture-am-process");
+        assert_eq!(
+            series.counter_delta(15, 8),
+            Err(CheckError::Blocked(reason))
+        );
+    }
+}

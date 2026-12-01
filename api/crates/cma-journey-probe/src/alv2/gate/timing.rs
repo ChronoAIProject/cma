@@ -52,6 +52,20 @@ pub(super) fn assess(
             .chain(&sample.observed_clocks)
             .cloned()
             .collect::<Vec<_>>();
+        if sources.iter().enumerate().any(|(index, clock)| {
+            sources[..index]
+                .iter()
+                .any(|prior| prior.id == clock.id && prior != clock)
+        }) {
+            checks.push(case_check(
+                plan,
+                Some(sample),
+                "conflicting_clock_descriptor",
+                Verdict::Fail,
+            ));
+            failed += 1;
+            continue;
+        }
         let elapsed = match sample_latency(&measure.start.at, &measure.end.at, &sources) {
             Ok(elapsed) if elapsed.upper_ns >= 0 && elapsed.lower_ns >= 0 => elapsed,
             Ok(elapsed) if elapsed.upper_ns < 0 => {
@@ -64,11 +78,21 @@ pub(super) fn assess(
                 failed += 1;
                 continue;
             }
-            Ok(_) | Err(Error::Invalid("unknown clock")) => {
+            Ok(_) => {
                 checks.push(case_check(
                     plan,
                     Some(sample),
                     "ambiguous_elapsed",
+                    Verdict::Blocked,
+                ));
+                failed += usize::from(verdict == Verdict::Fail);
+                continue;
+            }
+            Err(Error::Invalid("unknown clock")) => {
+                checks.push(case_check(
+                    plan,
+                    Some(sample),
+                    "missing_clock_descriptor",
                     Verdict::Blocked,
                 ));
                 failed += usize::from(verdict == Verdict::Fail);

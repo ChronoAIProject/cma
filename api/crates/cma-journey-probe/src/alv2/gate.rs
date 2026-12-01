@@ -59,7 +59,10 @@ pub(super) fn verify(directory: &Path) -> Result<(), &'static str> {
 }
 
 fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
-    use crate::alv2::{evidence::EvidenceBundle, types::Verdict};
+    use crate::alv2::{
+        evidence::{Error, EvidenceBundle},
+        types::Verdict,
+    };
     let verified = (|| {
         let bundle = EvidenceBundle::read(directory)?;
         let report = report::compute(directory, &bundle)?;
@@ -74,7 +77,7 @@ fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
             );
             Verdict::Blocked
         });
-        Ok::<_, crate::alv2::evidence::Error>(crate::alv2::reconcile::combine([
+        Ok::<_, Error>(crate::alv2::reconcile::combine([
             report.global_verdict,
             review,
         ]))
@@ -82,7 +85,13 @@ fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
     match verified {
         Ok(Verdict::Pass) => Ok(()),
         Ok(Verdict::Fail) => Err("qualification evidence failed verification"),
-        Ok(Verdict::Blocked) => Err("qualification evidence is incomplete"),
+        Ok(Verdict::Blocked) | Err(Error::Io(io::ErrorKind::NotFound)) => {
+            Err("qualification evidence is incomplete")
+        }
+        Err(Error::Invalid("unknown clock")) => {
+            tracing::error!("qualification evidence is missing a clock descriptor");
+            Err("qualification evidence is incomplete")
+        }
         Err(error) => {
             tracing::error!(reason = %error, "qualification verification could not read frozen evidence");
             Err("qualification evidence could not be verified")
