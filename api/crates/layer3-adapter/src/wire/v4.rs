@@ -374,6 +374,8 @@ pub struct PrepareAgentResourcesReceipt {
     pub rt_op_id: String,
     pub resources: PreparedAgentResources,
     pub conversation_id: ConversationId,
+    /// The output stream of the confirmed conversation on this runtime.
+    pub output_stream_id: uuid::Uuid,
 }
 
 pub type RestartAgentRequest = FencedRequest<RestartAgentPayload>;

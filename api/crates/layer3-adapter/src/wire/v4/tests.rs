@@ -239,9 +239,16 @@ fn fast_prepare_and_restart_use_the_same_envelope() {
         "t": "prepare_agent_resources_v4",
         "d": {"authority_fence": FENCE, "request": prepared}
     }));
-    assert_receipt::<PrepareAgentResourcesResponse>(json!({
-        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
-    }));
+    let mut prepare_receipt = json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1",
+        "output_stream_id": "12345678-1234-4234-8234-123456789abc"
+    });
+    assert_receipt::<PrepareAgentResourcesResponse>(prepare_receipt.clone());
+    prepare_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("output_stream_id");
+    assert!(serde_json::from_value::<PrepareAgentResourcesReceipt>(prepare_receipt).is_err());
     assert_request::<RestartAgentRequest>(json!({"rt_op_id": OP, "agent": reopen()}));
     assert_receipt::<RestartAgentResponse>(json!({
         "rt_op_id": OP, "reopened": {"agent_id": "agent-1", "conversation_id": "conversation-1"}
