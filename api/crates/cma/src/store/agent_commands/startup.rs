@@ -287,11 +287,7 @@ async fn failed_startup_agent(
 }
 
 fn startup_failure_fence_matches(row: &Document, fence: i64) -> bool {
-    match row.get("startup_failure_fence") {
-        Some(Bson::Int32(stored)) => i64::from(*stored) == fence,
-        Some(Bson::Int64(stored)) => *stored == fence,
-        _ => false,
-    }
+    row.get("startup_failure_fence").and_then(records::integer) == Some(fence)
 }
 
 async fn require_startup_hold(

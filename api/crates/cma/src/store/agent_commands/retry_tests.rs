@@ -322,37 +322,73 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         .session(&mut tx)
         .await
         .unwrap();
+    use mongodb::bson::Bson;
     let malformed_authority = [
         (
             &store.sandboxes,
             parent.id.as_str(),
             "op_lease.op_id",
-            [lease.op_id.as_str(), "different-revive"],
+            Bson::from(vec![lease.op_id.as_str(), "different-revive"]),
             CommandLedgerError::StaleClaim,
+            lease.op_id.as_str(),
         ),
         (
             &store.sandboxes,
             parent.id.as_str(),
             "op_lease.op_kind",
-            ["revive_sandbox", "pause_sandbox"],
+            Bson::from(vec!["revive_sandbox", "pause_sandbox"]),
             CommandLedgerError::StaleClaim,
+            lease.op_id.as_str(),
         ),
         (
             &store.agents,
             agent.id.as_str(),
             "sandbox_id",
-            [parent.id.as_str(), "sbx_other"],
+            Bson::from(vec![parent.id.as_str(), "sbx_other"]),
             CommandLedgerError::NotFound,
+            lease.op_id.as_str(),
+        ),
+        (
+            &store.sandboxes,
+            parent.id.as_str(),
+            "record.status",
+            Bson::from("failed"),
+            CommandLedgerError::Corrupt,
+            lease.op_id.as_str(),
+        ),
+        (
+            &store.agents,
+            agent.id.as_str(),
+            "record.sandbox_id",
+            Bson::from("sbx_other"),
+            CommandLedgerError::Corrupt,
+            lease.op_id.as_str(),
+        ),
+        (
+            &store.agents,
+            agent.id.as_str(),
+            "record.status",
+            Bson::from("starting"),
+            CommandLedgerError::Corrupt,
+            lease.op_id.as_str(),
+        ),
+        (
+            &store.sandboxes,
+            parent.id.as_str(),
+            "op_lease.op_id",
+            Bson::from(""),
+            CommandLedgerError::StaleClaim,
+            "",
         ),
     ];
     let elected = fixture_row(&store.agent_commands, &mut tx, id).await;
-    for (collection, target, field, values, expected) in &malformed_authority {
+    for (collection, target, field, value, expected, op_id) in &malformed_authority {
         let (original_row, malformed) =
-            array_authority(collection, &mut tx, target, field, values).await;
+            alter_authority(collection, &mut tx, target, field, value.clone()).await;
         assert!(
             matches!(
                 store.park_for_revive(
-                    &mut tx, operation(&lease.op_id, lease.op_fence), original.clone(), None,
+                    &mut tx, operation(op_id, lease.op_fence), original.clone(), None,
                 ).await,
                 Err(ApplyError::Domain(ref error)) if error == expected
             ),
@@ -453,6 +489,35 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    let mut empty = request(&agent, &reviving, "empty-revive-id");
+    empty.queue_capacity = 8;
+    start_transaction(&mut tx).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"op_lease.op_id": ""}},
+        )
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert!(matches!(
+        super::reserve::apply(&store, &empty, &mut tx).await,
+        Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+    ));
+    tx.abort_guarded().await.unwrap();
+    assert!(store
+        .agent_commands
+        .find_one(doc! {"_id": empty.envelope.command_id.as_str()},)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .model_budget
+        .find_one(doc! {"_id": format!("command:{}", empty.envelope.command_id)},)
+        .await
+        .unwrap()
+        .is_none());
     let mut join = request(&agent, &reviving, "joins-revive");
     join.queue_capacity = 8;
     let joined = record(store.reserve_command(join).await.unwrap());
@@ -524,13 +589,13 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         ));
     }
     let elected = fixture_row(&store.agent_commands, &mut tx, id).await;
-    for (collection, target, field, values, expected) in &malformed_authority {
+    for (collection, target, field, value, expected, op_id) in &malformed_authority {
         let (original_row, malformed) =
-            array_authority(collection, &mut tx, target, field, values).await;
+            alter_authority(collection, &mut tx, target, field, value.clone()).await;
         assert!(
             matches!(
                 store.settle_revive(
-                    &mut tx, operation(&lease.op_id, successor.op_fence), &agent.id, final_status, outcome(),
+                    &mut tx, operation(op_id, successor.op_fence), &agent.id, final_status, outcome(),
                 ).await,
                 Err(ApplyError::Domain(ref error)) if error == expected
             ),
@@ -573,7 +638,20 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         malformed_revive,
     )
     .await;
-    for expected in [4, 0] {
+    let origin = i32::try_from(lease.op_fence).unwrap();
+    for (expected, encoded_origin) in [
+        (4, Bson::Int32(origin)),
+        (0, Bson::Int64(i64::from(origin))),
+    ] {
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {"op_lease.admitted_fence": encoded_origin}},
+            )
+            .session(&mut tx)
+            .await
+            .unwrap();
         assert_eq!(
             store
                 .settle_revive(
@@ -682,16 +760,16 @@ async fn fixture_row(
         .unwrap()
 }
 
-async fn array_authority(
+async fn alter_authority(
     collection: &mongodb::Collection<mongodb::bson::Document>,
     tx: &mut mongodb::ClientSession,
     id: &str,
     field: &str,
-    values: &[&str],
+    value: mongodb::bson::Bson,
 ) -> (mongodb::bson::Document, mongodb::bson::Document) {
     use mongodb::bson::doc;
     let original = collection
-        .find_one_and_update(doc! {"_id": id}, doc! {"$set": {field: values.to_vec()}})
+        .find_one_and_update(doc! {"_id": id}, doc! {"$set": {field: value}})
         .session(&mut *tx)
         .await
         .unwrap()

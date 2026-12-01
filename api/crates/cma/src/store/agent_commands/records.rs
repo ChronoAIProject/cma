@@ -3,7 +3,7 @@ use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError,
 };
 use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::super::sandbox_mongo::{
@@ -39,6 +39,14 @@ pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
+    }
+}
+
+pub(super) fn integer(value: &Bson) -> Option<i64> {
+    match value {
+        Bson::Int32(value) => Some(i64::from(*value)),
+        Bson::Int64(value) => Some(*value),
+        _ => None,
     }
 }
 
