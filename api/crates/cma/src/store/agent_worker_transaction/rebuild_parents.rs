@@ -56,7 +56,10 @@ async fn read_or_renew_startup(
             "worktree_id": claim.worktree.id.as_str(),
             "op_lease.op_id": &claim.lease.op_id, "op_lease.owner_member": &claim.lease.owner_member,
             "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?,
-            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            "$expr": {"$and": [
+                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            ]},
         }},
         doc! {"$set": {"custody_time": "$$NOW"}},
     ]).session(&mut *session).await?;
@@ -64,7 +67,9 @@ async fn read_or_renew_startup(
         return Ok(None);
     };
     let current = read_agent(&row).map_err(invalid_startup_custody)?;
-    if current != claim.agent {
+    if record_bson(&current).map_err(invalid_startup_custody)?
+        != record_bson(&claim.agent).map_err(invalid_startup_custody)?
+    {
         return Ok(None);
     }
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
