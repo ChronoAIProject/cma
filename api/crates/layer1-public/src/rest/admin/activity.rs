@@ -30,7 +30,12 @@ enum ListView {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct ActivityView {
     id: String,
+    /// Event time reported by the activity producer.
     at: String,
+    /// Stored time used for filtering and ordering. Older responses may omit it.
+    #[schema(format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recorded_at: Option<String>,
     actor: Option<String>,
     actor_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +94,7 @@ impl From<ActivityRecord> for ActivityView {
         Self {
             id: record.id.0,
             at: record.at,
+            recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
             actor_name: None,
             actor_reference: None,
@@ -107,6 +113,7 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
         Self {
             id: record.id.0,
             at: record.at,
+            recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
             actor_name: None,
             actor_reference: None,
@@ -132,6 +139,15 @@ pub(super) fn actor_reference(actor: &str) -> String {
 pub(crate) struct ActivityPageView {
     items: Vec<ActivityView>,
     next: Option<String>,
+}
+
+fn activity_views(
+    page: layer2_core::Page<impl Into<ActivityView>>,
+) -> layer2_core::Page<ActivityView> {
+    layer2_core::Page::new(
+        page.items.into_iter().map(Into::into).collect(),
+        page.next_cursor,
+    )
 }
 
 #[derive(Deserialize)]
@@ -211,7 +227,7 @@ pub(crate) async fn activity_actors(
         ("view" = Option<String>, Query, description = "summary omits undisplayed audit detail; absent preserves full records")
     ),
     responses(
-        (status = 200, body = ActivityPageView),
+        (status = 200, body = ActivityPageView, description = "Activity ordered by recorded_at descending, then record ID descending"),
         (status = 403, body = crate::rest::ProblemDocument)
     )
 )]
@@ -246,25 +262,9 @@ pub(crate) async fn activity(
         .transpose()?;
     let page = match params.view {
         Some(ListView::Summary) => {
-            let page = state.activity.list_summaries(&caller, &query).await?;
-            layer2_core::Page::new(
-                page.items
-                    .into_iter()
-                    .map(ActivityView::from)
-                    .collect::<Vec<_>>(),
-                page.next_cursor,
-            )
+            activity_views(state.activity.list_summaries(&caller, &query).await?)
         }
-        None => {
-            let page = state.activity.list(&caller, &query).await?;
-            layer2_core::Page::new(
-                page.items
-                    .into_iter()
-                    .map(ActivityView::from)
-                    .collect::<Vec<_>>(),
-                page.next_cursor,
-            )
-        }
+        None => activity_views(state.activity.list(&caller, &query).await?),
     };
     let mut subjects: Vec<_> = page
         .items
@@ -343,6 +343,34 @@ fn activity_cursor(
 #[cfg(test)]
 mod cursor_tests {
     use super::*;
+
+    #[test]
+    fn activity_openapi_describes_optional_recorded_time_for_both_views() {
+        let api = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+        let schemas = &api["components"]["schemas"];
+        let item = schemas["ActivityView"]["allOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["properties"].get("recorded_at").is_some())
+            .expect("ActivityView includes its recorded time property");
+        let required = item["required"].as_array().unwrap();
+        assert!(!required.iter().any(|field| field == "recorded_at"));
+        assert_eq!(item["properties"]["recorded_at"]["format"], "date-time");
+        assert_eq!(
+            schemas["ActivityPageView"]["properties"]["items"]["items"]["$ref"],
+            "#/components/schemas/ActivityView"
+        );
+        let request = &api["paths"]["/api/v1/admin/activity"]["get"];
+        assert_eq!(
+            request["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ActivityPageView"
+        );
+        assert!(request["responses"]["200"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("record ID descending"));
+    }
 
     #[test]
     fn activity_page_cursor_binds_actor_channel_result_and_time_without_binding_limit() {

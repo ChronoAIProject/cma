@@ -127,6 +127,8 @@ export type ActivityResult = 'succeeded' | 'refused' | 'failed';
 const activityFields = {
   id: text,
   at: text,
+  /** Stored timestamp used for filtering and ordering. Older servers omit it. */
+  recorded_at: optional(text),
   actor: nullable(text),
   actor_name: optional(nullable(text)),
   actor_reference: optional(text),

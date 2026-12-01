@@ -239,7 +239,7 @@ impl ControlPlaneComposition {
         })?;
         let (trigger_routes, launch_scheduler) = trigger.into_parts();
         let context = AgentContextService::new(
-            sandbox_service,
+            sandbox_service.clone(),
             workspace_service,
             projections.agents(),
             stores.sandbox_profiles.clone(),
@@ -326,7 +326,9 @@ impl ControlPlaneComposition {
             "cma_codex".into(),
         );
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let accounts = routes::accounts(config, &stores, deletions, standing, projections.reads());
+        let accounts = routes::accounts(
+            config, &stores, deletions, standing, projections.reads(), sandbox_service,
+        );
         let resource_routes = rest::profiles_router(profiles)
             .merge(accounts)
             .merge(rest::answer_deliverables_router(deliverables))

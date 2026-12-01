@@ -20,11 +20,9 @@ async fn external_native_bot_capability_is_omitted_until_writes_enabled() {
             .await
             .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        if enabled {
-            assert_eq!(value["source_features"], json!(["native_bot_mentions_v1"]));
-        } else {
-            assert!(value.get("source_features").is_none());
-        }
+        let features = value["source_features"].as_array().unwrap();
+        assert!(features.contains(&json!("channel_configuration_view_v1")));
+        assert_eq!(features.contains(&json!("native_bot_mentions_v1")), enabled);
     }
 }
 

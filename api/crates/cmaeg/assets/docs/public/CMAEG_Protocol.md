@@ -903,6 +903,7 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `GET /v1/channel-records/{record_id}/management` | No body | 200 tagged retained-record summary | 400 malformed UUID; 404 absent or other owner; 500 unreadable record; 503 store unavailable |
 | `DELETE /v1/channel-records/{record_id}/management` | Query `expected_version` | 204 legacy channel retired | 400 invalid record or missing version; 404 absent or other owner; 409 stale version or cleanup unconfirmed; 503 store unavailable |
 | `GET /v1/channels/{channel_id}` | No body | 200 channel response | 404 absent or other owner |
+| `GET /v1/channels/{channel_id}/configuration-view` | No body, creator bearer, optional `X-CMAEG-Owner` | 200 owner-scoped configuration snapshot with `Cache-Control: no-store` | 404 absent or other owner, 409 changed channel version |
 | `GET /v1/channels/{channel_id}/activity` | No body | 200 bounded recent activity snapshot with cursor, retention and truncation | 404 absent or other owner; 503 store unavailable |
 | `GET /v1/channels/{channel_id}/activity/stream` | Optional `Last-Event-ID` or `cursor` | SSE `activity`/`reset` full snapshots; initial snapshot on every connection | 400 invalid cursor; 404 absent or other owner |
 | `GET /v1/channels/{channel_id}/activity/history` | UTC `from`, `until`, optional `limit`, or continuation `cursor` | 200 retained receipts, current summaries, coverage and `next_cursor` | 400 invalid range/cursor; 410 expired export; 501 unsupported backend; 503 disabled/unavailable |
@@ -916,6 +917,24 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `POST /v1/channels/{channel_id}/test` | No body | 200 `{"accepted_after_ms":42,"first_text":"...","level":"l1"}` | Provider refusal, timeout or no usable result |
 | `POST /v1/channels/{channel_id}/rekey` | CMA service bearer; no body | 200 `{"kid":1}` | 401 service authentication failure |
 | `GET /v1/permissions` | No body; creator bearer | 200 `{"subject":"...","roles":[...]}` for the authenticated creator | 401 unauthenticated |
+
+The configuration view reports the retained channel version and observation time.
+Each source has an opaque identity scope and, where applicable, its saved
+`AdmissionPolicy`. Relay ownership and synchronization are unknown until the
+upstream authority supplies evidence. `management.can_edit` describes whether
+the owner can edit the policy saved in Event Gateway. Ingress effectivity remains unconfirmed
+until execution evidence covers the reported revision. The default consumer's
+profile summary reports availability and any retained revision for future
+partition assignments. Publication requires a fresh scoped Agent credential.
+
+The authenticated capabilities catalog advertises this read with
+`channel_configuration_view_v1` in `source_features`. On an older gateway,
+clients may fall back to saved configuration after confirming both that this
+capability is absent and that the same channel is still readable.
+Configuration view statuses and reason codes may grow over time. The SDK keeps
+saved configuration readable and uses conservative states for unrecognized
+status values. An unfamiliar management authority or publication scope grants
+no edit or publication capability.
 
 Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
@@ -3978,6 +3997,7 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `DELETE /v1/channel-records/{record_id}/management` | `retireLegacyChannelRecord` |
 | `DELETE /v1/channels/{channel_id}` | `deleteChannel` |
 | `GET /v1/channels/{channel_id}` | `getChannel` |
+| `GET /v1/channels/{channel_id}/configuration-view` | `getChannelConfigurationView` |
 | `GET /v1/channels/{channel_id}/partition` | `inspectChannelPartition` |
 | `POST /v1/channels/{channel_id}/partition/resets` | `resetChannelPartition` |
 | `POST /v1/channels/{channel_id}/profile-revisions/baseline` | `baselineChannelProfileRevisions` |

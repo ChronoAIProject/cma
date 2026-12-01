@@ -1,4 +1,8 @@
 {
+  "store::sandbox_usage_export::shadow_drill::real_receiver_child": {
+    "kind": "helper",
+    "reason": "Invoked only by .github/scripts/acceptance/usage_shadow_drill.py with an isolated MongoDB replica set and the pinned receiver fixture."
+  },
   "agent_manager::relay::tests::mongo::preferences::process_recovery::child::preferences_replica_child": {
     "kind": "helper",
     "reason": "Invoked only by rename_replays_after_owner_process_loss with its owned Mongo fixture and pipe protocol."
