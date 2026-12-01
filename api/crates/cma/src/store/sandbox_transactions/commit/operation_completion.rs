@@ -21,6 +21,79 @@ const TERMINAL_RESULT: &str = "op_terminal_result";
 const COMMITTED_PHASE: &str = "op_committed_phase";
 const ROLLBACK_PROOF: &str = "op_rollback_proof";
 
+/// Confirm the singleton D1 compensation row for an unpublished Revive mint.
+/// The caller retains the successor Sandbox write in this same session.
+pub(in crate::store) async fn settled_revive_mint(
+    database: &mongodb::Database,
+    session: &mut ClientSession,
+    intent: &crate::sandbox::CredentialIssuance,
+) -> Result<bool, crate::sandbox::CredentialCustodyError> {
+    use crate::sandbox::{CredentialCustodyError, IssuanceIdentity};
+    use crate::store::outbox_debts::CredentialTarget;
+    use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &intent.identity
+    else {
+        return Ok(false);
+    };
+    let invalid =
+        |error: &dyn std::fmt::Display| CredentialCustodyError::Corrupt(error.to_string());
+    let sandbox = intent.sandbox_id.as_str();
+    let fence = i64::try_from(intent.original_fence).map_err(|error| invalid(&error))?;
+    let kind = CompensationDebtKind::CredentialRevoke;
+    let key = cma_service_migrations::lifecycle_v2::debt_key(
+        sandbox,
+        kind.as_str(),
+        intent.original_fence,
+    );
+    let target = bson::serialize_to_document(&CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
+    })
+    .map_err(|error| invalid(&error))?;
+    let Some(row) = database
+        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
+        .find_one(doc! {
+            "_id": &key, "debt_key": &key, "kind": kind.as_str(),
+            "sandbox_id": sandbox, "resource_kind": "sandbox", "resource_id": sandbox,
+            "owner_id": intent.owner.as_str(), "op_fence": fence,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox)),
+            "status": OutboxStatus::Settled.as_str(), "payload": { "targets": [target] },
+            "source_guard": bson::Bson::Null,
+            "guard_resolution": { "$exists": false },
+            "prepared": { "$exists": false },
+            "retirement_successor": { "$exists": false },
+            "claim": { "$exists": false },
+        })
+        .session(session)
+        .await
+        .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
+    else {
+        return Ok(false);
+    };
+    let Some(op_id) = row.get_str("op_id").ok().filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    let derived =
+        DeterministicKeyTree::new(sandbox, op_id, intent.original_fence).credential_issuance_key();
+    let valid_settlement = row.get_document("settlement").is_ok_and(|settlement| {
+        settlement.len() == 2
+            && settlement.get_i64("at_ms").is_ok_and(|at| at > 0)
+            && settlement
+                .get_str("evidence_id")
+                .is_ok_and(|id| !id.trim().is_empty() && id.len() <= 256)
+    });
+    Ok(derived.as_str() == intent.operation_id
+        && row.get_i64("attempts").is_ok_and(|attempts| attempts > 0)
+        && row.get_i64("created_at_ms").is_ok_and(|at| at > 0)
+        && row.get_i64("next_attempt_at_ms").is_ok_and(|at| at > 0)
+        && valid_settlement)
+}
+
 pub(crate) struct SandboxTerminalWrite {
     resource_id: String,
     fence: u64,

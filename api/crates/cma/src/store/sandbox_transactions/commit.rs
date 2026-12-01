@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) mod operation_completion;
+pub(in crate::store) use operation_completion::settled_revive_mint;
 
 mod operation_claims {
     use super::*;

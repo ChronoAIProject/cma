@@ -2,19 +2,24 @@
 
 use super::{
     fenced_timeout::OperationContext,
-    support::{credential_rotation_at, material_matches},
+    support::{credential_rotation_at, credential_valid_for_delivery, material_matches},
     SandboxWorker,
 };
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{CredentialPlan, RotateCredentialPayload, RuntimeIdentity};
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{RuntimeCredential, RuntimeHandle};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+/// A retained receiver predating major-operation leases starts at the same
+/// wire fence as the first admitted major operation. Mongo binds its exact
+/// absent lease, positive receiver epoch and independent maintenance grant.
+pub(crate) const HISTORICAL_CREDENTIAL_WIRE_FENCE: u64 = 1;
 
 /// E5 confirms the selected member at this exact, running receiver.
 pub(crate) struct CredentialReceiverProof {
@@ -58,6 +63,55 @@ impl CredentialMaintenanceGrant {
     }
 }
 
+pub(crate) fn credential_delivery_projection(
+    sandbox: &Sandbox,
+    authority: &SandboxCredentialAuthority,
+    at: String,
+) -> Result<Option<Sandbox>, SandboxStoreError> {
+    let previous = sandbox.credential.current.as_ref();
+    if sandbox.status != SandboxStatus::Active
+        || sandbox.credential.pending.as_ref() != Some(authority)
+        || sandbox.credential.key_generation != authority.generation
+        || previous.is_some_and(|key| key.provider_key_id == authority.provider_key_id)
+        || at < sandbox.updated_at
+    {
+        return Ok(None);
+    }
+    let Some(binding) = sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let effective_scope =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if authority.grant_fingerprint != effective_scope {
+        return Ok(None);
+    }
+    let mut next = sandbox.clone();
+    if sandbox.credential.source.is_managed() {
+        if let Some(previous) = previous {
+            next.credential
+                .queue_revoke(previous.provider_key_id.clone(), at.clone());
+        }
+        next.credential.current = next.credential.pending.take();
+        next.credential.delivered = true;
+        next.updated_at = at;
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    } else {
+        let previous = previous.ok_or(SandboxStoreError::Conflict)?;
+        next.complete_live_credential_delivery(binding, authority, at)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        next.credential
+            .revoke_debt
+            .retain(|debt| debt.provider_key_id != previous.provider_key_id);
+    }
+    Ok(Some(next))
+}
+
 impl SandboxWorker {
     pub(crate) fn install_managed_credential_maintenance(
         &self,
@@ -84,10 +138,12 @@ impl SandboxWorker {
         member: &str,
         placement_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        let (Some(binding), Some(lease)) = (sandbox.runtime.as_ref(), sandbox.operation_lease())
-        else {
+        let Some(binding) = sandbox.runtime.as_ref() else {
             return Ok(false);
         };
+        let write_fence = sandbox
+            .operation_lease()
+            .map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence);
         let runtime = confirmed.runtime;
         if runtime.sandbox_id != sandbox.id.as_str()
             || binding.provision_generation != Some(runtime.generation)
@@ -109,12 +165,20 @@ impl SandboxWorker {
         if pending.is_none() && cleanup.is_none() && !issue {
             return Ok(false);
         }
+        if let Some(pending) = pending.filter(|_| cleanup.is_none()) {
+            if !credential_valid_for_delivery(sandbox, now)
+                || credential_delivery_projection(sandbox, pending, layer2_core::rfc3339_at(now))?
+                    .is_none()
+            {
+                return Ok(false);
+            }
+        }
         let grant = CredentialMaintenanceGrant {
             member: member.to_owned(),
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
             owner_epoch: i64::try_from(confirmed.owner_epoch).map_err(unavailable)?,
             boot_id: runtime.boot_id.clone(),
-            write_fence: i64::try_from(lease.op_fence).map_err(unavailable)?,
+            write_fence: i64::try_from(write_fence).map_err(unavailable)?,
             lease_until_ms: now_ms.saturating_add(15_000),
         };
         if !store.claim_credential_maintenance(sandbox, &grant).await? || !placement_current() {
@@ -175,7 +239,12 @@ impl SandboxWorker {
                 .map_err(unavailable)?
                 .filter(|material| material_matches(sandbox, pending, material))
                 .ok_or(SandboxStoreError::Conflict)?;
-            if !placement_current() {
+            let now = system_time(phases.server_time_ms().await?)?;
+            if !placement_current()
+                || !credential_valid_for_delivery(sandbox, now)
+                || credential_delivery_projection(sandbox, pending, layer2_core::rfc3339_at(now))?
+                    .is_none()
+            {
                 return Ok(false);
             }
             let keys = grant.effect_keys(sandbox, pending.generation)?;
@@ -183,7 +252,7 @@ impl SandboxWorker {
                 .supervisor_operation_key("rotate_credential")
                 .to_string();
             let request = FencedRequest::new_v4(
-                lease.op_fence,
+                write_fence,
                 RotateCredentialPayload {
                     rt_op_id: action.clone(),
                     credential: CredentialPlan {
@@ -193,7 +262,7 @@ impl SandboxWorker {
                     },
                 },
                 layer3_adapter::wire::v4::MutationProvenance {
-                    originating_fence: lease.op_fence,
+                    originating_fence: write_fence,
                     runtime,
                     workspace_id: None,
                 },
@@ -204,7 +273,7 @@ impl SandboxWorker {
                 .rotate_credential(&RuntimeHandle::new(&binding.runtime_id), &request)
                 .await
                 .map_err(unavailable)?;
-            if receipt.authority_fence != lease.op_fence
+            if receipt.authority_fence != write_fence
                 || receipt.receipt.rt_op_id != action
                 || !receipt.receipt.installed
             {

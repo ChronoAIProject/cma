@@ -9,10 +9,12 @@ use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkS
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 use tokio::sync::Mutex as AsyncMutex;
+
+mod credential_receiver;
+pub(super) use credential_receiver::RegisteredCredentialReceiver;
 
 const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
@@ -43,29 +45,17 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         worker: &SandboxWorker,
         claim: &OperationContext,
     ) -> Result<Outcome, SandboxStoreError>;
-
-    async fn run_credential_deliveries(
-        &self,
-        _worker: &SandboxWorker,
-        _routing: &DispatchRouting,
-        _scope: &WorkScope<'_>,
-    ) -> Result<usize, SandboxStoreError> {
-        Ok(0)
-    }
 }
 
-struct RegisteredSandboxOperations<C, E> {
+struct RegisteredSandboxOperations<E> {
     store: Arc<MongoSandboxStore>,
-    custody: C,
+    custody: Arc<dyn SandboxReceiverCustody>,
     effects: E,
     cursor: AsyncMutex<Option<ScopedCursor<(i64, SandboxId)>>>,
-    credential_cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
 }
 
 #[async_trait::async_trait]
-impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperations
-    for RegisteredSandboxOperations<C, E>
-{
+impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOperations<E> {
     async fn next_due_page(
         &self,
         routing: &DispatchRouting,
@@ -134,6 +124,22 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
         if !available && !current_member {
             return Ok(None);
         }
+        if !available
+            && current_member
+            && incumbent.lease.op_kind == MajorOpKind::ProvisionSandbox
+            && incumbent.lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+            && matches!(
+                &incumbent.quiescence_target,
+                super::fenced_timeout::QuiescenceTarget::Allocation {
+                    claim: None,
+                    controller: None,
+                    ..
+                }
+            )
+            && self.store.confirm_unbound_cold_create(&incumbent).await?
+        {
+            return Ok(placement_accepts(routing, candidate).then_some(incumbent));
+        }
         let Some(epoch) = self.custody.confirm_epoch(scope, &incumbent).await? else {
             return Ok(None);
         };
@@ -175,82 +181,6 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
                 other => SandboxStoreError::Corrupt(other.to_string()),
             })
     }
-
-    async fn run_credential_deliveries(
-        &self,
-        worker: &SandboxWorker,
-        routing: &DispatchRouting,
-        scope: &WorkScope<'_>,
-    ) -> Result<usize, SandboxStoreError> {
-        let rows = {
-            let mut cursor = self.credential_cursor.lock().await;
-            let after = cursor
-                .as_ref()
-                .filter(|cursor| scope.accepts_cursor(cursor));
-            let rows = self
-                .store
-                .due_credential_deliveries(
-                    scope,
-                    after.map(|cursor| &cursor.after),
-                    super::WORK_BATCH_SIZE,
-                )
-                .await?;
-            *cursor = rows
-                .last()
-                .filter(|_| rows.len() == usize::from(super::WORK_BATCH_SIZE))
-                .map(|(sandbox, _)| ScopedCursor {
-                    placement_revision: scope.placement_revision,
-                    after: sandbox.id.clone(),
-                });
-            rows
-        };
-        let mut completed = 0;
-        let mut first_error = None;
-        for (sandbox, epoch) in rows {
-            let candidate = ScopedCandidate {
-                id: sandbox.id.clone(),
-                sandbox_id: sandbox.id.clone(),
-                shard_id: layer2_core::sandbox_shard_id(sandbox.id.as_str()),
-                placement_revision: scope.placement_revision,
-            };
-            if !placement_accepts(routing, &candidate) {
-                break;
-            }
-            let Some(_slot) = worker.scoped_inflight.reserve(&candidate.id) else {
-                continue;
-            };
-            let result = async {
-                let Some(proof) = self
-                    .custody
-                    .confirm_active_credential_receiver(scope, &sandbox, epoch)
-                    .await?
-                else {
-                    return Ok(false);
-                };
-                if !placement_accepts(routing, &candidate) {
-                    return Ok(false);
-                }
-                worker
-                    .maintain_active_credential(
-                        &self.store,
-                        &sandbox,
-                        proof,
-                        scope.member_instance_id,
-                        &|| placement_accepts(routing, &candidate),
-                    )
-                    .await
-            }
-            .await;
-            match result {
-                Ok(true) => completed += 1,
-                Ok(false) | Err(SandboxStoreError::Conflict) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        first_error.map_or(Ok(completed), Err)
-    }
 }
 
 fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<SandboxId>) -> bool {
@@ -258,46 +188,6 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
         .snapshot(tokio::time::Instant::now())
         .and_then(|view| view.work_scope().map(|scope| scope.accepts(candidate)))
         .unwrap_or(false)
-}
-
-#[derive(Default)]
-pub(super) struct ScopedInFlight(Mutex<HashSet<SandboxId>>);
-
-struct ClaimSlot<'a> {
-    worker: &'a ScopedInFlight,
-    id: &'a SandboxId,
-}
-
-impl ScopedInFlight {
-    fn reserve<'a>(&'a self, id: &'a SandboxId) -> Option<ClaimSlot<'a>> {
-        let mut current = self.0.lock().expect("Sandbox dispatch reservation");
-        current
-            .insert(id.clone())
-            .then(|| ClaimSlot { worker: self, id })
-    }
-}
-
-impl Drop for ClaimSlot<'_> {
-    fn drop(&mut self) {
-        self.worker
-            .0
-            .lock()
-            .expect("Sandbox dispatch reservation")
-            .remove(self.id);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn concurrent_sweeps_reserve_each_sandbox_once() {
-    let inflight = ScopedInFlight::default();
-    let first = SandboxId("fixture-first".into());
-    let other = SandboxId("fixture-second".into());
-    let slot = inflight.reserve(&first).unwrap();
-    assert!(inflight.reserve(&first).is_none());
-    let _other_slot = inflight.reserve(&other).unwrap();
-    drop(slot);
-    assert!(inflight.reserve(&first).is_some());
 }
 
 impl SandboxWorker {
@@ -329,19 +219,22 @@ impl SandboxWorker {
         C: SandboxReceiverCustody + 'static,
         E: SandboxOperationEffects + 'static,
     {
+        let custody: Arc<dyn SandboxReceiverCustody> = Arc::new(custody);
         self.scoped_operations
             .set(Arc::new(RegisteredSandboxOperations {
-                store,
-                custody,
+                store: store.clone(),
+                custody: custody.clone(),
                 effects,
                 cursor: AsyncMutex::default(),
-                credential_cursor: AsyncMutex::default(),
             }))
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction(
                     "Sandbox operation handlers are already registered",
                 )
-            })
+            })?;
+        self.credential_receiver
+            .get_or_init(|| RegisteredCredentialReceiver::new(store, custody));
+        Ok(())
     }
 
     pub(crate) async fn run_due_in(
@@ -368,20 +261,25 @@ impl SandboxWorker {
                 Ok(completed) => (completed, None),
                 Err(error) => (0, Some(error)),
             };
+        if let Some(receiver) = self.credential_receiver.get() {
+            match receiver
+                .run_credential_deliveries(self, routing, &scope)
+                .await
+            {
+                Ok(delivered) => completed += delivered,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
         let Some(work) = self.scoped_operations.get() else {
-            if self.sealed_retirements.get().is_none() {
+            if self.sealed_retirements.get().is_none() && self.credential_receiver.get().is_none() {
                 return Err(SandboxStoreError::InvalidTransaction(
                     "Sandbox operation handlers are unregistered",
                 ));
             }
             return first_error.map_or(Ok(completed), Err);
         };
-        match work.run_credential_deliveries(self, routing, &scope).await {
-            Ok(delivered) => completed += delivered,
-            Err(error) => {
-                first_error.get_or_insert(error);
-            }
-        }
         for _ in 0..SWEEP_PAGES {
             let Some(page) = work
                 .next_due_page(routing, scope.placement_revision, millis)
@@ -520,112 +418,4 @@ impl SandboxWorker {
 }
 
 #[cfg(test)]
-mod paging_tests {
-    use super::*;
-    use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
-    use crate::sandbox::worker_tests::harness::Harness;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    #[derive(Default)]
-    struct Pages {
-        scanned: AtomicUsize,
-        refused: AtomicUsize,
-    }
-
-    #[async_trait::async_trait]
-    impl ScopedSandboxOperations for Pages {
-        async fn next_due_page(
-            &self,
-            _: &DispatchRouting,
-            revision: u64,
-            _: i64,
-        ) -> Result<Option<SandboxDuePage>, SandboxStoreError> {
-            let page = self.scanned.fetch_add(1, Ordering::Relaxed);
-            let (ids, next) = match page {
-                0 => (
-                    (0..crate::sandbox::worker::WORK_BATCH_SIZE)
-                        .map(|i| format!("sandbox-unavailable-{i:02}"))
-                        .collect(),
-                    Some(ScopedCursor {
-                        placement_revision: revision,
-                        after: (1, SandboxId("sandbox-unavailable-49".into())),
-                    }),
-                ),
-                1 => (vec!["sandbox-ready".into()], None),
-                _ => panic!("sweep continued after the final page"),
-            };
-            let candidates = ids
-                .into_iter()
-                .map(|id| ScopedCandidate {
-                    shard_id: layer2_core::sandbox_shard_id(&id),
-                    sandbox_id: SandboxId(id.clone()),
-                    id: SandboxId(id),
-                    placement_revision: revision,
-                })
-                .collect();
-            Ok(Some(DuePage { candidates, next }))
-        }
-
-        async fn claim_in(
-            &self,
-            _: &DispatchRouting,
-            scope: &WorkScope<'_>,
-            candidate: &ScopedCandidate<SandboxId>,
-        ) -> Result<Option<OperationContext>, SandboxStoreError> {
-            if candidate.id.as_str() != "sandbox-ready" {
-                self.refused.fetch_add(1, Ordering::Relaxed);
-                return Ok(None);
-            }
-            Ok(Some(OperationContext {
-                sandbox_id: candidate.id.clone(),
-                resource: OperationResource::Sandbox,
-                lease: ActiveOpLease::successor(
-                    None,
-                    "fixture-revive".into(),
-                    MajorOpKind::ReviveSandbox,
-                    scope.member_instance_id.into(),
-                    1,
-                )
-                .unwrap(),
-                owner_epoch: 1,
-                runtime_generation: 1,
-                attempt: 0,
-                quiescence_target: QuiescenceTarget::Allocation {
-                    allocation_id: "fixture-allocation".into(),
-                    claim: None,
-                    controller: None,
-                },
-            }))
-        }
-
-        async fn execute_claimed(
-            &self,
-            _: &SandboxWorker,
-            claim: &OperationContext,
-        ) -> Result<Outcome, SandboxStoreError> {
-            assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
-            Ok(Outcome::Published)
-        }
-    }
-
-    #[tokio::test]
-    async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
-        let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
-        let pages = Arc::new(Pages::default());
-        assert!(worker.scoped_operations.set(pages.clone()).is_ok());
-        assert_eq!(
-            worker
-                .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
-                .await
-                .unwrap(),
-            1
-        );
-        assert_eq!(pages.scanned.load(Ordering::Relaxed), 2);
-        assert_eq!(
-            pages.refused.load(Ordering::Relaxed),
-            usize::from(super::super::WORK_BATCH_SIZE)
-        );
-    }
-}
+mod paging_tests;

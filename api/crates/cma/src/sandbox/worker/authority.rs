@@ -135,10 +135,7 @@ impl SandboxWorker {
 }
 
 fn can_follow(sandbox: &Sandbox) -> bool {
-    matches!(
-        sandbox.status,
-        SandboxStatus::Provisioning | SandboxStatus::Installing
-    ) && sandbox.runtime.is_some()
+    matches!(sandbox.status, SandboxStatus::Provisioning) && sandbox.runtime.is_some()
 }
 
 impl SandboxWorker {

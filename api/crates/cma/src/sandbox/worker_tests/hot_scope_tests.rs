@@ -16,7 +16,7 @@ pub(super) async fn assert_live_scope_revision_discovered(
     assert!(due.iter().all(|(candidate, _)| candidate.id != current.id));
     let mut revised = current.clone();
     let mut services = revised.credential.effective_reaches();
-    services.push(ServiceId::new("fixture-extra-service"));
+    services.push(ServiceId::new("api-github"));
     let revision = revised
         .revise_live_service_access(&current.owner, &services, current.updated_at.clone())
         .unwrap();

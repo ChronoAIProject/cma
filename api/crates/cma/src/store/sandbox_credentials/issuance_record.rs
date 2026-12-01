@@ -68,6 +68,17 @@ fn corrupt() -> CredentialCustodyError {
 }
 
 impl MongoSandboxCredentialStore {
+    #[cfg(test)]
+    pub(crate) async fn open_maintenance_fixture(client: &mongodb::Client, database: &str) -> Self {
+        let key = crate::store::AuthEncryptionKey::from_base64(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        Self::open(client, database, "credential-maintenance-fixture", &key)
+            .await
+            .unwrap()
+    }
+
     /// Read original issuance evidence in the caller's R3 transaction.
     pub(crate) async fn revive_issuance_for_rollback(
         &self,
@@ -189,11 +200,23 @@ impl MongoSandboxCredentialStore {
             let filter = if let Some(existing) = existing {
                 let previous = decode(existing)?;
                 if previous.owner != sandbox.owner
-                    || previous.state != IssuanceState::Accepted
                     || previous.generation > sandbox.credential.key_generation
                     || previous.generation >= intent.generation
+                    || previous.operation_id == intent.operation_id
                 {
                     return Ok(false);
+                }
+                if previous.state == IssuanceState::Unknown {
+                    let database = self.client.database(&self.sandboxes.namespace().db);
+                    if !crate::store::sandbox_transactions::settled_revive_mint(
+                        &database,
+                        &mut session,
+                        &previous,
+                    )
+                    .await?
+                    {
+                        return Ok(false);
+                    }
                 }
                 doc! { "_id": sandbox.id.as_str(), "record.operation_id": previous.operation_id }
             } else {
@@ -294,7 +317,7 @@ impl MongoSandboxCredentialStore {
                 .map_err(unavailable)?;
                 (
                     "reviving",
-                    ctx.lease.op_fence,
+                    Some(ctx.lease.op_fence),
                     doc! { "$and": [
                         phase,
                         revive_credential_condition(sandbox, generation)?,
@@ -313,17 +336,33 @@ impl MongoSandboxCredentialStore {
         };
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
-        match transition_with_fence_where(
-            &self.sandboxes,
-            &mut session,
-            sandbox.id.as_str(),
-            write_fence,
-            status,
-            predicate,
-            doc! { "$inc": { "credential_issuance_fence": 1_i64 } },
-        )
-        .await
-        {
+        let mutation = doc! { "$inc": { "credential_issuance_fence": 1_i64 } };
+        let outcome = match write_fence {
+            Some(fence) => {
+                transition_with_fence_where(
+                    &self.sandboxes,
+                    &mut session,
+                    sandbox.id.as_str(),
+                    fence,
+                    status,
+                    predicate,
+                    mutation,
+                )
+                .await
+            }
+            None => {
+                crate::store::work_schema::credential_maintenance::write_active_credential(
+                    &self.sandboxes,
+                    &mut session,
+                    sandbox.id.as_str(),
+                    None,
+                    predicate,
+                    mutation,
+                )
+                .await
+            }
+        };
+        match outcome {
             Ok(TransitionOutcome::Applied) => Ok(session),
             result => {
                 use crate::store::transaction_terminal::GuardedTerminal as _;

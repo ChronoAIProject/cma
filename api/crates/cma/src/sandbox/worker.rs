@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 #[cfg(test)]
 use std::future::Future;
 #[cfg(test)]
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(test)]
 use std::time::SystemTime;
@@ -105,6 +106,8 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         incumbent: &fenced_timeout::OperationContext,
     ) -> Result<Option<u64>, SandboxStoreError>;
 
+    /// An absent historical epoch is passed as zero. The implementation must
+    /// durably establish a positive epoch before returning receiver custody.
     async fn confirm_active_credential_receiver(
         &self,
         _scope: &WorkScope<'_>,
@@ -132,7 +135,6 @@ pub(crate) struct SandboxWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
-    pub native_install_fallback_enabled: bool,
     pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<SandboxId>,
@@ -172,7 +174,6 @@ impl SandboxWorkerConfig {
             work_retry_policy_enabled: false,
             native_create_retry_enabled: false,
             native_home_readiness_recheck_enabled: false,
-            native_install_fallback_enabled: false,
             native_publisher_reopen_fallback_enabled: false,
             reopen_output_refusal_enabled: false,
             park_runtime_update_sandbox: None,
@@ -264,12 +265,40 @@ impl SandboxWorkerConfig {
     }
 }
 
+#[derive(Default)]
+struct ScopedInFlight(Mutex<HashSet<SandboxId>>);
+
+struct ClaimSlot<'a> {
+    worker: &'a ScopedInFlight,
+    id: &'a SandboxId,
+}
+
+impl ScopedInFlight {
+    fn reserve<'a>(&'a self, id: &'a SandboxId) -> Option<ClaimSlot<'a>> {
+        let mut current = self.0.lock().expect("Sandbox dispatch reservation");
+        current
+            .insert(id.clone())
+            .then(|| ClaimSlot { worker: self, id })
+    }
+}
+
+impl Drop for ClaimSlot<'_> {
+    fn drop(&mut self) {
+        self.worker
+            .0
+            .lock()
+            .expect("Sandbox dispatch reservation")
+            .remove(self.id);
+    }
+}
+
 pub(crate) struct SandboxWorker {
     scoped_operations: std::sync::OnceLock<Arc<dyn scheduling::ScopedSandboxOperations>>,
-    scoped_inflight: scheduling::ScopedInFlight,
+    scoped_inflight: ScopedInFlight,
     sealed_retirements: std::sync::OnceLock<scheduling::SealedRetirements>,
     lifecycle_renewal: std::sync::OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     managed_maintenance: std::sync::OnceLock<credential_rotation::ManagedMaintenance>,
+    credential_receiver: std::sync::OnceLock<scheduling::RegisteredCredentialReceiver>,
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
@@ -294,10 +323,11 @@ impl SandboxWorker {
     ) -> Arc<Self> {
         Arc::new(Self {
             scoped_operations: std::sync::OnceLock::new(),
-            scoped_inflight: scheduling::ScopedInFlight::default(),
+            scoped_inflight: ScopedInFlight::default(),
             sealed_retirements: std::sync::OnceLock::new(),
             lifecycle_renewal: std::sync::OnceLock::new(),
             managed_maintenance: std::sync::OnceLock::new(),
+            credential_receiver: std::sync::OnceLock::new(),
             dependencies,
             config,
             funding,
