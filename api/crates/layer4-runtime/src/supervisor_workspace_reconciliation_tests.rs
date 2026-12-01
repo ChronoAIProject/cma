@@ -225,31 +225,55 @@ async fn current_removal_started_before_lost_io_never_scrubs_from_startup_or_leg
 
 #[tokio::test]
 async fn archive_scrub_requires_no_live_or_durable_target_agent() {
-    let fixture =
-        WorkspaceFixture::new("reconcile-live-agent", SupervisorBoundary::default()).await;
-    fixture.bootstrap().await;
-    let target = fixture.initialize(2, 'b', "target-id", "target").await;
-    fixture.open(3, 'c', &target, "agent-target").await;
-    let path = fixture.config.home.join("target");
-    let markers = vec![tombstone(&fixture, "target-id", &path)];
+    for restart in [false, true] {
+        let mut fixture =
+            WorkspaceFixture::new("reconcile-active-agent", SupervisorBoundary::default()).await;
+        fixture.bootstrap().await;
+        let target = fixture.initialize(2, 'b', "target-id", "target").await;
+        fixture.open(3, 'c', &target, "agent-target").await;
+        let path = fixture.config.home.join("target");
+        let markers = vec![tombstone(&fixture, "target-id", &path)];
 
-    let (status, _) = fixture
-        .post(
-            RESTORE_AND_REOPEN_BATCH_PATH,
-            restore_request(&fixture, 4, 'd', markers.clone()),
-        )
-        .await;
-    assert!(!status.is_success());
-    assert!(path.exists());
-    assert!(!fixture
-        .supervisor
-        .bridge("agent-target")
-        .await
-        .unwrap()
-        .is_ended());
-    fixture.stop(5, 'e', &target, "agent-target").await;
-    restore(&fixture, 6, 'f', markers).await;
-    assert!(!path.exists());
+        if restart {
+            // An absent in-memory bridge does not settle the durable slot.
+            fixture
+                .supervisor
+                .bridge("agent-target")
+                .await
+                .unwrap()
+                .terminate()
+                .await
+                .unwrap();
+            fixture.restart().await;
+            assert!(fixture.supervisor.bridge("agent-target").await.is_none());
+            let error = fixture
+                .supervisor
+                .ensure_workspace_idle("target")
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "workspace_agent_open");
+        }
+
+        let (status, body) = fixture
+            .post(
+                RESTORE_AND_REOPEN_BATCH_PATH,
+                restore_request(&fixture, 4, 'd', markers.clone()),
+            )
+            .await;
+        assert!(!status.is_success(), "{}", String::from_utf8_lossy(&body));
+        assert!(path.exists());
+        if !restart {
+            assert!(!fixture
+                .supervisor
+                .bridge("agent-target")
+                .await
+                .unwrap()
+                .is_ended());
+        }
+        fixture.stop(5, 'e', &target, "agent-target").await;
+        restore(&fixture, 6, 'f', markers).await;
+        assert!(!path.exists());
+    }
 }
 
 #[tokio::test]
