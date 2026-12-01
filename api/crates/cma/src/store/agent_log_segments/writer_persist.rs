@@ -185,6 +185,10 @@ fn aggregate_update(
         "_id":current.id.as_str(),"revision":i64::try_from(current.revision).map_err(|_| corrupt())?,
         "record.revision":i64::try_from(current.revision).map_err(|_| corrupt())?,
         "last_seq":prepared.before.last_seq,"record.conversation.last_seq":prepared.before.last_seq,
+        "record.conversation.runtime_generation":current.conversation.runtime_generation
+            .map(i64::try_from).transpose().map_err(|_| corrupt())?,
+        "record.conversation.conversation_id":&current.conversation.conversation_id,
+        "status":current.status.name(),
         "creation_key":&current.creation_key,"creation_fingerprint":&current.creation_fingerprint,
         "record.created_at":&current.created_at,"owner":current.owner.as_str(),
         "sandbox_id":current.sandbox_id.as_str(),"workspace_id":current.workspace_id.as_str(),
