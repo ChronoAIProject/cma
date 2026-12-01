@@ -11,6 +11,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'credential-setup.check.ts',
+    'public-entry-consent.check.ts',
     'public-entry-lifecycle.check.ts',
     'public-entry-reload.check.ts',
     'public-entry-multiroute.check.ts',

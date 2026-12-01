@@ -70,6 +70,13 @@ the gateway. It contains `schema_version`, `metadata`, `model`, `permission`,
 selection, reasoning effort, service scope, action mode, instructions, skills,
 tool references, and the environment request.
 
+The channel owner's configuration view projects saved admission, source
+authority, and default-consumer profile revision availability from the retained
+channel. Its version check rejects a read if the channel changed during
+observation. Upstream synchronization and ingress effectivity require their
+own evidence. A published profile revision applies to future partition
+assignments, while assigned partitions keep their retained profiles.
+
 CMA creates new consumers from a ready Event Gateway connection and inline Agent
 settings. The consumer retains its configuration snapshot. The public setup flow
 does not require an Event Worker Profile library or a published Profile revision.

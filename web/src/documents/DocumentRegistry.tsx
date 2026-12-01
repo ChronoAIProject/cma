@@ -1,6 +1,8 @@
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { DocumentDeleteDialog } from './DocumentDeleteDialog';
+import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
 import { creationRefused, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
@@ -63,6 +65,11 @@ export function DocumentRegistry({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
+  const [quotaRevision, setQuotaRevision] = useState(0);
+  const [deleting, setDeleting] = useState<DocumentView>();
+  const [deletedDocumentId, setDeletedDocumentId] = useState<string>();
+  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
+  const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
   const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
   const [title, setTitle] = useState(saved.recovery?.request.title ?? 'Untitled');
@@ -166,15 +173,17 @@ export function DocumentRegistry({
           uncertain: !!recovery?.uncertain || !creationRefused(status) || status === 409,
           status,
           limit: documentLimit(cause),
+          limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
         };
         const storageError = writeCreationRecovery(viewer, failed);
         setSaved({
           recovery: storageError ? pending : failed,
           error: storageError,
         });
-        if (failed.limit)
+        if (failed.limit) {
+          refreshQuota();
           console.warn('Document creation refused by a limit.', { limit: failed.limit });
-        else
+        } else
           setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
       }
     } finally {
@@ -199,6 +208,11 @@ export function DocumentRegistry({
           </Button>
         ) : null}
       </header>
+      <DocumentQuota
+        {...quota}
+        waitingForDeletion={deletedDocumentId !== undefined}
+        onRefresh={refreshQuota}
+      />
       {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
       {intent && !create ? (
         <Alert tone="warning" title={`Creation request: ${intent.title}`}>
@@ -274,29 +288,48 @@ export function DocumentRegistry({
       ) : null}
       <div className="document-gallery" aria-busy={loading}>
         {items.map((document) => (
-          <a
-            key={document.id}
-            className="document-card"
-            href={`/artifacts/${document.id}`}
-            onClick={(event) => {
-              if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-                return;
-              event.preventDefault();
-              onNavigate({ kind: 'document', documentId: document.id });
-            }}
-          >
-            <div className="document-card__preview" aria-hidden="true">
-              <IconListPenOutline16 size={24} />
-              <span>{document.title}</span>
-            </div>
-            <div className="document-card__info">
-              <strong>{document.title}</strong>
-              <small>
-                {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
-                {new Date(document.updated_at).toLocaleDateString()}
-              </small>
-            </div>
-          </a>
+          <div className="document-gallery__item" key={document.id}>
+            <a
+              className="document-card"
+              href={`/artifacts/${document.id}`}
+              onClick={(event) => {
+                if (
+                  event.button ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                onNavigate({ kind: 'document', documentId: document.id });
+              }}
+            >
+              <div className="document-card__preview" aria-hidden="true">
+                <IconListPenOutline16 size={24} />
+                <span>{document.title}</span>
+              </div>
+              <div className="document-card__info">
+                <strong>{document.title}</strong>
+                <small>
+                  {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
+                  {new Date(document.updated_at).toLocaleDateString()}
+                </small>
+              </div>
+            </a>
+            {quota.snapshot?.state === 'ready' &&
+            quota.snapshot.deletion_available &&
+            document.access === 'owner' &&
+            document.owner_subject === viewer ? (
+              <Button
+                size="sm"
+                aria-label={`Delete ${document.title}`}
+                onClick={() => setDeleting(document)}
+              >
+                Delete
+              </Button>
+            ) : null}
+          </div>
         ))}
       </div>
       {loading ? (
@@ -312,6 +345,19 @@ export function DocumentRegistry({
         <Button disabled={loading} onClick={() => setCursor(next)}>
           Load more
         </Button>
+      ) : null}
+      {deleting ? (
+        <DocumentDeleteDialog
+          client={client}
+          document={deleting}
+          onClose={() => setDeleting(undefined)}
+          onDeleted={(id) => {
+            setDeleting(undefined);
+            setDeletedDocumentId(id);
+            resetList();
+            setReload((value) => value + 1);
+          }}
+        />
       ) : null}
       <Modal
         open={create}
@@ -368,6 +414,7 @@ export function DocumentRegistry({
                 <DocumentLimitNotice
                   creating
                   limit={recovery.limit}
+                  reasons={recovery.limitReasons}
                   onDownload={() =>
                     downloadDocumentFile({
                       blob: new Blob([intent.title], { type: 'text/plain;charset=utf-8' }),

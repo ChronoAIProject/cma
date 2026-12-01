@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod agent_lifecycle;
+mod recorded_time;
 
 const SETTINGS_PATH: &str = "/api/v1/admin/settings";
 const ACTIVITY_PATH: &str = "/api/v1/admin/activity";
