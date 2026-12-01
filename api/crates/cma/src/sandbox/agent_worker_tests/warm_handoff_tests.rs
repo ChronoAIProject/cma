@@ -72,7 +72,7 @@ pub(super) async fn prepared_native_session_reaches_ready_through_owned_home_int
         lease.originating_fence()
     );
     let reply = open.response.as_ref().unwrap().as_ref().unwrap();
-    assert_eq!(reply.receipt.conversation_id.as_str(), conversation);
+    assert_eq!(reply.receipt.conversation_id.to_string(), conversation);
     let row = fixture
         .database
         .collection::<Document>("agents")

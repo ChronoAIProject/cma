@@ -337,8 +337,8 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
             .unwrap()
             .receipt;
         assert_eq!(
-            ready.conversation.conversation_id.as_deref(),
-            Some(receipt.conversation_id.as_str())
+            ready.conversation.conversation_id,
+            Some(receipt.conversation_id.to_string())
         );
         let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(
