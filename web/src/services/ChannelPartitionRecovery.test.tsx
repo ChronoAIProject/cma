@@ -242,7 +242,14 @@ it.each([false, true])(
     if (eligible) {
       const reset = screen.getByRole('button', { name: 'Reset deleted partition' });
       fireEvent.click(reset);
-      expect(screen.getByText(/using the current channel profile/)).toBeVisible();
+      const explanation = /using the current channel profile/;
+      expect(screen.getByText(explanation)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Keep it' })).toHaveAccessibleDescription(
+        explanation,
+      );
+      expect(screen.getByRole('button', { name: 'Confirm reset' })).toHaveAccessibleDescription(
+        explanation,
+      );
     } else {
       expect(screen.getByText(/could not verify reset eligibility/)).toBeVisible();
       expect(

@@ -147,8 +147,10 @@ export function registerChannelPartitionRecoveryCases() {
         const review = view.getByRole('button', { name: 'Confirm reset' });
         const cancel = view.getByRole('button', { name: 'Keep it' });
         await reset.press('Enter');
+        const explanation = /using the current channel profile/;
         await expect(cancel).toBeFocused();
-        await expect(view.getByText(/using the current channel profile/)).toBeVisible();
+        await expect(view.getByText(explanation)).toBeVisible();
+        await expect(cancel).toHaveAccessibleDescription(explanation);
         expect(calls).toEqual(['GET', 'GET']);
         await cancel.press('Enter');
         await expect(reset).toBeFocused();
@@ -158,6 +160,7 @@ export function registerChannelPartitionRecoveryCases() {
         await reset.press('Enter');
         await page.keyboard.press('Tab');
         await expect(review).toBeFocused();
+        await expect(review).toHaveAccessibleDescription(explanation);
         try {
           await page.keyboard.press('Enter');
           await expect(inspect).toBeFocused();
