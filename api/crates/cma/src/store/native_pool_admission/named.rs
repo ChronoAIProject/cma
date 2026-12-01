@@ -13,6 +13,15 @@ impl MongoNativePoolAdmission {
         ctx: &OperationContext,
         session: &mut ClientSession,
     ) -> Result<Document, RegisterError> {
+        self.fence_cold_permit_with(ctx, doc! {}, session).await
+    }
+
+    async fn fence_cold_permit_with(
+        &self,
+        ctx: &OperationContext,
+        binding: Document,
+        session: &mut ClientSession,
+    ) -> Result<Document, RegisterError> {
         let invalid = |error: &dyn std::fmt::Display| {
             RegisterError::Permit(MongoError::custom(error.to_string()))
         };
@@ -35,7 +44,7 @@ impl MongoNativePoolAdmission {
             ctx.sandbox_id.as_str(),
             ctx.lease.op_fence,
             "provisioning",
-            doc! {"$and": [phase, {"$expr": {"$and": [
+            doc! {"$and": [phase, binding, {"$expr": {"$and": [
                 {"$eq": ["$op_create_allocation_dispatch", {"$literal": &identity}]},
                 {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
             ]}}]},
@@ -75,6 +84,7 @@ impl MongoNativePoolAdmission {
         };
         let previous = row.get_i64("named_write_fence").map_err(|_| refused())?;
         if row.get_str("kind").ok() != Some(KIND)
+            || row.get_i64("document_schema_version").ok() != Some(DOCUMENT_SCHEMA_VERSION)
             || row.get_str("gate").ok() != Some(intent.gate.as_str())
             || !matches!(row.get_str("state"), Ok("dispatched"))
                 && !(intent.named.as_ref().is_some_and(|named| named.selection)
@@ -322,10 +332,51 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
         }
         let mut session = self.session().await?;
         let outcome = async {
-            self.fence_cold_permit(&ctx, &mut session)
+            let original = mongodb::bson::serialize_to_document(binding).map_err(|_| invalid())?;
+            let authority = self
+                .fence_cold_permit_with(
+                    &ctx,
+                    doc! {"$expr": {"$eq": [
+                        "$record.lifecycle.home.native_pool.request.pool",
+                        {"$literal": original},
+                    ]}},
+                    &mut session,
+                )
                 .await
                 .map_err(RegisterError::into_adapter)?;
-            self.finish_claim(&intent, binding, permit, &mut session)
+            if self
+                .reuse_cold_permit(
+                    &intent,
+                    &expected,
+                    &authority,
+                    ctx.lease.op_fence,
+                    &mut session,
+                )
+                .await
+                .map_err(RegisterError::into_adapter)?
+            {
+                if permit.is_some() {
+                    self.remove_permit(&expected, &mut session).await?;
+                } else {
+                    // A readback has no send of its own to settle. The original
+                    // permit is releasable only when its audit excludes a pending send.
+                    let mut settled = dispatch_audit::dispatched(&expected);
+                    settled.insert(
+                        "dispatch_audit",
+                        doc! {"$type": "object", "$not": {"$type": "array"}},
+                    );
+                    settled.extend(dispatch_audit::ready_for_settlement());
+                    let removed = self
+                        .rows
+                        .delete_one(settled)
+                        .session(&mut session)
+                        .await
+                        .map_err(|_| unavailable())?;
+                    self.decrement(&intent.gate, removed.deleted_count, &mut session)
+                        .await?;
+                }
+            }
+            self.finish_claim(&intent, binding, None, &mut session)
                 .await
         }
         .await;
@@ -407,3 +458,7 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
             .map_err(|_| unavailable())
     }
 }
+
+#[cfg(test)]
+#[path = "named_tests.rs"]
+mod tests;

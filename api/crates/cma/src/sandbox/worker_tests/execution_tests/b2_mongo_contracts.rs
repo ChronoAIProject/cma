@@ -1,37 +1,48 @@
 use super::*;
 
+#[path = "b2_mongo_contracts/bootstrap.rs"]
+mod bootstrap;
+#[path = "b2_mongo_contracts/cold_faults.rs"]
+mod cold_faults;
 #[path = "b2_mongo_contracts/rollback.rs"]
 mod rollback;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::store::{MongoProfileStore, MongoSandboxStore};
+use cold_faults::InstallationHome;
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::{doc, Document};
-use rollback::{fixture_home, verify_create_rollback, HomeInterruption, InstallationHome};
+use rollback::{fixture_home, verify_create_rollback, HomeInterruption};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn b2_failed_create_releases_slot_and_activates_debts_in_one_commit() {
-    verify_create_rollback(HomeInterruption::AfterDispatch, false).await;
+    verify_create_rollback(HomeInterruption::AfterDispatch, bootstrap::Source::Managed).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_home_reply_loss_recovers_the_original_scoped_allocation() {
+    cold_faults::cold_home_reply_loss_recovers_the_original_scoped_allocation().await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn third_crash_releases_owner_slot_with_both_debts() {
-    verify_create_rollback(HomeInterruption::AfterBoot, false).await;
+    cold_faults::third_crash_releases_owner_slot_with_both_debts().await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn undispatched_home_reservation_releases_without_creating_storage() {
-    verify_create_rollback(HomeInterruption::BeforeDispatch, false).await;
+    verify_create_rollback(HomeInterruption::BeforeDispatch, bootstrap::Source::Managed).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn supplied_key_rollback_has_only_the_original_home_debt() {
-    verify_create_rollback(HomeInterruption::AfterDispatch, true).await;
+    verify_create_rollback(HomeInterruption::AfterDispatch, bootstrap::Source::Provided).await;
 }
 
 #[tokio::test]
@@ -245,9 +256,13 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             .unwrap(),
         Confirmed::Applied(())
     );
+    let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
+    let reopened = MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
     assert_eq!(
-        store
-            .commit_prepared_create(&ctx, &custody, result(), &at)
+        reopened
+            .commit_prepared_create(&ctx, &custody, result(), &later)
             .await
             .unwrap(),
         Confirmed::Replayed(())
@@ -342,154 +357,18 @@ async fn admit(store: &MongoSandboxStore, mut admitted: Sandbox, at: &str) -> Op
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn supplied_key_bootstrap_replays_without_issuer_or_mint_guard() {
-    exercise_bootstrap_replay(true).await;
+    bootstrap::exercise_bootstrap_replay(bootstrap::Source::Provided).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_bootstrap_replays_one_claim_one_mint_one_install() {
-    exercise_bootstrap_replay(false).await;
+    bootstrap::exercise_bootstrap_replay(bootstrap::Source::Managed).await;
 }
 
-async fn exercise_bootstrap_replay(provided: bool) {
-    use crate::sandbox::credential::tests::RoutedCredentialProvider;
-    use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
-
-    let (store, database) = create_store().await;
-    let custody = Arc::new(store.create_credential_custody_fixture().await);
-    let harness = Harness::new(vec!["true".into()], 0, Duration::ZERO).await;
-    let mut sandbox = harness.create().await;
-    let key = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
-    let provider = if provided {
-        sandbox.credential.source = SandboxCredentialSource::Provided {
-            key_sha256: key.sha256(),
-        };
-        let material =
-            ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], &key)
-                .unwrap();
-        custody.insert(material).await.unwrap();
-        None
-    } else {
-        Some(RoutedCredentialProvider::new(custody.clone()).await)
-    };
-    let credentials = provider
-        .as_ref()
-        .map(|provider| provider.controller.as_ref());
-    sandbox.work.execution = Some(custom_execution());
-    let at = layer2_core::now_rfc3339();
-    let ctx = admit(&store, sandbox, &at).await;
-    store.begin_cold_create_allocation(&ctx).await.unwrap();
-    let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
-    let home = fixture_home(&ctx.sandbox_id);
-    let attachment = home.attachment().unwrap();
-    parent.lifecycle.home = Some(Box::new(home));
-    let make_adapter = || {
-        Arc::new(
-            CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
-                .with_home_volumes(Arc::new(InstallationHome(attachment.clone()))),
-        ) as Arc<dyn SandboxAdapter>
-    };
-    let adapter = make_adapter();
-    let original = harness.worker_with_adapter("original", adapter.clone());
-    // This fixture's fresh backend assigns runtime-1 to its first allocation.
-    let runtime = RuntimeHandle::new("runtime-1");
-    let before = parent.revision;
-    parent.revision += 1;
-    store
-        .save_cold_create_progress(&ctx, before, &parent)
-        .await
-        .unwrap();
-    let bootstrap_key = ctx.keys().supervisor_operation_key("bootstrap");
-    harness.backend.record_credential_requests();
-    harness
-        .backend
-        .lose_next_lifecycle_response(&runtime, bootstrap_key.as_str());
-    assert!(matches!(
-        original
-            .execute_cold_create(&store, credentials, &custody, &ctx)
-            .await,
-        Err(PhaseBError::RetryAfter(_))
-    ));
-    let bound = store.read_executing_create(&ctx).await.unwrap().unwrap();
-    assert_eq!(bound.runtime.as_ref().unwrap().runtime_id, runtime.0);
-    let inventory = adapter.runtime_inventory().await.unwrap();
-    assert_eq!(inventory.len(), 1);
-    assert_eq!(inventory[0].handle, runtime);
-    drop(original);
-    let replacement = harness.worker_with_adapter("replacement", make_adapter());
-    let receipt = replacement
-        .execute_cold_create(&store, credentials, &custody, &ctx)
-        .await
-        .unwrap();
-    assert_eq!(receipt.parent.runtime, bound.runtime);
-    let inventory = adapter.runtime_inventory().await.unwrap();
-    assert_eq!(inventory.len(), 1);
-    assert_eq!(inventory[0].handle, runtime);
-    let requests = harness.backend.bootstrap_requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0], requests[1]);
-    if provided {
-        assert_eq!(
-            requests[1].1.request.credential.value.expose(),
-            key.expose()
-        );
-    }
-    assert_eq!(requests[1].1.request.install.timeout_seconds, 20);
-    assert_eq!(requests[1].1.request.install.total_timeout_seconds, 30);
-    assert_eq!(requests[1].1.request.default_workspace.clone_depth, 2);
-    let retained = replacement
-        .execute_cold_create(&store, credentials, &custody, &ctx)
-        .await
-        .unwrap();
-    assert_eq!(
-        store
-            .commit_cold_create(&ctx, &custody, receipt, &at)
-            .await
-            .unwrap(),
-        Confirmed::Applied(())
-    );
-    assert_eq!(
-        store
-            .commit_cold_create(&ctx, &custody, retained, &at)
-            .await
-            .unwrap(),
-        Confirmed::Replayed(())
-    );
-
-    let row = database
-        .collection::<Document>("sandboxes")
-        .find_one(doc! {"_id": ctx.sandbox_id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get_str("status").unwrap(), "active");
-    assert_eq!(
-        database
-            .collection::<Document>("workspaces")
-            .count_documents(doc! {"sandbox_id": ctx.sandbox_id.as_str(), "status": "ready"})
-            .await
-            .unwrap(),
-        1
-    );
-    let debts = database.collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
-    if let Some(provider) = provider {
-        assert_eq!(provider.mint_requests().len(), 1);
-        assert_eq!(
-            debts
-                .count_documents(doc! {"sandbox_id": ctx.sandbox_id.as_str(), "status": "settled"})
-                .await
-                .unwrap(),
-            1
-        );
-    } else {
-        assert_eq!(
-            debts
-                .count_documents(doc! {"sandbox_id": ctx.sandbox_id.as_str()})
-                .await
-                .unwrap(),
-            0
-        );
-    }
-    assert!(harness.actions.snapshot().is_empty());
-    database.drop().await.unwrap();
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn binding_key_create_uses_original_workspace_and_never_mints() {
+    bootstrap::exercise_bootstrap_replay(bootstrap::Source::Binding).await;
+    verify_create_rollback(HomeInterruption::AfterDispatch, bootstrap::Source::Binding).await;
 }

@@ -14,7 +14,6 @@ use layer2_core::sandbox::store::InMemorySandboxStore;
 use layer2_core::sandbox::{
     AgentOperationService, DurableAgentUpdateRecorder, SandboxCredentialState, SandboxLimits,
     SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin, SandboxSignInState, SandboxWorkState,
-    SandboxWorkStep,
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
@@ -375,10 +374,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
             max_agents_per_workspace: 4,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            "2026-09-05T00:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T00:00:00Z".into()),
         revision: 1,
         created_at: "2026-09-05T00:00:00Z".into(),
         updated_at: "2026-09-05T00:00:00Z".into(),

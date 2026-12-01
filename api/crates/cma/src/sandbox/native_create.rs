@@ -324,6 +324,15 @@ impl SandboxWorker {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
                 home.native_pool.is_none() && home.receipt.is_none() && !home.released
             }) {
+                // Rollback must be able to find the exact allocation even if prepare's
+                // reply never reaches a worker. Recheck the persisted route on takeover.
+                let scope = home.request.scope.as_ref().ok_or(PhaseBError::Fatal)?;
+                if !adapter
+                    .home_volumes()
+                    .is_some_and(|storage| storage.accepts_scope(scope))
+                {
+                    return Err(PhaseBError::Fatal);
+                }
                 confirmed_dispatch(
                     ctx,
                     store.begin_cold_home_dispatch(ctx, &home.request).await,

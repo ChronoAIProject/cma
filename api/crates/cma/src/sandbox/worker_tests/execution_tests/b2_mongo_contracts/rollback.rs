@@ -2,7 +2,6 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
 };
-use crate::sandbox::worker::native_create::provider_failure;
 
 pub(super) fn assert_prepared_attachment(
     agent: &Document,
@@ -259,16 +258,28 @@ pub(super) fn fixture_home(id: &SandboxId) -> layer2_core::sandbox::SandboxHome 
 pub(super) enum HomeInterruption {
     BeforeDispatch,
     AfterDispatch,
-    AfterBoot,
 }
 
-pub(super) async fn verify_create_rollback(interruption: HomeInterruption, supplied: bool) {
+pub(super) async fn verify_create_rollback(
+    interruption: HomeInterruption,
+    source: bootstrap::Source,
+) {
+    use crate::sandbox::credential::tests::RoutedCredentialProvider;
+    use bootstrap::Source;
+
+    let supplied = source != Source::Managed;
     let (store, database) = create_store().await;
     let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
     let mut admitted = harness.create().await;
-    let id = admitted.id.clone();
     let now = layer2_core::now_rfc3339();
-    if supplied {
+    let custody = Arc::new(store.create_credential_custody_fixture().await);
+    let binding = if source == Source::Binding {
+        Some(bootstrap::stage_binding(&database, &*custody, &mut admitted, &now).await)
+    } else {
+        None
+    };
+    let id = admitted.id.clone();
+    if source == Source::Provided {
         use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
 
         let key = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
@@ -277,23 +288,16 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
         };
         let material =
             ManagedSandboxCredentials::provided_material(&id, &admitted.owner, &[], &key).unwrap();
-        store
-            .create_credential_custody_fixture()
-            .await
-            .insert(material)
-            .await
-            .unwrap();
+        custody.insert(material).await.unwrap();
     }
     admitted.work.execution = Some(Default::default());
-    let ctx = admit(&store, admitted, &now).await;
+    let ctx = bootstrap::admit_with_binding(&store, admitted, &now, binding.as_ref()).await;
     store.begin_cold_create_allocation(&ctx).await.unwrap();
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let home = fixture_home(&id);
     let attachment = home.attachment().unwrap();
     let mut reservation = home;
-    if interruption != HomeInterruption::AfterBoot {
-        reservation.receipt = None;
-    }
+    reservation.receipt = None;
     parent.lifecycle.home = Some(Box::new(reservation));
     let revision = parent.revision;
     parent.revision += 1;
@@ -313,6 +317,13 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
             cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
         );
     }
+    let changed_provider = harness.worker_with_adapter(
+        "changed-provider",
+        Arc::new(CodexAdapter::with_backend(
+            harness.backend.clone(),
+            CodexSandboxSpec::default(),
+        )),
+    );
     let recovery = harness.worker_with_adapter(
         "replacement",
         Arc::new(
@@ -350,29 +361,25 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
     );
     let now_ms = || mongodb::bson::DateTime::now().timestamp_millis();
     let guard = FencedTimeoutGuard::new(&phases, &now_ms);
-    let failure = if interruption == HomeInterruption::AfterBoot {
-        let terminated = |count| {
-            layer3_adapter::AdapterError::RuntimeStartupHold(
-                layer3_adapter::RuntimeStartupFailure::new(
-                    layer3_adapter::RuntimeStartupFailureClass::ExitedBeforeServing,
-                    count,
-                ),
-            )
-        };
-        for earlier in [1, 2] {
-            assert!(matches!(
-                provider_failure(&ctx, terminated(earlier)),
-                PhaseBError::RetryAfter(_)
-            ));
-        }
-        provider_failure(&ctx, terminated(3))
-    } else {
-        PhaseBError::Fatal
-    };
+    let credentials = RoutedCredentialProvider::new(custody.clone()).await;
     let outcome = guard
         .run(
             &ctx,
-            async { Err(failure) },
+            async {
+                if source == Source::Binding {
+                    changed_provider
+                        .execute_cold_create(
+                            &store,
+                            Some(credentials.controller.as_ref()),
+                            &custody,
+                            &ctx,
+                        )
+                        .await
+                        .map(|_| ())
+                } else {
+                    Err(PhaseBError::Fatal)
+                }
+            },
             async |fenced| {
                 assert!(allocation_proof(fenced, 1).is_none());
                 let proof = allocation_proof(fenced, 0).unwrap();
@@ -396,9 +403,27 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
             },
             async |()| panic!("refused create cannot publish success"),
             async |(proof, (fenced, receipt)), cause| {
-                store
+                let replay = crate::sandbox::worker::native_create::CreateRollbackReceipt {
+                    parent: receipt.parent.clone(),
+                    startup: None,
+                    observed_home: receipt.observed_home.clone(),
+                };
+                let applied = store
                     .commit_create_rollback(&fenced, proof, cause, receipt, &now)
+                    .await?;
+                assert_eq!(applied, Confirmed::Applied(()));
+                let reopened = MongoSandboxStore::open(database.client(), database.name())
                     .await
+                    .unwrap();
+                let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
+                let proof = allocation_proof(&fenced, 0).unwrap();
+                assert_eq!(
+                    reopened
+                        .commit_create_rollback(&fenced, proof, cause, replay, &later)
+                        .await?,
+                    Confirmed::Replayed(()),
+                );
+                Ok(applied)
             },
         )
         .await
@@ -419,6 +444,24 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
             .unwrap(),
         1
     );
+    if let Some(binding) = binding {
+        assert!(credentials.mint_requests().is_empty());
+        assert_eq!(
+            custody
+                .get(&binding.sandbox_id, 1)
+                .await
+                .unwrap()
+                .unwrap()
+                .source,
+            binding.credential_source(),
+        );
+        assert!(database
+            .collection::<Document>("workspaces")
+            .find_one(doc! {"_id": binding.workspace_id.as_str(), "status": "ready"})
+            .await
+            .unwrap()
+            .is_none());
+    }
     let has_home_debt = interruption != HomeInterruption::BeforeDispatch;
     assert_eq!(
         debts.count_documents(debt_filter).await.unwrap(),
@@ -441,7 +484,7 @@ pub(super) async fn verify_create_rollback(interruption: HomeInterruption, suppl
     database.drop().await.unwrap();
 }
 
-fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescenceProof> {
+pub(super) fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescenceProof> {
     QuiescenceProof::confirm(
         ctx,
         QuiescenceEvidence::Allocation {
@@ -457,40 +500,4 @@ fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescencePro
             surviving_pods: pods,
         },
     )
-}
-
-pub(super) struct InstallationHome(pub(super) layer3_adapter::HomeVolumeAttachment);
-
-#[async_trait::async_trait]
-impl layer3_adapter::HomeVolumeStore for InstallationHome {
-    fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
-        self.0.request.scope.clone()
-    }
-
-    async fn inventory(&self) -> layer3_adapter::Result<Vec<layer3_adapter::HomeVolumeAttachment>> {
-        Ok(vec![self.0.clone()])
-    }
-
-    async fn prepare(
-        &self,
-        _: &layer3_adapter::HomeVolumeRequest,
-    ) -> layer3_adapter::Result<layer3_adapter::HomeVolumeReceipt> {
-        panic!("create must reuse its original home");
-    }
-
-    async fn verify(
-        &self,
-        home: &layer3_adapter::HomeVolumeAttachment,
-    ) -> layer3_adapter::Result<()> {
-        assert_eq!(home, &self.0);
-        Ok(())
-    }
-
-    async fn remove(
-        &self,
-        _: &layer3_adapter::HomeVolumeRequest,
-        _: Option<&layer3_adapter::HomeVolumeReceipt>,
-    ) -> layer3_adapter::Result<()> {
-        panic!("outbox settlement owns physical home deletion");
-    }
 }
