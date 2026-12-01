@@ -93,10 +93,10 @@ fn quiet(agent: &Agent) -> bool {
 
 pub(super) fn is_connection_completion(entry: &AgentLogEntry) -> bool {
     matches!(
-        entry.kind,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection
-        }
+        &entry.kind,
+        AgentLogKind::Historical { payload, .. }
+            if payload["type"].as_str() == Some("work_step_completed")
+                && payload["step"].as_str() == Some("publish_connection")
     )
 }
 
