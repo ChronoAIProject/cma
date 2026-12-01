@@ -28,6 +28,16 @@ impl PendingIntent {
                     encode(target.as_ref())?,
                 ));
             }
+            Self::HomeReservationRelease(reservation) => {
+                return Ok((
+                    CompensationDebtKind::HomeStorageRelease,
+                    doc! {"reservation": encode(reservation.as_ref())?},
+                ));
+            }
+            Self::HomeReleaseGroup(targets) => (
+                CompensationDebtKind::HomeStorageRelease,
+                mongodb::bson::serialize_to_bson(&targets),
+            ),
         };
         Ok((
             kind,
@@ -139,6 +149,7 @@ impl OutboxDebtStore {
         if !same_identity(&row, &envelope) {
             return Err(WriterError::DuplicateConflict);
         }
+        super::row_state::validate_state(&row, CREDENTIAL, Some(&guard.origin))?;
         Ok(row)
     }
 
@@ -379,9 +390,10 @@ impl DebtWriter for OutboxDebtStore {
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
             match (&origin.resource, intent) {
-                (DebtResource::Sandbox(_), PendingIntent::HomeStorageRelease(_))
-                    if row.get_str("status").ok() == Some("failed") =>
-                {
+                (
+                    DebtResource::Sandbox(_),
+                    PendingIntent::HomeStorageRelease(_) | PendingIntent::HomeReservationRelease(_),
+                ) if row.get_str("status").ok() == Some("failed") => {
                     require_lease(&row, &["failed"], CREATE_KINDS, "fencing_rollback")?;
                 }
                 (DebtResource::Sandbox(_), _) => {
@@ -429,7 +441,7 @@ impl DebtWriter for OutboxDebtStore {
         {
             return Err(WriterError::Invalid("retiring guard lineage"));
         }
-        self.transfer(tx, original_guard, winning_origin, targets, now_ms)
+        self.transfer(tx, original_guard, winning_origin, &parent, targets, now_ms)
             .await
     }
 
@@ -460,4 +472,20 @@ impl DebtWriter for OutboxDebtStore {
     ) -> Result<u64, WriterError> {
         self.acknowledge_released_slots(tx, owner).await
     }
+}
+
+pub(super) fn reference_matches_retirement(
+    row: &Document,
+    retire: &Origin,
+) -> Result<bool, WriterError> {
+    let origin = super::settlement::native_origin(row)?;
+    Ok(match origin {
+        Some(origin) if origin.resource == retire.resource => {
+            origin.op_fence < retire.op_fence
+                || (origin.op_fence == retire.op_fence && origin.op_id == retire.op_id)
+        }
+        // Membership was checked against the seal. Child and migrated work
+        // fences belong to different counters.
+        _ => true,
+    })
 }

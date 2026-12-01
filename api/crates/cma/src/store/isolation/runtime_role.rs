@@ -2,6 +2,14 @@ use super::*;
 
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 
+pub(crate) fn role(database: &str) -> Document {
+    role_with_index_operation(database, &[], false, true)
+}
+
+pub(super) fn required_role(database: &str) -> Document {
+    role_with_index_operation(database, &[], false, false)
+}
+
 pub(super) fn actions_for(collection: &str) -> &'static [&'static str] {
     match collection {
         // Startup reads completion receipts. The migration runner owns ledger writes.

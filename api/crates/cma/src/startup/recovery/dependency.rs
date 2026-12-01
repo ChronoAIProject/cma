@@ -190,41 +190,38 @@ pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String>
         "migration": migration::MIGRATION_ID,
         "checksum": manifest.checksum(),
     };
-    let mut completion_filter = common.clone();
-    completion_filter.extend(doc! {
-        "_id": format!("completed:{}", migration::MIGRATION_ID),
-        "kind": "completion",
-    });
-    let complete = ledger
-        .find_one(completion_filter)
-        .selection_criteria(ReadPreference::Primary.into())
-        .read_concern(ReadConcern::majority())
-        .max_time(Duration::from_secs(2))
+    let read_receipt = |id: &str| {
+        ledger
+            .find_one(doc! {"_id": id})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .max_time(Duration::from_secs(2))
+    };
+    let completion_id = format!("completed:{}", migration::MIGRATION_ID);
+    let complete = read_receipt(&completion_id)
         .await
         .map_err(|error| startup_read_error(&error))?
         .ok_or("Lifecycle migration completion is missing")?;
+    let mut completion_identity = common.clone();
+    completion_identity.extend(doc! {"_id": completion_id, "kind": "completion"});
     let attempt = complete
         .get_str("attempt")
         .map_err(|_| "Invalid migration attempt")?;
     let fence = complete
         .get_i64("fence")
         .map_err(|_| "Invalid migration fence")?;
-    if attempt.is_empty() || fence <= 0 {
+    if attempt.is_empty() || fence <= 0 || !receipt_matches(&complete, &completion_identity) {
         return Err("Invalid lifecycle migration completion".into());
     }
-    let mut attempt_filter = common;
-    attempt_filter
-        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
-    if ledger
-        .find_one(attempt_filter)
-        .selection_criteria(ReadPreference::Primary.into())
-        .read_concern(ReadConcern::majority())
-        .max_time(Duration::from_secs(2))
+    let attempt_receipt = read_receipt(attempt)
         .await
         .map_err(|error| startup_read_error(&error))?
-        .is_none()
-    {
-        return Err("Lifecycle migration attempt receipt is missing".into());
+        .ok_or("Lifecycle migration attempt receipt is missing")?;
+    let mut attempt_identity = common;
+    attempt_identity
+        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
+    if !receipt_matches(&attempt_receipt, &attempt_identity) {
+        return Err("Invalid lifecycle migration attempt receipt".into());
     }
 
     let indexes_ready = inspect(async {
@@ -246,9 +243,36 @@ pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String>
     Ok(())
 }
 
+fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
+    expected
+        .iter()
+        .all(|(key, value)| receipt.get(key) == Some(value))
+}
+
 fn startup_read_error(error: &Error) -> &'static str {
-    observe_mongo_startup_error(error);
+    Dependency::observe_bounded_startup_io(error, false);
     "Lifecycle migration or index verification failed"
+}
+
+impl Dependency {
+    pub(crate) fn observe_bounded_startup_io(error: &Error, ambiguous_write: bool) -> bool {
+        let retryable = temporary(error)
+            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50)
+            || ambiguous_write
+                && (error.contains_label("RetryableWriteError")
+                    || matches!(
+                        error.kind.as_ref(),
+                        ErrorKind::Write(mongodb::error::WriteFailure::WriteConcernError(_))
+                    ));
+        Self::record_startup_io(retryable);
+        retryable
+    }
+
+    pub(crate) fn record_startup_io(retryable: bool) {
+        if let Some(dependency) = Self::current() {
+            dependency.0.observation.lock().unwrap().startup_io_failure = retryable;
+        }
+    }
 }
 
 impl Observation {
@@ -311,7 +335,6 @@ pub(super) mod profile {
     use super::*;
     use futures_util::TryStreamExt as _;
     use mongodb::bson::{Bson, DateTime};
-    use std::collections::HashMap;
 
     pub(in crate::startup::recovery) const APP: &str = "e1-startup";
     const HISTORY: &[&str] = &[
@@ -321,6 +344,7 @@ pub(super) mod profile {
         "agents",
         "agent_commands",
         "outbox_debts",
+        "runtime_backend_routes",
     ];
 
     pub(in crate::startup::recovery) async fn clock(db: &Database) -> DateTime {
@@ -336,6 +360,7 @@ pub(super) mod profile {
             .find(doc! {"appName": APP, "ts": interval, "$or":[
                 {"command.find": {"$in": HISTORY}},
                 {"command.aggregate": {"$in": HISTORY}},
+                {"command.count": {"$in": HISTORY}},
                 {"command.getMore": {"$exists": true}, "$or": [
                     {"command.collection": {"$in": HISTORY}},
                     {"originatingCommand.find": {"$in": HISTORY}},
@@ -360,7 +385,8 @@ pub(super) mod profile {
             .find_one(doc! {
                 "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
                 "command.find": cma_service_migrations::lifecycle_v2::LEDGER,
-                "command.filter.kind": "completion",
+                "command.filter._id": format!("completed:{}", cma_service_migrations::lifecycle_v2::MIGRATION_ID),
+                "nreturned": 1,
             })
             .await
             .unwrap();
@@ -376,28 +402,14 @@ pub(super) mod profile {
     }
 
     fn has_historical_scan(evidence: &[Document]) -> bool {
-        let mut examined_by_cursor = HashMap::<i64, i64>::new();
+        let mut examined = 0;
         evidence.iter().any(|entry| {
             let full_scan = entry
                 .get_str("planSummary")
                 .is_ok_and(|plan| plan.contains("COLLSCAN"));
-            let documents = number(entry.get("docsExamined"));
-            let cursor = entry
-                .get_document("command")
-                .ok()
-                .map_or(0, |command| number(command.get("getMore")));
-            let cursor = if cursor == 0 {
-                number(entry.get("cursorid"))
-            } else {
-                cursor
-            };
-            let examined = if cursor == 0 {
-                documents
-            } else {
-                let total = examined_by_cursor.entry(cursor).or_default();
-                *total += documents;
-                *total
-            };
+            examined += number(entry.get("docsExamined"))
+                .max(number(entry.get("keysExamined")))
+                .max(1);
             full_scan || examined >= 1_000
         })
     }
@@ -426,23 +438,20 @@ pub(super) mod profile {
                     .get_document("sort")
                     .ok()
                     .is_some_and(|sort| sort.get_i32("_id").ok() == Some(1))
-                && has_field(filter, "document_schema_version")
-                && !has_field(filter, "work_pending")
-                && !has_field(filter, "owner")
+                && filter
+                    .get_document("retained_sandbox_quarantine")
+                    .and_then(|predicate| predicate.get_bool("$exists"))
+                    .ok()
+                    == Some(false)
+                && filter.keys().all(|key| {
+                    key == "retained_sandbox_quarantine"
+                        || (key == "_id"
+                            && filter
+                                .get_document(key)
+                                .is_ok_and(|id| id.contains_key("$gt")))
+                })
                 && number(entry.get("nreturned")) > 0
         })
-    }
-
-    fn has_field(document: &Document, field: &str) -> bool {
-        document.contains_key(field)
-            || ["$and", "$or"].iter().any(|operator| {
-                document.get_array(*operator).ok().is_some_and(|branches| {
-                    branches
-                        .iter()
-                        .filter_map(Bson::as_document)
-                        .any(|branch| has_field(branch, field))
-                })
-            })
     }
 
     #[test]
@@ -450,11 +459,26 @@ pub(super) mod profile {
         let mut evidence = vec![
             doc! {"command":{"aggregate":"sandboxes"}, "cursorid":7_i64, "docsExamined":400},
             doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":400},
-            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":200},
+            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":100},
         ];
         assert!(!has_historical_scan(&evidence));
         evidence
-            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":200});
+            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "keysExamined":200});
+        assert!(has_historical_scan(&evidence));
+        assert!(has_historical_scan(&[doc! {
+            "command":{"aggregate":"sandboxes","pipeline":[{"$count":"quarantined"}]},
+            "keysExamined":50_000,
+        }]));
+    }
+
+    #[test]
+    fn historical_scan_accumulates_completed_pages_and_route_lookups() {
+        let mut evidence =
+            vec![doc! {"command":{"find":"sandboxes", "limit":50}, "docsExamined":50}; 18];
+        let route = doc! {"command":{"find":"runtime_backend_routes", "limit":1}, "keysExamined":1};
+        assert!(HISTORY.contains(&"runtime_backend_routes"));
+        assert!(!has_historical_scan(&evidence));
+        evidence.extend(std::iter::repeat_n(route, 100));
         assert!(has_historical_scan(&evidence));
     }
 }

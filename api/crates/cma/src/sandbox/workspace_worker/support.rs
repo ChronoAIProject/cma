@@ -1,5 +1,6 @@
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{TypedFailure, Workspace};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, TypedFailure, Workspace};
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 use layer3_adapter::{
     AdapterError, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
 };
@@ -12,6 +13,54 @@ pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, 
         .filter(|lease| lease.holder == holder)
         .map(|lease| lease.fence)
         .ok_or(SandboxStoreError::Conflict)
+}
+
+pub(super) fn workspace_mutation_provenance(
+    workspace: &Workspace,
+    parent: &Sandbox,
+    originating_fence: u64,
+) -> Result<MutationProvenance, SandboxStoreError> {
+    if parent.id != workspace.sandbox_id
+        || parent.owner != workspace.owner
+        || parent.status != SandboxStatus::Active
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || parent.retirement_archive_pending()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let runtime = parent
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = runtime
+        .provision_generation
+        .filter(|generation| {
+            *generation != 0 && *generation == parent.lifecycle.runtime_generation_high_water
+        })
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let boot_id = runtime
+        .boot_id
+        .clone()
+        .filter(|boot| !boot.is_empty())
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let home_identity = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::SandboxNotReady)?
+        .identity()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(MutationProvenance {
+        originating_fence,
+        runtime: RuntimeIdentity {
+            sandbox_id: parent.id.to_string(),
+            generation,
+            home_identity,
+            boot_id,
+        },
+        workspace_id: Some(workspace.id.to_string()),
+    })
 }
 
 fn valid_commit(commit: &str) -> bool {

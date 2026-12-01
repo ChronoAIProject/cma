@@ -1,5 +1,7 @@
 //! Replica-set contracts for the outbox repository.
 
+#[path = "../store/outbox_debts/review_mongo_tests.rs"]
+mod review;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
@@ -101,7 +103,20 @@ impl Fixture {
         self.sandboxes().insert_one(doc! {
             "_id": origin.sandbox_id.as_str(), "status": status, "owner": origin.owner_id.as_str(),
             "op_lease": lease(origin, kind), "revision": 1_i64, "owner_slot_released": status == "retiring",
+            "owner_slot_release_origin": {"op_id": &origin.op_id, "op_fence": origin.op_fence as i64},
         }).await.unwrap();
+    }
+
+    async fn put_retirement_groups(&self, origin: &Origin, groups: &ExpectedDebtGroups) {
+        self.sandboxes()
+            .update_one(
+                doc! {"_id": origin.sandbox_id.as_str()},
+                doc! {"$set": {
+                    "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(groups).unwrap(),
+                }},
+            )
+            .await
+            .unwrap();
     }
 
     async fn transition(
@@ -716,6 +731,121 @@ async fn outbox_writer_retire_transfers_mint_with_original_authority() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_never_reserved_requires_native_mint_guard() {
+    let fixture = Fixture::open().await;
+    fixture.migrate().await;
+    let original = origin("sandbox-never-reserved", 7);
+    let guard = fixture.guard(&original, false).await;
+    let retire = origin(original.sandbox_id.as_str(), 8);
+    let proof = RetirementNoEffectProof {
+        evidence_id: "fixture-no-owned-effect".into(),
+        kind: HOME,
+        owner_id: retire.owner_id.clone(),
+        sandbox_id: retire.sandbox_id.clone(),
+        op_id: retire.op_id.clone(),
+        origin_fence: retire.op_fence,
+    };
+    let mut session = fixture.tx().await;
+    assert_eq!(
+        preempt_with_fence(
+            &fixture.sandboxes(),
+            &mut session,
+            retire.sandbox_id.as_str(),
+            lease(&retire, "retire_sandbox"),
+            doc! {"$set": {
+                "status": "retiring", "owner_slot_released": true,
+                "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&[proof]).unwrap(),
+            }},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied { fence: 8 }
+    );
+    let credential = fixture
+        .store
+        .transfer_mint_guard(&mut session, &guard, &retire, &[], 3)
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    payable(&fixture, &retire, channel(1)).await;
+    let guard_row = fixture.row(&guard.debt_key).await;
+    let channel_key = retire.debt_key(CHANNEL);
+    fixture.rows().update_one(doc! {"_id": &channel_key}, doc! {"$set": {
+        "status": "settled", "guard_resolution": guard_row.get_document("guard_resolution").unwrap().clone(),
+    }}).await.unwrap();
+
+    let expected = ExpectedDebtGroups {
+        credential: ExpectedDebtGroup::Debts {
+            debts: credential.debts,
+        },
+        channel: ExpectedDebtGroup::Debts {
+            debts: vec![debt(&retire, CHANNEL)],
+        },
+        home: no_effect(),
+    };
+    fixture.put_retirement_groups(&retire, &expected).await;
+    let mut session = fixture.tx().await;
+    let retirement = fixture
+        .store
+        .settled_for_fence(&mut session, &retire, &expected)
+        .await
+        .unwrap();
+    let owner = fixture
+        .store
+        .settled_for_owner(&mut session, &retire.owner_id)
+        .await
+        .unwrap();
+    assert_eq!(retirement.unresolved, std::slice::from_ref(&channel_key));
+    assert_eq!(owner.unresolved, std::slice::from_ref(&channel_key));
+    session.abort_transaction().await.unwrap();
+
+    fixture
+        .rows()
+        .update_one(
+            doc! {"_id": &channel_key},
+            doc! {
+                "$set": {"settlement": {"at_ms": 4_i64, "evidence_id": "fixture-channel-receipt"}},
+                "$unset": {"guard_resolution": ""},
+            },
+        )
+        .await
+        .unwrap();
+    for (mint_key, closed) in [
+        ("incorrect-mint-key", false),
+        (guard.mint_key.as_str(), true),
+    ] {
+        fixture
+            .rows()
+            .update_one(
+                doc! {"_id": &guard.debt_key},
+                doc! {"$set": {"payload.mint_op_id": mint_key}},
+            )
+            .await
+            .unwrap();
+        let mut session = fixture.tx().await;
+        let retirement = fixture
+            .store
+            .settled_for_fence(&mut session, &retire, &expected)
+            .await
+            .unwrap();
+        let owner = fixture
+            .store
+            .settled_for_owner(&mut session, &retire.owner_id)
+            .await
+            .unwrap();
+        assert_eq!(retirement.is_closed(), closed);
+        assert_eq!(owner.is_closed(), closed);
+        if !closed {
+            assert_eq!(retirement.unresolved, std::slice::from_ref(&guard.debt_key));
+            assert_eq!(owner.unresolved, std::slice::from_ref(&guard.debt_key));
+        }
+        session.abort_transaction().await.unwrap();
+    }
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
     let fixture = Fixture::open().await;
     let original = origin("sandbox-success", 7);
@@ -1170,6 +1300,7 @@ async fn d1_outbox_malformed_native_targets_cannot_dispatch_or_close_gates() {
         channel: group(CHANNEL),
         home: group(HOME),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let retirement = fixture
         .store
@@ -1370,6 +1501,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         home: no_effect(),
     };
     payable(&fixture, &origin, channel).await;
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let open = fixture
         .store
@@ -1400,16 +1532,21 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         else {
             panic!("expected claim")
         };
+        let outcome = AttemptResult::Settled {
+            evidence_id: "fixture-receipt".into(),
+        };
+        review::assert_intervening_settlement_preserved(
+            &fixture,
+            &claim,
+            &candidate.debt_key,
+            now,
+            outcome.clone(),
+        )
+        .await;
         assert_eq!(
             fixture
                 .store
-                .finish_claim(
-                    &claim,
-                    AttemptResult::Settled {
-                        evidence_id: "fixture-receipt".into()
-                    },
-                    now
-                )
+                .finish_claim(&claim, outcome, now)
                 .await
                 .unwrap(),
             WriteDisposition::Applied(OutboxStatus::Settled)
@@ -1444,6 +1581,7 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
         channel: group(1),
         home: group(2),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let proofs = kinds
         .into_iter()
         .zip(&ids)
@@ -1489,6 +1627,12 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
         session.abort_transaction().await.unwrap();
     }
     fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
+    review::assert_migrated_home_requires_original_allocation_evidence().await;
 }
 
 #[tokio::test]

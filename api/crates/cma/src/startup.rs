@@ -96,7 +96,7 @@ async fn serve_inner(
 
 async fn start_pool_recovery(
     pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
-    pools: Arc<NativeWarmPools>,
+    pools: Option<Arc<NativeWarmPools>>,
     admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
 ) -> Result<(), String> {
@@ -129,7 +129,7 @@ async fn start_pool_recovery(
                 controller.spawn(shutdown.subscribe()),
             );
         }
-    } else {
+    } else if let Some(pools) = pools {
         fixed_pool_startup(&pools, Some(admission)).await?;
     }
     Ok(())
@@ -283,10 +283,12 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
             .clone()
             .spawn_observations(shutdown.subscribe()),
     );
-    if let Some(discovery) = composition
-        .native_warm_pools
-        .spawn_cold_pool_discovery(shutdown.subscribe())
-    {
+    if let Some(discovery) = composition.agent_manager.as_ref().and_then(|manager| {
+        composition.native_warm_pools.spawn_cold_pool_discovery(
+            manager.coordinator.instance_id.clone(),
+            shutdown.subscribe(),
+        )
+    }) {
         shutdown.push("native_cold_pool_retirements", discovery);
     }
     shutdown.push(
@@ -427,6 +429,57 @@ async fn run_fixture_process() {
     assert!(router.snapshot(tokio::time::Instant::now()).is_none());
     assert_eq!(shutdown.drain().await, 0);
     assert!(router.snapshot(tokio::time::Instant::now()).is_none());
+}
+
+#[cfg(test)]
+async fn verify_schema_retry(
+    db: &mongodb::Database,
+    bind: &str,
+    client: reqwest::Client,
+    fault: mongodb::bson::Document,
+    launch: impl FnOnce() -> tokio::process::Child,
+) {
+    use mongodb::bson::doc;
+    use reqwest::StatusCode;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": fault,
+        })
+        .await
+        .unwrap();
+    let entered = armed
+        .get_i64("count")
+        .or_else(|_| armed.get_i32("count").map(i64::from))
+        .unwrap();
+    let mut process = launch();
+    admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 8_000})
+        .await.expect("the lifecycle ledger read must reach MongoDB");
+    let ready = |path| client.get(format!("http://{bind}{path}")).send();
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(
+            ready(path).await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            assert!(
+                process.try_wait().unwrap().is_none(),
+                "schema timeout terminated the process"
+            );
+            if ready("/readyz").await.unwrap().status() == StatusCode::OK {
+                assert_eq!(ready("/ready").await.unwrap().status(), StatusCode::OK);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a new generation must publish readiness after the delayed schema read");
+    process.kill().await.unwrap();
 }
 
 #[cfg(test)]

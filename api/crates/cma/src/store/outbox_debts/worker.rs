@@ -2,9 +2,18 @@ use super::*;
 
 use futures_util::StreamExt as _;
 
+use super::row_state::{
+    decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
+};
 use super::settlement::{fence, verify_stored_identity};
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ClaimedHome {
+    Reservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    Group(Vec<HomeReleaseTarget>),
+}
 
 fn bucket_filter(buckets: &[u16]) -> Result<Document, WriterError> {
     if buckets.iter().any(|bucket| *bucket >= SHARD_BUCKET_COUNT) {
@@ -36,6 +45,66 @@ fn exact_field(path: &str, value: Option<&Bson>) -> Document {
     )
 }
 
+const EFFECT_FIELDS: &[&str] = &[
+    "debt_key",
+    "kind",
+    "sandbox_id",
+    "owner_id",
+    "shard_id",
+    "resource_kind",
+    "resource_id",
+    "op_id",
+    "op_fence",
+    "payload",
+    "guard_resolution",
+    "prepared",
+    "source_guard",
+    "retirement_successor",
+    "settlement",
+    "attempts",
+];
+
+fn restrict_effect(filter: &mut Document, effect: &Document) {
+    let expr = filter
+        .get_document_mut("$expr")
+        .expect("effect CAS uses an expression");
+    let clauses = expr
+        .get_array_mut("$and")
+        .expect("effect CAS uses conjunctive predicates");
+    clauses.extend(
+        EFFECT_FIELDS
+            .iter()
+            .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
+    );
+}
+
+pub(super) fn valid_home_group_finality(
+    targets: &[HomeReleaseTarget],
+    evidence: &[HomeReleaseFinality],
+) -> bool {
+    !targets.is_empty()
+        && targets.len() == evidence.len()
+        && targets.iter().zip(evidence).all(|(target, proof)| {
+            target == &proof.target
+                && nonempty(&proof.evidence_id).is_ok()
+                && proof.evidence_id.len() <= 256
+                && match (target, &proof.observed) {
+                    (HomeReleaseTarget::Confirmed(_), None) => true,
+                    (HomeReleaseTarget::Reservation(original), Some(observed)) => {
+                        validate_reservation_finality(
+                            original,
+                            &HomeReservationFinality {
+                                evidence_id: proof.evidence_id.clone(),
+                                observed: observed.clone(),
+                            },
+                        )
+                        .is_ok()
+                    }
+                    _ => false,
+                }
+        })
+}
+
 impl OutboxDebtStore {
     pub(crate) async fn due_in(
         &self,
@@ -59,9 +128,29 @@ impl OutboxDebtStore {
             .await?;
         let mut candidates = Vec::new();
         while let Some(row) = cursor.next().await.transpose()? {
-            candidates.push(candidate(&row)?);
+            let mut due = self.checked_candidate(&row).await?;
+            if exhausted(&due) {
+                due.payload = DebtPayload::Invalid(AttemptError::CounterExhausted);
+            }
+            candidates.push(due);
         }
         Ok(candidates)
+    }
+
+    async fn checked_candidate(&self, row: &Document) -> Result<DebtCandidate, WriterError> {
+        let mut result = candidate(row)?;
+        if !matches!(result.payload, DebtPayload::Invalid(_)) {
+            if let Some(key) = source_guard(row)? {
+                let source = self.rows.find_one(doc! {"_id": key}).await?;
+                if source
+                    .as_ref()
+                    .is_none_or(|source| !linked_guard_matches(source, row).unwrap_or(false))
+                {
+                    result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
+                }
+            }
+        }
+        Ok(result)
     }
 
     pub(crate) async fn claim_in(
@@ -75,7 +164,7 @@ impl OutboxDebtStore {
         if expires_at_ms <= now_ms || candidate.next_attempt_at_ms > now_ms {
             return Err(WriterError::Invalid("claim lease"));
         }
-        let filter = doc! {
+        let mut filter = doc! {
             "_id": &candidate.debt_key, "sandbox_id": &candidate.sandbox_id,
             "owner_id": candidate.owner_id.as_str(),
             "shard_id": i32::from(candidate.shard_id), "status": PENDING.as_str(),
@@ -90,6 +179,18 @@ impl OutboxDebtStore {
                 exact_field("$claim_revision", candidate.stored_claim_revision.as_ref()),
             ]},
         };
+        restrict_effect(&mut filter, &candidate.stored_effect);
+        if exhausted(candidate) {
+            let changed = self.rows.update_one(filter, doc! {
+                "$set": {"status": OutboxStatus::DeadLetter.as_str(), "last_error": AttemptError::CounterExhausted.as_str()},
+                "$unset": {"claim": ""},
+            }).await?;
+            return Ok(if changed.matched_count == 1 {
+                ClaimOutcome::Isolated(AttemptError::CounterExhausted)
+            } else {
+                ClaimOutcome::Superseded
+            });
+        }
         let next = signed(candidate.claim_revision.unwrap_or(0))?
             .checked_add(1)
             .ok_or(WriterError::Invalid("claim revision exhausted"))?;
@@ -109,12 +210,33 @@ impl OutboxDebtStore {
             .await?;
         match row {
             Some(row) => {
-                let current = self::candidate(&row)?;
+                let mut current = self.checked_candidate(&row).await?;
+                let acquired = current
+                    .stored_claim
+                    .ok_or(WriterError::Invalid("missing acquired claim"))?;
+                current.stored_effect.insert("claim", acquired);
                 Ok(ClaimOutcome::Claimed(ClaimToken {
                     debt_key: current.debt_key,
                     member: member.to_owned(),
                     revision: next as u64,
                     expires_at_ms,
+                    settlement_blocked: matches!(
+                        current.payload,
+                        DebtPayload::MigratedCredential {
+                            unobserved: true,
+                            ..
+                        }
+                    ),
+                    home: match &current.payload {
+                        DebtPayload::HomeReservation(reservation) => {
+                            Some(Box::new(ClaimedHome::Reservation(reservation.clone())))
+                        }
+                        DebtPayload::HomeGroup(homes) => {
+                            Some(Box::new(ClaimedHome::Group(homes.clone())))
+                        }
+                        _ => None,
+                    },
+                    stored_effect: current.stored_effect,
                     invalid: match (&candidate.payload, &current.payload) {
                         (DebtPayload::Invalid(error), _) | (_, DebtPayload::Invalid(error)) => {
                             Some(*error)
@@ -141,14 +263,65 @@ impl OutboxDebtStore {
                 return Err(WriterError::Invalid("invalid debt requires dead letter"));
             }
         }
-        let filter = doc! {
+        let mut filter = doc! {
             "_id": &claim.debt_key, "status": PENDING.as_str(),
-            "claim.member": &claim.member, "claim_revision": signed(claim.revision)?,
-            "claim.expires_at_ms": claim.expires_at_ms,
-            "$expr": {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
-            "attempts": {"$lt": i64::MAX},
+            "$expr": {"$and": [
+                {"$eq": ["$status", PENDING.as_str()]},
+                {"$eq": [{"$type": "$claim_revision"}, "long"]},
+                {"$eq": ["$claim_revision", signed(claim.revision)?]},
+                exact_field("$claim", claim.stored_effect.get("claim")),
+                {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
+            ]},
         };
+        restrict_effect(&mut filter, &claim.stored_effect);
+        let attempts = integer(&claim.stored_effect, "attempts")?;
+        if attempts == i64::MAX && !matches!(outcome, AttemptResult::DeadLetter { .. }) {
+            return Err(WriterError::Invalid("debt attempt counter is exhausted"));
+        }
+        if !matches!(outcome, AttemptResult::DeadLetter { .. })
+            && claim.stored_effect.get_str("source_guard").is_ok()
+        {
+            let Some(row) = self.rows.find_one(filter.clone()).await? else {
+                return Ok(WriteDisposition::Superseded);
+            };
+            if matches!(
+                self.checked_candidate(&row).await?.payload,
+                DebtPayload::Invalid(_)
+            ) {
+                return Err(WriterError::Invalid(
+                    "linked debt no longer has valid guard authority",
+                ));
+            }
+        }
         let (result, fields) = match outcome {
+            AttemptResult::Settled { .. } if claim.settlement_blocked || claim.home.is_some() => {
+                return Err(WriterError::Invalid(
+                    "debt requires qualified settlement evidence",
+                ));
+            }
+            AttemptResult::ReservationSettled { finality } => {
+                let Some(ClaimedHome::Reservation(original)) = claim.home.as_deref() else {
+                    return Err(WriterError::Invalid("missing home reservation"));
+                };
+                validate_reservation_finality(original, &finality)?;
+                (
+                    SETTLED,
+                    doc! {"settlement": {"at_ms": now_ms, "evidence_id": &finality.evidence_id,
+                    "reservation_finality": encode(finality.as_ref())?}},
+                )
+            }
+            AttemptResult::HomeGroupSettled { finality } => {
+                if !matches!(claim.home.as_deref(), Some(ClaimedHome::Group(targets)) if valid_home_group_finality(targets, &finality))
+                {
+                    return Err(WriterError::Invalid("home group finality evidence"));
+                }
+                (
+                    SETTLED,
+                    doc! {"settlement": {"at_ms": now_ms, "evidence_id": &finality[0].evidence_id,
+                    "home_group_finality": mongodb::bson::serialize_to_bson(&finality)
+                        .map_err(|_| WriterError::Invalid("home group finality BSON"))?}},
+                )
+            }
             AttemptResult::Settled { evidence_id } => {
                 nonempty(&evidence_id)?;
                 if evidence_id.len() > 256 {
@@ -157,6 +330,14 @@ impl OutboxDebtStore {
                 (
                     SETTLED,
                     doc! {"settlement": {"at_ms": now_ms, "evidence_id": evidence_id}},
+                )
+            }
+            AttemptResult::Retry { .. }
+                if claim.revision == i64::MAX as u64 || attempts == i64::MAX - 1 =>
+            {
+                (
+                    OutboxStatus::DeadLetter,
+                    doc! {"last_error": AttemptError::CounterExhausted.as_str()},
                 )
             }
             AttemptResult::Retry {
@@ -187,7 +368,7 @@ impl OutboxDebtStore {
             .update_one(
                 filter,
                 doc! {
-                    "$set": set, "$unset": unset, "$inc": {"attempts": 1_i64},
+                    "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
                 },
             )
             .await?;
@@ -240,7 +421,7 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let stored_claim_revision = row.get("claim_revision").cloned();
     let claim_revision = integer(row, "claim_revision")
         .ok()
-        .filter(|revision| (1..i64::MAX).contains(revision))
+        .filter(|revision| *revision > 0)
         .map(|revision| revision as u64);
     let claim_valid = match &stored_claim {
         None => stored_claim_revision.is_none() || claim_revision.is_some(),
@@ -284,6 +465,13 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         stored_origin_fence: row.get("op_fence").cloned(),
         stored_claim,
         stored_claim_revision,
+        stored_effect: EFFECT_FIELDS
+            .iter()
+            .filter_map(|field| {
+                row.get(field)
+                    .map(|value| (field.to_string(), value.clone()))
+            })
+            .collect(),
         shard_id: u16::try_from(integer(row, "shard_id")?)
             .map_err(|_| WriterError::Invalid("stored shard"))?,
         attempts: u64::try_from(integer(row, "attempts")?)
@@ -293,96 +481,8 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     })
 }
 
-fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {
-    if payload.len() != 1 {
-        return Err(WriterError::Invalid("debt targets"));
-    }
-    mongodb::bson::deserialize_from_bson(
-        payload
-            .get("targets")
-            .cloned()
-            .ok_or(WriterError::Invalid("debt targets"))?,
-    )
-    .map_err(|_| WriterError::Invalid("debt targets"))
-}
-
-pub(super) fn decode_payload(
-    row: &Document,
-    kind: CompensationDebtKind,
-    origin: Option<&Origin>,
-) -> Result<DebtPayload, WriterError> {
-    let payload = row
-        .get_document("payload")
-        .map_err(|_| WriterError::Invalid("debt payload"))?;
-    if let Some(origin) = origin {
-        let intent = match kind {
-            CREDENTIAL if payload.contains_key("mint_op_id") => {
-                let mint = string(payload, "mint_op_id")?;
-                if payload.len() != 1
-                    || mint != origin.key_tree().credential_issuance_key().as_str()
-                {
-                    return Err(WriterError::Invalid("guard mint identity"));
-                }
-                let prepared = super::settlement::prepared(row)?
-                    .ok_or(WriterError::Invalid("payable mint reservation"))?;
-                PendingIntent::CredentialRevoke(vec![prepared.target(mint)])
-            }
-            CREDENTIAL => PendingIntent::CredentialRevoke(targets(payload)?),
-            CompensationDebtKind::ChannelUnbind => PendingIntent::ChannelUnbind(targets(payload)?),
-            CompensationDebtKind::HomeStorageRelease => {
-                PendingIntent::HomeStorageRelease(Box::new(decode(payload)?))
-            }
-        };
-        return Ok(match intent.validated(origin)? {
-            PendingIntent::CredentialRevoke(targets) => DebtPayload::Credentials(targets),
-            PendingIntent::ChannelUnbind(targets) => DebtPayload::Channels(targets),
-            PendingIntent::HomeStorageRelease(target) => DebtPayload::Home(target),
-        });
-    }
-    match kind {
-        CREDENTIAL => {
-            let mint_fields = ["mint_op_id", "provider_identity", "request_digest"];
-            let mint = if mint_fields.iter().any(|field| payload.contains_key(field)) {
-                let prepared = PreparedMintIdentity {
-                    provider_identity: string(payload, "provider_identity")?.to_owned(),
-                    request_digest: string(payload, "request_digest")?.to_owned(),
-                };
-                prepared.validate()?;
-                Some(prepared.target(string(payload, "mint_op_id")?))
-            } else {
-                None
-            };
-            let key_ids = match payload.get("legacy_provider_key_ids") {
-                None => Vec::new(),
-                Some(Bson::Array(keys)) => keys
-                    .iter()
-                    .map(|key| {
-                        let key = key
-                            .as_str()
-                            .ok_or(WriterError::Invalid("historical key id"))?;
-                        nonempty(key)?;
-                        Ok(key.to_owned())
-                    })
-                    .collect::<Result<Vec<_>, WriterError>>()?,
-                _ => return Err(WriterError::Invalid("historical key ids")),
-            };
-            let unobserved = match payload.get("legacy_unobserved") {
-                None => false,
-                Some(Bson::Boolean(value)) => *value,
-                _ => return Err(WriterError::Invalid("historical issuance evidence")),
-            };
-            if mint.is_none() && key_ids.is_empty() && !unobserved {
-                return Err(WriterError::Invalid("historical credential evidence"));
-            }
-            Ok(DebtPayload::MigratedCredential {
-                mint,
-                key_ids,
-                unobserved,
-            })
-        }
-        CompensationDebtKind::HomeStorageRelease => Ok(DebtPayload::MigratedHome(payload.clone())),
-        CompensationDebtKind::ChannelUnbind => Err(WriterError::Invalid("historical channel debt")),
-    }
+fn exhausted(candidate: &DebtCandidate) -> bool {
+    candidate.attempts == i64::MAX as u64 || candidate.claim_revision == Some(i64::MAX as u64)
 }
 
 pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
@@ -391,101 +491,5 @@ pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> 
         "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
         "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
         _ => Err(WriterError::Invalid("stored debt kind")),
-    }
-}
-
-fn normalized_targets<T: Eq, K: Ord>(
-    targets: Vec<T>,
-    identity: impl Fn(&T) -> Result<K, WriterError>,
-) -> Result<Vec<T>, WriterError> {
-    let mut unique = std::collections::BTreeMap::new();
-    for target in targets {
-        match unique.entry(identity(&target)?) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(target);
-            }
-            std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &target => {
-                return Err(WriterError::Invalid("conflicting targets"));
-            }
-            std::collections::btree_map::Entry::Occupied(_) => {}
-        }
-    }
-    if unique.is_empty() {
-        return Err(WriterError::Invalid("empty payable obligation"));
-    }
-    Ok(unique.into_values().collect())
-}
-
-impl PendingIntent {
-    /// The same target invariants govern publication, dispatch, and settlement.
-    pub(super) fn validated(self, origin: &Origin) -> Result<Self, WriterError> {
-        if !matches!(self, Self::ChannelUnbind(_))
-            && !matches!(origin.resource, DebtResource::Sandbox(_))
-        {
-            return Err(WriterError::Invalid("debt kind for origin resource"));
-        }
-        Ok(match self {
-            Self::CredentialRevoke(targets) => {
-                Self::CredentialRevoke(normalized_targets(targets, |target| {
-                    Ok(match target {
-                        CredentialTarget::Mint {
-                            mint_op_id,
-                            provider_identity,
-                            request_digest,
-                        } => {
-                            nonempty(mint_op_id)?;
-                            PreparedMintIdentity {
-                                provider_identity: provider_identity.clone(),
-                                request_digest: request_digest.clone(),
-                            }
-                            .validate()?;
-                            (0, mint_op_id.clone(), String::new())
-                        }
-                        CredentialTarget::Key {
-                            provider_identity,
-                            provider_key_id,
-                        } => {
-                            nonempty(provider_identity)?;
-                            nonempty(provider_key_id)?;
-                            (1, provider_identity.clone(), provider_key_id.clone())
-                        }
-                    })
-                })?)
-            }
-            Self::ChannelUnbind(targets) => {
-                Self::ChannelUnbind(normalized_targets(targets, |target| {
-                    for value in [
-                        &target.channel_id,
-                        &target.connection_ref,
-                        &target.binding_id,
-                    ] {
-                        nonempty(value)?;
-                    }
-                    if target.version == 0 {
-                        return Err(WriterError::Invalid("binding version"));
-                    }
-                    signed(target.version)?;
-                    Ok((
-                        target.channel_id.clone(),
-                        target.connection_ref.clone(),
-                        target.binding_id.clone(),
-                    ))
-                })?)
-            }
-            Self::HomeStorageRelease(target) => {
-                nonempty(&target.allocation_id)?;
-                nonempty(&target.allocation_uid)?;
-                let valid = target.home.sandbox_id == origin.sandbox_id.as_str()
-                    && target.home.validate().is_ok()
-                    && target
-                        .receipt
-                        .as_ref()
-                        .is_none_or(|receipt| receipt.validate_for(&target.home).is_ok());
-                if !valid {
-                    return Err(WriterError::Invalid("original home authority"));
-                }
-                Self::HomeStorageRelease(target)
-            }
-        })
     }
 }

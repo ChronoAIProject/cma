@@ -2,15 +2,84 @@ use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest, PageRequest,
+    SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus, Workspace, WorkspaceStatus,
+    Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus, Workspace,
+    WorkspaceStatus,
 };
+use layer3_adapter::wire::v4::{
+    RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
+};
+use layer3_adapter::AgentSlot;
 
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
+
+#[allow(dead_code, reason = "fenced removal adapter handoff")]
+pub(super) fn removal_request(
+    workspace: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    originating_fence: u64,
+    children: &[Agent],
+) -> Result<RemoveWorkspaceRequest, SandboxStoreError> {
+    if workspace.status != WorkspaceStatus::Removing
+        || lease.op_kind != MajorOpKind::RemoveWorkspace
+        || originating_fence == 0
+        || originating_fence > lease.op_fence
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let provenance =
+        super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
+    let mut owned = BTreeSet::new();
+    for child in children {
+        if child.sandbox_id != parent.id
+            || child.owner != parent.owner
+            || child.workspace_id != workspace.id
+            || !owned.insert(child.id.as_str())
+        {
+            return Err(SandboxStoreError::Corrupt(
+                "Workspace removal child inventory is inconsistent".into(),
+            ));
+        }
+    }
+    let request = RemoveWorkspacePayload {
+        rt_op_id: lease
+            .effect_keys(workspace.id.as_str())
+            .supervisor_operation_key("remove-workspace")
+            .to_string(),
+        workspace_id: workspace.id.to_string(),
+        name: workspace.name.clone(),
+        agent_slots: owned
+            .into_iter()
+            .map(|id| AgentSlot(id.to_string()))
+            .collect(),
+    };
+    Ok(RemoveWorkspaceRequest::new_v4(
+        lease.op_fence,
+        request,
+        provenance,
+    ))
+}
+
+#[allow(dead_code, reason = "fenced removal adapter handoff")]
+pub(super) fn validate_removal_receipt(
+    request: &RemoveWorkspaceRequest,
+    response: &RemoveWorkspaceResponse,
+) -> Result<(), SandboxStoreError> {
+    if response.authority_fence != request.authority_fence
+        || response.receipt.rt_op_id != request.request.rt_op_id
+        || response.receipt.workspace_id != request.request.workspace_id
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
 
 pub(super) fn removal_parent_blocker(
     parent: &Sandbox,

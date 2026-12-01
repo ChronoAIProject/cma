@@ -11,20 +11,6 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const CHUNK: usize = 4 * 1024 * 1024;
 
 /// Read the Mongo census against the retained receipt without creating new custody.
-#[cfg(not(test))]
-pub(crate) async fn capture(
-    store: &ArchiveStore,
-    request: &Request,
-    bytes: &[u8],
-    custody: &dyn PermanentCustody,
-    blobs: Option<&dyn DocumentBlobStore>,
-) -> Result<(Vec<DatabaseRecord>, Vec<ExternalRecord>)> {
-    let receipt = store.manifest(request, bytes).await?;
-    let historical =
-        crate::retirement_archive::verify::load(custody, &receipt, request, bytes).await?;
-    read_census(store, request, bytes, custody, blobs, &historical).await
-}
-
 pub(crate) async fn read_census(
     store: &ArchiveStore,
     request: &Request,

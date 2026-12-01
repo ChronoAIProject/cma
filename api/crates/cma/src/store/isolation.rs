@@ -250,10 +250,6 @@ const ACTIONS: &[&str] = &[
 // The Activity operation roles add metadata reads and, for build mode, ledger
 // writes. Ordinary startup keeps the original runtime role below.
 const ACTIVITY_INSPECTION_ACTIONS: &[&str] = &["collStats"];
-pub(crate) fn role(database: &str) -> Document {
-    role_with_index_operation(database, &[], false, true)
-}
-
 #[cfg(test)]
 pub(crate) fn activity_index_inspection_role(database: &str) -> Document {
     role_with_index_operation(database, &["activity"], false, true)
@@ -265,7 +261,8 @@ pub(crate) fn activity_index_job_role(database: &str) -> Document {
 }
 
 mod runtime_role;
-use runtime_role::role_with_index_operation;
+pub(crate) use runtime_role::role;
+use runtime_role::{required_role, role_with_index_operation};
 
 pub(crate) fn validate(status: &Document, database: &str) -> Result<(), StoreError> {
     validate_index_role(status, database, &[], false)
@@ -413,9 +410,6 @@ fn validate_index_role(
         return Err(denied());
     }
     Ok(())
-}
-fn required_role(database: &str) -> Document {
-    role_with_index_operation(database, &[], false, false)
 }
 #[cfg(test)]
 pub(crate) async fn verify(database: &Database) -> Result<(), StoreError> {

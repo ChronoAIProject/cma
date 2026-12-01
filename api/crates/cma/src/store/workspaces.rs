@@ -79,6 +79,14 @@ pub(super) fn workspace_indexes() -> Vec<IndexModel> {
                     .build(),
             )
             .build(),
+        IndexModel::builder()
+            .keys(doc! { "shard_id": 1, "work_pending": 1, "work_ready_at": 1, "_id": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name("workspaces_shard_due_work".to_string())
+                    .build(),
+            )
+            .build(),
     ]
 }
 
@@ -101,6 +109,7 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
         "_id": workspace.id.as_str(),
         "document_schema_version": super::work_schema::version(workspace.work.authority_protocol, false),
         "sandbox_id": workspace.sandbox_id.as_str(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str())),
         "owner": workspace.owner.as_str(),
         "name": &workspace.name,
         "origin_type": origin_type,
@@ -137,6 +146,14 @@ pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxSt
     .map_err(SandboxStoreError::Corrupt)?;
     if !string_field_matches(document, "_id", workspace.id.as_str())
         || !string_field_matches(document, "sandbox_id", workspace.sandbox_id.as_str())
+        || document.get("shard_id").is_some_and(|shard| {
+            let expected = layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str());
+            match shard {
+                Bson::Int32(value) => *value != i32::from(expected),
+                Bson::Int64(value) => *value != i64::from(expected),
+                _ => true,
+            }
+        })
         || !string_field_matches(document, "owner", workspace.owner.as_str())
         || !string_field_matches(document, "name", &workspace.name)
         || !string_field_matches(document, "origin_type", origin_type)

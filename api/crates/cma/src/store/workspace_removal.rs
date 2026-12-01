@@ -1,16 +1,257 @@
 //! Workspace removal admission under a Mongo transaction.
 
+use cma_am_mongo_primitives::guarded::{
+    check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
+    PreemptionOutcome, TransitionOutcome,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::ids::{SubjectId, WorkspaceId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Workspace, WorkspaceStatus, WorkspaceWorkStep};
-use mongodb::bson::doc;
+use layer2_core::sandbox::{
+    AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkStep,
+    WorktreeStatus,
+};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::ClientSession;
+use serde::{Deserialize, Serialize};
 
 use super::agents::read_agent;
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::workspace_admission::{lock_sandbox, ApplyError};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
+use super::worktrees::read_worktree;
+
+const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
+
+/// The parent and current operation fence observed in the caller's transaction.
+pub(super) struct TombstoneParent<'a> {
+    pub sandbox: &'a Sandbox,
+    pub op_fence: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct IncarnationPath {
+    pub incarnation_id: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DirTombstone {
+    pub home_identity: String,
+    pub incarnation_id: String,
+    pub path: String,
+}
+
+impl MongoSandboxStore {
+    /// Record paths taken from victims whose exact lineage the caller fenced.
+    /// The caller commits these together with local deletion and its obligations.
+    pub(super) async fn append_dir_tombstones(
+        &self,
+        tx: &mut ClientSession,
+        parent: &TombstoneParent<'_>,
+        incarnation_paths: &[IncarnationPath],
+    ) -> Result<(), ApplyError> {
+        let (_, home_identity) = self.read_tombstone_parent(tx, parent).await?;
+        let mut paths = incarnation_paths.iter().collect::<Vec<_>>();
+        paths.sort_unstable();
+        paths.dedup();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let rows = paths
+            .into_iter()
+            .map(|path| {
+                validate_incarnation_path(&path.incarnation_id, &path.path)?;
+                tombstone_bson(&DirTombstone {
+                    home_identity: home_identity.clone(),
+                    incarnation_id: path.incarnation_id.clone(),
+                    path: path.path.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.update_dir_tombstones(
+            tx,
+            parent,
+            doc! {"$addToSet": {PENDING_DIR_TOMBSTONES: {"$each": rows}}},
+        )
+        .await
+    }
+
+    /// Read only entries bound to the retained home of this operation.
+    #[allow(dead_code, reason = "transaction contract for retained-home revive")]
+    pub(super) async fn read_dir_tombstones(
+        &self,
+        tx: &mut ClientSession,
+        parent: &TombstoneParent<'_>,
+    ) -> Result<Vec<DirTombstone>, ApplyError> {
+        let (row, home_identity) = self.read_tombstone_parent(tx, parent).await?;
+        parse_dir_tombstones(row.get(PENDING_DIR_TOMBSTONES), &home_identity)
+    }
+
+    /// The caller supplies exact tombstones confirmed by the fenced runtime
+    /// receipt for the same retained home.
+    #[allow(dead_code, reason = "transaction contract for retained-home revive")]
+    pub(super) async fn clear_dir_tombstones(
+        &self,
+        tx: &mut ClientSession,
+        parent: &TombstoneParent<'_>,
+        confirmed: &[DirTombstone],
+    ) -> Result<(), ApplyError> {
+        let (_, home_identity) = self.read_tombstone_parent(tx, parent).await?;
+        if confirmed.is_empty() {
+            return Ok(());
+        }
+        if confirmed
+            .iter()
+            .any(|row| row.home_identity != home_identity)
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        let rows = confirmed
+            .iter()
+            .map(tombstone_bson)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.update_dir_tombstones(
+            tx,
+            parent,
+            doc! {"$pull": {PENDING_DIR_TOMBSTONES: {"$in": rows}}},
+        )
+        .await
+    }
+
+    async fn read_tombstone_parent(
+        &self,
+        tx: &mut ClientSession,
+        expected: &TombstoneParent<'_>,
+    ) -> Result<(Document, String), ApplyError> {
+        let id = expected.sandbox.id.as_str();
+        if check_fence(&self.sandboxes, tx, id, expected.op_fence)
+            .await
+            .map_err(tombstone_guard_error)?
+            != FenceCheck::Current
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        let row = self
+            .sandboxes
+            .find_one(doc! {"_id": id, "owner": expected.sandbox.owner.as_str()})
+            .session(tx)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let original = expected.sandbox;
+        if current.owner != original.owner
+            || current.revision != original.revision
+            || current.status != original.status
+            || current.status == layer2_core::sandbox::SandboxStatus::Retired
+            || current.lifecycle.home != original.lifecycle.home
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        let home_identity = current
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?
+            .identity()
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        Ok((row, home_identity))
+    }
+
+    async fn update_dir_tombstones(
+        &self,
+        tx: &mut ClientSession,
+        parent: &TombstoneParent<'_>,
+        mutation: Document,
+    ) -> Result<(), ApplyError> {
+        // The preceding read establishes exact lineage and home in the same
+        // snapshot. A concurrent change to either invalidates this write.
+        let status = mongodb::bson::serialize_to_bson(&parent.sandbox.status)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        let status = status.as_str().ok_or_else(|| {
+            ApplyError::Domain(SandboxStoreError::Corrupt(
+                "parent status is not a string".into(),
+            ))
+        })?;
+        match transition_with_fence(
+            &self.sandboxes,
+            tx,
+            parent.sandbox.id.as_str(),
+            parent.op_fence,
+            status,
+            mutation,
+        )
+        .await
+        .map_err(tombstone_guard_error)?
+        {
+            TransitionOutcome::Applied => Ok(()),
+            TransitionOutcome::StaleFence | TransitionOutcome::Superseded => {
+                Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            }
+        }
+    }
+}
+
+fn parse_dir_tombstones(
+    rows: Option<&Bson>,
+    home_identity: &str,
+) -> Result<Vec<DirTombstone>, ApplyError> {
+    let Some(rows) = rows else {
+        return Ok(Vec::new());
+    };
+    let rows = rows.as_array().ok_or_else(|| {
+        ApplyError::Domain(SandboxStoreError::Corrupt(
+            "directory tombstones are not an array".into(),
+        ))
+    })?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let tombstone: DirTombstone = mongodb::bson::deserialize_from_bson(row.clone())
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        if tombstone.home_identity == home_identity {
+            validate_incarnation_path(&tombstone.incarnation_id, &tombstone.path)?;
+            pending.push(tombstone);
+        }
+    }
+    Ok(pending)
+}
+
+fn tombstone_bson(row: &DirTombstone) -> Result<Bson, ApplyError> {
+    mongodb::bson::serialize_to_bson(row)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+}
+
+fn validate_incarnation_path(incarnation_id: &str, path: &str) -> Result<(), ApplyError> {
+    let valid = !incarnation_id.is_empty()
+        && !incarnation_id.chars().any(char::is_control)
+        && !path.chars().any(char::is_control)
+        && path.strip_prefix("/home/cma/").is_some_and(|relative| {
+            relative
+                .split('/')
+                .all(|name| !matches!(name, "" | "." | ".."))
+        });
+    if !valid {
+        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+            "directory tombstone requires an exact home path and incarnation",
+        )));
+    }
+    Ok(())
+}
+
+fn tombstone_guard_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(message))
+        }
+    }
+}
 
 pub(super) async fn apply_removal(
     store: &MongoSandboxStore,
@@ -37,24 +278,18 @@ pub(super) async fn apply_removal(
         return Ok(workspace);
     }
     lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
-    let parent = store
+    let parent_row = store
         .sandboxes
         .find_one(doc! { "_id": workspace.sandbox_id.as_str() })
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(ApplyError::Domain)?
         .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
+    let parent = read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
     if parent.owner != *owner {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
-    if matches!(
-        parent.status,
-        layer2_core::sandbox::SandboxStatus::Paused | layer2_core::sandbox::SandboxStatus::Pausing
-    ) {
+    if parent.status == SandboxStatus::Pausing {
         return Err(ApplyError::Domain(
             SandboxStoreError::WorkspaceRemovalSandboxPaused,
         ));
@@ -65,42 +300,95 @@ pub(super) async fn apply_removal(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
 
-    let expected = workspace.revision;
-    lock_workspace(store, id, expected, session).await?;
-    validate_agents(store, &workspace, session).await?;
+    lock_workspace(store, &workspace, session).await?;
+    let children_terminal = validate_removal_children(store, &workspace, session).await?;
+    let paused = if parent.status == SandboxStatus::Paused {
+        let home_retained = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.attachment().is_some());
+        let current_fence = parent_row
+            .get_document("op_lease")
+            .ok()
+            .and_then(|lease| lease.get_i64("op_fence").ok())
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|fence| *fence > 0);
+        let Some(op_fence) = current_fence.filter(|_| children_terminal && home_retained) else {
+            return Err(ApplyError::Domain(
+                SandboxStoreError::WorkspaceRemovalSandboxPaused,
+            ));
+        };
+        Some(TombstoneParent {
+            sandbox: &parent,
+            op_fence,
+        })
+    } else {
+        None
+    };
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
     workspace
         .work
         .schedule(WorkspaceWorkStep::Remove, now.to_string());
-    let updated = store
-        .workspaces
-        .update_one(
-            crate::store::work_schema::query(workspace_revision_filter(id, expected)?),
-            crate::store::work_lease_update::replacement(
-                workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?,
-            ),
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    let previous: Option<ActiveOpLease> = document
+        .get("op_lease")
+        .filter(|lease| !matches!(lease, Bson::Null))
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson)
+        .transpose()
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
+        .map_err(|_| {
+            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+                "invalid Workspace removal admission time",
+            ))
+        })?
+        .timestamp_millis();
+    let mut lease = ActiveOpLease::successor(
+        previous.as_ref(),
+        format!("workspace:{id}:remove:{}", workspace.revision),
+        MajorOpKind::RemoveWorkspace,
+        "workspace-admission".into(),
+        admitted_at,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    lease.lease_until_ms = admitted_at;
+    let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    match preempt_with_fence(
+        &store.workspaces,
+        session,
+        id.as_str(),
+        mongodb::bson::serialize_to_document(&lease)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
+        doc! {"$set": fields},
+    )
+    .await
+    .map_err(tombstone_guard_error)?
+    {
+        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => match paused {
+            Some(parent) => {
+                super::workspace_admission::commit::settle_paused_workspace_removal(
+                    store, session, workspace, &lease, &parent, now,
+                )
+                .await
+            }
+            None => Ok(workspace),
+        },
+        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
-    Ok(workspace)
 }
 
 async fn lock_workspace(
     store: &MongoSandboxStore,
-    id: &WorkspaceId,
-    revision: u64,
+    workspace: &Workspace,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
     let locked = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(workspace_revision_filter(id, revision)?),
+            crate::store::work_schema::query(workspace_removal_filter(workspace)?),
             doc! { "$inc": { "removal_lock_fence": 1_i64 } },
         )
         .session(session)
@@ -113,46 +401,64 @@ async fn lock_workspace(
     }
 }
 
-async fn validate_agents(
+async fn validate_removal_children(
     store: &MongoSandboxStore,
     workspace: &Workspace,
     session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
+) -> Result<bool, ApplyError> {
+    let mut children_terminal = true;
     let mut cursor = store
         .agents
         .find(doc! { "workspace_id": workspace.id.as_str() })
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    let documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(ApplyError::Driver)?;
-    for document in documents {
-        let agent = read_agent(&document).map_err(ApplyError::Domain)?;
-        if agent.workspace_id != workspace.id
-            || agent.owner != workspace.owner
-            || agent.sandbox_id != workspace.sandbox_id
-        {
-            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                "workspace child lineage is inconsistent".into(),
-            )));
+    {
+        let mut agents = cursor.stream(&mut *session);
+        while let Some(document) = agents.try_next().await.map_err(ApplyError::Driver)? {
+            let agent = read_agent(&document).map_err(ApplyError::Domain)?;
+            if agent.workspace_id != workspace.id
+                || agent.owner != workspace.owner
+                || agent.sandbox_id != workspace.sandbox_id
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "Workspace child Agent lineage is inconsistent".into(),
+                )));
+            }
+            children_terminal &= agent.status == AgentStatus::Deleted;
         }
     }
-    Ok(())
+    let mut cursor = store
+        .worktrees
+        .find(doc! {"workspace_id": workspace.id.as_str()})
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let mut worktrees = cursor.stream(session);
+    while let Some(document) = worktrees.try_next().await.map_err(ApplyError::Driver)? {
+        let worktree = read_worktree(&document).map_err(ApplyError::Domain)?;
+        if worktree.workspace_id != workspace.id
+            || worktree.owner != workspace.owner
+            || worktree.sandbox_id != workspace.sandbox_id
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "Workspace child Worktree lineage is inconsistent".into(),
+            )));
+        }
+        children_terminal &= worktree.status == WorktreeStatus::Removed;
+    }
+    Ok(children_terminal)
 }
 
-fn workspace_revision_filter(
-    id: &WorkspaceId,
-    revision: u64,
-) -> Result<mongodb::bson::Document, ApplyError> {
+fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyError> {
     Ok(doc! {
-        "_id": id.as_str(),
+        "_id": workspace.id.as_str(),
+        "sandbox_id": workspace.sandbox_id.as_str(),
+        "owner": workspace.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "channel_reuse_cleanup_execution": { "$exists": false },
-                "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        "revision": signed(revision, "workspace removal revision")
+        "owned_workspace_cleanup_admission_v1": { "$exists": false },
+        "revision": signed(workspace.revision, "workspace removal revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
     })
 }
