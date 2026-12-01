@@ -39,6 +39,10 @@ describe('Activity summary pages', () => {
           request_id: '00000000-0000-4000-8000-000000000022',
           http_status: 202,
         },
+        {
+          ...row('unconfirmed-target'),
+          outcome: { status: 'failed', code: 'outcome_unconfirmed' },
+        },
       ],
       next: null,
     });
@@ -47,8 +51,18 @@ describe('Activity summary pages', () => {
     expect(await screen.findByText('API · client unknown')).toBeVisible();
     expect(screen.getByText('00000000-0000-4000-8000-000000000022')).toBeVisible();
     expect(screen.getByText('POST /api/v1/agents/{id}/input')).toBeVisible();
-    await chooseOptionValue(user, screen.getByLabelText('Activity channel'), 'api');
-    await chooseOptionValue(user, screen.getByLabelText('Activity result'), 'succeeded');
+    expect(screen.getByText('Accepted')).toBeVisible();
+    expect(screen.getByText('Work completion unconfirmed')).toBeVisible();
+    expect(screen.getByText('Result unconfirmed')).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Request result' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Entry channel' })).toBeVisible();
+    expect(screen.getByText(/target may belong to a different owner/)).toBeVisible();
+    await chooseOptionValue(user, screen.getByRole('button', { name: 'Entry channel' }), 'api');
+    await chooseOptionValue(
+      user,
+      screen.getByRole('button', { name: 'Request result' }),
+      'succeeded',
+    );
     fireEvent.change(screen.getByLabelText('Recorded from (SGT)'), {
       target: { value: '2026-11-28T16:00' },
     });
@@ -260,11 +274,15 @@ describe('Activity summary pages', () => {
       .mockResolvedValueOnce({ items: [row('routine read')], next: null });
     const user = userEvent.setup();
     render(<Activity client={client} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
+    const hint = 'Audit events hides successful reads. Choose All actions to include them.';
+    expect(screen.getByText(hint)).toBeVisible();
     expect(screen.getByLabelText('Activity action')).toHaveTextContent('Audit events');
     await chooseOptionValue(user, screen.getByLabelText('Activity action'), 'read');
+    expect(screen.getByText(hint)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Apply filters' }));
     await screen.findByText('routine read');
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
       expect.objectContaining({
         cursor: undefined,
@@ -312,7 +330,10 @@ describe('Activity summary pages', () => {
   it('clears retained rows on permission refusal and retries only explicitly', async () => {
     const client = operatorClient();
     client.admin.listActivitySummary
-      .mockResolvedValueOnce({ items: [row('protected')], next: null })
+      .mockResolvedValueOnce({
+        items: [{ ...row('protected'), actor: 'protected-actor', actor_name: 'Prior actor' }],
+        next: null,
+      })
       .mockRejectedValueOnce(new ApiError(403, 'Denied', 'forbidden'))
       .mockResolvedValueOnce({ items: [], next: null });
     const user = userEvent.setup();
@@ -321,9 +342,13 @@ describe('Activity summary pages', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     await screen.findByText('This account does not have permission for this operation.');
     expect(screen.queryByText('protected')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByRole('menuitemradio', { name: 'Prior actor' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Prior actor')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     expect(screen.getByRole('status')).toHaveTextContent('Page 1 · 0 records · Last page');
     await waitFor(() => expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(3));
   });

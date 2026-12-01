@@ -1,19 +1,30 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import { hmacReferenceErrors } from './hmacCredentials';
 import type { Fields } from './model';
+import { useValidationPath } from './ValidationPath';
 
-interface HmacCredentials {
-  value: Fields;
-  create: boolean;
-}
-
-const Context = createContext<HmacCredentials | undefined>(undefined);
+const Context = createContext<ReadonlyMap<string, string> | undefined>(undefined);
 
 export function HmacCredentialsScope({
+  draft,
   value,
   create,
+  saved,
   children,
-}: HmacCredentials & { children: ReactNode }) {
-  return <Context value={{ value, create }}>{children}</Context>;
+}: {
+  draft: Fields;
+  value: Fields;
+  create: boolean;
+  saved?: Fields;
+  children: ReactNode;
+}) {
+  return <Context value={hmacReferenceErrors(draft, value, create, saved)}>{children}</Context>;
 }
 
-export const useHmacCredentials = () => useContext(Context);
+export function useHmacReferenceError(path: string) {
+  const errors = useContext(Context);
+  const absolutePath = useValidationPath(path);
+  return absolutePath ? errors?.get(absolutePath) : undefined;
+}
+
+export const useHmacReferenceErrors = () => useContext(Context);
