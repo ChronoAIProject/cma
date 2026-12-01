@@ -7,6 +7,7 @@ mod tests;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::ledger_format::io;
+#[cfg(test)]
 use crate::mutation_journal::Operation;
 use crate::mutation_ledger::Mutation;
 use crate::retirement_archive::{Archive, Version};
@@ -94,6 +95,7 @@ impl Reader {
         self.archive.verify()
     }
 
+    #[cfg(test)]
     pub(crate) async fn authorize(&self, operations: &[Operation]) -> Result<()> {
         self.require_ready().await?;
         self.archive.authorize(operations).await?;
