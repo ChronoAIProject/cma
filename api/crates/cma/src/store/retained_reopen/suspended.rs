@@ -168,7 +168,7 @@ fn matches_reopen_authority(receipt: &RetainedSuspendedReopenReceipt, parent: &S
 #[test]
 fn suspended_receipt_validates_the_original_numbered_revive_fence() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::{lifecycle::ActiveOpLease, RetainedSuspendedReopenProof};
 
     let mut parent = active_sandbox("suspended-reopen-fixture");
     parent.revision = 2;
