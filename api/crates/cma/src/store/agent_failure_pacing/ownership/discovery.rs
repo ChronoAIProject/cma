@@ -113,7 +113,7 @@ pub(in crate::store::agent_failure_pacing) fn active(store: &MongoSandboxStore) 
         doc! {"$eq": [format!("{h}.receiver_lease_ms"), RECEIVER_LEASE_MS as i64]},
         doc! {"$in": [format!("{h}.reason"), ["capability_missing", "challenge_protocol_mismatch", "challenge_lifetime_mismatch"]]},
         doc! {"$regexMatch": {"input": string(&format!("{h}.observation")),
-        "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}},
+        "regex": "^([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"}},
         number(&format!("{h}.owner_epoch"), 1, i64::MAX),
         number(&format!("{h}.claimed_revision"), 1, i64::MAX),
     ];
@@ -158,8 +158,7 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
     // is missing, and the parent checks below evaluate to false without
     // duplicating the hint validation AST.
     let mut equal = vec![
-        doc! {"$in": ["$record.status", ["ready", "working", "waiting_approval"]]},
-        doc! {"$eq": ["$record.work.step", "publish_connection"]},
+        super::super::discovery::retained_connection(),
         doc! {"$eq": [format!("{p}.status"), "active"]},
         doc! {"$eq": [format!("{p}.id"), "$record.sandbox_id"]},
         doc! {"$eq": [format!("{p}.owner"), "$record.owner"]},

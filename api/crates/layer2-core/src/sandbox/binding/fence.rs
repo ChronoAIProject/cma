@@ -70,7 +70,7 @@ impl BindingAdmissionFence {
             || sandbox.owner != binding.owner
             || sandbox.profile.content != profile.sandbox
             || sandbox.credential.source != binding.credential_source()
-            || sandbox.credential.reaches != profile.sandbox.nyxid_services
+            || sandbox.credential.reaches != profile.sandbox.service_scopes
         {
             return Err(SandboxStoreError::Conflict);
         }

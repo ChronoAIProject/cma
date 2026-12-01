@@ -1,10 +1,14 @@
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::dependency_test_support::{Exchange, Peer};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+};
 use crate::sandbox::{
     CredentialError, ManagedSandboxCredentials, OwnerTokenSource, SandboxCredentialController,
 };
 use crate::store::sandbox_credentials::MongoSandboxCredentialStore;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -41,6 +45,7 @@ struct Fixture {
     controller: Arc<ManagedSandboxCredentials>,
     peer: Peer,
     claim: Sandbox,
+    operation: Option<OperationContext>,
 }
 
 impl Fixture {
@@ -72,8 +77,15 @@ impl Fixture {
             .with_renewable_work(enabled);
         let mut row = provisioning_sandbox(Kind::Sandbox.id());
         row.credential.reaches = vec![layer2_core::ServiceId::new("fixture-service")];
-        row.profile.content.nyxid_services = row.credential.reaches.clone();
-        let mint_step = SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, at(-1));
+        row.profile.content.service_scopes = row.credential.reaches.clone();
+        row.work = if enabled {
+            SandboxWorkState::settled(at(-1))
+        } else {
+            // Retained rows exercise legacy mint reconciliation and refusal.
+            let mut snapshot = serde_json::to_value(SandboxWorkState::settled(at(-1))).unwrap();
+            snapshot["step"] = json!({"kind": "mint_initial_credential"});
+            serde_json::from_value(snapshot).unwrap()
+        };
         if let Some(origin) = origin {
             use crate::store::work_schema::floor;
             use layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine;
@@ -89,9 +101,7 @@ impl Fixture {
             row.profile.digest =
                 layer2_core::profiles::content_digest(&row.profile.content).unwrap();
             let name = SandboxAdmissionName::Exact(row.name.clone());
-            let mut admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
-            admission.sandbox.status = SandboxStatus::Installing;
-            admission.sandbox.work = mint_step;
+            let admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
             let document = crate::store::sandboxes::admitted_sandbox_document(
                 &admission.sandbox,
                 0,
@@ -118,20 +128,55 @@ impl Fixture {
                 .unwrap();
             session.commit_transaction().await.unwrap();
         } else {
-            row.status = SandboxStatus::Installing;
-            row.work = mint_step;
             store.create_sandbox(row).await.unwrap();
         }
-        let claim = store
-            .claim_sandbox_work(
-                &SandboxId(Kind::Sandbox.id().into()),
-                "original",
-                at(0),
-                at(15),
+        let sandbox_id = SandboxId(Kind::Sandbox.id().into());
+        let (claim, operation) = if enabled {
+            let now = store
+                .sandbox_phases("provisioning")
+                .server_time_ms()
+                .await
+                .unwrap();
+            let operation = OperationContext {
+                sandbox_id: sandbox_id.clone(),
+                resource: OperationResource::Sandbox,
+                lease: ActiveOpLease::successor(
+                    None,
+                    "fixture-create-mint".into(),
+                    MajorOpKind::ProvisionSandbox,
+                    "original".into(),
+                    now,
+                )
+                .unwrap(),
+                owner_epoch: 1,
+                runtime_generation: 1,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::Allocation {
+                    allocation_id: sandbox_id.to_string(),
+                    claim: None,
+                    controller: None,
+                },
+            };
+            Kind::Sandbox.set(&store, doc! {
+                "op_lease": mongodb::bson::serialize_to_document(&operation.lease).unwrap(),
+                "owner_epoch": 1_i64,
+                "runtime_generation": 1_i64,
+                "op_attempt": 0_i64,
+                "op_quiescence_target": mongodb::bson::serialize_to_document(&operation.quiescence_target).unwrap(),
+            }).await;
+            (
+                store.get_sandbox(&sandbox_id).await.unwrap().unwrap(),
+                Some(operation),
             )
-            .await
-            .unwrap()
-            .unwrap();
+        } else {
+            let claim = store
+                .claim_sandbox_work(&sandbox_id, "original", at(0), at(15))
+                .await
+                .unwrap()
+                .unwrap();
+            (claim, None)
+        };
+        assert_eq!(claim.status, SandboxStatus::Provisioning);
         let custody = Arc::new(
             MongoSandboxCredentialStore::open(&client, &name, "work-contract", &key)
                 .await
@@ -158,6 +203,7 @@ impl Fixture {
             controller,
             peer,
             claim,
+            operation,
         }
     }
 
@@ -179,7 +225,17 @@ impl Fixture {
         Result<Result<CredentialMaterial, CredentialError>, SandboxStoreError>,
     > {
         let claim = self.claim.clone();
+        let operation = self.operation.clone();
+        let custody = self.custody.clone();
         tokio::spawn(async move {
+            if let Some(operation) = operation {
+                if generation != 1 {
+                    return Ok(Err(CredentialError::Uncertain));
+                }
+                return Ok(controller
+                    .issue_for_create(&custody, &claim, &operation, SystemTime::now())
+                    .await);
+            }
             WorkAuthority::new(
                 ClaimedWork::Sandbox(Box::new(claim.clone())),
                 tokio::time::Instant::now(),
@@ -219,17 +275,42 @@ impl Fixture {
         // Store-contract test only: the two-process timing runner uses natural
         // expiry. Independent clients and an expired predecessor are real here.
         let independent = peer(&self.name).await;
-        Kind::Sandbox
-            .set(
-                &independent,
-                doc! {"work_lease_expires_at":at(-1),"record.work.lease.expires_at":at(-1)},
-            )
-            .await;
-        self.claim = independent
-            .claim_sandbox_work(&self.claim.id, "successor", at(0), at(15))
-            .await
-            .unwrap()
-            .unwrap();
+        if let Some(mut predecessor) = self.operation.take() {
+            predecessor.lease.lease_until_ms = 0;
+            Kind::Sandbox
+                .set(&independent, doc! {"op_lease.lease_until_ms": 0_i64})
+                .await;
+            let result = independent
+                .sandbox_phases("provisioning")
+                .claim_expired_operation(&predecessor, "successor", predecessor.owner_epoch + 1)
+                .await
+                .unwrap();
+            let successor = match result {
+                Confirmed::Applied(operation) | Confirmed::Replayed(operation) => operation,
+                other => panic!("expected takeover, got {other:?}"),
+            };
+            assert_eq!(successor.lease.op_fence, predecessor.lease.op_fence + 1);
+            self.operation = Some(successor);
+            self.claim = independent
+                .get_sandbox(&self.claim.id)
+                .await
+                .unwrap()
+                .unwrap();
+        } else {
+            Kind::Sandbox
+                .set(
+                    &independent,
+                    doc! {
+                        "work_lease_expires_at": at(-1), "record.work.lease.expires_at": at(-1),
+                    },
+                )
+                .await;
+            self.claim = independent
+                .claim_sandbox_work(&self.claim.id, "successor", at(0), at(15))
+                .await
+                .unwrap()
+                .unwrap();
+        }
         self.store = independent;
         let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await

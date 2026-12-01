@@ -30,14 +30,11 @@ impl HostedControlTransport for FileTransport {
         })))
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("file read must not open an Agent");
     }
 

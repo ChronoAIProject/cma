@@ -1,6 +1,8 @@
 use super::*;
 
-use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use crate::sandbox::agent_work::OriginalOpenReceipt;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle_test_support::{agent, retained_launch_home, sandbox, NOW};
 use crate::sandbox::queued_message::queued_message_origin;
 use crate::sandbox::store::{
     SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
@@ -8,24 +10,30 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentStatus,
-    AgentWorkReceipt, AgentWorkStep, FirstMessageRecord, QueuedAgentMessage, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxPausePhase, SandboxReviveCause, SandboxRevivePhase,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    AgentWorkState, FirstMessageRecord, QueuedAgentMessage, SandboxEventKind, SandboxReviveCause,
+    SandboxStatus, SandboxWorkState,
 };
 
-const LATER: &str = "2026-09-05T00:31:00Z";
+const LATER: &str = "2026-09-05T00:30:03Z";
 const LEASE_END: &str = "2026-09-05T00:45:00Z";
 
 #[tokio::test]
 async fn sandbox_only_phase_rejects_agent_mutation_atomically() {
-    let current = claimed_pause_phase(SandboxPausePhase::TeardownRuntime);
+    let mut current = claimed_revive();
+    current.runtime = None;
     let mut parked = test_agent("agt_sandbox_only", AgentStatus::Paused);
     parked.conversation.last_seq = 0;
     let fixture = seed_fixture(current, vec![parked.clone()]).await;
     let mut next_sandbox = fixture.current.clone();
     let lease = lifecycle_lease(&fixture.current);
+    let source = fixture.current.retained_home_recovery().unwrap();
     next_sandbox
-        .complete_lifecycle_runtime_teardown(&lease.holder, lease.fence, LATER.into())
+        .complete_lifecycle_home_verification(
+            source,
+            &lease.owner_member,
+            lease.op_fence,
+            LATER.into(),
+        )
         .unwrap();
     let mut changed = parked;
     changed.revision += 1;
@@ -40,7 +48,7 @@ async fn sandbox_only_phase_rejects_agent_mutation_atomically() {
         }],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![work_completed()],
+        events: Vec::new(),
     };
 
     assert_rejected_atomically(&fixture, mutation).await;
@@ -48,7 +56,7 @@ async fn sandbox_only_phase_rejects_agent_mutation_atomically() {
 
 #[tokio::test]
 async fn pause_rejects_partial_scope_wrong_status_and_extra_logs() {
-    let current = claimed_pause_phase(SandboxPausePhase::PauseAgents);
+    let current = claimed_pause();
     let agents = vec![
         test_agent("agt_pause_a", AgentStatus::Ready),
         test_agent("agt_pause_b", AgentStatus::Ready),
@@ -75,7 +83,7 @@ async fn pause_rejects_partial_scope_wrong_status_and_extra_logs() {
 
 #[tokio::test]
 async fn pause_retries_fence_already_paused_agents_without_duplicate_status_logs() {
-    let current = claimed_pause_phase(SandboxPausePhase::PauseAgents);
+    let current = claimed_pause();
     let agents = vec![
         test_agent("agt_ready", AgentStatus::Ready),
         test_agent("agt_parked", AgentStatus::Paused),
@@ -133,7 +141,7 @@ async fn pause_retries_fence_already_paused_agents_without_duplicate_status_logs
 
 #[tokio::test]
 async fn reopen_rejects_nonincreasing_generation_and_changed_conversation_identity() {
-    let current = claimed_revive_phase(SandboxRevivePhase::ConversationReopen);
+    let current = claimed_revive();
     let agents = vec![test_agent("agt_reopen", AgentStatus::Paused)];
     let fixture = seed_fixture(current, agents).await;
     let valid = reopen_mutation(&fixture.current, &fixture.agents);
@@ -175,7 +183,7 @@ async fn reopen_rejects_nonincreasing_generation_and_changed_conversation_identi
 
 #[tokio::test]
 async fn reopen_requires_exact_receipt_publication_and_preserves_other_work() {
-    let current = claimed_revive_phase(SandboxRevivePhase::ConversationReopen);
+    let current = claimed_revive();
     let fixture = seed_fixture(
         current,
         vec![test_agent("agt_receipt", AgentStatus::Paused)],
@@ -187,17 +195,25 @@ async fn reopen_requires_exact_receipt_publication_and_preserves_other_work() {
         "operation",
         "digest",
         "time",
-        "duplicate",
+        "replacement",
         "work",
     ] {
         let mut mutation = valid.clone();
         let work = &mut mutation.agents[0].agent.work;
         match invalid {
-            "missing" => work.receipts.clear(),
-            "operation" => work.receipts[0].operation_id = "another-agent:open:v1".into(),
-            "digest" => work.receipts[0].request_sha256 = "invalid".into(),
-            "time" => work.receipts[0].completed_at = NOW.into(),
-            "duplicate" => work.receipts.push(work.receipts[0].clone()),
+            "missing" => work.original_open = None,
+            "operation" => {
+                work.original_open.as_mut().unwrap().operation_id = "another-agent:open:v1".into()
+            }
+            "digest" => work.original_open.as_mut().unwrap().request_sha256 = "invalid".into(),
+            "time" => work.original_open.as_mut().unwrap().completed_at = LATER.into(),
+            "replacement" => {
+                work.original_open = Some(OriginalOpenReceipt::new(
+                    "another-open".into(),
+                    "b".repeat(64),
+                    NOW.into(),
+                ))
+            }
             "work" => work.next_fence += 1,
             _ => unreachable!(),
         }
@@ -220,14 +236,14 @@ async fn reopen_requires_exact_receipt_publication_and_preserves_other_work() {
 
 #[tokio::test]
 async fn restore_scope_defers_only_unstarted_reservations_and_preserves_all_live_semantics() {
-    let current = claimed_revive_phase(SandboxRevivePhase::ConversationReopen);
+    let current = claimed_revive();
     let restored = test_agent("agt_restore_existing", AgentStatus::Paused);
     let mut fresh = test_agent("agt_restore_new", AgentStatus::Starting);
     fresh.ready_at = None;
     fresh.conversation.conversation_id = None;
     fresh.conversation.runtime_generation = None;
-    fresh.work =
-        crate::sandbox::AgentWorkState::new(crate::sandbox::AgentWorkStep::AddWorktree, NOW.into());
+    fresh.work = AgentWorkState::settled(NOW.into());
+    fresh.work.original_open = None;
     let fixture = seed_fixture(current.clone(), vec![restored.clone(), fresh.clone()]).await;
     let mut mutation = reopen_mutation(&current, std::slice::from_ref(&restored));
     assert_rejected_atomically(&fixture, mutation.clone()).await;
@@ -245,18 +261,17 @@ async fn restore_scope_defers_only_unstarted_reservations_and_preserves_all_live
     fresh
         .work
         .cleanup_debt
-        .push(crate::sandbox::AgentCleanupDebt {
-            step: crate::sandbox::AgentWorkStep::AddWorktree,
-            operation_id: "worktree-intent".into(),
-            request_sha256: "a".repeat(64),
-        });
+        .push(crate::sandbox::AgentCleanupDebt::worktree(
+            "worktree-intent".into(),
+            "a".repeat(64),
+        ));
     let admitted_effect = seed_fixture(current, vec![restored, fresh]).await;
     assert_rejected_atomically(&admitted_effect, mutation).await;
 }
 
 #[tokio::test]
 async fn queue_progress_rejects_non_fifo_selection_and_extra_owner_log() {
-    let current = claimed_revive_phase(SandboxRevivePhase::QueuedMessageDelivery);
+    let current = claimed_revive();
     let queued = queued_agent("agt_queue", &["first", "second"]);
     let fixture = seed_fixture(current, vec![queued]).await;
 
@@ -273,7 +288,7 @@ async fn queue_progress_rejects_non_fifo_selection_and_extra_owner_log() {
 
 #[tokio::test]
 async fn queue_progress_rejects_unrelated_queue_operation_turn_and_status_changes() {
-    let current = claimed_revive_phase(SandboxRevivePhase::QueuedMessageDelivery);
+    let current = claimed_revive();
     let queued = queued_agent("agt_queue_shape", &["first", "second"]);
     let fixture = seed_fixture(current, vec![queued]).await;
     let valid = queue_progress_mutation(&fixture.current, &fixture.agents[0], 0);
@@ -308,7 +323,7 @@ async fn queue_progress_rejects_unrelated_queue_operation_turn_and_status_change
 
 #[tokio::test]
 async fn queue_completion_rejects_partial_live_scope() {
-    let current = claimed_revive_phase(SandboxRevivePhase::QueuedMessageDelivery);
+    let current = claimed_revive();
     let agents = vec![
         delivered_agent("agt_complete_a"),
         test_agent("agt_complete_b", AgentStatus::Ready),
@@ -384,7 +399,7 @@ async fn final_publication_rejects_concurrent_work_queue_and_first_message() {
 
 #[tokio::test]
 async fn lifecycle_events_reject_missing_duplicate_and_unrelated_entries() {
-    let current = claimed_pause_phase(SandboxPausePhase::PauseAgents);
+    let current = claimed_pause();
     let agents = vec![test_agent("agt_events", AgentStatus::Ready)];
     let fixture = seed_fixture(current, agents).await;
     let valid = pause_mutation(&fixture.current, &fixture.agents);
@@ -398,12 +413,10 @@ async fn lifecycle_events_reject_missing_duplicate_and_unrelated_entries() {
     assert_rejected_atomically(&fixture, duplicate).await;
 
     let mut unrelated = valid;
-    unrelated.events[0] = SandboxEventKind::CheckpointSealed {
-        object_reference: "unrelated".into(),
-    };
+    unrelated.events[0] = SandboxEventKind::Created;
     assert_rejected_atomically(&fixture, unrelated).await;
 
-    let current = claimed_revive_phase(SandboxRevivePhase::PublishActive);
+    let current = claimed_revive();
     let agents = vec![test_agent("agt_final_events", AgentStatus::Ready)];
     let fixture = seed_fixture(current, agents).await;
     let valid = publish_active_mutation(&fixture.current);
@@ -417,7 +430,7 @@ async fn lifecycle_events_reject_missing_duplicate_and_unrelated_entries() {
     assert_rejected_atomically(&fixture, final_duplicate).await;
 
     let mut final_unrelated = valid;
-    final_unrelated.events[1] = work_completed();
+    final_unrelated.events[1] = SandboxEventKind::Created;
     assert_rejected_atomically(&fixture, final_unrelated).await;
 }
 
@@ -508,59 +521,50 @@ async fn assert_rejected_atomically(
     );
 }
 
-fn claimed_pause_phase(phase: SandboxPausePhase) -> Sandbox {
+fn retained_fixture() -> Sandbox {
     let mut value = sandbox();
-    value.begin_pause(NOW.into(), None).unwrap();
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 4;
+    let binding = value.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(4);
+    binding.boot_id = Some("a".repeat(32));
     value
-        .lifecycle
-        .checkpoints
-        .publish(checkpoint(1, NOW))
-        .unwrap();
-    let Some(SandboxLifecycleOperation::Pause {
-        phase: current,
-        checkpoint_epoch,
-        ..
-    }) = value.lifecycle.operation.as_mut()
-    else {
-        unreachable!()
-    };
-    *current = phase;
-    *checkpoint_epoch = Some(1);
-    value
-        .work
-        .claim("lifecycle-worker".into(), NOW, LEASE_END.into())
-        .unwrap();
+}
+
+fn lease_for(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        value.operation_lease(),
+        format!("{}-fixture", value.id),
+        kind,
+        "lifecycle-worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    )
+    .unwrap()
+}
+
+fn claimed_pause() -> Sandbox {
+    let mut value = retained_fixture();
+    let lease = lease_for(&value, MajorOpKind::PauseSandbox);
+    value.begin_pause(NOW.into(), None, lease).unwrap();
     value.revision = 1;
     value.validate().unwrap();
     value
 }
 
-fn claimed_revive_phase(phase: SandboxRevivePhase) -> Sandbox {
-    let mut value = sandbox();
-    let runtime = value.runtime.take().unwrap();
-    value
-        .lifecycle
-        .checkpoints
-        .publish(checkpoint(1, NOW))
-        .unwrap();
+fn claimed_revive() -> Sandbox {
+    let mut value = retained_fixture();
+    let mut runtime = value.runtime.take().unwrap();
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value.status = SandboxStatus::Paused;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
+    let lease = lease_for(&value, MajorOpKind::ReviveSandbox);
     value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
         .unwrap();
-    let Some(SandboxLifecycleOperation::Revive { phase: current, .. }) =
-        value.lifecycle.operation.as_mut()
-    else {
-        unreachable!()
-    };
-    *current = phase;
+    runtime.provision_generation = Some(5);
+    runtime.boot_id = Some("b".repeat(32));
     value.runtime = Some(runtime);
-    value.runtime.as_mut().unwrap().provision_generation = Some(5);
     value.lifecycle.runtime_generation_high_water = 5;
-    value
-        .work
-        .claim("lifecycle-worker".into(), NOW, LEASE_END.into())
-        .unwrap();
     value.revision = 1;
     value.validate().unwrap();
     value
@@ -569,6 +573,11 @@ fn claimed_revive_phase(phase: SandboxRevivePhase) -> Sandbox {
 fn test_agent(id: &str, status: AgentStatus) -> Agent {
     let mut value = agent(id, &format!("conversation-{id}"), 0);
     value.status = status;
+    value.work.original_open = Some(OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", value.id),
+        "a".repeat(64),
+        NOW.into(),
+    ));
     value.revision = 1;
     value
 }
@@ -616,7 +625,7 @@ fn pause_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
     let mut next_sandbox = current.clone();
     let lease = lifecycle_lease(current);
     next_sandbox
-        .complete_lifecycle_agent_pause(&lease.holder, lease.fence, LATER.into())
+        .complete_lifecycle_agent_pause(&lease.owner_member, lease.op_fence, LATER.into())
         .unwrap();
     let mut events = Vec::new();
     let changes = agents
@@ -650,7 +659,6 @@ fn pause_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
             }
         })
         .collect();
-    events.push(work_completed());
     lifecycle_mutation(
         current,
         next_sandbox,
@@ -664,7 +672,7 @@ fn reopen_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutat
     let mut next_sandbox = current.clone();
     let lease = lifecycle_lease(current);
     next_sandbox
-        .complete_lifecycle_conversation_reopen(&lease.holder, lease.fence, LATER.into())
+        .complete_lifecycle_conversation_reopen(&lease.owner_member, lease.op_fence, LATER.into())
         .unwrap();
     let mut events = Vec::new();
     let changes = agents
@@ -673,12 +681,6 @@ fn reopen_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutat
             let mut next = current.clone();
             let conversation_id = current.conversation.conversation_id.clone().unwrap();
             next.conversation.runtime_generation = Some(5);
-            next.work.receipts.push(AgentWorkReceipt {
-                step: AgentWorkStep::OpenConversation,
-                operation_id: format!("agent:{}:open:v1", current.id),
-                request_sha256: "a".repeat(64),
-                completed_at: LATER.into(),
-            });
             next.transition(AgentStatus::Ready, LATER.into(), None)
                 .unwrap();
             next.conversation.last_seq += 2;
@@ -703,7 +705,6 @@ fn reopen_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutat
             }
         })
         .collect();
-    events.push(work_completed());
     lifecycle_mutation(
         current,
         next_sandbox,
@@ -721,7 +722,7 @@ fn queue_progress_mutation(
     let mut next_sandbox = current.clone();
     let lease = lifecycle_lease(current);
     next_sandbox
-        .publish_lifecycle_queue_progress(&lease.holder, lease.fence, LATER.into())
+        .publish_lifecycle_queue_progress(&lease.owner_member, lease.op_fence, LATER.into())
         .unwrap();
     let mut next = agent.clone();
     let queued = &agent.conversation.queued_messages[queue_index];
@@ -768,14 +769,11 @@ fn queue_progress_mutation(
             ],
         }],
         SandboxLifecycleAgentScope::Touched,
-        vec![
-            SandboxEventKind::AgentStatusChanged {
-                agent_id: agent.id.clone(),
-                from: AgentStatus::Ready,
-                to: AgentStatus::Working,
-            },
-            work_completed(),
-        ],
+        vec![SandboxEventKind::AgentStatusChanged {
+            agent_id: agent.id.clone(),
+            from: AgentStatus::Ready,
+            to: AgentStatus::Working,
+        }],
     )
 }
 
@@ -783,7 +781,11 @@ fn queue_completion_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLife
     let mut next_sandbox = current.clone();
     let lease = lifecycle_lease(current);
     next_sandbox
-        .complete_lifecycle_queued_message_delivery(&lease.holder, lease.fence, LATER.into())
+        .complete_lifecycle_queued_message_delivery(
+            &lease.owner_member,
+            lease.op_fence,
+            LATER.into(),
+        )
         .unwrap();
     let changes = agents
         .iter()
@@ -804,15 +806,20 @@ fn queue_completion_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLife
         next_sandbox,
         changes,
         SandboxLifecycleAgentScope::AllLive,
-        vec![work_completed()],
+        Vec::new(),
     )
 }
 
 fn publish_active_mutation(current: &Sandbox) -> SandboxLifecycleMutation {
     let mut next = current.clone();
     let lease = lifecycle_lease(current);
-    next.publish_lifecycle_active(LEASE_END.into(), &lease.holder, lease.fence, LATER.into())
-        .unwrap();
+    next.publish_lifecycle_active(
+        LEASE_END.into(),
+        &lease.owner_member,
+        lease.op_fence,
+        LATER.into(),
+    )
+    .unwrap();
     lifecycle_mutation(
         current,
         next,
@@ -846,27 +853,21 @@ fn lifecycle_mutation(
 }
 
 async fn assert_queue_completion_rejected(agent: Agent) {
-    let current = claimed_revive_phase(SandboxRevivePhase::QueuedMessageDelivery);
+    let current = claimed_revive();
     let fixture = seed_fixture(current, vec![agent]).await;
     let mutation = queue_completion_mutation(&fixture.current, &fixture.agents);
     assert_rejected_atomically(&fixture, mutation).await;
 }
 
 async fn assert_publish_active_rejected(agent: Agent) {
-    let current = claimed_revive_phase(SandboxRevivePhase::PublishActive);
+    let current = claimed_revive();
     let fixture = seed_fixture(current, vec![agent]).await;
     let mutation = publish_active_mutation(&fixture.current);
     assert_rejected_atomically(&fixture, mutation).await;
 }
 
-fn lifecycle_lease(sandbox: &Sandbox) -> crate::sandbox::SandboxWorkLease {
-    sandbox.work.lease.clone().unwrap()
-}
-
-fn work_completed() -> SandboxEventKind {
-    SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    }
+fn lifecycle_lease(sandbox: &Sandbox) -> ActiveOpLease {
+    sandbox.in_flight_operation().unwrap().clone()
 }
 
 #[path = "reopen_output_tests.rs"]

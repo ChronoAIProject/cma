@@ -1,4 +1,4 @@
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 
 use super::*;
 use axum::http::HeaderMap;
@@ -26,8 +26,7 @@ async fn model_credit_required_refuses_before_the_upstream_write() {
     let destination = TargetBase::parse("http://127.0.0.1:9").unwrap();
     let credential = CredentialHolder::new();
     credential
-        .install(&CredentialFrame {
-            operation_id: "funding-fixture".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("fixture-model-credential"),
             custody_generation: Some(1),
             github_route: None,
@@ -97,8 +96,7 @@ fn restricted_proxy_refuses_ambiguous_hosts_and_absolute_destinations() {
 async fn holder_refuses_generation_rollback_and_conflict() {
     let holder = CredentialHolder::new();
     holder
-        .install(&CredentialFrame {
-            operation_id: "one".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("secret-one"),
             custody_generation: Some(2),
             github_route: None,
@@ -106,8 +104,7 @@ async fn holder_refuses_generation_rollback_and_conflict() {
         .await
         .unwrap();
     let rollback = holder
-        .install(&CredentialFrame {
-            operation_id: "two".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("secret-two"),
             custody_generation: Some(1),
             github_route: None,
@@ -116,8 +113,7 @@ async fn holder_refuses_generation_rollback_and_conflict() {
         .unwrap_err();
     assert_eq!(rollback.code, "credential_generation_rollback");
     let conflict = holder
-        .install(&CredentialFrame {
-            operation_id: "three".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("secret-three"),
             custody_generation: Some(2),
             github_route: None,
@@ -150,8 +146,7 @@ async fn model_proxy_strips_provider_routing_authority_before_upstream() {
     });
     let credential = CredentialHolder::new();
     credential
-        .install(&CredentialFrame {
-            operation_id: "title-proxy-credential".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("current-scoped-title-key"),
             custody_generation: Some(3),
             github_route: None,
@@ -235,8 +230,7 @@ async fn only_model_proxy_repairs_tool_free_compaction_and_keeps_credential_boun
     for role in ["model", "platform", "github"] {
         let credential = CredentialHolder::new();
         credential
-            .install(&CredentialFrame {
-                operation_id: "compaction-fixture-credential".into(),
+            .install(&CredentialPlan {
                 value: RuntimeCredential::new("fixture-scoped-credential"),
                 custody_generation: Some(1),
                 github_route: None,
@@ -349,8 +343,7 @@ async fn selected_github_write_preserves_the_provider_scope_decision() {
     let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let credential = CredentialHolder::new();
     credential
-        .install(&CredentialFrame {
-            operation_id: "github-fixture".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("proxy-fixture"),
             custody_generation: Some(1),
             github_route: Some(GithubCredentialRoute {

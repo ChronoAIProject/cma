@@ -68,12 +68,12 @@ export const sorts: readonly UsageMetricSort[] = [
 ];
 export const statuses: readonly UsageMetricStatus[] = [
   'provisioning',
-  'installing',
+
   'active',
   'pausing',
   'paused',
   'reviving',
-  'credential_rotating',
+
   'rotating',
   'failed',
   'retiring',

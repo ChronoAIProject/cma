@@ -23,12 +23,10 @@ mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
 };
-#[cfg(test)]
-pub(crate) use updates::record_update as record_update_for_test;
-#[cfg(test)]
-pub(crate) use updates::spawn_update_task;
 #[cfg(not(test))]
 use updates::spawn_update_task;
+#[cfg(test)]
+pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiveAgentRegistryError {
@@ -137,31 +135,34 @@ impl LiveAgentRegistry {
         recorder: Arc<dyn AgentUpdateRecorder>,
     ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
         let manager_authority = self.attachment_owner(&agent_id)?;
-        if runtime_generation == 0 || authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
         let mut state = self.lock();
         validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
-        if let Some(existing) = state.staged.get(&agent_id) {
+        for existing in [&state.staged, &state.entries]
+            .into_iter()
+            .filter_map(|entries| entries.get(&agent_id))
+        {
             validate_replacement(
                 existing,
                 &conversation_id,
                 runtime_generation,
                 authority_fence,
             )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
+            if !exact_authority(existing, runtime_generation, authority_fence) {
+                continue;
             }
-        }
-        if let Some(existing) = state.entries.get(&agent_id) {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
+            match (&existing.manager_authority, &manager_authority) {
+                (Some(old), Some(new)) if new.is_current() => {
+                    let same_owner = Arc::ptr_eq(old, new);
+                    if same_owner && !existing.task.is_finished() {
+                        return Ok(attachment(&agent_id, existing, false));
+                    }
+                    if !same_owner && (old.is_current() || old.token == new.token) {
+                        return Err(LiveAgentRegistryError::StaleGeneration);
+                    }
+                }
+                (None, Some(new)) if new.is_current() => {}
+                (None, None) => return Ok(attachment(&agent_id, existing, false)),
+                _ => return Err(LiveAgentRegistryError::StaleGeneration),
             }
         }
         accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);

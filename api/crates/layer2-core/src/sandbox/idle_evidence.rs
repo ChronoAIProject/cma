@@ -42,7 +42,7 @@ pub fn agentless_idle_refusal(
         {
             return Some(Refusal::InvalidAgentSet);
         }
-        if agent.work.step.is_pending()
+        if !agent.work.is_settled()
             || agent.work.lease.is_some()
             || agent.conversation.active_turn.is_some()
             || !agent.conversation.queued_messages.is_empty()
@@ -57,7 +57,7 @@ pub fn agentless_idle_refusal(
         if workspace.sandbox_id != sandbox.id || workspace.owner != sandbox.owner {
             return Some(Refusal::InvalidStoredEvidence);
         }
-        if workspace.work.step.is_pending() || workspace.work.lease.is_some() {
+        if !workspace.work_is_settled() {
             return Some(Refusal::PendingWorkspaceWork);
         }
         let settled = match workspace.status {

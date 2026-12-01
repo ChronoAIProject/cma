@@ -222,14 +222,8 @@ fn pause_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
     };
     *phase = SandboxPausePhase::TeardownRuntime;
     let lease = claimed.work.lease.as_ref().unwrap();
-    next.work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            SandboxWorkStep::RunLifecycleOperation,
-            at.into(),
-        )
-        .unwrap();
+    assert!(next.work.owns(&lease.holder, lease.fence));
+    next.work.settle(at.into());
     next.revision += 1;
     next.updated_at = at.into();
     let mut events = Vec::new();
@@ -255,8 +249,9 @@ fn pause_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
             }
         })
         .collect();
-    events.push(SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
+    events.push(SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Pausing,
+        to: SandboxStatus::Pausing,
     });
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(claimed),

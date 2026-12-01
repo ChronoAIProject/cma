@@ -3,15 +3,18 @@ use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 pub(in crate::store) fn agent_log_indexes() -> Vec<IndexModel> {
-    vec![IndexModel::builder()
-        .keys(doc! { "agent_id": 1, "seq": 1 })
-        .options(
-            IndexOptions::builder()
-                .name("agent_log_sequence".to_string())
-                .unique(true)
-                .build(),
-        )
-        .build()]
+    vec![
+        IndexModel::builder()
+            .keys(doc! { "agent_id": 1, "seq": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name("agent_log_sequence".to_string())
+                    .unique(true)
+                    .build(),
+            )
+            .build(),
+        cma_service_migrations::lifecycle_v2::agent_log_sequence_index(),
+    ]
 }
 
 pub(in crate::store) async fn ensure_indexes(

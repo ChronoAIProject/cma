@@ -2,6 +2,11 @@
 //! structural only: neither this reference nor its hashes grant maintenance.
 use serde::{Deserialize, Serialize};
 
+use crate::runtime_ledger_collection::{
+    MAX_COLLECTION_CANDIDATE_BYTES, MAX_COLLECTION_OBSERVATION_BYTES, MAX_COLLECTION_REQUEST_BYTES,
+};
+use crate::runtime_ledger_maintenance::valid_sha256;
+
 pub const LEDGER_COLLECTION_ARTIFACT_FORMAT: &str = "runtime-ledger-collection-reference-v1";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,17 +41,16 @@ impl LedgerCollectionArtifactReferenceV1 {
                 &self.artifacts_sha256,
             ]
             .into_iter()
-            .all(|hash| {
-                hash.len() == 64
-                    && hash
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
+            .all(|hash| valid_sha256(hash))
             && self
                 .artifact_lengths
                 .iter()
-                .zip([2 * 1024 * 1024, 65_536, 4 * 1024 * 1024])
-                .all(|(length, limit)| (1..=limit).contains(length))
+                .zip([
+                    MAX_COLLECTION_CANDIDATE_BYTES,
+                    MAX_COLLECTION_REQUEST_BYTES,
+                    MAX_COLLECTION_OBSERVATION_BYTES,
+                ])
+                .all(|(&length, limit)| (1..=limit as u64).contains(&length))
     }
 }
 

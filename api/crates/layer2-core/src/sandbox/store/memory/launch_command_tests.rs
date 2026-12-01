@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
-use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox};
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
 use crate::sandbox::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxEventStore,
     SandboxLaunchCommand, SandboxLaunchCommandDisposition, SandboxLaunchCommandResult,
     SandboxLaunchCommandStore, SandboxStore, SandboxStoreError, SandboxWorkerStore,
 };
 use crate::sandbox::{
-    RuntimeBinding, Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxOrigin,
-    SandboxReviveCause, SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure,
+    ProvisioningExecution, RuntimeBinding, Sandbox, SandboxEventKind, SandboxOrigin, SandboxStatus,
+    SandboxWorkState, TypedFailure,
 };
 use crate::{SandboxId, ServiceId, SubjectId};
 
@@ -58,16 +59,21 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
 
     let stored = store.get_sandbox(&failed.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, failed.revision + 1);
-    assert_eq!(stored.status, SandboxStatus::Installing);
-    assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
+    let lease = stored.in_flight_operation().unwrap();
+    failed
+        .validate_operation_successor(lease, MajorOpKind::ProvisionSandbox)
+        .unwrap();
     assert_eq!(stored.runtime, failed.runtime);
+    assert_eq!(stored.lifecycle.home, failed.lifecycle.home);
+    assert_eq!(stored.work.execution, failed.work.execution);
     let events = store.sandbox_events(&failed.id, 0, 10).await.unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(
         events[1].kind,
         SandboxEventKind::StatusChanged {
             from: SandboxStatus::Failed,
-            to: SandboxStatus::Installing,
+            to: SandboxStatus::Provisioning,
         }
     );
     assert_eq!(
@@ -84,7 +90,7 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(claimed.in_flight_operation().unwrap().op_id, lease.op_id);
     assert_eq!(claimed.runtime, failed.runtime);
 }
 
@@ -182,13 +188,13 @@ async fn launch_revive_enforces_creation_origin_but_allows_owned_reuse_origins()
         outcome.disposition,
         SandboxLaunchCommandDisposition::Scheduled
     );
-    assert!(matches!(
-        outcome.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::TriggerLaunch,
-            ..
-        })
-    ));
+    assert_eq!(outcome.sandbox.status, SandboxStatus::Reviving);
+    created
+        .validate_operation_successor(
+            outcome.sandbox.in_flight_operation().unwrap(),
+            MajorOpKind::ReviveSandbox,
+        )
+        .unwrap();
     assert_eq!(
         store
             .sandbox_events(&created.id, 0, 10)
@@ -266,14 +272,16 @@ async fn admit_failed(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
         detail: "github".into(),
     });
     failed.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
-    failed.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    failed.lifecycle.home = Some(Box::new(retained_launch_home(&failed.id)));
+    failed.work = SandboxWorkState::settled(COMMAND_AT.into());
+    failed.work.execution = Some(ProvisioningExecution::default());
     failed.updated_at = COMMAND_AT.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();
@@ -288,7 +296,7 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     let reaches = paused.credential.reaches.clone();
     paused.credential = sandbox().credential;
     paused.credential.reaches = reaches;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    paused.work = SandboxWorkState::settled(COMMAND_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
     paused.updated_at = COMMAND_AT.into();
     paused.revision = 2;
@@ -319,7 +327,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.origin = SandboxOrigin::Trigger {
         launch_id: launch_id.into(),
     };
-    value.profile.content.nyxid_services = vec![ServiceId::new("github")];
+    value.profile.content.service_scopes = vec![ServiceId::new("github")];
     value.status = SandboxStatus::Provisioning;
     value.failure = None;
     value.runtime = None;
@@ -329,7 +337,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.credential.current = None;
     value.credential.pending = None;
     value.credential.revoke_debt.clear();
-    value.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, CREATED_AT.into());
+    value.work = SandboxWorkState::settled(CREATED_AT.into());
     value.lifecycle = Default::default();
     value.last_activity_at = CREATED_AT.into();
     value.created_at = CREATED_AT.into();
@@ -344,7 +352,7 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.name = format!("launch-store-{suffix}");
     value.status = SandboxStatus::Paused;
     value.runtime = None;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    value.work = SandboxWorkState::settled(COMMAND_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;
     value

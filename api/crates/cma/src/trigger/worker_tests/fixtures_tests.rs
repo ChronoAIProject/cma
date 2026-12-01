@@ -10,11 +10,10 @@ use layer2_core::profiles::{
     WorkspaceProfileRef, WorkspaceProfileRevision, WorkspaceProfileSnapshot,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep,
-    ConversationState, FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState,
-    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
-    SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, WorkspaceWorkStep,
+    Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState,
+    FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState, SandboxLimits,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace,
+    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
@@ -842,7 +841,7 @@ pub(super) fn frozen_inputs(
         runtime_image: None,
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: Vec::new(),
+        service_scopes: Vec::new(),
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 4,
@@ -1057,7 +1056,7 @@ pub(super) fn sandbox_resource(
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, stamp(0)),
+        work: SandboxWorkState::settled(stamp(0)),
         limits: SandboxLimits {
             max_workspaces: context.sandbox.content.max_workspaces,
             max_agents_per_workspace: context.sandbox.content.max_agents_per_workspace,
@@ -1095,7 +1094,7 @@ pub(super) fn workspace_resource(
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "d".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, stamp(0)),
+        work: WorkspaceWorkState::new(stamp(0)),
         next_worktree_number: 1,
         created_at: stamp(0),
         ready_at: (status == WorkspaceStatus::Ready).then(|| stamp(0)),
@@ -1148,7 +1147,7 @@ pub(super) fn agent_resource(
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, stamp(0)),
+        work: AgentWorkState::settled(stamp(0)),
         failure: (status == AgentStatus::Failed).then(|| TypedFailure {
             class: "agent_failed".into(),
             detail: "agent startup failed".into(),

@@ -16,6 +16,7 @@ mod probe_sources;
 mod transfer;
 pub(crate) use transfer::Direction;
 mod indexed;
+pub(crate) use indexed::{BoundedReceiptReference, PreparedBoundedReceipt};
 mod indexed_deactivation;
 pub(crate) use indexed_deactivation::{deactivate_collected_held, deactivate_held};
 mod record;
@@ -30,6 +31,9 @@ pub(crate) use record::{group_key, SourceRecord};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use layer3_adapter::runtime_ledger_retirement::{
+    ledger_retired_agent_key, ledger_retired_worktree_key,
+};
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
@@ -37,6 +41,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::ledger_storage::Storage;
 use crate::mutation_journal::Operation;
+use crate::mutation_ledger::{Mutation, MutationScope};
 
 pub(crate) struct Archive {
     storage: Storage,
@@ -53,6 +58,7 @@ pub(crate) enum Version {
     Legacy = 1,
     Indexed = 2,
     Collection = 3,
+    Bounded = 4,
 }
 
 /// Only a complete source selection and authoritative settled-deletion proof
@@ -152,6 +158,9 @@ impl Archive {
     /// The bounded partial index makes this independent of archive history size.
     pub(crate) async fn require_ready(&self) -> Result<()> {
         self.verify()?;
+        if self.version == Version::Bounded {
+            return Err(invalid());
+        }
         require_reserve(&self.path, self.anchor.as_deref())?;
         let version = self.version;
         self.storage
@@ -175,6 +184,9 @@ impl Archive {
     /// Both pending deactivation and completed groups permanently refuse.
     pub(crate) async fn authorize(&self, operations: &[Operation]) -> Result<()> {
         self.verify()?;
+        if self.version == Version::Bounded {
+            return Err(invalid());
+        }
         require_reserve(&self.path, self.anchor.as_deref())?;
         if operations.is_empty() || operations.len() > 2 {
             return Err(invalid());
@@ -207,6 +219,36 @@ impl Archive {
         }).await
     }
 
+    pub(crate) async fn mutation_is_retired(&self, mutation: &Mutation) -> Result<bool> {
+        let (agent, worktree) = match &mutation.scope {
+            MutationScope::AgentSlot { slot, .. } => (
+                Some(ledger_retired_agent_key(slot)),
+                mutation
+                    .historical_workspace
+                    .as_deref()
+                    .zip(mutation.historical_worktree.as_deref())
+                    .map(|(workspace, worktree)| ledger_retired_worktree_key(workspace, worktree)),
+            ),
+            MutationScope::Workspace { .. } | MutationScope::Sandbox => (None, None),
+        };
+        // The retained operation index uses scope zero for home effects and the
+        // runtime generation for historical process effects.
+        let generation = self.config.generation.to_be_bytes();
+        let operation = mutation.rt_op_id.clone();
+        self.storage
+            .call(move |db| {
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM retired_groups WHERE group_key IN (?1, ?2))
+                         OR EXISTS(SELECT 1 FROM retired_operations
+                                   WHERE scope IN (zeroblob(8), ?3) AND operation_id=?4)",
+                    params![agent, worktree, generation.as_slice(), operation],
+                    |row| row.get(0),
+                )
+                .map_err(|_| storage_error())
+            })
+            .await
+    }
+
     /// Copy one group a record at a time within one archive transaction. The
     /// caller keeps its writer exclusion throughout selection and deactivation.
     /// A cancelled reply never authorizes deleting source bytes on assumption.
@@ -216,7 +258,7 @@ impl Archive {
         mut read: impl FnMut(u32) -> Result<SourceRecord> + Send + 'static,
     ) -> Result<Receipt> {
         self.verify()?;
-        if self.version == Version::Collection {
+        if matches!(self.version, Version::Collection | Version::Bounded) {
             return Err(invalid());
         }
         if !record::digest(&proof.key)

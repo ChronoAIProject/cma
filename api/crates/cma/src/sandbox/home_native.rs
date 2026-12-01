@@ -1,6 +1,7 @@
 //! Native home transitions are returned one at a time for the worker to commit.
 use std::time::Duration;
 
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
 use layer3_adapter::agent_sandbox::{
     NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolControl,
@@ -12,10 +13,22 @@ pub(super) async fn reserve(
     request: &RuntimeProvisionRequest,
     mut home: SandboxHome,
 ) -> Result<SandboxHome, AdapterError> {
-    home.request = adapter.reserve_home_request(request, &home.request).await?;
-    home.validate(&layer2_core::SandboxId(home.request.sandbox_id.clone()))
+    let sandbox = layer2_core::SandboxId(request.spec.sandbox_id.clone());
+    if home.request.sandbox_id != sandbox.as_str() {
+        return Err(rejected("home reservation names a different Sandbox"));
+    }
+    let request =
+        request
+            .clone()
+            .with_native_allocation_key(DeterministicKeyTree::runtime_allocation_name(
+                sandbox.as_str(),
+            ));
+    home.request = adapter
+        .reserve_home_request(&request, &home.request)
+        .await?;
+    home.validate(&sandbox)
         .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-    let pool = adapter.select_native_pool(request, &home.request).await?;
+    let pool = adapter.select_native_pool(&request, &home.request).await?;
     if let Some(image) = &request.native_canary_image {
         if pool
             .as_ref()
@@ -37,7 +50,7 @@ pub(super) async fn reserve(
             cleanup: None,
             cleaned: false,
         }));
-        home.validate(&layer2_core::SandboxId(home.request.sandbox_id.clone()))
+        home.validate(&sandbox)
             .map_err(|error| AdapterError::Rejected(error.to_string()))?;
     }
     Ok(home)
@@ -60,7 +73,20 @@ pub(super) async fn next(
     let mut next = current.clone();
     let reservation = next.native_pool.as_mut().unwrap();
     match &native.claim {
-        None => reservation.claim = Some(pools.claim(&native.request).await?),
+        None => {
+            let allocation =
+                DeterministicKeyTree::runtime_allocation_name(&current.request.sandbox_id);
+            let claim = if crate::store::native_pool_admission::COLD_CREATE_LEASE
+                .try_with(|_| ())
+                .is_ok()
+            {
+                pools.claim_named(&native.request, &allocation).await?
+            } else {
+                // Idle preparation is governed by its independent pool lease.
+                pools.claim(&native.request).await?
+            };
+            reservation.claim = Some(claim);
+        }
         Some(original) if original.sandbox_name.is_none() => {
             reservation.claim = Some(observe_assignment(pools, original).await?);
         }
@@ -108,6 +134,7 @@ async fn observe_assignment(
     let readiness = layer3_adapter::agent_sandbox::NativeReadinessObservation::default();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     tokio::time::timeout_at(deadline, async {
+        let mut interval = Duration::from_millis(250);
         loop {
             let started = tokio::time::Instant::now();
             // A wake at the deadline must not dispatch another read and clear
@@ -126,7 +153,8 @@ async fn observe_assignment(
             }
             // Read latency consumes the polling interval. Anchor each wait to
             // this read, not a ticker, so slow reads never cause catch-up bursts.
-            tokio::time::sleep_until(started + Duration::from_millis(250)).await;
+            tokio::time::sleep_until(started + interval).await;
+            interval = (interval * 2).min(Duration::from_secs(2));
         }
     })
     .await

@@ -63,7 +63,12 @@ async fn absent_runtime_leaves_agent_startup_retryable_without_reprovisioning() 
     assert!(worker.run_one(&agent.id, harness.now).await.unwrap());
     let retry = harness.stored(&agent.id).await;
     assert_eq!(retry.status, AgentStatus::Starting);
-    assert_eq!(retry.work.step, AgentWorkStep::AddWorktree);
+    let lease = retry.operation_lease().expect("startup remains admitted");
+    assert_eq!(
+        lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
+    );
+    assert!(retry.conversation.conversation_id.is_none());
     assert!(adapter.runtime_inventory().await.unwrap().is_empty());
 }
 
@@ -109,7 +114,7 @@ async fn workspace_preparation_uses_the_exact_bound_replacement_runtime() {
     };
     workspace.resolved_commit = None;
     workspace.status = WorkspaceStatus::Preparing;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, rfc3339_at(harness.now));
+    workspace.work = WorkspaceWorkState::new(rfc3339_at(harness.now));
     harness
         .store
         .create_workspace(workspace.clone())

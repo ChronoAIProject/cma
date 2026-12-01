@@ -11,9 +11,12 @@ use layer2_core::trigger_domain::{
     TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage, TriggerPageRequest,
     TriggerPreview, TriggerRevision, TriggerStats, TriggerStore, TriggerStoreError,
 };
-use layer2_core::StoreError;
+use layer2_core::{SandboxId, StoreError};
 use mongodb::bson::Document;
-use mongodb::{Client, Collection};
+use mongodb::{Client, ClientSession, Collection};
+
+use super::outbox_debts::UnbindTarget;
+use super::sandbox_mongo::MongoSandboxStore;
 
 use super::durability::majority_collection;
 use super::sandbox_mongo::{require_transaction_topology, MongoProfileStore};
@@ -376,3 +379,27 @@ mod reference_integration_tests;
 
 #[cfg(test)]
 mod archive_mongo_tests;
+
+/// Seal local routing and return only channels attached to the retired
+/// bindings. Public Trigger profiles do not prove concrete route ownership.
+#[allow(
+    dead_code,
+    reason = "Consumed by the paired Sandbox retirement transaction"
+)]
+pub(in crate::store) async fn disable_owned_triggers(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    owner: &SubjectId,
+) -> Result<Vec<UnbindTarget>, mongodb::error::Error> {
+    let bindings = store
+        .retire_sandbox_route_bindings(tx, sandbox_id, owner)
+        .await?;
+    if bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    store
+        .capture_owned_channel_routes(tx, &bindings, owner)
+        .await
+}

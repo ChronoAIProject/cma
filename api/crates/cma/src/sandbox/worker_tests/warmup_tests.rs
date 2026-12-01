@@ -1,6 +1,87 @@
+use std::sync::Mutex;
+
 use super::*;
 use crate::sandbox::warmup::prepare_environment;
 use layer2_core::sandbox::{ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
+use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
+
+struct WarmWorkspaceProbe {
+    backend: InMemoryHostedBackend,
+    initializations: Mutex<Vec<(RuntimeHandle, InitializeWorkspaceRequest)>>,
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for WarmWorkspaceProbe {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.backend.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.backend.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.backend.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if let HostedMutation::InitializeWorkspace(initialize) = request {
+            self.initializations
+                .lock()
+                .unwrap()
+                .push((handle.clone(), initialize.clone()));
+        }
+        self.backend.exchange_mutation(handle, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        worktree: &str,
+        settings: HostedAgentOpenSettings,
+        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        self.backend
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation,
+                worktree,
+                settings,
+                updates,
+            )
+            .await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.backend.teardown(handle).await
+    }
+}
 
 #[tokio::test]
 async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_before_credentials() {
@@ -12,6 +93,11 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     };
     use layer2_core::sandbox::WarmWorkspacePlan;
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let probe = Arc::new(WarmWorkspaceProbe {
+        backend: harness.backend.clone(),
+        initializations: Mutex::default(),
+    });
+    let adapter = CodexAdapter::new(probe.clone(), CodexSandboxSpec::default());
     let mut candidate = harness.create().await;
     let mut agent = lifecycle_queue_tests::ready_agent(&candidate, SystemTime::now()).profile;
     agent.digest = content_digest(&agent.content).unwrap();
@@ -61,13 +147,14 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         record.workspaces[0].agents[0].id.clone(),
     );
     for _ in 0..10 {
-        record = prepare_environment(harness.adapter.as_ref(), "test", &record, None)
+        record = prepare_environment(&adapter, "test", &record, None)
             .await
             .unwrap();
-        if record.state == WarmSandboxState::Installing && record.installed_request_sha256.is_some()
+        if record.state == WarmSandboxState::Bootstrapping
+            && record.installed_request_sha256.is_some()
         {
             prepare_hierarchy_step(
-                harness.adapter.as_ref(),
+                &adapter,
                 &EmptyAgentSkillResolver,
                 &candidate.owner,
                 &mut record,
@@ -96,15 +183,21 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     assert_eq!(prepared.agents.len(), 1);
     assert!(record.workspaces[0].agents[0].conversation_id.is_some());
     assert!(harness.actions.snapshot().is_empty());
-    let requests = harness.backend.requests().await;
-    let setup = requests
-        .iter()
-        .find_map(|(_, request)| match request {
-            RequestFrame::WorkspaceSetup(request) => Some(request),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(setup.commands, ["prepare public dependencies"]);
+    {
+        let requests = probe.initializations.lock().unwrap();
+        let [(target, initialize)] = requests.as_slice() else {
+            panic!("the warm workspace must be initialized exactly once");
+        };
+        assert_eq!(target, &handle);
+        assert_eq!(
+            initialize.request.workspace.workspace_id,
+            identities.0.as_str()
+        );
+        assert_eq!(
+            initialize.request.setup.commands,
+            ["prepare public dependencies"]
+        );
+    }
     let mut incomplete = record.clone();
     incomplete.workspaces[0].agents[0].conversation_id = None;
     assert!(incomplete
@@ -210,7 +303,7 @@ async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSan
     let installing = prepare_environment(adapter.as_ref(), "test", &record, None)
         .await
         .unwrap();
-    assert_eq!(installing.state, WarmSandboxState::Installing);
+    assert_eq!(installing.state, WarmSandboxState::Bootstrapping);
     assert!(installing.runtime.as_ref().unwrap().boot_id.is_some());
     let ready = prepare_environment(adapter.as_ref(), "test", &installing, None)
         .await
@@ -252,7 +345,7 @@ async fn persistent_warm_retirement_releases_capacity_with_historical_boot_ident
     assert_eq!(repeated, restored);
     for state in [
         WarmSandboxState::Preparing,
-        WarmSandboxState::Installing,
+        WarmSandboxState::Bootstrapping,
         WarmSandboxState::Ready,
         WarmSandboxState::Claimed,
         WarmSandboxState::Retiring,
@@ -270,7 +363,7 @@ async fn legacy_cleanup_refuses_preparation_and_claimed_runtime_ownership() {
     let before = adapter.runtime_inventory().await.unwrap();
     for state in [
         WarmSandboxState::Preparing,
-        WarmSandboxState::Installing,
+        WarmSandboxState::Bootstrapping,
         WarmSandboxState::Ready,
         WarmSandboxState::Claimed,
     ] {
@@ -319,21 +412,43 @@ async fn restarted_warm_process_is_retired_even_when_provider_handle_is_still_ru
 
 #[tokio::test]
 async fn credentialed_warm_process_is_never_republished_as_available() {
+    use layer2_core::operation_keys::DeterministicKeyTree;
+    use layer3_adapter::wire::v4::{
+        CredentialPlan, MutationProvenance, RotateCredentialPayload, RuntimeIdentity,
+    };
+    use layer3_adapter::wire::FencedRequest;
+
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let (adapter, ready) = persistent_warm(&harness).await;
-    let handle = RuntimeHandle::new(&ready.runtime.as_ref().unwrap().runtime_id);
-    adapter
-        .deliver_credential(
-            &handle,
-            layer3_adapter::CredentialFrame {
-                operation_id: "fixture-contamination".into(),
+    let runtime = ready.runtime.as_ref().unwrap();
+    let handle = RuntimeHandle::new(&runtime.runtime_id);
+    let home = ready.home.as_ref().unwrap().attachment().unwrap();
+    let fence = 1;
+    let rt_op_id = DeterministicKeyTree::new(ready.id.as_str(), "fixture-contamination", fence)
+        .supervisor_operation_key("rotate_credential")
+        .to_string();
+    let request = FencedRequest::new_v4(
+        fence,
+        RotateCredentialPayload {
+            rt_op_id,
+            credential: CredentialPlan {
                 value: layer3_adapter::RuntimeCredential::new("opaque-warm-fixture"),
                 custody_generation: Some(1),
                 github_route: None,
             },
-        )
-        .await
-        .unwrap();
+        },
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: ready.id.to_string(),
+                generation: runtime.provision_generation.unwrap(),
+                home_identity: home.identity().unwrap(),
+                boot_id: runtime.boot_id.clone().unwrap(),
+            },
+            workspace_id: None,
+        },
+    );
+    adapter.rotate_credential(&handle, &request).await.unwrap();
     let checked = prepare_environment(adapter.as_ref(), "test", &ready, None)
         .await
         .unwrap();

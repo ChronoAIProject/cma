@@ -1,7 +1,7 @@
 //! Explicit Agent Manager migration commands; never composed into service startup.
 use std::time::Duration;
 
-use cma_service_migrations::{lifecycle_v2, Release};
+use cma_service_migrations::{atomic_lifecycle, Release};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use serde_json::{json, Value};
 
@@ -134,7 +134,7 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn execute(arguments: &[String]) -> Result<Value> {
-    if arguments.get(1).map(String::as_str) == Some(lifecycle_v2::MIGRATION_ID) {
+    if arguments.get(1).map(String::as_str) == Some(atomic_lifecycle::MIGRATION_ID) {
         use tracing::instrument::WithSubscriber;
         let diagnostics = tracing_subscriber::fmt()
             .with_ansi(false)
@@ -245,7 +245,7 @@ enum LifecycleCommand<'a> {
 impl<'a> LifecycleCommand<'a> {
     fn parse(arguments: &'a [String]) -> Result<Self> {
         let values = arguments.iter().map(String::as_str).collect::<Vec<_>>();
-        use lifecycle_v2::MIGRATION_ID;
+        use atomic_lifecycle::MIGRATION_ID;
         match values.as_slice() {
             ["--migration-plan", MIGRATION_ID] => Ok(Self::Plan),
             ["--migration-status", MIGRATION_ID] => Ok(Self::Status),
@@ -274,8 +274,8 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
 
     let command = LifecycleCommand::parse(arguments)?;
     let name = migration_database_name()?;
-    let operator = || cma_service_migrations::operator_role(&name, lifecycle_v2::LEDGER);
-    let writer = || lifecycle_v2::role(&name, true);
+    let operator = || cma_service_migrations::operator_role(&name, atomic_lifecycle::LEDGER);
+    let writer = || atomic_lifecycle::role(&name, true);
     match command {
         PrintRole => return serde_json::to_value(writer()).map_err(|_| "role encoding"),
         PrintOperatorRole => return serde_json::to_value(operator()).map_err(|_| "role encoding"),
@@ -293,9 +293,9 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
         writer()
     };
     let required = match command {
-        Plan => lifecycle_v2::role(&name, false),
+        Plan => atomic_lifecycle::role(&name, false),
         Status => doc! {"privileges": [
-            {"resource": {"db": &name, "collection": lifecycle_v2::LEDGER}, "actions": ["find"]},
+            {"resource": {"db": &name, "collection": atomic_lifecycle::LEDGER}, "actions": ["find"]},
         ]},
         _ => permitted.clone(),
     };
@@ -304,13 +304,13 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
     if mode == MongoAuthorityMode::Isolated {
         verify_lifecycle_role_scope(&status, &permitted)?;
     }
-    let runner = lifecycle_v2::runner(&database).await?;
-    let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID)?;
+    let runner = atomic_lifecycle::runner(&database).await?;
+    let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID)?;
     match command {
-        Plan => lifecycle_v2::plan(&runner).await,
+        Plan => atomic_lifecycle::plan(&runner).await,
         Status => runner.status(manifest).await,
         Apply(checksum, image) => {
-            lifecycle_v2::apply(
+            atomic_lifecycle::apply(
                 &runner,
                 checksum,
                 Release {
@@ -375,7 +375,7 @@ fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
         assert!(is_command(&arguments));
         LifecycleCommand::parse(&arguments).map(|command| format!("{command:?}"))
     };
-    let id = lifecycle_v2::MIGRATION_ID;
+    let id = atomic_lifecycle::MIGRATION_ID;
     for (arguments, expected) in [
         (vec!["--migration-plan", id], Plan),
         (vec!["--migration-status", id], Status),

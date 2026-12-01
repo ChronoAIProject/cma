@@ -32,7 +32,7 @@ async fn indexed_visit_checks_every_source_against_the_unchanged_active_store() 
         rows.iter().map(SourceRow::ordering).collect::<Vec<_>>(),
         expected
     );
-    let ledger = Ledger::open(
+    let ledger = Ledger::open_historical_fixture(
         fixture.root.join("active"),
         fixture.config.clone(),
         false,

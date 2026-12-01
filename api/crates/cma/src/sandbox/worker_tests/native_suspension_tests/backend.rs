@@ -4,11 +4,17 @@ mod recovery;
 mod reopen_fixture;
 mod retained_policy;
 mod retirement;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+mod typed_mutations;
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
 pub(super) use retirement::RetirementProbePause;
+use std::collections::BTreeSet;
+
+type ReopenedConversation = (RuntimeHandle, AgentSlot, String);
 
 #[derive(Clone)]
 struct Row {
@@ -34,6 +40,7 @@ pub(super) struct NativeBackend {
     pub reject_reopen: Arc<AtomicBool>,
     pub fail_reopen_transiently: Arc<AtomicBool>,
     pub reopen_output: Arc<reopen_fixture::StartupOutput>,
+    reopened_conversations: Arc<Mutex<BTreeSet<ReopenedConversation>>>,
     pub adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub hold_reopen: Arc<AtomicBool>,
     pub reopen_entered: Arc<Notify>,
@@ -363,27 +370,6 @@ impl HostedBackend for NativeBackend {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
         }
-        if matches!(request, RequestFrame::CloseAgent(_))
-            && self.fail_close_transiently.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "fixture close was interrupted".into(),
-            ));
-        }
-        if matches!(request, RequestFrame::PrepareWorkspace(_))
-            && self.interrupted_workspace.load(Ordering::SeqCst)
-        {
-            self.calls.push("workspace-indeterminate");
-            return Ok(ResponseFrame::Failure(layer3_adapter::wire::WireFailure {
-                operation: WireOperation::PrepareWorkspace,
-                code: "workspace_prepare_outcome_unknown".into(),
-                detail: "staged preparation has no completed identity metadata".into(),
-                retryable: false,
-            }));
-        }
-        if matches!(request, RequestFrame::Credential(_)) {
-            self.credential_delivery_fault()?;
-        }
         let mut response = self
             .inner
             .exchange(&self.pod(handle).await?, request)
@@ -395,30 +381,37 @@ impl HostedBackend for NativeBackend {
         }
         Ok(response)
     }
-    async fn open_agent(
+
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.exchange_typed_mutation(handle, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        worktree_path: &str,
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        if let Some(native) = &resume {
-            self.before_reopen(native, &updates).await?;
-        }
-        let (mut channel, receipt) = self
-            .inner
-            .open_agent(&self.pod(handle).await?, launch, resume, settings, updates)
-            .await?;
-        let original = channel.input;
-        let inputs = self.inputs.clone();
-        channel.input = layer3_adapter::ConversationInputSender::spawn(8, move |input| {
-            inputs.lock().unwrap().push(input.clone());
-            let original = original.clone();
-            async move { original.send(input).await }
-        });
-        Ok((channel, receipt))
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        self.attach_typed_agent(
+            handle,
+            slot,
+            authority_fence,
+            conversation_id,
+            worktree_path,
+            settings,
+            updates,
+        )
+        .await
     }
+
     async fn probe_retirement_receiver(
         &self,
         handle: &RuntimeHandle,

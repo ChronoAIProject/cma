@@ -68,7 +68,7 @@ async fn desktop_service(
     a.profile.content.isolated_agent = isolated;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.work.ready_at.clone());
     store.create_agent(a).await.unwrap();
     DesktopService::new(
         AgentReadService::new(store.clone(), Arc::new(Resources)).with_sessions(store),
@@ -135,7 +135,6 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
     let id = AgentId("agt_test".into());
     for sandbox_status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Reviving,
         SandboxStatus::Paused,
@@ -146,7 +145,10 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
             AgentStatus::Working,
             AgentStatus::WaitingApproval,
             AgentStatus::Paused,
+            AgentStatus::Stopping,
             AgentStatus::Stopped,
+            AgentStatus::Restarting,
+            AgentStatus::Deleting,
             AgentStatus::Failed,
             AgentStatus::Deleted,
         ] {

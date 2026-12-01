@@ -4,11 +4,11 @@ use layer3_adapter::SandboxSpec;
 use tokio::time::Instant;
 
 #[path = "reconciliation_sweep_fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 use fixtures::{sandbox, setup, Failure, Output};
 
 #[path = "reconciliation_sweep_policy_tests.rs"]
-mod policy_tests;
+pub(super) mod policy_tests;
 
 async fn complete(reconciler: &SandboxReconciler) -> usize {
     for attempt in 1..=30 {
@@ -22,7 +22,6 @@ async fn complete(reconciler: &SandboxReconciler) -> usize {
 #[tokio::test(start_paused = true)]
 async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates() {
     let (store, reconciler) = setup(8, Duration::from_secs(2)).await;
-    let reconciler = reconciler.with_runtime_version("fixture-image".into());
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -379,7 +378,7 @@ mod binding_tests;
 mod binding_observation;
 
 #[path = "reconciliation_schedule_tests.rs"]
-mod schedule_tests;
+pub(super) mod schedule_tests;
 
 #[path = "reconciliation_opportunity_tests.rs"]
 mod opportunity_tests;
@@ -394,4 +393,98 @@ mod recovery_tests;
 mod supervision_tests;
 
 #[path = "reconciliation_cadence_tests.rs"]
-mod cadence_tests;
+pub(super) mod cadence_tests;
+
+pub(super) async fn cold_sweep_and_retirement_authority() {
+    use crate::store::native_cold_pool_retirements::{
+        tests::binding, MongoColdPoolRetirements, Phase,
+    };
+    use mongodb::bson::{doc, Bson, DateTime, Document};
+
+    let (db, _, _) = fixtures::mongo::traced_mongo().await;
+    let rows = db.collection::<Document>("native_cold_pool_retirements");
+    let store = MongoColdPoolRetirements::open(&db, "fixture");
+    let lease = store.claim_sweep_for("fixture-a").await.unwrap().unwrap();
+    let sweep_key = doc! {"_id": {"deployment": "fixture", "leader": true}};
+    let binding = binding();
+    let row = store
+        .claim_retirement(&lease, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = doc! {"_id": {"deployment": "fixture", "config_sha256": &binding.config_sha256, "pool_uid": &binding.uid}};
+    let original = rows.find_one(key.clone()).await.unwrap().unwrap();
+    assert!(store.record(&row, Phase::Marking, true).await.unwrap());
+    let deferred = rows.find_one(key.clone()).await.unwrap();
+    assert!(store
+        .claim_retirement(&lease, &binding)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
+    assert_eq!(rows.find_one(key.clone()).await.unwrap(), deferred);
+
+    for invalid in [
+        doc! {"lease_until": [DateTime::from_millis(0)]},
+        doc! {"lease_until": Bson::MaxKey},
+        doc! {"due_at": Bson::Null},
+        doc! {"lease_owner": ["fixture-a"]},
+        doc! {"lease_generation": [1_i64]},
+        doc! {"phase": ["marking"]},
+        doc! {"document_schema_version": [1_i64]},
+    ] {
+        let mut damaged = original.clone();
+        damaged.extend(invalid);
+        rows.replace_one(key.clone(), &damaged).await.unwrap();
+        assert!(store.claim_retirement(&lease, &binding).await.is_err());
+        assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
+        assert_eq!(rows.find_one(key.clone()).await.unwrap(), Some(damaged));
+    }
+    rows.replace_one(key, original).await.unwrap();
+    let saved = rows.find_one(sweep_key.clone()).await.unwrap().unwrap();
+    let past = DateTime::from_millis(0);
+    for invalid in [
+        doc! {"lease_until": 0_i64},
+        doc! {"lease_until": [past]},
+        doc! {"due_at": Bson::Null},
+        doc! {"due_at": "expired"},
+        doc! {"document_schema_version": [1_i64]},
+    ] {
+        let mut damaged = saved.clone();
+        damaged.extend(doc! {"lease_until": past, "due_at": past});
+        damaged.extend(invalid);
+        rows.replace_one(sweep_key.clone(), &damaged).await.unwrap();
+        assert!(!store.current(&lease).await.unwrap());
+        assert!(store.advance(&lease, Some("fixture-pool")).await.is_err());
+        assert!(store.claim_sweep_for("fixture-b").await.unwrap().is_none());
+        assert_eq!(
+            rows.find_one(sweep_key.clone()).await.unwrap(),
+            Some(damaged)
+        );
+    }
+    let mut expired = saved;
+    let predecessor_generation = expired.get_i64("generation").unwrap();
+    expired.extend(doc! {"lease_until": past, "due_at": past});
+    rows.replace_one(sweep_key.clone(), expired).await.unwrap();
+    let successor = store.claim_sweep_for("fixture-b").await.unwrap().unwrap();
+    let claimed = rows.find_one(sweep_key).await.unwrap().unwrap();
+    assert_eq!(
+        claimed.get_i64("generation").unwrap(),
+        predecessor_generation + 1
+    );
+    assert_eq!(claimed.get_str("lease_owner").unwrap(), "fixture-b");
+    assert!(store.current(&successor).await.unwrap());
+    assert!(!store.current(&lease).await.unwrap());
+    assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
+    let resumed = store
+        .claim_retirement(&successor, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.phase, Phase::Marking);
+    assert!(store
+        .record(&resumed, Phase::Removing, false)
+        .await
+        .unwrap());
+    db.drop().await.unwrap();
+}

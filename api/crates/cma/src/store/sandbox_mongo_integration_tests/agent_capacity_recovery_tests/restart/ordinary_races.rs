@@ -2,6 +2,7 @@
 use super::ordinary::{loss_handler, loss_identity, real_router, runtime_target, segmented_agent};
 use super::*;
 use crate::store::agent_log_segments::{incarnation, publication};
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use mongodb::bson;
 use tokio::sync::Mutex;
 
@@ -167,9 +168,17 @@ async fn run_path(
         }
         ReconnectPath::ReconcileSweep => {
             let worker = later::support::worker(store, router);
+            let connections = worker.scoped_connections(Arc::new(store.clone()));
+            let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+            let scope = WorkScope {
+                member_instance_id: "current-restart",
+                protocol: PROTOCOL_VERSION,
+                buckets: &buckets,
+                placement_revision: 1,
+            };
             assert_eq!(
-                worker
-                    .reconcile_connections(SystemTime::now())
+                connections
+                    .reconcile_in(&scope, SystemTime::now())
                     .await
                     .unwrap(),
                 0
@@ -209,7 +218,7 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
         run_path(&store, &agent, router, path).await;
         let after = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(after.status, AgentStatus::Failed);
-        assert_eq!(after.work.step, AgentWorkStep::None);
+        assert!(after.work.is_settled());
         assert_eq!(after.revision, agent.revision + 1);
         assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
         client.database(&name).drop().await.unwrap();
@@ -233,10 +242,9 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
             });
             run_path(&store, &agent, router, path).await;
             let after = store.get_agent(&agent.id).await.unwrap().unwrap();
-            assert_eq!(
-                after.work.step,
-                AgentWorkStep::None,
-                "stale Ordinary decision must never schedule PublishConnection after concurrent admission"
+            assert!(
+                after.work.is_settled(),
+                "stale Ordinary decision must never admit connection work after concurrent admission"
             );
             assert_eq!(after.revision, agent.revision + 1);
             assert_eq!(

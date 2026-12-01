@@ -1,255 +1,187 @@
-use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
-use sha2::{Digest, Sha256};
+use layer3_adapter::{
+    CheckpointReceipt, HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
+    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt,
+    HomeSnapshotExportReceipt, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest,
+    HomeSnapshotViewObservation, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt,
+    WriterState,
+};
 
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
 use crate::sandbox::store::{
-    SandboxCheckpointAgentGuard, SandboxCheckpointMutation, SandboxLifecycleAgentMutation,
-    SandboxLifecycleAgentScope, SandboxLifecycleCommand, SandboxLifecycleCommandStore,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
+    validate_lifecycle_mutation, SandboxCheckpointAgentGuard, SandboxCheckpointMutation,
+    SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+    SandboxLifecycleMutation, SandboxMutationGuard,
 };
 use crate::sandbox::{
-    AgentLogKind, AgentStatus, SandboxCheckpointConversation, SandboxCheckpointRef,
-    SandboxEventKind, SandboxLifecycleOperation, SandboxPausePhase, SandboxWorkState,
-    SandboxWorkStep,
+    AgentLogKind, AgentStatus, SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan,
+    SandboxBackgroundCheckpointProgress, SandboxCheckpointRef, SandboxEventKind, SandboxHome,
 };
 
 const LATER: &str = "2026-09-05T00:31:00Z";
-const LEASE_END: &str = "2026-09-05T00:45:00Z";
+const EXPIRES: &str = "2026-09-05T00:45:00Z";
+const HOLDER: &str = "background-worker";
 
 #[tokio::test]
-async fn pause_cancellation_fences_inflight_checkpoint_publication_and_preserves_retirement_debt() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for(&agents, 1));
-    let token = claimed
-        .lifecycle
-        .operation
-        .as_ref()
-        .unwrap()
-        .authority()
-        .writer_resume_token
-        .clone();
+async fn pause_fences_inflight_checkpoint_publication_and_preserves_export_cleanup() {
+    let (store, claimed, _) = export_fixture().await;
+    let mutation = checkpoint_mutation(&claimed);
+    let mut pausing = claimed.clone();
+    let lease = operation(&claimed, MajorOpKind::PauseSandbox);
+    pausing.begin_pause(NOW.into(), None, lease).unwrap();
     store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            claimed.id.clone(),
-            claimed.owner.clone(),
-            LATER.into(),
-            crate::sandbox::SandboxReviveCause::TriggerLaunch,
-        ))
-        .await
-        .unwrap();
+        .lock()
+        .sandboxes
+        .insert(pausing.id.clone(), pausing.clone());
     assert_eq!(
         store.publish_sandbox_checkpoint(mutation).await,
         Err(SandboxStoreError::Conflict)
     );
-    let mut canceling = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
-    assert!(matches!(
-        canceling.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::ResumeWriters,
-            ..
-        })
-    ));
-    assert!(canceling.lifecycle.checkpoints.latest.is_none());
-    canceling.begin_retirement(LATER.into()).unwrap();
-    assert_eq!(
-        canceling
-            .lifecycle
-            .checkpoint_capture
-            .as_ref()
-            .unwrap()
-            .authority
-            .writer_resume_token,
-        token
-    );
-}
-
-#[tokio::test]
-async fn retried_pause_authority_requires_complete_pause_and_revive() {
-    let (_, mut claimed, _) = pause_fixture().await;
-    let lease = claimed.work.lease.as_ref().unwrap().clone();
-    claimed
-        .retry_lifecycle_after_writer_resume(LATER.into(), &lease.holder, lease.fence, NOW.into())
-        .unwrap();
-    let before = claimed.clone();
-    assert!(!claimed.can_cancel_pause());
-    assert!(claimed.request_pause_cancellation(LATER.into()).is_err());
-    assert_eq!(claimed, before);
-}
-
-#[tokio::test]
-async fn checkpoint_publication_is_complete_guarded_and_gap_free() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let checkpoint = checkpoint_for(&agents, 1);
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint.clone());
-
-    store.publish_sandbox_checkpoint(mutation).await.unwrap();
-
     let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
+    assert_eq!(stored, pausing);
+    assert!(stored.lifecycle.checkpoints.latest.is_none());
     assert_eq!(
-        stored.lifecycle.checkpoints.latest,
-        Some(checkpoint.clone())
-    );
-    assert!(matches!(
-        stored.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::PauseAgents,
-            checkpoint_epoch: Some(1),
-            ..
-        })
-    ));
-    let events = store.sandbox_events(&stored.id, 0, 10).await.unwrap();
-    assert_eq!(events.len(), 2);
-    assert_eq!(
-        events[1].kind,
-        SandboxEventKind::CheckpointSealed {
-            object_reference: checkpoint.object_reference,
-        }
+        stored.lifecycle.background_checkpoint,
+        claimed.lifecycle.background_checkpoint
     );
 }
 
 #[tokio::test]
-async fn checkpoint_publication_rejects_an_incomplete_conversation_set_atomically() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let checkpoint = checkpoint_for(&agents[..1], 1);
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint);
-    let before = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
-
-    assert_eq!(
-        store.publish_sandbox_checkpoint(mutation).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(store.get_sandbox(&claimed.id).await.unwrap(), Some(before));
-    assert_eq!(
-        store
-            .sandbox_events(&claimed.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn lifecycle_checkpoint_accepts_an_exact_empty_live_agent_set() {
-    let store = InMemorySandboxStore::default();
-    let mut value = sandbox();
-    value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    store.create_sandbox(value.clone()).await.unwrap();
+async fn abandoned_export_claim_cannot_publish_under_replacement_custody() {
+    let (store, claimed, _) = export_fixture().await;
+    let mutation = checkpoint_mutation(&claimed);
+    let mut replacement = claimed.clone();
+    replacement
+        .claim_background_checkpoint(
+            "replacement-worker".into(),
+            EXPIRES.into(),
+            "2026-09-05T00:46:00Z".into(),
+        )
+        .unwrap();
     store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            value.id.clone(),
-            value.owner,
-            NOW.into(),
-            None,
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&value.id, "worker", NOW.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
-
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(&claimed, &[], checkpoint_for(&[], 1)))
-        .await
-        .unwrap();
-
-    let stored = store.get_sandbox(&value.id).await.unwrap().unwrap();
-    assert_eq!(
-        stored.lifecycle.checkpoints.latest.unwrap().conversations,
-        []
-    );
-}
-
-#[tokio::test]
-async fn checkpoint_metadata_retains_only_the_latest_complete_generation() {
-    let store = InMemorySandboxStore::default();
-    let mut value = sandbox();
-    value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    store.create_sandbox(value.clone()).await.unwrap();
-    let mut agents = vec![
-        agent("agt_a", "conversation-a", 0),
-        agent("agt_b", "conversation-b", 0),
-    ];
-    for agent in &mut agents {
-        agent.revision = 1;
-        store.create_agent(agent.clone()).await.unwrap();
-    }
-
-    for epoch in 1..=3 {
-        let current = store.get_sandbox(&value.id).await.unwrap().unwrap();
-        let checkpoint = checkpoint_for(&agents, epoch);
-        let mut next = current.clone();
-        next.lifecycle
-            .checkpoints
-            .publish(checkpoint.clone())
-            .unwrap();
-        next.revision += 1;
-        next.updated_at = NOW.into();
-        store
-            .publish_sandbox_checkpoint(SandboxCheckpointMutation {
-                guard: SandboxMutationGuard::capture(&current),
-                agents: agents
-                    .iter()
-                    .map(SandboxCheckpointAgentGuard::capture)
-                    .collect(),
-                nonblocking: false,
-                checkpoint,
-                sandbox: next,
-                appended_at: NOW.into(),
-            })
-            .await
-            .unwrap();
-    }
-
-    let state = store.lock();
-    assert_eq!(state.checkpoints.len(), 1);
-    assert_eq!(
-        state
-            .checkpoints
-            .values()
-            .map(|checkpoint| checkpoint.epoch)
-            .collect::<std::collections::BTreeSet<_>>(),
-        [3].into_iter().collect()
-    );
-}
-
-#[tokio::test]
-async fn checkpoint_rejects_a_completed_agent_change_since_capture() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for(&agents, 1));
-    let mut changed = agents[0].clone();
-    changed.revision += 1;
-    changed.updated_at = LATER.into();
-    store.save_agent(agents[0].revision, changed).await.unwrap();
-
+        .lock()
+        .sandboxes
+        .insert(replacement.id.clone(), replacement.clone());
     assert_eq!(
         store.publish_sandbox_checkpoint(mutation).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
         store.get_sandbox(&claimed.id).await.unwrap(),
-        Some(claimed.clone())
-    );
-    assert!(store.lock().checkpoints.is_empty());
-    assert_eq!(
-        store
-            .sandbox_events(&claimed.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
+        Some(replacement)
     );
 }
 
 #[tokio::test]
-async fn checkpoint_rejects_new_log_content_even_without_an_agent_revision_change() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for(&agents, 1));
+async fn checkpoint_publication_is_complete_guarded_and_gap_free() {
+    let (store, claimed, agents) = export_fixture().await;
+    let mutation = checkpoint_mutation(&claimed);
+    let checkpoint = mutation.checkpoint.clone();
+    store
+        .publish_sandbox_checkpoint(mutation.clone())
+        .await
+        .unwrap();
+    let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
+    assert_eq!(stored.lifecycle.checkpoints.latest, Some(checkpoint));
+    assert!(capture(&stored).progress.published);
+    assert_eq!(stored.revision, claimed.revision + 1);
+    assert_eq!(stored.status, SandboxStatus::Active);
+    assert_eq!(
+        store.publish_sandbox_checkpoint(mutation).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    for agent in agents {
+        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    }
+}
+
+#[tokio::test]
+async fn checkpoint_publication_rejects_an_incomplete_conversation_set_atomically() {
+    let (store, claimed, _) = export_fixture().await;
+    let mut mutation = checkpoint_mutation(&claimed);
+    mutation.checkpoint.conversations.pop();
+    assert!(store.publish_sandbox_checkpoint(mutation).await.is_err());
+    assert_eq!(store.get_sandbox(&claimed.id).await.unwrap(), Some(claimed));
+    assert!(store.lock().checkpoints.is_empty());
+}
+
+#[tokio::test]
+async fn background_checkpoint_accepts_an_exact_empty_captured_agent_set() {
+    let store = InMemorySandboxStore::default();
+    let mut current = uploaded(active(), &[]);
+    claim(&mut current);
+    store
+        .lock()
+        .sandboxes
+        .insert(current.id.clone(), current.clone());
+    store
+        .publish_sandbox_checkpoint(checkpoint_mutation(&current))
+        .await
+        .unwrap();
+    let stored = store.get_sandbox(&current.id).await.unwrap().unwrap();
+    assert!(stored
+        .lifecycle
+        .checkpoints
+        .latest
+        .unwrap()
+        .conversations
+        .is_empty());
+}
+
+#[tokio::test]
+async fn checkpoint_metadata_retains_only_the_latest_complete_generation() {
+    let store = InMemorySandboxStore::default();
+    let mut value = active();
+    let agents = seed_agents(&store).await;
+    for epoch in 1..=3 {
+        value = uploaded(value, &agents);
+        claim(&mut value);
+        store
+            .lock()
+            .sandboxes
+            .insert(value.id.clone(), value.clone());
+        let request = checkpoint_mutation(&value);
+        assert_eq!(request.checkpoint.epoch, epoch);
+        store.publish_sandbox_checkpoint(request).await.unwrap();
+        value = store.get_sandbox(&value.id).await.unwrap().unwrap();
+        claim(&mut value);
+        let fence = capture(&value).work.lease.as_ref().unwrap().fence;
+        value
+            .complete_background_checkpoint_cleanup(HOLDER, fence, NOW.into())
+            .unwrap();
+        assert_eq!(
+            value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
+            epoch
+        );
+    }
+    let state = store.lock();
+    assert_eq!(state.checkpoints.len(), 1);
+    assert_eq!(state.checkpoints.values().next().unwrap().epoch, 3);
+}
+
+#[tokio::test]
+async fn frozen_checkpoint_survives_an_agent_revision_change_since_capture() {
+    let (store, claimed, agents) = export_fixture().await;
+    let mutation = checkpoint_mutation(&claimed);
+    let mut changed = agents[0].clone();
+    changed.revision += 1;
+    changed.updated_at = LATER.into();
+    store
+        .save_agent(agents[0].revision, changed.clone())
+        .await
+        .unwrap();
+    let expected = mutation.checkpoint.clone();
+    store.publish_sandbox_checkpoint(mutation).await.unwrap();
+    assert_eq!(store.get_agent(&changed.id).await.unwrap(), Some(changed));
+    let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
+    assert_eq!(stored.lifecycle.checkpoints.latest, Some(expected));
+}
+
+#[tokio::test]
+async fn frozen_checkpoint_does_not_rewind_new_log_content() {
+    let (store, claimed, agents) = export_fixture().await;
+    let mutation = checkpoint_mutation(&claimed);
     store
         .append_agent_log(
             &agents[0].id,
@@ -267,7 +199,29 @@ async fn checkpoint_rejects_new_log_content_even_without_an_agent_revision_chang
         .unwrap()
         .conversation
         .last_seq += 1;
+    let logs = store.agent_log(&agents[0].id, 0, 10).await.unwrap();
+    store.publish_sandbox_checkpoint(mutation).await.unwrap();
+    assert_eq!(store.agent_log(&agents[0].id, 0, 10).await.unwrap(), logs);
+    assert_eq!(
+        store
+            .get_agent(&agents[0].id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conversation
+            .last_seq,
+        2
+    );
+}
 
+#[tokio::test]
+async fn background_checkpoint_rejects_live_capture_guards() {
+    let (store, claimed, agents) = export_fixture().await;
+    let mut mutation = checkpoint_mutation(&claimed);
+    mutation.agents = agents
+        .iter()
+        .map(SandboxCheckpointAgentGuard::capture)
+        .collect();
     assert_eq!(
         store.publish_sandbox_checkpoint(mutation).await,
         Err(SandboxStoreError::Conflict)
@@ -277,33 +231,11 @@ async fn checkpoint_rejects_new_log_content_even_without_an_agent_revision_chang
 }
 
 #[tokio::test]
-async fn checkpoint_rejects_duplicate_or_missing_capture_guards() {
-    for duplicate in [false, true] {
-        let (store, claimed, agents) = pause_fixture().await;
-        let mut mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for(&agents, 1));
-        if duplicate {
-            mutation.agents.push(mutation.agents[0].clone());
-        } else {
-            mutation.agents.pop();
-        }
-        assert_eq!(
-            store.publish_sandbox_checkpoint(mutation).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        assert!(store.lock().checkpoints.is_empty());
-    }
-}
-
-#[tokio::test]
-async fn checkpoint_refuses_corrupt_log_evidence_atomically() {
-    let (store, claimed, agents) = pause_fixture().await;
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for(&agents, 1));
-    store.lock().agent_logs.get_mut(&agents[0].id).unwrap()[0].agent_id = agents[1].id.clone();
-
-    assert_eq!(
-        store.publish_sandbox_checkpoint(mutation).await,
-        Err(SandboxStoreError::SequenceConflict)
-    );
+async fn checkpoint_refuses_corrupt_archive_evidence_atomically() {
+    let (store, claimed, _) = export_fixture().await;
+    let mut mutation = checkpoint_mutation(&claimed);
+    mutation.checkpoint.conversations[0].archive_sha256 = "d".repeat(64);
+    assert!(store.publish_sandbox_checkpoint(mutation).await.is_err());
     assert_eq!(store.get_sandbox(&claimed.id).await.unwrap(), Some(claimed));
     assert!(store.lock().checkpoints.is_empty());
 }
@@ -311,31 +243,14 @@ async fn checkpoint_refuses_corrupt_log_evidence_atomically() {
 #[tokio::test]
 async fn all_live_agent_transition_and_logs_commit_atomically() {
     let (store, claimed, agents) = pause_fixture().await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", LATER.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
     let mutation = pause_agents_mutation(&claimed, &agents);
 
     store.commit_sandbox_lifecycle(mutation).await.unwrap();
 
     let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
-    assert!(matches!(
-        stored.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::TeardownRuntime,
-            ..
-        })
-    ));
+    assert_eq!(stored.status, SandboxStatus::Pausing);
+    assert_eq!(stored.in_flight_operation(), claimed.in_flight_operation());
+    assert_eq!(stored.lifecycle.home, claimed.lifecycle.home);
     for original in agents {
         let parked = store.get_agent(&original.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
@@ -359,19 +274,6 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
 #[tokio::test]
 async fn stale_agent_revision_leaves_every_aggregate_and_event_unchanged() {
     let (store, claimed, agents) = pause_fixture().await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", LATER.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
     let mut mutation = pause_agents_mutation(&claimed, &agents);
     mutation.agents[1].expected_revision += 1;
     let before_sandbox = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
@@ -407,19 +309,6 @@ async fn stale_agent_revision_leaves_every_aggregate_and_event_unchanged() {
 #[tokio::test]
 async fn all_live_scope_rejects_a_partial_agent_set() {
     let (store, claimed, agents) = pause_fixture().await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", LATER.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
     let mut mutation = pause_agents_mutation(&claimed, &agents);
     mutation.agents.pop();
 
@@ -438,19 +327,6 @@ async fn all_live_scope_rejects_a_partial_agent_set() {
 #[tokio::test]
 async fn lifecycle_phase_rejects_unrelated_sandbox_changes() {
     let (store, claimed, agents) = pause_fixture().await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", LATER.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
     let mut mutation = pause_agents_mutation(&claimed, &agents);
     mutation.sandbox.last_activity_at = LATER.into();
 
@@ -493,23 +369,17 @@ async fn sandbox_agent_reads_are_scoped_and_cursor_bounded() {
     );
 }
 
-async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
-    let store = InMemorySandboxStore::default();
-    let mut value = sandbox();
-    value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    store.create_sandbox(value.clone()).await.unwrap();
-
+async fn seed_agents(store: &InMemorySandboxStore) -> Vec<Agent> {
     let mut agents = vec![
         agent("agt_a", "conversation-a", 1),
         agent("agt_b", "conversation-b", 1),
     ];
-    for value in &mut agents {
-        value.revision = 1;
-        store.create_agent(value.clone()).await.unwrap();
+    for agent in &mut agents {
+        agent.revision = 1;
+        store.create_agent(agent.clone()).await.unwrap();
         store
             .append_agent_log(
-                &value.id,
+                &agent.id,
                 NOW.into(),
                 AgentLogKind::AgentMessage {
                     content: "prior output".into(),
@@ -518,80 +388,240 @@ async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
             .await
             .unwrap();
     }
-    store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            value.id.clone(),
-            value.owner,
-            NOW.into(),
-            None,
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&value.id, "worker", NOW.into(), LEASE_END.into())
-        .await
-        .unwrap()
-        .unwrap();
-    (store, claimed, agents)
+    agents
 }
 
-fn checkpoint_for(agents: &[Agent], epoch: u64) -> SandboxCheckpointRef {
-    let captures = agents
-        .iter()
-        .map(|agent| {
-            let archive = format!("archive-{}-{epoch}", agent.id).into_bytes();
-            SandboxCheckpointConversation::new(
-                agent.id.clone(),
-                agent.conversation.conversation_id.clone().unwrap(),
-                ConversationSnapshot {
-                    conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                    archive_sha256: format!("{:x}", Sha256::digest(&archive)),
-                    archive,
-                },
-            )
-            .unwrap()
-        })
-        .collect::<Vec<_>>();
-    SandboxCheckpointRef::seal(
-        &CheckpointReceipt {
-            epoch,
-            object_reference: format!("checkpoints/{epoch}"),
-            sha256: format!("{epoch:064x}"),
-            writers: WriterState::Held,
-        },
-        &captures,
-        NOW,
+async fn export_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
+    let store = InMemorySandboxStore::default();
+    let agents = seed_agents(&store).await;
+    let mut value = uploaded(active(), &agents);
+    claim(&mut value);
+    store
+        .lock()
+        .sandboxes
+        .insert(value.id.clone(), value.clone());
+    (store, value, agents)
+}
+
+fn operation(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        value.operation_lease(),
+        format!("{}-lifecycle", value.id),
+        kind,
+        "worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
     )
     .unwrap()
 }
 
-fn checkpoint_mutation(
-    claimed: &Sandbox,
-    agents: &[Agent],
-    checkpoint: SandboxCheckpointRef,
-) -> SandboxCheckpointMutation {
-    let mut next = claimed.clone();
-    let lease = claimed.work.lease.as_ref().unwrap();
-    next.publish_lifecycle_checkpoint(checkpoint.clone(), &lease.holder, lease.fence, NOW.into())
+async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
+    let store = InMemorySandboxStore::default();
+    let mut value = active();
+    let lease = operation(&value, MajorOpKind::PauseSandbox);
+    value.begin_pause(NOW.into(), None, lease).unwrap();
+    let agents = seed_agents(&store).await;
+    store
+        .lock()
+        .sandboxes
+        .insert(value.id.clone(), value.clone());
+    (store, value, agents)
+}
+
+fn checkpoint_mutation(current: &Sandbox) -> SandboxCheckpointMutation {
+    let checkpoint = sealed(current);
+    let mut sandbox = current.clone();
+    let lease = capture(current).work.lease.as_ref().unwrap();
+    sandbox
+        .publish_background_checkpoint(checkpoint.clone(), &lease.holder, lease.fence, NOW.into())
         .unwrap();
     SandboxCheckpointMutation {
-        guard: SandboxMutationGuard::capture(claimed),
-        agents: agents
-            .iter()
-            .map(SandboxCheckpointAgentGuard::capture)
-            .collect(),
-        nonblocking: false,
+        guard: SandboxMutationGuard::capture(current),
+        agents: Vec::new(),
+        nonblocking: true,
         checkpoint,
-        sandbox: next,
+        sandbox,
         appended_at: NOW.into(),
     }
 }
 
+fn active() -> Sandbox {
+    let mut value = sandbox();
+    value.runtime.as_mut().unwrap().provision_generation = Some(4);
+    value.lifecycle.runtime_generation_high_water = 4;
+    let mut home = SandboxHome::reserve(
+        &value.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "cma-home-v1".into(),
+            capacity_gib: 64,
+            template_name: "seed".into(),
+            template_generation: "seed-uid".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "retained-home".into(),
+        storage_generation: "original-storage-generation".into(),
+    })
+    .unwrap();
+    value.lifecycle.home = Some(Box::new(home));
+    value.revision = 1;
+    value.validate().unwrap();
+    value
+}
+
+fn plan(value: &Sandbox, agents: &[Agent]) -> SandboxBackgroundCheckpointPlan {
+    let epoch = value.next_checkpoint_epoch().unwrap();
+    SandboxBackgroundCheckpointPlan {
+        snapshot: HomeSnapshotRequest {
+            capture_id: format!("{}-checkpoint-{epoch}", value.id),
+            epoch,
+            home: value.lifecycle.home.as_ref().unwrap().attachment().unwrap(),
+            snapshot_class: "cma-home-v1".into(),
+        },
+        runtime: value.runtime.clone().unwrap(),
+        conversations: agents
+            .iter()
+            .map(|agent| HomeSnapshotConversationIdentity {
+                agent_id: agent.id.to_string(),
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+            })
+            .collect(),
+        image: format!("registry/runtime@sha256:{}", "a".repeat(64)),
+    }
+}
+
+fn capture(value: &Sandbox) -> &SandboxBackgroundCheckpoint {
+    value.lifecycle.background_checkpoint.as_deref().unwrap()
+}
+
+fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
+    SandboxLifecycleMutation {
+        guard: SandboxMutationGuard::capture(current),
+        appended_at: next.updated_at.clone(),
+        sandbox: next,
+        agents: vec![],
+        agent_scope: SandboxLifecycleAgentScope::Touched,
+        events: Vec::new(),
+    }
+}
+
+fn begin(value: &mut Sandbox, agents: &[Agent]) {
+    let current = value.clone();
+    value
+        .begin_background_checkpoint(plan(value, agents), NOW.into())
+        .unwrap();
+    validate_lifecycle_mutation(&current, &[], &mutation(&current, value.clone())).unwrap();
+}
+
+fn claim(value: &mut Sandbox) -> u64 {
+    let current = value.clone();
+    value
+        .claim_background_checkpoint(HOLDER.into(), NOW.into(), EXPIRES.into())
+        .unwrap();
+    validate_lifecycle_mutation(&current, &[], &mutation(&current, value.clone())).unwrap();
+    capture(value).work.lease.as_ref().unwrap().fence
+}
+
+fn advance(value: &mut Sandbox, progress: SandboxBackgroundCheckpointProgress) {
+    let fence = claim(value);
+    let current = value.clone();
+    value
+        .advance_background_checkpoint(progress, HOLDER, fence, NOW.into(), NOW.into())
+        .unwrap();
+    validate_lifecycle_mutation(&current, &[], &mutation(&current, value.clone())).unwrap();
+}
+
+fn snapshot_observation(value: &Sandbox, ready: bool) -> HomeSnapshotObservation {
+    let request = &capture(value).plan.snapshot;
+    HomeSnapshotObservation {
+        receipt: HomeSnapshotReceipt {
+            capture_id: request.capture_id.clone(),
+            request_sha256: request.computed_sha256(),
+            snapshot_reference: "snapshot".into(),
+            snapshot_generation: "original-snapshot-uid".into(),
+        },
+        ready,
+        captured_at: ready.then(|| NOW.into()),
+    }
+}
+
+fn uploaded(mut value: Sandbox, agents: &[Agent]) -> Sandbox {
+    begin(&mut value, agents);
+    let mut progress = capture(&value).progress.clone();
+    progress.snapshot = Some(snapshot_observation(&value, false));
+    advance(&mut value, progress.clone());
+    // Simulate a restart while CSI is still copying.
+    value = serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
+    progress.snapshot = Some(snapshot_observation(&value, true));
+    advance(&mut value, progress.clone());
+    let export = capture(&value).export_request().unwrap();
+    let digest = export.computed_sha256().unwrap();
+    progress.view = Some(HomeSnapshotViewObservation {
+        receipt: HomeSnapshotViewReceipt {
+            request_sha256: digest.clone(),
+            volume_reference: format!("cma-view-{}", &digest[..52]),
+            volume_generation: "view-uid".into(),
+        },
+        bound_volume: None,
+    });
+    advance(&mut value, progress.clone());
+    // The exporter is admitted while the view still awaits a consumer.
+    let job = capture(&value).job_request().unwrap();
+    let digest = job.computed_sha256().unwrap();
+    progress.job = Some(HomeSnapshotExportJobObservation {
+        receipt: HomeSnapshotExportJobReceipt {
+            request_sha256: digest.clone(),
+            pod_reference: format!("cma-export-{}", &digest[..48]),
+            pod_generation: "exporter-uid".into(),
+        },
+        view: progress.view.clone().unwrap(),
+        phase: HomeSnapshotExportJobPhase::Pending,
+    });
+    advance(&mut value, progress.clone());
+    progress.job.as_mut().unwrap().view.bound_volume = Some("derived-pv".into());
+    progress.job.as_mut().unwrap().phase = HomeSnapshotExportJobPhase::Ready;
+    advance(&mut value, progress.clone());
+    progress.uploaded = Some(HomeSnapshotExportReceipt {
+        request_sha256: export.computed_sha256().unwrap(),
+        archive_bytes: 123,
+        checkpoint: CheckpointReceipt {
+            epoch: export.snapshot.epoch,
+            object_reference: format!("home-{}.cma", "b".repeat(64)),
+            sha256: "b".repeat(64),
+            writers: WriterState::Resumed,
+        },
+        conversations: export
+            .conversations
+            .iter()
+            .map(|identity| HomeSnapshotExportConversation {
+                identity: identity.clone(),
+                archive_sha256: "c".repeat(64),
+            })
+            .collect(),
+    });
+    advance(&mut value, progress);
+    value
+}
+
+fn sealed(value: &Sandbox) -> SandboxCheckpointRef {
+    let capture = capture(value);
+    SandboxCheckpointRef::seal_export(
+        &capture.export_request().unwrap(),
+        capture.progress.uploaded.as_ref().unwrap(),
+    )
+    .unwrap()
+}
+
 fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutation {
     let mut next_sandbox = claimed.clone();
-    let lease = claimed.work.lease.as_ref().unwrap();
+    let lease = claimed.in_flight_operation().unwrap();
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     next_sandbox
-        .complete_lifecycle_agent_pause(&lease.holder, lease.fence, LATER.into())
+        .complete_lifecycle_agent_pause(&lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
 
     let mut events = Vec::new();
@@ -599,7 +629,7 @@ fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycl
         .iter()
         .map(|current| {
             let mut next = current.clone();
-            next.transition(AgentStatus::Paused, LATER.into(), None)
+            next.transition(AgentStatus::Paused, NOW.into(), None)
                 .unwrap();
             next.conversation.last_seq += 1;
             let log = AgentLogKind::StatusChanged {
@@ -618,15 +648,12 @@ fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycl
             }
         })
         .collect();
-    events.push(SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    });
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(claimed),
         sandbox: next_sandbox,
         agents: changes,
         agent_scope: SandboxLifecycleAgentScope::AllLive,
-        appended_at: LATER.into(),
+        appended_at: NOW.into(),
         events,
     }
 }

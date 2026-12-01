@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use layer3_adapter::hosted::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
 pub use layer3_adapter::AgentProvider;
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ use super::content_digest;
 use super::validation::validate_commands;
 use super::{PublicValueScanError, PublicValueScanner};
 
-const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME", "NYXID_URL", "NYXID_ACCESS_TOKEN"];
+const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +45,7 @@ impl EnvironmentVariable {
             .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
             || !chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
             || RESERVED_ENVIRONMENT_NAMES.contains(&self.name.as_str())
+            || SERVICE_CREDENTIAL_ENVIRONMENT_NAMES.contains(&self.name.as_str())
             || provider
                 .reserved_environment_names()
                 .contains(&self.name.as_str())
@@ -73,8 +75,8 @@ pub struct SandboxProfileContent {
     /// the deployment's system default image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image: Option<String>,
-    #[serde(default)]
-    pub nyxid_services: Vec<ServiceId>,
+    #[serde(default, rename = "nyxid_services")]
+    pub service_scopes: Vec<ServiceId>,
     pub agent_provider: AgentProvider,
     pub model_access: ModelAccess,
     pub max_workspaces: u8,
@@ -88,6 +90,11 @@ pub struct SandboxProfileContent {
 }
 
 impl SandboxProfileContent {
+    /// The exact service scopes configured in this revision.
+    pub fn service_scopes(&self) -> &[ServiceId] {
+        &self.service_scopes
+    }
+
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
         if !(bounds.min_cpu_millis..=bounds.max_cpu_millis).contains(&self.cpu_millis) {
             return Err(ProfileError::new("cpu_out_of_bounds", "cpu_millis"));

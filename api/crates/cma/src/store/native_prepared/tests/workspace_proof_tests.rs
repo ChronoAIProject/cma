@@ -1,6 +1,7 @@
 use super::super::{workspace_proof, NativePreparedWorkspaceProof};
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 fn prepared_record() -> Record {
     let plan = plan();
@@ -120,6 +121,18 @@ fn workspace_completion_rejects_each_changed_receipt_and_contract_identity() {
     }
 }
 
+pub(super) fn prepared_claim(parent: &Sandbox, holder: &str) -> ActiveOpLease {
+    assert!(matches!(&parent.origin, SandboxOrigin::Lifecycle { .. }));
+    ActiveOpLease::successor(
+        None,
+        format!("create:{}", parent.id),
+        MajorOpKind::ClaimPreparedSandbox,
+        holder.into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap()
+}
+
 fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     let (sandbox_profile, workspace_profile) = actual_profiles(&record.plan);
     let mut parent = crate::store::agent_access_fixtures::sandbox("workspace-proof");
@@ -130,7 +143,9 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     parent.profile = sandbox_profile.clone();
     parent.runtime = record.payload.runtime.clone();
     parent.lifecycle.home = record.payload.home.clone();
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
+    let lease = prepared_claim(&parent, "proof-worker");
+    parent.hydrate_operation_lease(Some(lease));
     parent.credential.delivered = true;
     record.payload.state = WarmSandboxState::Claimed;
     record.ownership = Some(super::super::model::Ownership {
@@ -151,12 +166,14 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     workspace.source = WorkspaceSource::Empty;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.work.execution = Some(record.payload.plan.execution);
-    workspace
-        .work
-        .claim("worker".into(), NOW, LATER.into())
-        .unwrap();
+    workspace.work.next_fence = 2;
+    workspace.work.lease = Some(WorkspaceWorkLease {
+        holder: "worker".into(),
+        fence: 1,
+        expires_at: LATER.into(),
+    });
     (parent, workspace)
 }
 
@@ -170,7 +187,7 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
             .unwrap()
             .is_some()
     );
-    for case in 0..16 {
+    for case in 0..17 {
         let (mut parent, mut workspace) = (parent.clone(), workspace.clone());
         match case {
             0 => parent.owner = SubjectId("another".into()),
@@ -201,8 +218,13 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
             11 => workspace.profile.revision += 1,
             12 => workspace.work.execution.as_mut().unwrap().clone_depth += 1,
             13 => workspace.work.lease = None,
-            14 => workspace.work.step = WorkspaceWorkStep::Setup,
-            _ => workspace.resolved_commit = Some("b".repeat(40)),
+            14 => {
+                let mut lease = parent.operation_lease().unwrap().clone();
+                lease.phase = OpExecPhase::FencingRollback;
+                parent.hydrate_operation_lease(Some(lease));
+            }
+            15 => workspace.resolved_commit = Some("b".repeat(40)),
+            _ => parent.hydrate_operation_lease(None),
         }
         assert!(
             super::super::adoption::workspace_completion(&record, &proof, &parent, &workspace)
@@ -241,6 +263,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .finish_native_prepared_work(&claim, claim.record.clone(), NOW, LATER)
         .await
         .unwrap();
+    open_ready_fixture::install_admission_routing(&store);
     let admission = admission(&store, &plan, "proof-owner", "proof-claim").await;
     let SandboxAdmissionResult::Created(parent) = admit_at(&store, admission, NOW).await.unwrap()
     else {
@@ -259,11 +282,14 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .is_some());
     let mut parent = parent;
     let previous = parent.revision;
-    parent.status = SandboxStatus::Installing;
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent.credential = crate::store::agent_access_fixtures::sandbox("proof").credential;
-    parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
+    let lease = parent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_id, format!("create:{}", parent.id));
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "proof");
     candidate.profile = actual_profiles(&plan).1;
     candidate.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
@@ -273,7 +299,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -350,9 +376,8 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     let expected = claimed.revision;
     let mut next = claimed.clone();
     let fence = next.work.lease.as_ref().unwrap().fence;
-    next.work
-        .advance("proof-worker", fence, WorkspaceWorkStep::None, NOW.into())
-        .unwrap();
+    assert!(next.work.owns("proof-worker", fence));
+    next.work.reset_schedule(NOW.into());
     next.record_resolved_commit(completed.prepare.resolved_commit.clone())
         .unwrap();
     next.transition(WorkspaceStatus::Ready, NOW.into(), None)

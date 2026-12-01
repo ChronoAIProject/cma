@@ -1,11 +1,161 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use layer2_core::sandbox::store::WorkAuthorityProtocol;
+use super::sandbox_mongo::signed;
+use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
 use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 pub(super) mod floor;
+
+fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, SandboxStoreError> {
+    let generation = match sandbox.status {
+        SandboxStatus::Active => sandbox
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation),
+        SandboxStatus::Paused => Some(sandbox.lifecycle.runtime_generation_high_water),
+        _ => return Ok(None),
+    };
+    generation
+        .map(|value| super::sandbox_mongo::signed(value, "runtime_generation").map(Bson::Int64))
+        .transpose()
+        .map(|value| Some(value.unwrap_or(Bson::Null)))
+        .map_err(SandboxStoreError::Corrupt)
+}
+
+pub(super) fn add_runtime_generation(
+    sandbox: &Sandbox,
+    document: &mut Document,
+) -> Result<(), SandboxStoreError> {
+    if let Some(generation) = projected_runtime_generation(sandbox)? {
+        document.insert("runtime_generation", generation);
+    }
+    Ok(())
+}
+
+pub(super) fn runtime_generation_matches(
+    sandbox: &Sandbox,
+    document: &Document,
+) -> Result<bool, SandboxStoreError> {
+    Ok(
+        match (
+            projected_runtime_generation(sandbox)?,
+            document.get("runtime_generation"),
+        ) {
+            // Older records remain readable during backfill. Generation-fenced
+            // mutations require the scalar itself.
+            (None, _) | (_, None) => true,
+            (Some(Bson::Int64(expected)), Some(Bson::Int32(actual))) => {
+                expected == i64::from(*actual)
+            }
+            (Some(expected), Some(actual)) => expected == *actual,
+        },
+    )
+}
+
+pub(super) fn hydrate_sandbox_operation(
+    sandbox: &mut Sandbox,
+    document: &Document,
+) -> Result<(), SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
+    let lease = match document.get("op_lease") {
+        None | Some(Bson::Null) => None,
+        Some(value @ Bson::Document(_)) => {
+            let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
+            if lease.op_id.is_empty()
+                || lease.owner_member.is_empty()
+                || lease.op_fence == 0
+                || lease.originating_fence() == 0
+                || lease.originating_fence() > lease.op_fence
+            {
+                return Err(invalid());
+            }
+            crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
+                .map_err(|_| invalid())?;
+            Some(lease)
+        }
+        Some(_) => return Err(invalid()),
+    };
+    let pending = match document.get("pending_followup_update") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::String(pin)) => Some(pin.clone()),
+        Some(_) => return Err(invalid()),
+    };
+    let owner_slot_released = match document.get("owner_slot_released") {
+        None => false,
+        Some(Bson::Boolean(released)) => *released,
+        Some(_) => return Err(invalid()),
+    };
+    let rollback_image = match document.get("rollback_image") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::String(image)) if !image.trim().is_empty() => Some(image.clone()),
+        Some(_) => return Err(invalid()),
+    };
+    sandbox.hydrate_operation_lease(lease);
+    sandbox.lifecycle.owner_slot_released = owner_slot_released;
+    sandbox.lifecycle.rollback_image = rollback_image;
+    sandbox
+        .hydrate_pending_followup_update(pending)
+        .map_err(|_| invalid())
+}
+
+pub(super) fn sandbox_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    if !matches!(&ctx.resource, OperationResource::Sandbox) {
+        return Err(SandboxStoreError::InvalidTransaction(
+            "expected a Sandbox operation",
+        ));
+    }
+    let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
+    let epoch = signed(ctx.owner_epoch, "owner_epoch").map_err(SandboxStoreError::Corrupt)?;
+    let generation =
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?;
+    let invalid =
+        |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    let mut filter = doc! {
+        "_id": ctx.sandbox_id.as_str(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
+        "status": status,
+        "op_lease.op_id": &ctx.lease.op_id,
+        "op_lease.op_kind": mongodb::bson::serialize_to_bson(&ctx.lease.op_kind).map_err(invalid)?,
+        "op_lease.op_fence": fence,
+        "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
+        "op_lease.owner_member": &ctx.lease.owner_member,
+        "op_lease.phase": mongodb::bson::serialize_to_bson(&phase).map_err(invalid)?,
+        "owner_epoch": epoch,
+        "runtime_generation": generation,
+        "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).map_err(invalid)?,
+        "op_attempt": if ctx.attempt == 0 {
+            doc! { "$in": [0_i64, null] }
+        } else {
+            doc! { "$eq": i64::from(ctx.attempt) }
+        },
+    };
+    let mut scalar_guards = vec![
+        doc! { "$eq": [{ "$type": "$status" }, "string"] },
+        doc! { "$in": [{ "$type": "$shard_id" }, ["int", "long"]] },
+        doc! { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+    ];
+    if require_lease {
+        scalar_guards.push(doc! {
+            "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }]
+        });
+    }
+    filter.insert("$expr", doc! { "$and": scalar_guards });
+    Ok(filter)
+}
+
+pub(super) mod admitted;
+pub(crate) mod credential_maintenance;
 
 pub(super) const RENEWED_VERSION: i64 = 3;
 /// Version four is the first envelope that may contain the strict warm

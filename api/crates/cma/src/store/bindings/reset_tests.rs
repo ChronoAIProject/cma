@@ -6,8 +6,7 @@ use layer2_core::{
     sandbox::{
         binding::*,
         store::{AgentLogStore, AgentStore, SandboxStore, WorkspaceStore},
-        AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep, SandboxWorkState,
-        SandboxWorkStep, WorkspaceWorkState, WorkspaceWorkStep,
+        AgentStatus, AgentStopReason, AgentWorkState, SandboxWorkState, WorkspaceWorkState,
     },
 };
 
@@ -66,7 +65,7 @@ pub(super) async fn fixture() -> (
     agent
         .transition(AgentStatus::Deleted, layer2_core::now_rfc3339(), None)
         .unwrap();
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
+    agent.work = AgentWorkState::settled(layer2_core::now_rfc3339());
     store
         .agents
         .replace_one(
@@ -77,7 +76,7 @@ pub(super) async fn fixture() -> (
         .unwrap();
     let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = sandbox.revision;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     sandbox.revision += 1;
     store.save_sandbox(revision, sandbox).await.unwrap();
     let mut workspace = store
@@ -86,7 +85,7 @@ pub(super) async fn fixture() -> (
         .unwrap()
         .unwrap();
     let revision = workspace.revision;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, layer2_core::now_rfc3339());
+    workspace.work = WorkspaceWorkState::new(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store.save_workspace(revision, workspace).await.unwrap();
     (client, database, store, binding, mapping)

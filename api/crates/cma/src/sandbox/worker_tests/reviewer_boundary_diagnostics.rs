@@ -3,10 +3,12 @@ use super::*;
 use crate::sandbox::reconciliation::SandboxReconciler;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
 use layer2_core::sandbox::AgentLogKind;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::{ConversationChannel, ConversationUpdate, RuntimeObservation};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
@@ -134,16 +136,34 @@ impl HostedBackend for BoundaryProbe {
         self.inner.exchange(handle, request).await
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.inner.exchange_mutation(handle, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &layer3_adapter::AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> layer3_adapter::Result<ConversationChannel> {
         self.inner
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
 

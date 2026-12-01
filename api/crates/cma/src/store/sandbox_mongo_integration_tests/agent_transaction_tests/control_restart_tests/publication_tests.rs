@@ -1,21 +1,25 @@
 use super::*;
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
     execution_tests::fixture_command_execution, record, work_tests::live_request,
+};
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::agent_ownership::{
+    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::agent_io::{
     AgentCommandStore, AgentCommandWorker, AgentResponseStatus, CommandFailureCode,
 };
-use layer2_core::sandbox::store::{
-    owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentWorkPublication,
-    AgentWorkPublicationLineage, AgentWorkPublicationParents, OwnerRestartOutputFence,
-    SandboxMutationGuard,
-};
+use layer2_core::sandbox::store::owner_restart_ready;
 use layer2_core::sandbox::{
     AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder,
 };
-use layer3_adapter::{
-    AgentOpenRequest, AgentProcessAction, ConversationMetadata, ConversationUpdate,
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, MutationProvenance, ReopenAgent, Reopened, RestartAgentPayload,
+    RestartAgentReceipt, RestartAgentRequest, RuntimeIdentity,
 };
+use layer3_adapter::wire::FencedReceipt;
+use layer3_adapter::{AgentOpenRequest, ConversationId, ConversationMetadata, ConversationUpdate};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
@@ -85,89 +89,105 @@ async fn publish_ready(segmented: bool) {
     let recorder = DurableAgentUpdateRecorder::new(store.clone());
     let old_checkpoint = store.agent_message_checkpoint(&starting.id).await.unwrap();
     assert_predecessor_output_refused(&store, &recorder, &starting, &at).await;
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            at.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
+    let authority = Authority::new(
+        OwnershipToken {
+            agent_id: starting.id.clone(),
+            instance_id: "restart-worker".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + Duration::from_secs(120),
+    );
+    let candidate = ScopedCandidate {
+        id: starting.id.clone(),
+        sandbox_id: starting.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(starting.sandbox_id.as_str()),
+        placement_revision: 1,
+    };
+    let buckets = [candidate.shard_id];
+    let scope = WorkScope {
+        member_instance_id: &authority.token.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: candidate.placement_revision,
+    };
+    let (_, sandbox, _, worktree, lease, status, epoch) = authority
+        .run(store.claim_scoped_agent_control(&scope, &candidate, now))
         .await
         .unwrap()
-        .unwrap();
-    let work = store.agent_restart_work(&claimed).await.unwrap();
-    let sandbox = store
-        .get_sandbox(&claimed.sandbox_id)
-        .await
         .unwrap()
         .unwrap();
-    let workspace = store
-        .get_workspace(&claimed.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let worktree = store
-        .get_worktree(&claimed.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut open = AgentOpenRequest::new(
-        AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
+    assert_eq!(status, AgentStatus::Restarting);
+    assert_eq!(epoch, authority.token.epoch);
+    let claimed = store.get_agent(&starting.id).await.unwrap().unwrap();
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    assert_eq!(
+        store.scoped_restart_source(&claimed, &lease).await.unwrap(),
+        source
+    );
+    let key = lease
+        .effect_keys(claimed.id.as_str())
+        .supervisor_operation_key("restart_agent");
+    let open = AgentOpenRequest::new(
+        key.as_str(),
         crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
         Some(source.conversation_id.clone()),
     );
-    open.restart_runtime = Some(source.runtime);
-    let armed = store
-        .prepare_agent_restart_dispatch(AgentRestartDispatch {
-            claimed,
-            work,
-            open: open.clone(),
-            dispatched_at: at.clone(),
-        })
+    let launch = layer3_adapter::codex::render_launch(&open).unwrap();
+    let restart = RestartAgentRequest::new_v4(
+        lease.op_fence,
+        RestartAgentPayload {
+            rt_op_id: key.to_string(),
+            agent: ReopenAgent {
+                agent_id: launch.agent_id,
+                conversation_id: ConversationId::new(source.conversation_id.clone()),
+                cwd: launch.cwd,
+                home: launch.home,
+                launch: AgentProcessPlan {
+                    program: launch.program,
+                    args: launch.args,
+                    env: launch.env,
+                },
+            },
+        },
+        MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: source.stop.runtime.sandbox_id.to_string(),
+                generation: source.stop.runtime.generation,
+                home_identity: source.stop.runtime.home_identity.clone(),
+                boot_id: source.stop.runtime.boot_id.clone(),
+            },
+            workspace_id: Some(claimed.workspace_id.to_string()),
+        },
+    );
+    let dispatch = authority
+        .run(store.pin_scoped_restart_dispatch(&claimed, &lease, restart.clone(), open.clone()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let response = FencedReceipt::new(
+        lease.op_fence,
+        RestartAgentReceipt {
+            rt_op_id: key.to_string(),
+            reopened: Reopened {
+                agent_id: restart.request.agent.agent_id.clone(),
+                conversation_id: restart.request.agent.conversation_id.clone(),
+            },
+        },
+    );
+    let acknowledgement = DurableAgentControlReceipt::restart(&restart, response.clone()).unwrap();
+    assert_predecessor_output_refused(&store, &recorder, &claimed, &at).await;
+    assert_eq!(
+        store.agent_message_checkpoint(&claimed.id).await.unwrap(),
+        old_checkpoint
+    );
+    let expected = owner_restart_ready(&claimed, &lease, &response, at.clone()).unwrap();
+    let events = store
+        .sandbox_events(&claimed.sandbox_id, 0, 100)
         .await
         .unwrap();
-    let lease = armed.work.lease.as_ref().unwrap();
-    let guard = AgentReopenGuard {
-        sandbox: SandboxMutationGuard::capture(&sandbox),
-        agent_fence: armed.work.next_fence,
-        native_conversation_id: source.conversation_id,
-        runtime_generation: 2,
-        owner_restart: Some(OwnerRestartOutputFence {
-            agent_id: armed.id.clone(),
-            restart_operation: accepted.operation_id.clone(),
-            open_operation: open.operation_id.clone(),
-            open_request_sha256: open.request_sha256.clone(),
-            lease: lease.clone(),
-        }),
-    };
-    let observation = recorder
-        .record_reopen_update(
-            &armed.id,
-            &guard,
-            &mut AgentMessageAssembly::default(),
-            &metadata("/home/cma/successor"),
-            at.clone(),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        observation.appended.as_slice(),
-        [AgentLogEntry {
-            kind: AgentLogKind::RuntimeMetadataChanged { .. },
-            ..
-        }]
-    ));
-    let updated = store.get_agent(&armed.id).await.unwrap().unwrap();
-    let successor_checkpoint = store.agent_message_checkpoint(&armed.id).await.unwrap();
-    assert_ne!(successor_checkpoint, old_checkpoint);
-    assert_eq!(successor_checkpoint.as_ref().unwrap().runtime_generation, 2);
-    let proposal = owner_restart_ready(&updated, &lease.holder, lease.fence, at).unwrap();
-    let parents = AgentWorkPublicationParents {
-        sandbox_revision: sandbox.revision,
-        workspace_revision: workspace.revision,
-        worktree_revision: worktree.revision,
-        lineage: AgentWorkPublicationLineage::Authorized,
-    };
     let admin = client.database("admin");
     admin
         .run_command(doc! {
@@ -183,14 +203,16 @@ async fn publish_ready(segmented: bool) {
         })
         .await
         .unwrap();
-    let expected = proposal.agent.clone();
-    let publication = store.try_publish_agent_work(proposal, parents).await;
+    let publication = authority
+        .run(store.publish_scoped_restart_ready(&claimed, &lease, &dispatch, &acknowledgement, &at))
+        .await
+        .unwrap();
     admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
     assert_eq!(ambiguous_commits.load(Ordering::Relaxed), 5);
-    assert_eq!(publication.unwrap(), AgentWorkPublication::Published);
+    assert_eq!(publication.unwrap(), TransitionOutcome::Applied);
     let ready = store.get_agent(&stopped.id).await.unwrap().unwrap();
     assert_eq!(ready, expected);
     assert_eq!(
@@ -200,6 +222,7 @@ async fn publish_ready(segmented: bool) {
     assert_eq!(ready.conversation.runtime_generation, Some(2));
     assert_eq!(ready.worktree_id, stopped.worktree_id);
     assert!(ready.work.cleanup_debt.is_empty());
+    assert!(ready.operation_lease().is_none());
     let row = store
         .agents
         .find_one(doc! {"_id": ready.id.as_str()})
@@ -215,9 +238,27 @@ async fn publish_ready(segmented: bool) {
     assert_eq!(retained, open);
     assert!(!row.contains_key("control_restart_active_v1"));
     assert!(!row.contains_key("control_restart_dispatch_v1"));
+    assert!(!row.contains_key("agent_restart_dispatch"));
+    assert_eq!(
+        row.get("agent_restart_finality"),
+        Some(&mongodb::bson::serialize_to_bson(&acknowledgement).unwrap())
+    );
+    let after_events = store
+        .sandbox_events(&ready.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(&after_events[..events.len()], events);
+    assert_eq!(after_events.len(), events.len() + 1);
+    assert_eq!(
+        after_events.last().unwrap().kind,
+        SandboxEventKind::AgentStatusChanged {
+            agent_id: ready.id.clone(),
+            from: AgentStatus::Restarting,
+            to: AgentStatus::Ready,
+        }
+    );
     let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
-    assert_eq!(&after[..history.len()], history);
-    assert_eq!(after.len(), history.len() + 3);
+    assert_eq!(after, history);
     original.target = AgentControlTarget::from(&ready);
     original.observed_process = None;
     assert_eq!(
@@ -228,6 +269,33 @@ async fn publish_ready(segmented: bool) {
         store.get_agent(&ready.id).await.unwrap(),
         Some(ready.clone())
     );
+    let observation = recorder
+        .record_update(
+            &ready.id,
+            accepted.next_incarnation,
+            &mut AgentMessageAssembly::default(),
+            &metadata("/home/cma/successor"),
+            at.clone(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        observation.appended.as_slice(),
+        [AgentLogEntry {
+            kind: AgentLogKind::RuntimeMetadataChanged { .. },
+            ..
+        }]
+    ));
+    let successor_checkpoint = store.agent_message_checkpoint(&ready.id).await.unwrap();
+    assert_ne!(successor_checkpoint, old_checkpoint);
+    assert_eq!(
+        successor_checkpoint.as_ref().unwrap().runtime_generation,
+        accepted.next_incarnation
+    );
+    let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
+    assert_eq!(&after[..history.len()], history);
+    assert_eq!(after.len(), history.len() + 1);
+    let ready = store.get_agent(&ready.id).await.unwrap().unwrap();
     let (execution, sends) = fixture_command_execution(&store, &ready);
     let worker =
         AgentCommandWorker::new(store.clone(), execution, "command-worker".into()).unwrap();

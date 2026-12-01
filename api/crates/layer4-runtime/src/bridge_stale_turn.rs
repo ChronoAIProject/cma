@@ -31,10 +31,11 @@ pub(super) struct Stop {
 
 impl Stop {
     fn matches(&self, target: &StaleTurnTarget, stream_id: uuid::Uuid) -> bool {
-        if self.discarded.load(Ordering::Acquire)
-            || self.expires_at <= Instant::now()
-            || target.writer_epoch < self.target.writer_epoch
-        {
+        !self.discarded.load(Ordering::Acquire) && self.matches_target(target, stream_id)
+    }
+
+    fn matches_target(&self, target: &StaleTurnTarget, stream_id: uuid::Uuid) -> bool {
+        if self.expires_at <= Instant::now() || target.writer_epoch < self.target.writer_epoch {
             return false;
         }
         if let Some(expected_stream) = target.stream_id.as_deref() {
@@ -104,6 +105,7 @@ impl Bridge {
     pub(crate) async fn request_stale_turn_stop(
         &self,
         target: &StaleTurnTarget,
+        operation_id: &str,
         authority: OwnerSession,
     ) -> Result<(), StaleTurnHold> {
         let state = self.stale_turn.as_ref().ok_or(StaleTurnHold::Unsupported)?;
@@ -111,7 +113,14 @@ impl Bridge {
             .observation
             .as_ref()
             .ok_or(StaleTurnHold::Unsupported)?;
-        if self.is_ended()
+        if operation_id.len() != 64
+            || !operation_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || authority.owner().is_none_or(|owner| {
+                owner.agent_id != target.slot.as_str() || owner.epoch != target.writer_epoch
+            })
+            || self.is_ended()
             || self.output_mode.load(Ordering::Acquire) != OUTPUT_ACKNOWLEDGED
             || target.stream_id.as_deref().is_some_and(|id| {
                 uuid::Uuid::parse_str(id).ok() != Some(self.retained_output.stream_id())
@@ -123,25 +132,31 @@ impl Bridge {
         let observed = observation.lock().await;
         let prompt = target.prompt();
         if observed.conversation_id.as_deref() != Some(target.conversation_id.as_str())
-            || !matches!(&observed.native_state, Some(ConfirmedAgentState::Working { prompt_id }) if prompt_id == prompt.as_str())
             || self.retained_output.recovery_evidence().await.is_none()
         {
             return Err(StaleTurnHold::Unconfirmed);
         }
-        if let Some(previous) = stop.as_ref().filter(|previous| {
-            previous.prompt == prompt.as_str() && !previous.discarded.load(Ordering::Acquire)
-        }) {
-            return if previous.matches(target, self.retained_output.stream_id()) {
-                Ok(())
-            } else {
-                Err(StaleTurnHold::Unconfirmed)
-            };
+        if let Some(previous) = stop
+            .as_ref()
+            .filter(|previous| previous.prompt == prompt.as_str())
+        {
+            if previous.receipt != operation_id
+                || !previous.matches_target(target, self.retained_output.stream_id())
+            {
+                return Err(StaleTurnHold::Unconfirmed);
+            }
+            if !previous.discarded.load(Ordering::Acquire) {
+                return Ok(());
+            }
         }
-        let receipt = uuid::Uuid::new_v4().simple().to_string();
+        if !matches!(&observed.native_state, Some(ConfirmedAgentState::Working { prompt_id }) if prompt_id == prompt.as_str())
+        {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
         let frame = serde_json::to_vec(&serde_json::json!({
             "jsonrpc": "2.0",
             "method": STOP,
-            "params": { "sessionId": target.conversation_id, "dispatchKey": prompt.as_str(), "receipt": receipt }
+            "params": { "sessionId": target.conversation_id, "dispatchKey": prompt.as_str(), "receipt": operation_id }
         })).map_err(|_| StaleTurnHold::Unconfirmed)?;
 
         // Arm before enqueue. The writer checks the owner again before writing.
@@ -153,7 +168,7 @@ impl Bridge {
         *stop = Some(Stop {
             target: target.clone(),
             prompt: prompt.as_str().into(),
-            receipt,
+            receipt: operation_id.to_owned(),
             expires_at: Instant::now() + RETAIN_FOR,
             cursor: None,
             discarded: Arc::clone(&discarded),

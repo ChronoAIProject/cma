@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 
 #[tokio::test]
 async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
@@ -233,17 +235,13 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: NOW.into(),
-            events: vec![
-                event,
-                SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                },
-            ],
+            events: vec![event],
         })
         .await
         .unwrap();
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), next);
     let revision = next.revision;
-    next.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&next, MajorOpKind::RetireSandbox);
+    next.begin_retirement(NOW.into(), retirement).unwrap();
     store.save_sandbox(revision, next).await.unwrap();
 }

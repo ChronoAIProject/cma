@@ -1,6 +1,7 @@
 //! Mongo persistence for workspace aggregates.
 
 use futures_util::TryStreamExt;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::ids::{SandboxId, WorkspaceId};
 use layer2_core::sandbox::store::{
     Page, PageRequest, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
@@ -18,6 +19,22 @@ use super::sandbox_mongo::{
 
 #[cfg(test)]
 mod mongo_integration_tests;
+
+pub(super) const WORKSPACE_INITIALIZATION_DISCARDED: &str = "workspace_initialize_discarded";
+
+// The existing unique index and capacity query both use the top-level
+// removed_at projection. Keep the Failed record and its lifecycle history.
+fn reservation_release(workspace: &Workspace) -> Bson {
+    let release = workspace.removed_at.as_ref().or_else(|| {
+        (workspace.status == WorkspaceStatus::Failed
+            && workspace
+                .failed
+                .as_ref()
+                .is_some_and(|failure| failure.class == WORKSPACE_INITIALIZATION_DISCARDED))
+        .then_some(&workspace.work.ready_at)
+    });
+    nullable(release)
+}
 
 pub(super) fn workspace_indexes() -> Vec<IndexModel> {
     vec![
@@ -79,6 +96,14 @@ pub(super) fn workspace_indexes() -> Vec<IndexModel> {
                     .build(),
             )
             .build(),
+        IndexModel::builder()
+            .keys(doc! { "shard_id": 1, "work_pending": 1, "work_ready_at": 1, "_id": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name("workspaces_shard_due_work".to_string())
+                    .build(),
+            )
+            .build(),
     ]
 }
 
@@ -101,6 +126,7 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
         "_id": workspace.id.as_str(),
         "document_schema_version": super::work_schema::version(workspace.work.authority_protocol, false),
         "sandbox_id": workspace.sandbox_id.as_str(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str())),
         "owner": workspace.owner.as_str(),
         "name": &workspace.name,
         "origin_type": origin_type,
@@ -108,8 +134,8 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
         "origin_launch_id": origin_launch_id,
         "origin_operation_id": operation_origin(&workspace.origin),
         "status": record_bson(&workspace.status).map_err(SandboxStoreError::Corrupt)?,
-        "removed_at": nullable(workspace.removed_at.as_ref()),
-        "work_pending": workspace.work.step.is_pending(),
+        "removed_at": reservation_release(workspace),
+        "work_pending": workspace.has_pending_operation(),
         "work_ready_at": &workspace.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
         "next_worktree_number": signed(
@@ -137,6 +163,14 @@ pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxSt
     .map_err(SandboxStoreError::Corrupt)?;
     if !string_field_matches(document, "_id", workspace.id.as_str())
         || !string_field_matches(document, "sandbox_id", workspace.sandbox_id.as_str())
+        || document.get("shard_id").is_some_and(|shard| {
+            let expected = layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str());
+            match shard {
+                Bson::Int32(value) => *value != i32::from(expected),
+                Bson::Int64(value) => *value != i64::from(expected),
+                _ => true,
+            }
+        })
         || !string_field_matches(document, "owner", workspace.owner.as_str())
         || !string_field_matches(document, "name", &workspace.name)
         || !string_field_matches(document, "origin_type", origin_type)
@@ -145,8 +179,8 @@ pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxSt
         || document.get("origin_operation_id").unwrap_or(&Bson::Null)
             != &operation_origin(&workspace.origin)
         || document.get("status") != Some(&status)
-        || document.get("removed_at") != Some(&nullable(workspace.removed_at.as_ref()))
-        || document.get_bool("work_pending").ok() != Some(workspace.work.step.is_pending())
+        || document.get("removed_at") != Some(&reservation_release(&workspace))
+        || document.get_bool("work_pending").ok() != Some(workspace.has_pending_operation())
         || !string_field_matches(document, "work_ready_at", &workspace.work.ready_at)
         || document.get("work_lease_expires_at")
             != Some(&nullable(
@@ -168,6 +202,51 @@ pub(super) fn workspace_replacement_fields(
     let mut document = workspace_document(workspace)?;
     document.remove("_id");
     Ok(document)
+}
+
+pub(super) fn scoped_claim_filter(
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<Workspace>,
+    lease_expires_at: &str,
+) -> Result<Document, SandboxStoreError> {
+    let expected = &candidate.id;
+    let revision =
+        signed(expected.revision, "Workspace revision").map_err(SandboxStoreError::Corrupt)?;
+    let envelope = workspace_replacement_fields(expected)?;
+    let record = envelope
+        .get_document("record")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let work = record
+        .get_document("work")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let parent = candidate.sandbox_id.as_str();
+    let shard = i32::from(candidate.shard_id);
+    Ok(super::work_schema::query(doc! {"$and":[
+        {
+            "_id": expected.id.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "shard_id": {"$eq":shard, "$in":shard_ids(scope)},
+            "sandbox_id": parent,
+            "owner": expected.owner.as_str(),
+            "revision": revision,
+            "status": envelope.get("status").cloned().unwrap_or(Bson::Null),
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and":[
+                {"$eq":["$shard_id", shard]},
+                {"$eq":["$sandbox_id", {"$literal": parent}]},
+                {"$eq":["$record.sandbox_id", {"$literal": parent}]},
+                {"$eq":["$record.owner", {"$literal": expected.owner.as_str()}]},
+                {"$eq":["$record.revision", revision]},
+                {"$eq":["$record.work", {"$literal": work.clone()}]},
+            ]},
+        },
+        super::work_claim_authority::eligible(lease_expires_at)?,
+    ]}))
+}
+
+pub(super) fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
+    scope.buckets.iter().copied().map(i32::from).collect()
 }
 
 fn origin_fields(origin: &WorkspaceOrigin) -> (&'static str, Bson, Bson) {

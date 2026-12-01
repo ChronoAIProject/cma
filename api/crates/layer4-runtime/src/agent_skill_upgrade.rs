@@ -1,6 +1,6 @@
 //! Replace exactly one proved installation; the published directory is never absent.
 use crate::{
-    agent_skill_install::{root, MARKER},
+    agent_skill_install::{root, Stage, MARKER},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
@@ -8,13 +8,12 @@ use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::OpenOptions,
-    io::Write as _,
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 
 #[path = "agent_skill_upgrade_preparation.rs"]
-mod preparation;
+pub(crate) mod preparation;
 #[path = "agent_skill_upgrade_retention.rs"]
 mod retention;
 #[cfg(test)]
@@ -22,6 +21,8 @@ mod retention;
 mod tests;
 #[path = "agent_skill_upgrade_tree.rs"]
 mod tree;
+use preparation::DirectoryIdentity;
+pub(crate) use tree::{exchange_entries, install_staged_archive};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +33,14 @@ struct Proof {
     // Earlier proof writers retained every tree. Missing policy must never permit deletion.
     #[serde(default = "retain_previous")]
     retain_previous: bool,
+    #[serde(default)]
+    comparison_tree: Option<String>,
+    #[serde(default)]
+    previous_directory: Option<DirectoryIdentity>,
+    #[serde(default)]
+    comparison_directory: Option<DirectoryIdentity>,
+    #[serde(default)]
+    candidate_directory: Option<DirectoryIdentity>,
 }
 fn retain_previous() -> bool {
     true
@@ -94,51 +103,21 @@ fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Result<Option<
     if proof.request_sha256 != request.request_sha256
         || !digest(&proof.previous_tree)
         || !digest(&proof.new_tree)
+        || proof
+            .comparison_tree
+            .as_ref()
+            .is_some_and(|value| !digest(value))
     {
         return Err(conflict("upgrade evidence belongs to another request"));
     }
     Ok(Some(proof))
 }
 fn publish_proof(path: &Path, proof: &Proof) -> Result<()> {
-    let temporary = path.with_extension("partial");
-    match std::fs::symlink_metadata(&temporary) {
-        Ok(m) if m.is_file() && !m.is_symlink() => std::fs::remove_file(&temporary).map_err(io)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err(conflict("unexpected partial upgrade evidence")),
-    }
-    write_new(
-        &temporary,
+    crate::agent_skill_install::publish_record(
+        path,
         &serde_json::to_vec(proof).expect("serializable proof"),
-    )?;
-    crate::agent_skill_install::rename_new(&temporary, path).map_err(io)?;
-    crate::fs_durability::sync_parent(path).map_err(io)
+    )
 }
-fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(io)?;
-    file.write_all(bytes).map_err(io)?;
-    file.sync_all().map_err(io)
-}
-fn clean(path: &Path) -> Result<()> {
-    let parent = path.parent().expect("staging has a parent");
-    if std::fs::symlink_metadata(parent).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(());
-    }
-    tree::directory(parent)?;
-    match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() && !m.is_symlink() => {
-            crate::fs_durability::remove_dir_all(path).map_err(io)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io(error)),
-        _ => Err(conflict("upgrade staging is not a real directory")),
-    }
-}
-
 pub(crate) fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<()> {
     let parent = root(config, request)?;
     if !crate::paths::path_is_directory(&parent.join(&request.skill.id)) {
@@ -149,13 +128,23 @@ pub(crate) fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallReque
     Ok(())
 }
 
-pub(crate) async fn install(
+#[cfg(test)]
+async fn install(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
 ) -> Result<AgentSkillInstallReceipt> {
+    install_guarded(config, client, request, &|| Ok(())).await
+}
+
+pub(crate) async fn install_guarded(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<AgentSkillInstallReceipt> {
     crate::agent_skill_install::validate(request)?;
-    let result = replace(config, client, request).await;
+    let result = replace(config, client, request, check).await;
     let evidence = config
         .state_root
         .join("skill-upgrades")
@@ -172,6 +161,7 @@ async fn replace(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<AgentSkillInstallReceipt> {
     let upgrade = request
         .upgrade
@@ -179,9 +169,9 @@ async fn replace(
         .ok_or_else(|| conflict("upgrade intent is absent"))?;
     let parent = root(config, request)?;
     let target = parent.join(&request.skill.id);
-    let stage = staging(&parent, request);
-    let candidate = stage.join("new");
-    let expected = stage.join("previous");
+    let default_stage = staging(&parent, request);
+    let stage_parent = default_stage.parent().expect("upgrade stage parent");
+    let reservation_path = Stage::evidence(config, request);
     let evidence = config
         .state_root
         .join("skill-upgrades")
@@ -191,36 +181,108 @@ async fn replace(
     // the optional cleanup evidence is damaged. Never report the previous version.
     if tree::receipt_matches(&target, &receipt).unwrap_or(false) {
         let proof = load_proof(&evidence, request).ok().flatten();
+        let stage = Stage::read(
+            config,
+            &reservation_path,
+            stage_parent,
+            &request.request_sha256,
+        )
+        .ok()
+        .flatten();
+        check()?;
         return finish_published(
             config,
             request,
             &parent,
-            &stage,
-            &expected,
+            stage.as_ref(),
             proof.as_ref(),
             receipt,
         );
     }
     let evidence = proof_path(config, request)?;
-    let proof = match load_proof(&evidence, request).map_err(|_| recovery_conflict())? {
-        Some(proof) => proof,
-        None => prepare(config, client, request, &target, &stage, &evidence).await?,
-    };
+    let reservation = Stage::read(
+        config,
+        &reservation_path,
+        stage_parent,
+        &request.request_sha256,
+    )?;
+    let (proof, reservation) =
+        match load_proof(&evidence, request).map_err(|_| recovery_conflict())? {
+            Some(proof) => {
+                if let Some(stage) = &reservation {
+                    stage.require_current().map_err(|_| recovery_conflict())?;
+                } else if proof.comparison_tree.is_some() {
+                    return Err(recovery_conflict());
+                }
+                (proof, reservation)
+            }
+            None => {
+                check()?;
+                preflight(config, request)?;
+                if let Some(stage) = reservation {
+                    stage.clean(&reservation_path)?;
+                }
+                preparation::begin(&evidence, request)?;
+                retention::prepare(&default_stage)?;
+                let stage = Stage::reserve(
+                    config,
+                    &reservation_path,
+                    stage_parent,
+                    &request.request_sha256,
+                )?;
+                let result =
+                    prepare(config, client, request, (&target, &evidence), &stage, check).await;
+                if result.is_err()
+                    && std::fs::symlink_metadata(&evidence)
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                {
+                    let _ = stage.clean(&reservation_path);
+                }
+                (result?, Some(stage))
+            }
+        };
+    let stage = reservation
+        .as_ref()
+        .map_or(default_stage.as_path(), |stage| &stage.path);
+    let staged = match &reservation {
+        Some(stage) => stage.open(),
+        None => tree::directory(stage),
+    }
+    .map_err(|_| recovery_conflict())?;
+    let candidate = tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
+    let skills = tree::directory(&parent).map_err(|_| recovery_conflict())?;
+    let installed =
+        tree::child_directory(&skills, &request.skill.id).map_err(|_| recovery_conflict())?;
     // Without this request's receipt, only the two proved trees permit exchange.
     // Every other observed state fails terminally with the previous version;
     // preserve all staged, installed and journal evidence for owner action.
-    if tree::digest(&target, upgrade.previous_receipt.as_ref())
-        .ok()
-        .as_deref()
-        != Some(&proof.previous_tree)
-        || tree::digest(&candidate, Some(&receipt)).ok().as_deref() != Some(&proof.new_tree)
+    if proof
+        .previous_directory
+        .is_some_and(|identity| DirectoryIdentity::from_file(&installed).ok() != Some(identity))
+        || proof
+            .candidate_directory
+            .is_some_and(|identity| DirectoryIdentity::from_file(&candidate).ok() != Some(identity))
+        || tree::digest_open(&installed, upgrade.previous_receipt.as_ref())
+            .ok()
+            .as_deref()
+            != Some(&proof.previous_tree)
+        || tree::digest_open(&candidate, Some(&receipt))
+            .ok()
+            .as_deref()
+            != Some(&proof.new_tree)
     {
         return Err(recovery_conflict());
     }
     crate::fs_durability::sync_file(&evidence).map_err(|_| recovery_conflict())?;
     crate::fs_durability::sync_parent(&evidence).map_err(|_| recovery_conflict())?;
     root(config, request).map_err(|_| recovery_conflict())?;
-    if tree::exchange(config, request, &stage).is_err()
+    check()?;
+    if let Some(reservation) = &reservation {
+        reservation
+            .require_current()
+            .map_err(|_| recovery_conflict())?;
+    }
+    if tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).is_err()
         && !tree::receipt_matches(&target, &receipt).unwrap_or(false)
     {
         return Err(recovery_conflict());
@@ -230,8 +292,7 @@ async fn replace(
         config,
         request,
         &parent,
-        &stage,
-        &expected,
+        reservation.as_ref(),
         Some(&proof),
         receipt,
     )
@@ -243,53 +304,49 @@ async fn prepare(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
-    target: &Path,
-    stage: &Path,
-    evidence: &Path,
+    paths: (&Path, &Path),
+    reservation: &Stage,
+    check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<Proof> {
+    let (target, evidence) = paths;
+    let stage = &reservation.path;
     let result: Result<Proof> = async {
         let upgrade = request.upgrade.as_ref().expect("upgrade intent checked");
         let receipt = AgentSkillInstallReceipt::from_request(request);
-        let candidate = stage.join("new");
-        let expected = stage.join("previous");
-        preflight(config, request)?;
-        preparation::begin(evidence, request)?;
-        retention::prepare(stage)?;
-        clean(stage)?;
-        crate::fs_durability::create_dir(stage).map_err(io)?;
-        crate::skills::install_prepared(config, client, &upgrade.previous, &expected)
+        let comparison = install_staged_archive(config, client, &upgrade.previous, reservation, "previous", check)
             .await.map_err(|error| {
                 if error.code == "skill_unavailable" {
                     RuntimeError::rejected("agent_skill_upgrade_previous_unavailable",
                         "Previous archive is absent from the warm cache and cannot be fetched; restore access to that exact version or its checksum-verified cache before a new attempt.")
                 } else { error }
             })?;
+        reservation.require_current()?;
         point(config, "previous_extracted")?;
         // A profile installation has no marker. Live installations must carry
         // the exact previous receipt; a marker alone never proves its files.
-        if std::fs::symlink_metadata(expected.join(MARKER)).is_ok() {
-            return Err(conflict("previous archive contains a reserved receipt"));
-        }
-        let previous =
-            tree::prove_previous(&expected, target, upgrade.previous_receipt.as_ref())?;
+        let installed = tree::directory(target)?;
+        let previous_directory = DirectoryIdentity::from_file(&installed)?;
+        let (previous, comparison_tree) =
+            tree::prove_previous(&comparison, &installed, upgrade.previous_receipt.as_ref())?;
         if previous.has_extra {
             retention::reserve(stage, previous.bytes)?;
         }
         let previous_tree = previous.digest();
-        crate::skills::install_prepared(config, client, &request.skill, &candidate).await?;
+        let extracted = install_staged_archive(config, client, &request.skill, reservation, "new", check).await?;
+        reservation.require_current()?;
         point(config, "new_extracted")?;
-        let new_tree = tree::digest(&candidate, None)?;
-        write_new(
-            &candidate.join(MARKER),
-            &serde_json::to_vec(&receipt).expect("serializable receipt"),
-        )?;
-        crate::fs_durability::sync_tree(stage).map_err(io)?;
+        let new_tree = tree::digest_open(&extracted, None)?;
+        crate::agent_skill_install::write_receipt(&extracted, &receipt)?;
         point(config, "receipt_staged")?;
         let proof = Proof {
             request_sha256: request.request_sha256.clone(),
             previous_tree,
             new_tree,
             retain_previous: previous.has_extra,
+            comparison_tree: Some(comparison_tree),
+            previous_directory: Some(previous_directory),
+            comparison_directory: Some(DirectoryIdentity::from_file(&comparison)?),
+            candidate_directory: Some(DirectoryIdentity::from_file(&extracted)?),
         };
         publish_proof(evidence, &proof)?;
         point(config, "proof_published")?;
@@ -297,56 +354,62 @@ async fn prepare(
     }.await;
     let before_proof = std::fs::symlink_metadata(evidence)
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    let result = if before_proof
+    if before_proof
         && result.as_ref().is_err_and(|error| error.retryable)
         && preparation::exhausted(evidence, request)?
     {
         Err(preparation::refusal())
     } else {
         result
-    };
-    if before_proof && result.as_ref().is_err_and(|error| !error.retryable) {
-        let _ = clean(stage);
     }
-    result
 }
 
 fn finish_published(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
     parent: &Path,
-    stage: &Path,
-    expected: &Path,
+    reservation: Option<&Stage>,
     proof: Option<&Proof>,
     receipt: AgentSkillInstallReceipt,
 ) -> Result<AgentSkillInstallReceipt> {
     crate::fs_durability::sync_directory(parent).map_err(io)?;
-    if crate::paths::path_is_directory(stage) {
-        crate::fs_durability::sync_directory(stage).map_err(io)?;
+    if let Some(stage) = reservation {
+        if let Ok(directory) = stage.open() {
+            directory.sync_all().map_err(io)?;
+        }
     }
     point(config, "exchange_synced")?;
     // Cleanup is optional after publication. A changed/missing tree, or a cleanup
     // error, cannot undo the correlated receipt or keep conversation input blocked.
-    if let Some(proof) = proof {
-        let old = stage.join("new");
+    if let (Some(proof), Some(reservation)) = (proof, reservation) {
         let previous_receipt = request
             .upgrade
             .as_ref()
             .and_then(|u| u.previous_receipt.as_ref());
-        if !proof.retain_previous
-            && tree::digest(&old, previous_receipt).ok().as_deref() == Some(&proof.previous_tree)
-        {
-            if let Err(error) = clean(&old) {
+        if let Some(identity) = proof.previous_directory.filter(|_| !proof.retain_previous) {
+            if let Err(error) = reservation.clean_entry("new", identity, |directory| {
+                tree::digest_open(directory, previous_receipt).ok().as_ref()
+                    == Some(&proof.previous_tree)
+            }) {
                 tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
                     "published skill upgrade retained old data after cleanup failure");
             }
         }
-        if let Err(error) = clean(expected) {
-            tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
-                "published skill upgrade retained comparison data after cleanup failure");
+        if let Some((identity, digest)) = proof
+            .comparison_directory
+            .zip(proof.comparison_tree.as_ref())
+        {
+            if let Err(error) = reservation.clean_entry("previous", identity, |directory| {
+                tree::digest_open(directory, None).ok().as_ref() == Some(digest)
+            }) {
+                tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
+                    "published skill upgrade retained comparison data after cleanup failure");
+            }
         }
-        // Remove only an empty container; never recursively delete unexpected entries.
-        let _ = crate::fs_durability::remove_dir(stage);
+        if let Err(error) = reservation.clean_empty(&Stage::evidence(config, request)) {
+            tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
+                "published skill upgrade retained staging after cleanup failure");
+        }
     }
     point(config, "previous_retained")?;
     Ok(receipt)

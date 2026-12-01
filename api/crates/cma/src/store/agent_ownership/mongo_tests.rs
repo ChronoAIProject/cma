@@ -1,5 +1,10 @@
 use super::*;
-use layer2_core::agent_ownership::{candidates, DEFAULT_MAX_OWNED_AGENTS};
+use crate::agent_manager::shard_router::preferred_member;
+// The batch-renewal fixture still consumes the transitional export through this module.
+use layer2_core::{
+    agent_ownership::{AgentPlacementTarget, DEFAULT_MAX_OWNED_AGENTS},
+    SandboxId,
+};
 
 #[path = "mongo_batch_renewal_tests.rs"]
 mod batch_renewal;
@@ -39,9 +44,68 @@ fn member(id: &str) -> Member {
 }
 
 async fn preferred(store: &MongoAgentOwnership, id: &AgentId) -> String {
-    candidates(id, &store.membership().await.unwrap(), None).unwrap()[0]
+    let sandbox = store
+        .database
+        .collection::<Document>("agents")
+        .find_one(doc! {"_id": id.as_str()})
+        .projection(doc! {"sandbox_id": 1})
+        .await
+        .unwrap()
+        .map_or_else(
+            || fixture_parent(id),
+            |agent| SandboxId(agent.get_str("sandbox_id").unwrap().to_owned()),
+        );
+    preferred_member(&sandbox, &store.membership().await.unwrap())
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone()
+}
+
+pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
+    SandboxId(format!("sbx-ownership-{}", id.as_str()))
+}
+
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn fixture_agent_placement(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> AgentPlacementTarget {
+        let shard_id = i32::from(layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()));
+        let updated = self
+            .agents
+            .update_one(
+                doc! {"_id": agent.id.as_str(), "sandbox_id": agent.sandbox_id.as_str(),
+                "record.sandbox_id": agent.sandbox_id.as_str()},
+                doc! {"$set": {"shard_id": shard_id}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+        AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        }
+    }
+}
+
+async fn seed_fixture_agent(store: &MongoAgentOwnership, id: &AgentId) -> AgentPlacementTarget {
+    let sandbox = fixture_parent(id);
+    store
+        .database
+        .collection::<Document>("agents")
+        .insert_one(doc! {
+            "_id": id.as_str(),
+            "sandbox_id": sandbox.as_str(),
+            "record": {"sandbox_id": sandbox.as_str()},
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.as_str())),
+        })
+        .await
+        .unwrap();
+    AgentPlacementTarget {
+        agent_id: id.clone(),
+        sandbox_id: sandbox,
+    }
 }
 
 async fn expire(store: &MongoAgentOwnership, token: &OwnershipToken) {
@@ -69,12 +133,13 @@ async fn two_and_three_instances_share_one_owner_and_keep_epoch_after_release() 
             store.register(member(instance)).await.unwrap();
         }
         let agent = AgentId("agent".into());
+        let placement = seed_fixture_agent(&store, &agent).await;
         assert!(!store.has_owner_history(&agent).await.unwrap());
         let winner = preferred(&store, &agent).await;
         let mut tasks = tokio::task::JoinSet::new();
         for instance in &instances {
-            let (store, instance, agent) = (store.clone(), instance.clone(), agent.clone());
-            tasks.spawn(async move { store.acquire(&agent, &instance).await.unwrap() });
+            let (store, instance, placement) = (store.clone(), instance.clone(), placement.clone());
+            tasks.spawn(async move { store.acquire_target(&placement, &instance).await.unwrap() });
         }
         let mut acquired = Vec::new();
         while let Some(task) = tasks.join_next().await {
@@ -88,17 +153,25 @@ async fn two_and_three_instances_share_one_owner_and_keep_epoch_after_release() 
         assert_eq!(first.token.epoch, 1);
         // Another invocation on the owner does not allocate another slot or epoch.
         assert_eq!(
-            store.acquire(&agent, &winner).await.unwrap(),
+            store.acquire_target(&placement, &winner).await.unwrap(),
             Some(first.clone())
         );
         for instance in instances.iter().filter(|instance| **instance != winner) {
-            assert!(store.acquire(&agent, instance).await.unwrap().is_none());
+            assert!(store
+                .acquire_target(&placement, instance)
+                .await
+                .unwrap()
+                .is_none());
         }
         store.release(&first.token).await.unwrap();
         store.release(&first.token).await.unwrap();
         assert!(store.owner(&agent).await.unwrap().is_none());
         assert!(store.has_owner_history(&agent).await.unwrap());
-        let second = store.acquire(&agent, &winner).await.unwrap().unwrap();
+        let second = store
+            .acquire_target(&placement, &winner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(second.token.epoch, 2);
         assert_eq!(store.check(&first.token).await, Err(OwnershipError::Stale));
         assert_eq!(store.renew(&first.token).await, Err(OwnershipError::Stale));
@@ -116,8 +189,9 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
         store.register(member(instance)).await.unwrap();
     }
     let agent = AgentId("agent".into());
+    let placement = seed_fixture_agent(&store, &agent).await;
     let first = store
-        .acquire(&agent, &preferred(&store, &agent).await)
+        .acquire_target(&placement, &preferred(&store, &agent).await)
         .await
         .unwrap()
         .unwrap();
@@ -130,7 +204,11 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
     // Draining does not let a peer steal a live transport before release.
     let next = preferred(&store, &agent).await;
     assert_ne!(next, first.token.instance_id);
-    assert!(store.acquire(&agent, &next).await.unwrap().is_none());
+    assert!(store
+        .acquire_target(&placement, &next)
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(store.renew(&first.token).await, Err(OwnershipError::Stale));
     assert_eq!(store.check(&first.token).await, Err(OwnershipError::Stale));
     assert_eq!(
@@ -145,7 +223,11 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
     );
     session.abort_transaction().await.unwrap();
     expire(&store, &first.token).await;
-    let second = store.acquire(&agent, &next).await.unwrap().unwrap();
+    let second = store
+        .acquire_target(&placement, &next)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(second.token.epoch, first.token.epoch + 1);
     let mut stale_epoch = second.token.clone();
     stale_epoch.epoch = first.token.epoch;
@@ -180,12 +262,10 @@ async fn capacity_is_bounded_and_expired_members_cannot_resurrect() {
     store.register(one).await.unwrap();
     let mut tasks = tokio::task::JoinSet::new();
     for index in 0..12 {
+        let id = AgentId(format!("agent-{index}"));
+        let placement = seed_fixture_agent(&store, &id).await;
         let store = store.clone();
-        tasks.spawn(async move {
-            store
-                .acquire(&AgentId(format!("agent-{index}")), "one")
-                .await
-        });
+        tasks.spawn(async move { store.acquire_target(&placement, "one").await });
     }
     let mut owned = Vec::new();
     while let Some(task) = tasks.join_next().await {
@@ -196,8 +276,13 @@ async fn capacity_is_bounded_and_expired_members_cannot_resurrect() {
     assert_eq!(owned.len(), 1);
     assert_eq!(store.membership().await.unwrap().members[0].owned_agents, 1);
     expire(&store, &owned[0].token).await;
+    let placement = store
+        .placement_target(&owned[0].token.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
     let reclaimed = store
-        .acquire(&owned[0].token.agent_id, "one")
+        .acquire_target(&placement, "one")
         .await
         .unwrap()
         .unwrap();

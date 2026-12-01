@@ -207,7 +207,12 @@ pub async fn scope<F: Future>(authority: Arc<dyn TransportAuthority>, operation:
 
 pub fn current_header() -> crate::Result<Option<String>> {
     current_authority()
-        .map(|authority| authority.owner().header())
+        .map(|authority| {
+            if !authority.is_current() {
+                return Err(crate::AdapterError::AccessRevoked);
+            }
+            authority.owner().header()
+        })
         .transpose()
 }
 
@@ -287,6 +292,110 @@ pub struct OwnerAcknowledgement {
     pub protocol: u32,
 }
 
+pub const SANDBOX_OWNER_HEADER: &str = "x-cma-sandbox-ownership";
+pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/challenge";
+pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
+pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
+pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxTransportOwner {
+    pub protocol: u32,
+    pub runtime: crate::wire::v4::RuntimeIdentity,
+    pub instance_id: String,
+    pub epoch: u64,
+}
+
+impl SandboxTransportOwner {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.protocol != OWNER_PROTOCOL_VERSION
+            || self.epoch == 0
+            || self.runtime.generation == 0
+            || !crate::valid_home_identity(&self.runtime.home_identity)
+            || self.runtime.sandbox_id.trim().is_empty()
+            || self.runtime.sandbox_id.len() > 256
+            || self.runtime.boot_id.trim().is_empty()
+            || self.runtime.boot_id.len() > 128
+            || self.instance_id.trim().is_empty()
+            || self.instance_id.len() > 128
+            || [
+                &self.runtime.sandbox_id,
+                &self.runtime.boot_id,
+                &self.instance_id,
+            ]
+            .iter()
+            .any(|value| value.chars().any(char::is_control))
+        {
+            return Err(crate::AdapterError::Rejected(
+                "invalid Sandbox transport ownership token".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn header(&self) -> crate::Result<String> {
+        use base64::Engine;
+        self.validate()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| {
+            crate::AdapterError::Rejected("Sandbox ownership token encoding failed".into())
+        })?;
+        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn from_header(value: &str) -> crate::Result<Self> {
+        use base64::Engine;
+        let invalid = || crate::AdapterError::Rejected("invalid Sandbox ownership header".into());
+        if value.len() > 2_048 {
+            return Err(invalid());
+        }
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(value)
+            .map_err(|_| invalid())?;
+        let owner: Self = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        owner.validate()?;
+        Ok(owner)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerChallenge {
+    pub owner: SandboxTransportOwner,
+    pub nonce: String,
+    pub valid_for_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerConfirmation {
+    pub owner: SandboxTransportOwner,
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerAcknowledgement {
+    pub owner: SandboxTransportOwner,
+}
+
 #[cfg(test)]
 #[path = "owner_protocol_test_support.rs"]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+#[tokio::test]
+async fn revoked_authority_cannot_emit_an_ownership_header() {
+    let authority = test_support::TestAuthority::new(7);
+    scope(authority.clone(), async {
+        let header = current_header().unwrap().unwrap();
+        assert_eq!(
+            TransportOwner::from_header(&header).unwrap(),
+            authority.owner
+        );
+        authority.revoke();
+        assert_eq!(current_header(), Err(crate::AdapterError::AccessRevoked));
+    })
+    .await;
+    assert_eq!(current_header(), Ok(None));
+}

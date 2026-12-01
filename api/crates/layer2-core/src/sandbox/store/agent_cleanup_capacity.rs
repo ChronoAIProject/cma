@@ -1,10 +1,8 @@
 //! Bound pending-work diagnostics without losing retry timing or effect authority.
 
 use super::{AgentWorkMutation, SandboxStoreError, AGENT_LOG_CAPACITY_FAILURE};
-use crate::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, TypedFailure,
-};
-use crate::seconds_from_rfc3339;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, TypedFailure};
 
 /// Normal retained-entry budget; stop and deletion reserves remain store-enforced.
 pub const NORMAL_AGENT_LOG_ENTRIES: u64 = 10_000;
@@ -39,23 +37,43 @@ impl MarkerKind {
 
 const DETAIL: &str = "Cleanup publication reached the normal Agent history limit. The original cleanup request remains pending; no process or filesystem effect is claimed complete. Inspect runtime access and retained recovery evidence. Further retries retain timing and attempt counts without appending duplicate capacity diagnostics.";
 
+impl AgentWorkMutation {
+    /// Plan a scoped retry after the owner observed a bounded capacity
+    /// refusal. The exact observation must still match the durable tail.
+    pub fn plan_scoped_capacity_retry(
+        current: &Agent,
+        lease: &ActiveOpLease,
+        tails: (Option<&AgentLogEntry>, Option<&AgentLogEntry>),
+        failure: &TypedFailure,
+        at: &str,
+        ready_at: &str,
+    ) -> Result<Self, SandboxStoreError> {
+        let control = matches!(
+            lease.op_kind,
+            MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+        );
+        let startup = lease.op_kind == MajorOpKind::StartAgent;
+        let allowed = match failure.class.as_str() {
+            AGENT_LOG_CAPACITY_FAILURE => control && failure.detail == DETAIL,
+            AGENT_RUNTIME_LEDGER_HOLD => {
+                (control || startup) && failure.detail == AGENT_RUNTIME_LEDGER_HOLD_DETAIL
+            }
+            AGENT_RUNTIME_STARTUP_HOLD => {
+                startup && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Self::plan_scoped_retry(current, lease, tails.0, tails.1, at, ready_at)
+    }
+}
+
 /// Select cleanup/runtime hold markers and ordinary zero-entry retries. The store
 /// separately proves the retained marker; this shape alone grants no authority.
 pub fn agent_cleanup_capacity_retry(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    (super::agent_repeated_failure::retry_shape(current, mutation)
-        && !matches!(
-            current.work.step,
-            AgentWorkStep::WaitForWorkspace | AgentWorkStep::InstallSkill
-        ))
-        || current.status == mutation.agent.status
-            && current.work.step == mutation.agent.work.step
-            && mutation.agent.work.lease.is_none()
-            && (cleanup_step(current) || ledger_step(current))
-            && ((mutation.agent_logs.is_empty()
-                && current.work.step != AgentWorkStep::InstallSkill)
-                || MarkerKind::ALL
-                    .into_iter()
-                    .any(|kind| marker(&mutation.agent_logs, current.work.step, kind)))
+    super::agent_repeated_failure::retry_shape(current, mutation)
 }
 
 /// Validate the retained evidence authorizing a metadata-only retry. Stores
@@ -86,7 +104,7 @@ pub fn validate_agent_cleanup_capacity_log_with_retry(
     let kind = MarkerKind::ALL
         .into_iter()
         .find(|kind| {
-            marker(&mutation.agent_logs, current.work.step, *kind)
+            marker(&mutation.agent_logs, current, *kind)
                 || (mutation.agent_logs.is_empty() && retained_marker(current, last_log, *kind))
         })
         .unwrap_or(MarkerKind::Capacity);
@@ -221,102 +239,50 @@ fn plan_retry(
     ready_at: &str,
     kind: MarkerKind,
 ) -> Result<AgentWorkMutation, SandboxStoreError> {
-    let stamp = seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
-    if !(match kind {
-        MarkerKind::Capacity => cleanup_step(current),
-        MarkerKind::LedgerHold | MarkerKind::StartupHold => ledger_step(current),
-    }) || holder.trim().is_empty()
-        || fence == 0
-        || !current.work.owns(holder, fence)
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| stamp >= expires)
-        })
-        || seconds_from_rfc3339(ready_at).is_none_or(|ready| ready <= stamp)
-        || seconds_from_rfc3339(&current.updated_at).is_none_or(|updated| updated > stamp)
-        || seconds_from_rfc3339(&current.work.ready_at).is_none_or(|ready| ready > stamp)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let logs = if retained_marker(current, last_log, kind) {
-        Vec::new()
-    } else {
-        vec![AgentLogKind::WorkStepFailed {
-            step: current.work.step,
-            failure: TypedFailure {
-                class: kind.diagnostic().0.into(),
-                detail: kind.diagnostic().1.into(),
-            },
-        }]
-    };
-    let mut agent = current.clone();
-    agent
-        .work
-        .retry(holder, fence, ready_at.into())
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    agent.updated_at = at.into();
-    agent.revision = current
-        .revision
-        .checked_add(1)
+    let lease = current
+        .operation_lease()
+        .filter(|lease| lease.owner_member == holder && lease.op_fence == fence)
         .ok_or(SandboxStoreError::Conflict)?;
-    agent.conversation.last_seq = current
-        .conversation
-        .last_seq
-        .checked_add(logs.len() as u64)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    Ok(AgentWorkMutation {
-        expected_agent_revision: current.revision,
-        holder: holder.into(),
-        fence,
-        agent,
-        worktree: None,
-        appended_at: at.into(),
-        sandbox_event: None,
-        agent_logs: logs,
-    })
+    let failure = TypedFailure {
+        class: kind.diagnostic().0.into(),
+        detail: kind.diagnostic().1.into(),
+    };
+    AgentWorkMutation::plan_scoped_capacity_retry(
+        current,
+        lease,
+        (last_log, last_log),
+        &failure,
+        at,
+        ready_at,
+    )
 }
 
 fn retained_marker(agent: &Agent, entry: Option<&AgentLogEntry>, kind: MarkerKind) -> bool {
     entry.is_some_and(|entry| {
         entry.agent_id == agent.id
             && entry.seq == agent.conversation.last_seq
-            && marker(std::slice::from_ref(&entry.kind), agent.work.step, kind)
+            && marker(std::slice::from_ref(&entry.kind), agent, kind)
     })
 }
 
-fn marker(logs: &[AgentLogKind], step: AgentWorkStep, kind: MarkerKind) -> bool {
+fn marker(logs: &[AgentLogKind], agent: &Agent, kind: MarkerKind) -> bool {
     let (class, detail) = kind.diagnostic();
-    matches!(logs, [AgentLogKind::WorkStepFailed { step: logged, failure }]
-        if *logged == step && failure.class == class && failure.detail == detail)
-}
-
-fn cleanup_step(agent: &Agent) -> bool {
-    match agent.work.step {
-        AgentWorkStep::FenceInteraction
-        | AgentWorkStep::CloseProcess
-        | AgentWorkStep::PublishStopped => {
-            agent.status.is_live() && agent.requested_stop_reason.is_some()
+    match logs {
+        [AgentLogKind::LifecycleCapacityExhausted { failure }] => {
+            failure.class == class && failure.detail == detail
         }
-        AgentWorkStep::EnsureProcessClosed
-        | AgentWorkStep::RemoveHome
-        | AgentWorkStep::RemoveWorktree
-        | AgentWorkStep::PublishDeleted => {
-            matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed)
-        }
+        [entry] => super::agent_repeated_failure::retained_operation_failure(entry, agent)
+            .is_some_and(|failure| failure.class == class && failure.detail == detail),
         _ => false,
     }
 }
 
-fn ledger_step(agent: &Agent) -> bool {
-    cleanup_step(agent)
-        || agent.status.is_live()
-            && matches!(
-                agent.work.step,
-                AgentWorkStep::AddWorktree
-                    | AgentWorkStep::MaterializeHome
-                    | AgentWorkStep::OpenConversation
-                    | AgentWorkStep::PublishReady
-                    | AgentWorkStep::DispatchFirstMessage
-                    | AgentWorkStep::PublishConnection
-                    | AgentWorkStep::InstallSkill
-            )
+fn cleanup_step(agent: &Agent) -> bool {
+    agent.operation_lease().is_some_and(|lease| {
+        matches!(
+            (agent.status, lease.op_kind),
+            (AgentStatus::Stopping, MajorOpKind::StopAgent)
+                | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
+        )
+    })
 }

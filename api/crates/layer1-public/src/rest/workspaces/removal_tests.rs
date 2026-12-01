@@ -9,8 +9,8 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{
     Authorization, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceId,
@@ -83,7 +83,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -108,7 +108,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -145,7 +145,7 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

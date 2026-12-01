@@ -1,5 +1,9 @@
 //! Bounded indexed pre-probes that narrow Agent work discovery to active arms and filters.
+use super::discovery::{acquisition_cooldown, startup_candidate};
 use super::*;
+use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
+use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+use layer2_core::{AgentId, SandboxId};
 use mongodb::options::Hint;
 
 pub(super) const DUE_WORK_INDEX: &str = "agents_due_work";
@@ -54,6 +58,7 @@ fn probe_base(now: &str, include_claimed: bool) -> Document {
     let mut filter = doc! {
         "document_schema_version": {"$in": [1_i64, 2_i64]},
         "work_pending": true,
+        "op_lease.op_kind": {"$ne": "start_agent"},
     };
     if !include_claimed {
         filter.insert(
@@ -85,6 +90,7 @@ pub(super) fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool)
 pub(super) fn marker_probe_filter(field: &str) -> Document {
     doc! {
         "work_pending": true,
+        "op_lease.op_kind": {"$ne": "start_agent"},
         field: {"$exists": true},
     }
 }
@@ -161,4 +167,157 @@ pub(in crate::store) async fn probe_scope(
         inspection_park,
         ownership_hints,
     })
+}
+
+pub(super) fn startup_pipeline(
+    store: &MongoSandboxStore,
+    scope: &WorkScope<'_>,
+    now: SystemTime,
+    after: Option<&ScopedCursor<(String, AgentId)>>,
+    limit: u16,
+    filter: AgentWorkDiscovery<'_>,
+) -> Vec<Document> {
+    let mut first = doc! {
+        "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
+        "status": "starting",
+        "op_lease.op_kind": "start_agent",
+        "_id": {"$type": "string"},
+        "work_ready_at": {"$type": "string", "$lte": layer2_core::rfc3339_at(now)},
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$work_ready_at"}, "string"]},
+            {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        ]},
+    };
+    if let Some(cursor) = after {
+        let (ready, id) = &cursor.after;
+        first.insert(
+            "$or",
+            [
+                doc! {"work_ready_at": {"$gt": ready}},
+                doc! {"work_ready_at": ready, "_id": {"$gt": id.as_str()}},
+            ],
+        );
+    }
+    let mut excluded = Vec::new();
+    match filter.startup {
+        StartupWorkFilter::All => (),
+        StartupWorkFilter::Exclude(ids) => {
+            let mut held = startup_candidate();
+            held.insert(
+                "sandbox_id",
+                doc! {"$in": ids.iter().map(SandboxId::as_str).collect::<Vec<_>>()},
+            );
+            excluded.push(held);
+        }
+        StartupWorkFilter::Probe(id) => {
+            first.extend(startup_candidate());
+            first.insert("sandbox_id", id.as_str());
+        }
+    }
+    if !filter.receiver_holds.is_empty() {
+        let mut held = startup_candidate();
+        held.insert(
+            "_id",
+            doc! {"$in": filter.receiver_holds.iter().map(AgentId::as_str).collect::<Vec<_>>()},
+        );
+        excluded.push(held);
+    }
+    if let Some(cooldowns) = filter.acquisition_cooldowns {
+        excluded.extend(cooldowns.iter().filter_map(startup_acquisition_cooldown));
+    }
+    if !excluded.is_empty() {
+        first.insert("$nor", excluded);
+    }
+    let mut stages = vec![doc! {"$match": first}];
+    if store.agent_ownership.is_some() {
+        stages.extend([
+            doc! {"$lookup": {
+                "from": "cma_agent_manager_owners", "localField": "_id", "foreignField": "_id",
+                "pipeline": [{"$match": {
+                    "instance_id": {"$type": "string", "$ne": scope.member_instance_id},
+                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                }}],
+                "as": "foreign_custody",
+            }},
+            doc! {"$match": {"foreign_custody.0": {"$exists": false}}},
+        ]);
+    }
+    for (collection, field, status) in [
+        (store.sandboxes.name(), "sandbox_id", "active"),
+        (store.workspaces.name(), "workspace_id", "ready"),
+    ] {
+        let readiness = if field == "sandbox_id" {
+            doc! {"record.runtime": {"$type": "object"}}
+        } else {
+            doc! {"record.resolved_commit": {"$type": "string"}}
+        };
+        stages.extend([
+            doc! {"$lookup": {
+                "from": collection, "localField": field, "foreignField": "_id",
+                "let": {"agent_owner": "$owner", "agent_sandbox": "$sandbox_id"},
+                "pipeline": [
+                    {"$match": {"$and": [readiness, {
+                        "status": status,
+                        "$expr": {"$and": [
+                            {"$eq": ["$owner", "$$agent_owner"]},
+                            {"$eq": [{"$ifNull": ["$sandbox_id", "$_id"]}, "$$agent_sandbox"]},
+                        ]},
+                    }]}},
+                    {"$project": {"_id": 1}},
+                ],
+                "as": "eligible_parent",
+            }},
+            doc! {"$match": {"eligible_parent.0": {"$exists": true}}},
+        ]);
+    }
+    stages.extend([
+        doc! {"$sort": {"work_ready_at": 1, "_id": 1}},
+        doc! {"$limit": i64::from(limit) + 1},
+        doc! {"$project": {"_id": 1, "sandbox_id": 1, "shard_id": 1, "work_ready_at": 1}},
+    ]);
+    stages
+}
+
+fn startup_acquisition_cooldown(
+    (id, work): (&AgentId, &layer2_core::sandbox::store::PendingAgentWork),
+) -> Option<Document> {
+    let exact = acquisition_cooldown((id, work))?;
+    Some(doc! {"$and": [startup_candidate(), exact]})
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn assert_bad_startup_row_does_not_hide_next(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    now: std::time::SystemTime,
+) {
+    use layer2_core::sandbox::store::AgentWorkerStore;
+    let healthy_bucket = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let bad_bucket = (healthy_bucket + 1) % layer2_core::SHARD_BUCKET_COUNT;
+    let mut buckets = [healthy_bucket, bad_bucket];
+    buckets.sort_unstable();
+    let scope = layer2_core::agent_ownership::WorkScope {
+        buckets: &buckets,
+        ..*scope
+    };
+    let id = "000-incorrect-shard";
+    store.agents.insert_one(doc! {
+        "_id": id, "owner": agent.owner.as_str(), "sandbox_id": agent.sandbox_id.as_str(),
+        "workspace_id": agent.workspace_id.as_str(), "worktree_id": "fixture-invalid-worktree",
+        "creation_key": "fixture-invalid-creation", "status": "starting", "shard_id": i32::from(bad_bucket),
+        "work_ready_at": &agent.work.ready_at, "op_lease": {"op_kind": "start_agent",
+            "owner_member": "unclaimed", "lease_until_ms": 0_i64},
+    }).await.unwrap();
+    let empty = Default::default();
+    let filter = AgentWorkDiscovery::new(&empty, StartupWorkFilter::All);
+    let page = store.due_in(&scope, now, None, 1, filter).await.unwrap();
+    assert!(page.candidates.is_empty());
+    let next = page.next.expect("the skipped row consumed one scan slot");
+    let page = store
+        .due_in(&scope, now, Some(&next), 1, filter)
+        .await
+        .unwrap();
+    assert_eq!(page.candidates[0].id, agent.id);
+    store.agents.delete_one(doc! {"_id": id}).await.unwrap();
 }

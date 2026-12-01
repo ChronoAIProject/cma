@@ -1,8 +1,9 @@
 use super::*;
+use crate::owner_protocol::current_authority;
 use crate::{RetirementPod, RetirementReceiverProbe};
 
 #[path = "provider_control/guarded_close_telemetry.rs"]
-mod guarded_close_telemetry;
+pub(super) mod guarded_close_telemetry;
 
 impl ProviderHostedControlTransport {
     pub(super) async fn probe_owned_retirement_receiver(
@@ -107,7 +108,10 @@ impl ProviderHostedControlTransport {
             ));
         }
         let exchange = async {
-            let _receiver = self.receiver_lease(&endpoint).await?;
+            let receiver = self.receiver_lease(&endpoint).await?;
+            if let Some(receiver) = &receiver {
+                receiver.check_control(self, &endpoint, None).await?;
+            }
             let frame = RequestFrame::RuntimeStatus(request.clone());
             let body = serde_json::to_vec(&frame).map_err(|_| {
                 AdapterError::Rejected("runtime status request could not be encoded".into())
@@ -192,9 +196,11 @@ impl ProviderHostedControlTransport {
                     "admitted runtime startup policy is not observable".into(),
                 )
             })?;
-        if observed.legacy_journal_recovery_enabled != readback.journal_recovery
-            || client.receiver_incarnation(handle, &pod).await? != incarnation
-        {
+        let policy_matches = readback.expectation.matches(
+            incarnation.runtime_contract.as_deref().unwrap_or_default(),
+            observed.legacy_journal_recovery_enabled,
+        );
+        if !policy_matches || client.receiver_incarnation(handle, &pod).await? != incarnation {
             return Err(AdapterError::Unavailable(
                 "admitted runtime startup policy evidence changed".into(),
             ));
@@ -212,20 +218,51 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         request: &RequestFrame,
     ) -> crate::Result<ResponseFrame> {
+        let agent = match request {
+            RequestFrame::Browser(request) => Some(&request.agent_id),
+            RequestFrame::BrowserControl(request) => Some(&request.agent_id),
+            RequestFrame::UploadAgentAttachment(upload) => Some(&upload.request.agent_id),
+            RequestFrame::RuntimeStatus(_)
+            | RequestFrame::Resources
+            | RequestFrame::ToolProxyStatus(_)
+            | RequestFrame::CacheSkillArchive(_)
+            // These frames address the authenticated sandbox home.
+            | RequestFrame::ListAgentFiles(_)
+            | RequestFrame::ReadAgentFile(_)
+            | RequestFrame::WriteAgentFile(_)
+            | RequestFrame::RenameAgentFile(_)
+            | RequestFrame::DeleteAgentFile(_) => None,
+            #[allow(unreachable_patterns)] // The serving enum narrows with the runtime router.
+            _ => return Err(AdapterError::Unsupported("unsupported tagged control operation".into())),
+        };
+        let authority = current_authority();
+        if let Some((authority, agent)) = authority.as_ref().zip(agent) {
+            if authority.owner().agent_id != agent.as_str() {
+                return Err(AdapterError::AccessRevoked);
+            }
+        }
+        // These tagged operations also serve independently authorized callers.
+        // Only a scoped exchange may present a receiver's owner header.
+        let agent = authority.as_ref().and(agent);
         if matches!(request, RequestFrame::RuntimeStatus(_)) {
-            let _ownership = crate::reopen_diagnostics::measure(
+            let ownership = crate::reopen_diagnostics::measure(
                 "status_receiver",
                 self.receiver_lease_for_control(endpoint, request),
             )
             .await?;
             return crate::reopen_diagnostics::measure(
                 "status_wire",
-                self.control_exchange(endpoint, request),
+                self.exchange_on_receiver(endpoint, ownership.as_ref(), None, || {
+                    self.control_exchange(endpoint, request)
+                }),
             )
             .await;
         }
-        let _ownership = self.receiver_lease_for_control(endpoint, request).await?;
-        self.control_exchange(endpoint, request).await
+        let ownership = self.receiver_lease_for_control(endpoint, request).await?;
+        self.exchange_on_receiver(endpoint, ownership.as_ref(), agent, || {
+            self.control_exchange(endpoint, request)
+        })
+        .await
     }
 
     pub(super) async fn control_bound_file_read(
@@ -233,9 +270,14 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         file: crate::AgentFileReadRequest,
     ) -> crate::Result<ResponseFrame> {
+        let receiver = self.live_file_receiver(endpoint, &file.sandbox_id).await?;
         let request = RequestFrame::ReadAgentFile(file);
-        if let Some(_lease) = self.live_file_receiver(endpoint).await? {
-            return self.control_exchange(endpoint, &request).await;
+        if let Some((agent, lease)) = receiver {
+            return self
+                .exchange_on_receiver(endpoint, Some(&lease), Some(&agent), || {
+                    self.control_exchange(endpoint, &request)
+                })
+                .await;
         }
         self.control(endpoint, &request).await
     }
@@ -243,13 +285,19 @@ impl ProviderHostedControlTransport {
     async fn live_file_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
-    ) -> crate::Result<Option<std::sync::Arc<ownership::ReceiverLease>>> {
-        let (Some((handle, _)), Some(authority)) = (
-            endpoint.native_binding(),
-            crate::owner_protocol::current_authority(),
-        ) else {
+        sandbox: &str,
+    ) -> crate::Result<Option<(AgentSlot, Arc<ownership::ReceiverLease>)>> {
+        let (Some((handle, _)), Some(authority)) = (endpoint.native_binding(), current_authority())
+        else {
             return Ok(None);
         };
+        if endpoint
+            .native_identity()
+            .and_then(|identity| identity.sandbox_id.as_deref())
+            != Some(sandbox)
+        {
+            return Err(AdapterError::AccessRevoked);
+        }
         let owner = authority.owner();
         let agent = crate::AgentSlot(owner.agent_id.clone());
         let lease = self
@@ -257,7 +305,7 @@ impl ProviderHostedControlTransport {
             .lock()
             .await
             .links
-            .get(&(handle.clone(), agent))
+            .get(&(handle.clone(), agent.clone()))
             .filter(|link| !link.reader.is_finished() && !link.relay.is_finished())
             .and_then(|link| link._ownership.clone());
         let Some(lease) = lease else {
@@ -266,30 +314,10 @@ impl ProviderHostedControlTransport {
         if !lease.matches(self, endpoint, &authority, &owner.agent_id)? {
             return Ok(None);
         }
-        authority.check().await?;
-        Ok(Some(lease))
+        Ok(Some((agent, lease)))
     }
 
-    pub(super) async fn open_on_receiver_lease(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        launch: &FencedRequest<AgentLaunch>,
-        ownership: &ownership::ReceiverLease,
-    ) -> crate::Result<ResponseFrame> {
-        let request = RequestFrame::OpenAgent(launch.clone());
-        self.require_supported_operation(&request)?;
-        ownership
-            .check_open(self, endpoint, &launch.request.agent_id)
-            .await?;
-        tracing::debug!(
-            stage = "open_receiver_lease_reuse",
-            "Open reuses its live receiver lease"
-        );
-        crate::reopen_diagnostics::measure("open_wire", self.control_exchange(endpoint, &request))
-            .await
-    }
-
-    fn control_exchange<'a>(
+    pub(super) fn control_exchange<'a>(
         &'a self,
         endpoint: &'a RuntimeEndpoint,
         request: &'a RequestFrame,
@@ -302,29 +330,22 @@ impl ProviderHostedControlTransport {
             let reads_status = matches!(request, RequestFrame::RuntimeStatus(_));
             let exchange = async {
                 if endpoint.native_binding().is_some() {
-                    let lane = if self.native_close_agent_lane
-                        && matches!(request, RequestFrame::CloseAgent(_))
-                        && crate::owner_protocol::current_authority().is_some()
-                    {
-                        native_pool::NativeHttpLane::CloseAgent
-                    } else {
-                        native_pool::NativeHttpLane::Control
-                    };
                     let body = serde_json::to_vec(request).map_err(|_| {
                         AdapterError::Rejected("runtime request could not be encoded".into())
                     })?;
-                    let reply = crate::workspace_prepare_observation::native_rpc(
-                        request.operation(),
-                        self.native_http_for(
+                    let reply = self
+                        .native_http_for(
                             endpoint,
                             http::Method::POST,
                             url,
                             body,
                             super::super::provider_http::CONTROL_RESPONSE_BYTES,
-                            (lane, request_capacity_class(request)),
-                        ),
-                    )
-                    .await?;
+                            (
+                                native_pool::NativeHttpLane::Control,
+                                request_capacity_class(request),
+                            ),
+                        )
+                        .await?;
                     if reads_status {
                         crate::receiver_failure::record_status(reply.status);
                     }
@@ -352,9 +373,6 @@ impl ProviderHostedControlTransport {
                         request_builder.header(crate::owner_protocol::OWNER_HEADER, owner);
                 }
                 let response = request_builder.send().await.map_err(|error| {
-                    if error.is_connect() || error.is_timeout() || error.is_request() {
-                        crate::workspace_prepare_observation::transport(request.operation());
-                    }
                     AdapterError::Unavailable(format!("runtime control request failed: {error}"))
                 })?;
                 if reads_status {
@@ -369,16 +387,12 @@ impl ProviderHostedControlTransport {
                     tokio::time::timeout(CONTROL_DEADLINE, exchange)
                         .await
                         .map_err(|_| {
-                            crate::workspace_prepare_observation::transport(request.operation());
                             AdapterError::Unavailable("runtime control request timed out".into())
                         })?
                 },
             )
             .await?;
             control_correlation::validate(request, &response)?;
-            if let Some(authority) = crate::owner_protocol::current_authority() {
-                authority.check().await?;
-            }
             Ok(response)
         })
     }
@@ -414,15 +428,13 @@ impl ProviderHostedControlTransport {
         reply: native_transport::NativeHttpResponse,
     ) -> crate::Result<ResponseFrame> {
         let (_, token) = self.auth_header(endpoint);
-        let response =
-            decode_native_control_reply(endpoint, request, reply.status, &reply.bytes, token)?;
+        let response = decode_native_control_reply(request, reply.status, &reply.bytes, token)?;
         reply.recycle().await?;
         Ok(response)
     }
 }
 
 fn decode_native_control_reply(
-    endpoint: &RuntimeEndpoint,
     request: &RequestFrame,
     status: http::StatusCode,
     bytes: &[u8],
@@ -436,50 +448,14 @@ fn decode_native_control_reply(
         }
     }
     control_correlation::validate(request, &response)?;
-    guarded_close_telemetry::record(endpoint, request, &response);
     Ok(response)
 }
 
-// Exhaustive classification prevents a new operation from silently borrowing reserve.
+// Only cache publication can borrow the control reserve on the tagged route.
 fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
-    match request {
-        RequestFrame::RuntimeStatus(_)
-        | RequestFrame::Resources
-        | RequestFrame::ToolProxyStatus(_)
-        | RequestFrame::WorkspaceRemovalSupport(_)
-        | RequestFrame::ListAgentFiles(_)
-        | RequestFrame::ReadAgentFile(_)
-        | RequestFrame::CaptureAgent(_)
-        | RequestFrame::ProveAgentProcessClosed(_)
-        | RequestFrame::OpenAgent(_)
-        | RequestFrame::BrowserControl(_)
-        | RequestFrame::Browser(_)
-        | RequestFrame::UploadAgentAttachment(_)
-        | RequestFrame::WriteAgentFile(_)
-        | RequestFrame::RenameAgentFile(_)
-        | RequestFrame::DeleteAgentFile(_) => RuntimeWorkloadClass::Ordinary,
-        RequestFrame::CacheSkillArchive(_)
-        | RequestFrame::ReconcileWorkspaceRemoval(_)
-        | RequestFrame::Install(_)
-        | RequestFrame::BootstrapRestore(_)
-        | RequestFrame::PrepareWorkspace(_)
-        | RequestFrame::RecoverWorkspacePrepare(_)
-        | RequestFrame::WorkspaceSetup(_)
-        | RequestFrame::RemoveWorkspace(_)
-        | RequestFrame::PrepareAgentResources(_)
-        | RequestFrame::AddWorktree(_)
-        | RequestFrame::RemoveWorktree(_)
-        | RequestFrame::MaterializeAgentHome(_)
-        | RequestFrame::InstallAgentSkill(_)
-        | RequestFrame::RemoveAgentHome(_)
-        | RequestFrame::CloseAgent(_)
-        | RequestFrame::FenceAgentRestart(_)
-        | RequestFrame::CloseConfirmedAgentOpen(_)
-        | RequestFrame::Checkpoint(_)
-        | RequestFrame::CheckpointForTeardown(_)
-        | RequestFrame::ResumeCheckpointWriters(_)
-        | RequestFrame::Restore(_)
-        | RequestFrame::Credential(_)
-        | RequestFrame::CredentialForReceiver { .. } => RuntimeWorkloadClass::Control,
+    if matches!(request, RequestFrame::CacheSkillArchive(_)) {
+        RuntimeWorkloadClass::Control
+    } else {
+        RuntimeWorkloadClass::Ordinary
     }
 }

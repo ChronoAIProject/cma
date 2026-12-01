@@ -3,9 +3,13 @@
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
 use layer2_core::SubjectId;
+use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+use layer3_adapter::wire::v4::{
+    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
+    OpenAgentCompleteRequest, WorkspacePlan, WorktreeTarget,
+};
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, RuntimeHandle, SandboxAdapter, WorkspaceRequest,
-    WorkspaceSetupRequest, WorkspaceSource, WorktreeRequest,
+    AgentHomeRequest, AgentOpenRequest, RuntimeHandle, SandboxAdapter, WorkspaceSource,
 };
 
 use crate::sandbox::agent_skills::AgentSkillResolver;
@@ -25,13 +29,16 @@ pub(in crate::sandbox) async fn prepare_step(
             .runtime_id,
     );
     let execution = record.plan.execution;
+    let runtime = super::preparation::runtime_identity(record)?;
+    let scope = record.id.clone();
+    let effect_key = |action: &str| super::preparation::effect_key(&scope, action);
     for (workspace, plan) in record.workspaces.iter_mut().zip(&record.plan.workspaces) {
         let name = plan
             .profile
             .content
             .workspace_name()
             .map_err(|_| invalid("invalid warm workspace name"))?;
-        if workspace.resolved_commit.is_none() {
+        if !workspace.setup_ready {
             let source = match &plan.profile.content.location {
                 WorkspaceLocation::RepositorySnapshot { .. }
                 | WorkspaceLocation::PublicRepositorySnapshot { .. } => {
@@ -45,28 +52,55 @@ pub(in crate::sandbox) async fn prepare_step(
                 },
                 WorkspaceLocation::Directory { .. } => WorkspaceSource::Init,
             };
-            let request = WorkspaceRequest::with_clone_depth(
-                format!("workspace:{}:prepare:v1", workspace.id),
-                workspace.id.to_string(),
-                name,
-                source,
-                execution.clone_depth,
+            let workspace_id = workspace.id.to_string();
+            let request = InitializeWorkspaceRequest::new_v4(
+                1,
+                InitializeWorkspacePayload {
+                    rt_op_id: effect_key(&format!("initialize-workspace:{workspace_id}")),
+                    workspace: WorkspacePlan {
+                        workspace_id: workspace_id.clone(),
+                        name,
+                        source,
+                        clone_depth: execution.clone_depth,
+                        repository_connection_id: None,
+                    },
+                    setup: CommandPlan {
+                        commands: plan.profile.content.preparation_commands(),
+                        timeout_seconds: execution.command_timeout_seconds,
+                        total_timeout_seconds: execution.total_timeout_seconds,
+                        output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                    },
+                },
+                MutationProvenance {
+                    originating_fence: 1,
+                    runtime: runtime.clone(),
+                    workspace_id: Some(workspace_id),
+                },
             );
-            let receipt = adapter.prepare_workspace(&handle, &request).await?;
-            workspace.resolved_commit = Some(receipt.resolved_commit);
-            return Ok(());
-        }
-        if !workspace.setup_ready {
-            let request = WorkspaceSetupRequest::with_timeouts(
-                format!("workspace:{}:setup:v1", workspace.id),
-                workspace.id.to_string(),
-                name,
-                plan.profile.content.preparation_commands(),
-                execution.command_timeout_seconds,
-                execution.total_timeout_seconds,
-                layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-            );
-            adapter.run_workspace_setup(&handle, &request).await?;
+            let response = adapter.initialize_workspace(&handle, &request).await?;
+            let receipt = response.receipt;
+            if response.authority_fence != request.authority_fence
+                || receipt.rt_op_id != request.request.rt_op_id
+                || receipt.workspace.workspace_id != request.request.workspace.workspace_id
+                || receipt.workspace.name != request.request.workspace.name
+                || receipt.setup_commands.len() != request.request.setup.commands.len()
+                || receipt
+                    .setup_commands
+                    .iter()
+                    .enumerate()
+                    .any(|(index, command)| {
+                        command.index as usize != index || command.exit_code != 0
+                    })
+                || workspace
+                    .resolved_commit
+                    .as_ref()
+                    .is_some_and(|commit| commit != &receipt.workspace.resolved_commit)
+            {
+                return Err(invalid(
+                    "warm workspace receipt changed the prepared identity",
+                ));
+            }
+            workspace.resolved_commit = Some(receipt.workspace.resolved_commit);
             workspace.setup_ready = true;
             return Ok(());
         }
@@ -84,16 +118,6 @@ pub(in crate::sandbox) async fn prepare_step(
                 return Ok(());
             }
             let worktree = format!("wt-{}", index + 1);
-            let request = WorktreeRequest::new(
-                format!("worktree:{name}:{worktree}:add:v1"),
-                name.clone(),
-                worktree.clone(),
-                workspace
-                    .resolved_commit
-                    .clone()
-                    .expect("prepared workspace"),
-            );
-            adapter.add_worktree(&handle, 1, &request).await?;
             let material = agent.skills.as_ref().expect("persisted skill selection");
             for archive in skills
                 .warm_archives(owner, material)
@@ -109,25 +133,46 @@ pub(in crate::sandbox) async fn prepare_step(
                 &format!("/home/cma/{name}/.worktrees/{worktree}"),
             );
             let request = AgentHomeRequest::new(
-                format!("agent:{}:home:create:v1", agent.id),
+                effect_key(&format!("open-agent-complete:{}", agent.id)),
                 options.clone(),
                 profile.content.system_prompt.clone(),
                 skills
                     .runtime_skills(material)
                     .map_err(|_| invalid("public skill references are invalid"))?,
             );
-            adapter.materialize_agent_home(&handle, 1, &request).await?;
-            let request =
-                AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, None);
-            let (sender, mut receiver) = tokio::sync::mpsc::channel(256);
-            let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
-            let result = adapter.open_agent(&handle, 1, &request, sender).await;
-            drain.abort();
-            agent.conversation_id = Some(
-                result?
-                    .conversation_id
-                    .ok_or_else(|| invalid("warm Agent has no conversation"))?,
+            let payload = render_open_agent_plan(
+                &request,
+                WorktreeTarget {
+                    workspace: name.clone(),
+                    name: worktree,
+                },
+                workspace
+                    .resolved_commit
+                    .clone()
+                    .expect("prepared workspace"),
+                &CodexConfig::default(),
+            )?;
+            let request = OpenAgentCompleteRequest::new_v4(
+                1,
+                payload,
+                MutationProvenance {
+                    originating_fence: 1,
+                    runtime: runtime.clone(),
+                    workspace_id: Some(workspace.id.to_string()),
+                },
             );
+            let response = adapter.open_agent_complete(&handle, &request).await?;
+            let receipt = response.receipt;
+            if response.authority_fence != request.authority_fence
+                || receipt.rt_op_id != request.request.rt_op_id
+                || receipt.resources.agent_id != options.slot
+                || receipt.resources.base_commit != request.request.resources.base
+                || receipt.resources.worktree_path != options.working_directory
+                || receipt.resources.home != options.home_directory
+            {
+                return Err(invalid("warm Agent receipt changed the prepared identity"));
+            }
+            agent.conversation_id = Some(receipt.conversation_id.0.to_string());
             return Ok(());
         }
     }
@@ -175,8 +220,14 @@ pub(super) async fn verify_sessions(
                 &agent.id,
                 &format!("/home/cma/{name}/.worktrees/wt-{}", index + 1),
             );
-            let request =
-                AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, None);
+            let request = AgentOpenRequest::new(
+                super::preparation::effect_key(
+                    &record.id,
+                    &format!("open-agent-complete:{}", agent.id),
+                ),
+                options,
+                None,
+            );
             let (sender, mut receiver) = tokio::sync::mpsc::channel(256);
             let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
             let result = adapter

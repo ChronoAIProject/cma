@@ -15,8 +15,7 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialState, SandboxEventKind, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    StoredSandboxRetirement,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, StoredSandboxRetirement,
 };
 use layer2_core::{
     ActivityAction, ActivityOutcome, ActivityQuery, ActivityRecord, ActivityService, ActivityStore,
@@ -306,7 +305,7 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: layer2_core::profiles::AgentProvider::Codex,
                 model_access: layer2_core::profiles::ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -337,7 +336,7 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

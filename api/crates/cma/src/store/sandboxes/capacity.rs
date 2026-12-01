@@ -1,30 +1,18 @@
 use super::*;
+use crate::store::sandbox_admission::AdmissionError;
 use layer2_core::sandbox::{SandboxCapacitySnapshot, SandboxQuotaUsage, SandboxStatus};
-use mongodb::ClientSession;
 
-// Keep this expression aligned with Sandbox::retirement_released_owner_slot.
-// Missing settlement facts charge quota for retained rows.
+// Phase R and the Retire seal publish the local release in the owner-fenced
+// transaction. External settlement and physical-home limits are independent.
 fn owner_slot_released() -> Document {
     doc! {"$and": [
         {"$in": ["$document_schema_version", super::super::work_schema::SANDBOX_VERSIONS.to_vec()]},
-        {"$eq": ["$status", "retiring"]},
-        {"$eq": ["$record.status", "retiring"]},
+        {"$in": ["$status", ["retiring", "failed"]]},
+        {"$eq": ["$status", "$record.status"]},
+        {"$eq": [{"$type": "$owner"}, "string"]},
         {"$eq": ["$owner", "$record.owner"]},
         {"$eq": [{"$ifNull": ["$record.retired_at", Bson::Null]}, Bson::Null]},
-        {"$eq": ["$record.work.step.kind", "mark_retired"]},
-        {"$eq": [{"$ifNull": ["$record.runtime", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.lifecycle.suspended_runtime", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.credential.current", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.credential.pending", Bson::Null]}, Bson::Null]},
-        {"$eq": ["$record.credential.delivered", false]},
-        {"$or": [
-            {"$eq": [{"$type": "$record.credential.revoke_debt"}, "missing"]},
-            {"$eq": ["$record.credential.revoke_debt", Bson::Array(vec![])]},
-        ]},
-        {"$or": [
-            {"$eq": ["$record.lifecycle.home.released", true]},
-            {"$eq": ["$record.lifecycle.home.native_pool.cleaned", true]},
-        ]},
+        {"$eq": ["$owner_slot_released", true]},
     ]}
 }
 
@@ -33,6 +21,52 @@ pub(in crate::store) fn charged_owner_slots(owner: &str) -> Document {
         "owner": owner, "retired_at": Bson::Null,
         "$expr": {"$not": [owner_slot_released()]},
     }
+}
+
+/// The owner CAS protects admission against creates and retirement seals.
+/// Failed or retiring rows still occupy physical capacity until exact release.
+pub(in crate::store) fn owner_physical_slots(owner: &str) -> Document {
+    doc! {
+        "owner": owner, "retired_at": Bson::Null,
+        "$expr": {"$or": [
+            {"$not": [owner_slot_released()]},
+            {"$not": [{"$or": [
+                {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, true]},
+                {"$and": [
+                    {"$eq": ["$op_create_no_home", true]},
+                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                ]},
+            ]}]},
+        ]},
+    }
+}
+
+pub(in crate::store) async fn enforce_owner_physical_limit(
+    store: &MongoSandboxStore,
+    owner: &str,
+    live_limit: u16,
+    session: &mut ClientSession,
+) -> Result<(), AdmissionError> {
+    let physical_limit = u64::from(live_limit) * 2;
+    let physical = store
+        .sandboxes
+        .count_documents(owner_physical_slots(owner))
+        .limit(physical_limit)
+        .session(session)
+        .await
+        .map_err(AdmissionError::Driver)?;
+    tracing::debug!(
+        live_limit,
+        physical_limit,
+        physical,
+        "Checked owner physical capacity under the admission fence"
+    );
+    if physical >= physical_limit {
+        return Err(AdmissionError::Domain(
+            SandboxStoreError::GlobalCapacityReached,
+        ));
+    }
+    Ok(())
 }
 
 pub(in crate::store) async fn quota_usage(
@@ -125,7 +159,9 @@ pub(super) async fn read(
             return Err(invalid());
         }
         if key.get_bool("owner_slot_released").map_err(|_| invalid())? {
-            retiring_released = count as u64;
+            if status == SandboxStatus::Retiring {
+                retiring_released = count as u64;
+            }
         } else {
             counts.push((status, count as u64));
         }

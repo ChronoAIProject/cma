@@ -4,6 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_preserves_authority() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -93,6 +94,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     use base64::Engine as _;
     use layer3_adapter::hosted::HostedAccessToolSource;
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -103,7 +105,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
         unreachable!()
     };
-    let SandboxAdmissionResult::Created(mut parent) = admit_at(&store, request, NOW).await.unwrap()
+    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW).await.unwrap()
     else {
         panic!("fresh")
     };
@@ -116,7 +118,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(mut workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -139,52 +141,42 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         store.admit_agent(input.clone()).await,
         Err(SandboxStoreError::SandboxNotReady)
     ));
-    let previous = parent.revision;
-    parent.status = SandboxStatus::Installing;
-    parent.revision += 1;
-    store.save_sandbox(previous, parent.clone()).await.unwrap();
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
     workspace.revision += 1;
     store
         .save_workspace(workspace.revision - 1, workspace.clone())
         .await
         .unwrap();
-    parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
+    parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let admitted = store.admit_agent(input.clone()).await.unwrap();
-    let mut agent = admitted.creation().agent.clone();
+    let agent = admitted.creation().agent.clone();
     assert_eq!(agent.id, record.payload.workspaces[0].agents[0].id);
     assert_eq!(
         agent.work.warm_conversation_id.as_deref(),
         Some("prepared-session")
     );
-    assert_ne!(agent.work.step, AgentWorkStep::WaitForWorkspace);
+    let admitted_agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let admission_lease = admitted_agent.operation_lease().unwrap();
+    assert_eq!(
+        admission_lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
+    );
+    assert_eq!(admission_lease.op_fence, 1);
     assert_eq!(
         store.admit_agent(input).await.unwrap().creation().agent.id,
         agent.id
     );
-    agent.work.step = AgentWorkStep::OpenConversation;
-    agent.work.next_fence = 3;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "prepared-worker".into(),
-        fence: 2,
-        expires_at: layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(300),
-        ),
-    });
-    agent.revision += 1;
-    store
-        .save_agent(agent.revision - 1, agent.clone())
-        .await
-        .unwrap();
+    let agent =
+        open_ready_fixture::seed_startup_custody(&store, &agent, "prepared-worker", 2).await;
     let snapshot = store.agent_provenance_snapshot(&agent.id).await.unwrap();
     let open = layer3_adapter::AgentOpenRequest::new(
         format!("agent:{}:open:v1", agent.id),

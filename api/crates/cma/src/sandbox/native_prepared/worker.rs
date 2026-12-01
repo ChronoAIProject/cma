@@ -54,7 +54,7 @@ impl NativePreparedWorker {
                         runtime_image: None,
                         cpu_millis: config.agent_manager_sandbox_capacity.cpu_millis,
                         memory_mib: config.agent_manager_sandbox_capacity.memory_mib,
-                        nyxid_services: services,
+                        service_scopes: services,
                         agent_provider: AgentProvider::Codex,
                         model_access: ModelAccess::ChronoaiManaged,
                         max_workspaces: 16,
@@ -261,11 +261,16 @@ impl NativePreparedWorker {
                     .await
                     .map(|next| (next, None))
             } else {
-                super::prepare_step_with_proof(
+                super::prepare_claim(
                     self.adapter.as_ref(),
                     &self.deployment_id,
                     &claim.record,
                     &claim.plan.home_policy,
+                    super::PreparationAuthority {
+                        operation_id: claim.operation_id(),
+                        originating_fence: claim.originating_fence(),
+                        write_fence: claim.claim_fence(),
+                    },
                     claim.workspace_proof.clone(),
                 )
                 .await

@@ -375,50 +375,9 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
-async fn archive_census_refuses_unsettled_target_or_ambiguous_debt_without_copying_it() {
-    use layer2_core::document_artifacts::{memory, CreateDocument, DocumentService};
-    use layer2_core::sandbox::store::{AgentAdmissionStore, WorkspaceStore};
-    use layer2_core::{Authorization, Caller, Capability};
-    use std::sync::Arc;
-
-    let (client, name, sandbox_store, access) =
-        crate::store::agent_access_requests::tests::approved_fixture().await;
-    let database = client.database(&name);
-    let workspace = sandbox_store
-        .get_workspace(&access.requester.creation.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut admission =
-        crate::store::agent_access_tools::fixtures::admission(&workspace, "archive-debt");
-    admission.agent_id = layer2_core::AgentId(format!("agt_{}", uuid::Uuid::new_v4().simple()));
-    let origin = admission.agent_id.to_string();
-    sandbox_store.admit_agent(admission).await.unwrap();
-    let (_temp, store, request, bytes) = prepare_source(
-        client,
-        database.clone(),
-        access.requester.sandbox_id.as_str(),
-    )
-    .await;
-    let documents = Arc::new(crate::document_artifacts::MongoDocumentStore::new(database));
-    let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
-    let service = DocumentService::new(documents, blobs.clone());
-    let owner = Caller::new(
-        access.requester.owner,
-        Authorization::new([Capability::UseOwnSandboxes]),
-    );
-    service
-        .create(
-            &owner,
-            "debt-census-source",
-            CreateDocument {
-                title: "Retained source".into(),
-                markdown: "# Retained source bytes".into(),
-                origin_agent_id: Some(origin),
-            },
-        )
-        .await
-        .unwrap();
+async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replaying_it() {
+    let ((_temp, store, request, bytes), blobs) =
+        super::census_tests::prepare_document_source().await;
 
     store.admit(&request, &bytes).await.unwrap();
     let custody = Custody::default();
@@ -440,7 +399,7 @@ async fn archive_census_refuses_unsettled_target_or_ambiguous_debt_without_copyi
     let before = custody.0.lock().unwrap().clone();
     let debts = store
         .database
-        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     let held = store.inspect(&request.sandbox_id).await.unwrap();
     let scalar_cases = [
         "guard_pending",
@@ -478,9 +437,15 @@ async fn archive_census_refuses_unsettled_target_or_ambiguous_debt_without_copyi
     for (debt, allow_readback) in scalar_cases.chain(other_cases) {
         let id = debt.get_str("_id").unwrap();
         debts.insert_one(&debt).await.unwrap();
-        let readback =
-            super::super::export::capture(&store, &request, &bytes, &custody, Some(blobs.as_ref()))
-                .await;
+        let readback = super::super::export::read_census(
+            &store,
+            &request,
+            &bytes,
+            &custody,
+            Some(blobs.as_ref()),
+            &historical,
+        )
+        .await;
         if allow_readback {
             let (rows, external) = readback.unwrap();
             assert_eq!(rows, historical.database);

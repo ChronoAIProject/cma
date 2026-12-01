@@ -36,6 +36,49 @@ impl<'session> TransactionScope<'session> {
         })
     }
 
+    pub(in crate::store) async fn check_lifecycle_fence(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+        fence: u64,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::FenceCheck,
+        cma_am_mongo_primitives::guarded::GuardedWriteError,
+    > {
+        cma_am_mongo_primitives::guarded::check_fence(collection, self.session, id, fence).await
+    }
+
+    pub(in crate::store) async fn publish_sandbox_terminal(
+        &mut self,
+        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
+        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        phases
+            .publish_terminal_in_session(write, self.session)
+            .await
+    }
+
+    pub(in crate::store) async fn stage_active_image_update(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        expected: &layer2_core::sandbox::Sandbox,
+        request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            layer2_core::sandbox::Sandbox,
+            layer2_core::sandbox::lifecycle::ActiveOpLease,
+            crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget,
+        ),
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        store
+            .stage_active_image_update(self.session, expected, request)
+            .await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,

@@ -37,14 +37,15 @@ pub(super) async fn complete(
         ClaimedWork::Sandbox(row) => {
             let mut next = row.as_ref().clone();
             next.name = "survivor-publication".into();
-            next.work.schedule(SandboxWorkStep::None, at(0));
+            next.work = SandboxWorkState::settled(at(0));
+            next.hydrate_operation_lease(None);
             next.revision += 1;
             store.save_sandbox(row.revision, next).await
         }
         ClaimedWork::Workspace(row) => {
             let mut next = row.as_ref().clone();
             next.name = "survivor-publication".into();
-            next.work.schedule(WorkspaceWorkStep::None, at(0));
+            next.work.reset_schedule(at(0));
             next.revision += 1;
             store.save_workspace(row.revision, next).await
         }

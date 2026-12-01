@@ -4,7 +4,7 @@ use super::*;
 use std::cell::Cell;
 
 #[tokio::test(start_paused = true)]
-async fn batch_renewal_orders_exact_tokens_and_bounds_chunks() {
+async fn batch_renewal_submits_every_exact_token_once() {
     let fixture = Fixture::with_batch(17, true, true).await;
     let now = Instant::now();
     for (index, owner) in fixture.owners.iter().enumerate() {
@@ -16,16 +16,12 @@ async fn batch_renewal_orders_exact_tokens_and_bounds_chunks() {
     let expected: Vec<_> = fixture
         .owners
         .iter()
-        .rev()
         .map(|owner| owner.token.agent_id.clone())
         .collect();
-    let mut events = vec![RenewalEvent::Heartbeat];
-    events.extend(
-        expected
-            .chunks(8)
-            .map(|ids| RenewalEvent::Chunk(ids.to_vec())),
+    assert_eq!(
+        *fixture.store.batch_events.lock().unwrap(),
+        [RenewalEvent::Heartbeat, RenewalEvent::Batch(expected)]
     );
-    assert_eq!(*fixture.store.batch_events.lock().unwrap(), events);
     assert!(fixture
         .owners
         .iter()
@@ -45,7 +41,7 @@ async fn batch_renewal_preserves_the_disabled_and_unsupported_paths() {
             .lock()
             .unwrap()
             .iter()
-            .all(|event| !matches!(event, RenewalEvent::Chunk(_))));
+            .all(|event| !matches!(event, RenewalEvent::Batch(_))));
     }
     let empty = Fixture::with_batch(0, true, true).await;
     empty.manager.maintain().await.unwrap();
@@ -56,54 +52,42 @@ async fn batch_renewal_preserves_the_disabled_and_unsupported_paths() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn batch_renewal_refreshes_membership_between_chunks() {
+async fn slow_full_set_renewal_stays_in_the_same_heartbeat() {
     let fixture = Fixture::with_batch(17, true, true).await;
     *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(1600);
     fixture.manager.maintain().await.unwrap();
     let events = fixture.store.batch_events.lock().unwrap();
-    assert!(matches!(
-        events.as_slice(),
-        [
-            RenewalEvent::Heartbeat,
-            RenewalEvent::Chunk(_),
-            RenewalEvent::Chunk(_),
-            RenewalEvent::Heartbeat,
-            RenewalEvent::Chunk(_)
-        ]
-    ));
+    assert!(
+        matches!(events.as_slice(), [RenewalEvent::Heartbeat, RenewalEvent::Batch(ids)] if ids.len() == 17)
+    );
     assert!(fixture.owners.iter().all(|owner| owner.is_current()));
 }
 
 #[tokio::test(start_paused = true)]
-async fn batch_fallback_checks_heartbeat_before_continuing() {
-    for skip in [false, true] {
+async fn partial_match_reads_the_set_once_and_retries_in_bulk() {
+    for repeat_partial in [false, true] {
         let fixture = Fixture::with_batch(3, true, true).await;
-        *fixture.store.batch_reply.lock().unwrap() = BatchReply::Partial;
-        *fixture.store.reply.lock().unwrap() = Reply::Renew;
-        *fixture.store.delay.lock().unwrap() = Duration::from_millis(1600);
-        fixture.store.all.store(true, Ordering::SeqCst);
-        let tick = tokio::spawn({
-            let manager = fixture.manager.clone();
-            async move { manager.maintain().await }
-        });
-        if skip {
-            tokio::time::sleep(Duration::from_millis(3100)).await;
-            fixture.store.heartbeat_mode.store(7, Ordering::SeqCst);
-        }
-        tick.await.unwrap().unwrap();
+        *fixture.store.batch_reply.lock().unwrap() = if repeat_partial {
+            BatchReply::Partial
+        } else {
+            BatchReply::PartialOnce
+        };
+        fixture.manager.maintain().await.unwrap();
         let events = fixture.store.batch_events.lock().unwrap();
         assert!(matches!(
-            &events[0..5],
+            events.as_slice(),
             [
                 RenewalEvent::Heartbeat,
-                RenewalEvent::Chunk(_),
-                RenewalEvent::Individual(_),
-                RenewalEvent::Individual(_),
-                RenewalEvent::Heartbeat,
-            ]
+                RenewalEvent::Batch(original),
+                RenewalEvent::Observe(observed),
+                RenewalEvent::Batch(retry),
+            ] if original.len() == 3 && original == observed && original == retry
         ));
-        assert_eq!(events.len(), if skip { 5 } else { 6 });
         assert!(fixture.manager.is_ready());
+        assert!(fixture
+            .owners
+            .iter()
+            .all(|owner| owner.is_current() != repeat_partial));
     }
 }
 
@@ -149,7 +133,7 @@ async fn cancellation_during_a_renewal_deadline_check_keeps_the_peer_serving() {
         for retire in [false, true] {
             let fixture = Fixture::with_batch(2, true, true).await;
             if partial {
-                *fixture.store.batch_reply.lock().unwrap() = BatchReply::Partial;
+                *fixture.store.batch_reply.lock().unwrap() = BatchReply::PartialOnce;
             }
             let [target, peer] = fixture.owners.as_slice() else {
                 panic!("expected two authorities");

@@ -3,13 +3,14 @@ use layer2_core::profiles::{
     content_digest, AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
     WorkspaceProfileSnapshot,
 };
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionStore, WorkspaceAdmission, WorkspaceAdmissionKind,
-    WorkspaceAdmissionStore,
+    WorkspaceAdmissionStore, WorkspaceStore,
 };
 use layer2_core::sandbox::{
-    AgentOrigin, AgentWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, WorkspaceWorkStep,
+    AgentOrigin, AgentStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
@@ -41,7 +42,7 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, at.clone()),
+        work: WorkspaceWorkState::new(at.clone()),
         next_worktree_number: 1,
         created_at: at.clone(),
         ready_at: None,
@@ -76,7 +77,7 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
             binding: None,
             created_by: None,
             owner: parent.owner.clone(),
-            workspace_id: workspace.id,
+            workspace_id: workspace.id.clone(),
             agent_id: AgentId::generate(),
             worktree_id: WorktreeId::generate(),
             profile: AgentProfileSnapshot {
@@ -94,10 +95,22 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
         })
         .await
         .unwrap();
-    assert_eq!(
-        result.creation().agent.work.step,
-        AgentWorkStep::WaitForWorkspace
-    );
+    let creation = result.creation();
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
+    let startup = creation.agent.operation_lease().unwrap();
+    assert_eq!(startup.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(startup.phase, OpExecPhase::Executing);
+    assert_eq!(creation.agent.workspace_id, workspace.id);
+    assert!(creation.agent.ready_at.is_none());
+    assert_eq!(creation.worktree.status, WorktreeStatus::Creating);
+    assert!(creation.worktree.base_commit.is_empty());
+    let current = harness
+        .store
+        .get_workspace(&workspace.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.status, WorkspaceStatus::Preparing);
 }
 
 #[tokio::test]
@@ -150,8 +163,14 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
     pools.resume.notify_one();
     assert!(job.await.unwrap().unwrap());
     let provisioned = harness.stored(&created.id).await;
-    assert_eq!(provisioned.status, SandboxStatus::Installing);
-    assert_eq!(provisioned.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(provisioned.status, SandboxStatus::Provisioning);
+    let lease = provisioned.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let binding = provisioned.runtime.as_ref().unwrap();
+    assert_eq!(binding.provision_generation, Some(1));
+    assert!(binding.boot_id.is_some());
+    assert!(!provisioned.credential.delivered);
     assert!(provisioned.work.lease.is_none());
     assert_eq!(provisioned.work.attempts, 0);
     assert_eq!(provisioned.last_activity_at, admission_at);

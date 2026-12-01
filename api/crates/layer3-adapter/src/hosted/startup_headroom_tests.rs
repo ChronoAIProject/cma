@@ -1,5 +1,6 @@
 use super::*;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
+use crate::hosted::{HostedMutation, HostedMutationReceipt};
 
 fn assignment() -> Arc<Assignment> {
     let request = crate::hosted::HostedDeployment::default()
@@ -91,14 +92,11 @@ impl HostedBackend for Unknown {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         unreachable!()
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &HostedMutation,
+    ) -> Result<HostedMutationReceipt> {
         unreachable!()
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {

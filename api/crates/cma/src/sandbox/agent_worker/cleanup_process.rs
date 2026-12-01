@@ -1,134 +1,463 @@
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentStatus, AgentWorkStep, Sandbox};
-use layer3_adapter::AgentCloseRequest;
-
-use super::super::startup_support::{has_startup_evidence, initial_open_request};
-use super::super::support::{cleanup_failure, receiver_close_failure, AgentContext, WorkerFailure};
-use super::super::AgentWorker;
-use super::invalid_cleanup_failure;
+use super::super::{
+    support::effects::{AgentOperationClaim, ScopedAgentControls},
+    AgentWorker,
+};
 
 impl AgentWorker {
-    pub(super) async fn close_initial_open_debt(
+    pub(in crate::sandbox) async fn run_claimed_agent_control(
         &self,
-        agent: &Agent,
-        fence: u64,
-        sandbox: Sandbox,
-        debt: &AgentCleanupDebt,
-    ) -> Result<Option<AgentCloseRequest>, WorkerFailure> {
-        let context = self.context_with_parent(agent, Some(sandbox)).await?;
-        let open = initial_open_request(agent, &context);
-        if debt.operation_id != open.operation_id || debt.request_sha256 != open.request_sha256 {
-            return Err(invalid_cleanup_failure());
-        }
-        // The retained intent identifies the process before a conversation
-        // generation exists. The runtime must confirm Close before we settle it.
-        self.close_bound_process(agent, fence, &context, false)
-            .await
-            .map(Some)
-    }
+        store: &crate::store::MongoSandboxStore,
+        claim: &AgentOperationClaim,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        crate::sandbox::worker::fenced_timeout::ExecError,
+    > {
+        use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+        use crate::sandbox::worker::fenced_timeout::{
+            ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
+            RollbackCause,
+        };
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer2_core::sandbox::AgentStatus;
+        use layer3_adapter::wire::v4::{
+            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
+        };
+        use layer3_adapter::wire::FencedRequest;
 
-    pub(super) async fn close_process_effect(
-        &self,
-        agent: &Agent,
-        fence: u64,
-        parent: Option<Sandbox>,
-        report_legacy: bool,
-    ) -> Result<Option<AgentCloseRequest>, WorkerFailure> {
-        let context = self.context_with_parent(agent, parent).await?;
-        if no_open_process(agent) {
-            return Ok(None);
+        let operation: &OperationContext = &claim.context;
+        let lease = &operation.lease;
+        let OperationResource::Agent(id) = &operation.resource else {
+            return Err(ExecError::MismatchedProof);
+        };
+        let id = layer2_core::AgentId(id.to_owned());
+        let Some(agent) = self.dependencies.store.get_agent(&id).await? else {
+            return Ok(Outcome::Superseded);
+        };
+        if agent.owner != claim.owner
+            || agent.sandbox_id != operation.sandbox_id
+            || agent.workspace_id != claim.workspace_id
+            || agent.worktree_id != claim.worktree_id
+            || agent.status != claim.status
+            || !matches!(
+                (agent.status, lease.op_kind),
+                (AgentStatus::Stopping, MajorOpKind::StopAgent)
+                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
+                    | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
+            )
+        {
+            return Ok(Outcome::Superseded);
         }
-        self.close_bound_process(agent, fence, &context, report_legacy)
-            .await
-            .map(Some)
-    }
 
-    async fn close_bound_process(
-        &self,
-        agent: &Agent,
-        fence: u64,
-        context: &AgentContext,
-        report_legacy: bool,
-    ) -> Result<AgentCloseRequest, WorkerFailure> {
-        let request = agent
-            .close_process_request()
-            .map_err(|_| invalid_cleanup_failure())?;
-        let close = self
-            .dependencies
-            .adapter
-            .close_agent(&context.runtime, fence, &request);
-        let retiring =
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
-                &context.sandbox,
-            );
-        if !report_legacy && !retiring {
-            return close.await.map(|()| request).map_err(cleanup_failure);
+        if lease.op_kind == MajorOpKind::RestartAgent {
+            if lease.phase == OpExecPhase::FencingRollback {
+                return self
+                    .run_scoped_restart_rollback(store, &agent, lease)
+                    .await
+                    .map_err(Into::into);
+            }
+            let at = std::time::SystemTime::now();
+            let now_ms = at
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .ok()
+                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+                .ok_or(ExecError::InvalidDeadline)?;
+            if now_ms >= lease.deadline_at_ms {
+                return Ok(
+                    match store
+                        .reserve_scoped_restart_rollback(
+                            &agent,
+                            lease,
+                            Some(RollbackCause::Deadline),
+                        )
+                        .await?
+                    {
+                        TransitionOutcome::Applied => Outcome::AwaitingQuiescence,
+                        TransitionOutcome::StaleFence => Outcome::StaleFence,
+                        TransitionOutcome::Superseded => Outcome::Superseded,
+                    },
+                );
+            }
+            return self
+                .run_scoped_restart(store, &agent, lease)
+                .await
+                .map_err(Into::into);
         }
-        let (closed, observed) = layer3_adapter::receiver_failure::observe(close).await;
-        let failed_receiver = retiring && observed.is_some();
-        let receiver = observed
-            .filter(|_| report_legacy)
-            .and_then(|observed| observed.into_receiver());
-        if let (Some(store), Some(receiver), Some(binding)) = (
-            &self.config.retirement_reporter,
-            receiver,
-            &context.sandbox.runtime,
+
+        let &QuiescenceTarget::AgentSlot {
+            ref runtime_id,
+            ref boot_id,
+            ref slot,
+            authority_fence,
+        } = &operation.quiescence_target
+        else {
+            return Err(ExecError::MismatchedProof);
+        };
+        if slot.as_str() != id.as_str()
+            || authority_fence != lease.op_fence
+            || lease.phase != OpExecPhase::Executing
+        {
+            return Err(ExecError::MismatchedProof);
+        }
+        let context = self.context(&agent).await.map_err(|failure| {
+            layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
+        })?;
+        if context.workspace.name != claim.worktree.workspace
+            || context.worktree.name != claim.worktree.name
+            || context.worktree.agent_id.as_ref() != Some(&agent.id)
+            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
+                binding.runtime_id.as_str() != runtime_id.as_str()
+                    || binding.boot_id.as_deref() != Some(boot_id.as_str())
+                    || binding.provision_generation != Some(operation.runtime_generation)
+            })
+            || context
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .and_then(|home| home.identity().ok())
+                .as_ref()
+                != Some(&claim.home_identity)
+        {
+            return Ok(Outcome::Superseded);
+        }
+        use layer2_core::sandbox::SandboxStatus;
+        if !matches!(
+            (lease.op_kind, context.sandbox.status),
+            (
+                MajorOpKind::StopAgent,
+                SandboxStatus::Active | SandboxStatus::Provisioning
+            ) | (MajorOpKind::DeleteAgent, SandboxStatus::Active)
         ) {
-            if receiver.owner.agent_id == agent.id.as_str()
-                && context.sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
-                && context.sandbox.work.step == layer2_core::sandbox::SandboxWorkStep::StopAgents
-            {
-                let observation = crate::store::native_retirement_action::RetirementObservation {
-                    owner: context.sandbox.owner.clone(),
-                    binding: binding.clone(),
-                    receiver,
-                };
-                if let Err(error) = store.note(&context.sandbox, &observation).await {
-                    tracing::debug!(sandbox_id = %context.sandbox.id,
-                        retryable = matches!(error, SandboxStoreError::Unavailable(_)),
-                        "retirement receiver observation was not recorded");
-                }
-            }
+            return Ok(Outcome::AwaitingQuiescence);
         }
-        closed.map(|()| request).map_err(|error| {
-            let observed_unavailable =
-                failed_receiver && matches!(error, layer3_adapter::AdapterError::Unavailable(_));
-            let failure = cleanup_failure(error);
-            if observed_unavailable {
-                receiver_close_failure(failure)
-            } else {
-                failure
+
+        let started = std::time::SystemTime::now();
+        let now_ms = started
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+            .ok_or(ExecError::InvalidDeadline)?;
+        // Stop and Delete still owe receiver finality after their initial
+        // execution budget. Bound each reconciliation attempt by its custody.
+        let cutoff = lease.lease_until_ms;
+        let remaining_ms = u64::try_from(cutoff.saturating_sub(now_ms)).unwrap_or_default();
+        if remaining_ms == 0 {
+            return Ok(Outcome::AwaitingQuiescence);
+        }
+        self.dependencies.registry.fence(
+            &id,
+            agent.conversation.runtime_generation,
+            lease.op_fence,
+        );
+        let timeout = std::time::Duration::from_millis(remaining_ms);
+        let provenance = MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: agent.sandbox_id.to_string(),
+                generation: operation.runtime_generation,
+                home_identity: claim.home_identity.clone(),
+                boot_id: boot_id.clone(),
+            },
+            workspace_id: Some(agent.workspace_id.to_string()),
+        };
+        let terminal = match lease.op_kind {
+            MajorOpKind::StopAgent => {
+                let request = FencedRequest::new_v4(
+                    lease.op_fence,
+                    StopAgentPayload {
+                        rt_op_id: lease
+                            .effect_keys(id.as_str())
+                            .supervisor_operation_key("stop_agent")
+                            .to_string(),
+                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
+                    },
+                    provenance,
+                );
+                let reply = match tokio::time::timeout(
+                    timeout,
+                    self.dependencies
+                        .adapter
+                        .stop_agent(&context.runtime, &request),
+                )
+                .await
+                {
+                    Ok(Ok(reply)) => reply,
+                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
+                        return Ok(Outcome::StaleFence)
+                    }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
+                    Ok(Err(error)) => {
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
+                    }
+                    Err(_) => return Ok(Outcome::AwaitingQuiescence),
+                };
+                let ack = DurableAgentControlReceipt::stop(&request, reply)
+                    .map_err(|_| ExecError::MismatchedProof)?;
+                store
+                    .settle_scoped_owner_stop(
+                        &agent,
+                        lease,
+                        &ack,
+                        &context.publication_parents(),
+                        layer2_core::now_rfc3339(),
+                    )
+                    .await?
             }
+            MajorOpKind::DeleteAgent => {
+                let request = FencedRequest::new_v4(
+                    lease.op_fence,
+                    PurgeAgentSlotPayload {
+                        rt_op_id: lease
+                            .effect_keys(id.as_str())
+                            .supervisor_operation_key("purge_agent_slot")
+                            .to_string(),
+                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
+                        worktree: Some(claim.worktree.clone()),
+                    },
+                    provenance,
+                );
+                let response = match tokio::time::timeout(
+                    timeout,
+                    self.dependencies
+                        .adapter
+                        .purge_agent_slot(&context.runtime, &request),
+                )
+                .await
+                {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
+                        return Ok(Outcome::StaleFence)
+                    }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
+                    Ok(Err(error)) => {
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
+                    }
+                    Err(_) => return Ok(Outcome::AwaitingQuiescence),
+                };
+                store
+                    .finish_active_agent_delete(
+                        &agent,
+                        lease,
+                        &request,
+                        &response,
+                        &layer2_core::now_rfc3339(),
+                    )
+                    .await?
+            }
+            _ => return Err(ExecError::MismatchedProof),
+        };
+        Ok(match terminal {
+            TransitionOutcome::Applied => Outcome::Published,
+            TransitionOutcome::StaleFence => Outcome::StaleFence,
+            TransitionOutcome::Superseded => Outcome::Superseded,
+        })
+    }
+    async fn retry_control_receiver(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &layer2_core::sandbox::Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        error: layer3_adapter::AdapterError,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::Outcome;
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::store::AgentLogStore as _;
+
+        let failure = super::super::support::cleanup_failure(error);
+        let base_delay = if failure.is_runtime_hold() {
+            self.config
+                .retry_delay
+                .max(std::time::Duration::from_secs(30))
+        } else {
+            self.config.retry_delay
+        };
+        let tail = store
+            .agent_log_entry(&agent.id, agent.conversation.last_seq)
+            .await?;
+        let result = store
+            .retry_scoped_agent_control(
+                agent,
+                lease,
+                tail.as_ref(),
+                "agent_cleanup_receiver_unavailable",
+                base_delay,
+            )
+            .await?;
+        tracing::debug!(
+            agent_id = %agent.id,
+            operation_id = %lease.op_id,
+            ?result,
+            "Processed Agent control receiver retry"
+        );
+        Ok(match result {
+            TransitionOutcome::Applied => Outcome::RetryScheduled,
+            TransitionOutcome::StaleFence => Outcome::StaleFence,
+            TransitionOutcome::Superseded => Outcome::Superseded,
         })
     }
 }
 
-pub(super) fn no_open_process(agent: &Agent) -> bool {
-    no_conversation_identity(agent) && !has_startup_evidence(agent, AgentWorkStep::OpenConversation)
+struct MongoAgentControls {
+    store: std::sync::Arc<crate::store::MongoSandboxStore>,
+    worker: std::sync::Weak<AgentWorker>,
 }
 
-pub(super) fn initial_open_debt(agent: &Agent) -> Option<&AgentCleanupDebt> {
-    if agent.status != AgentStatus::Starting
-        || !no_conversation_identity(agent)
-        || agent
-            .work
-            .receipts
-            .iter()
-            .any(|receipt| receipt.step == AgentWorkStep::OpenConversation)
-    {
-        return None;
+impl AgentWorker {
+    pub(crate) fn mongo_controls(
+        self: &std::sync::Arc<Self>,
+        store: std::sync::Arc<crate::store::MongoSandboxStore>,
+    ) -> std::sync::Arc<dyn ScopedAgentControls> {
+        std::sync::Arc::new(MongoAgentControls {
+            store,
+            worker: std::sync::Arc::downgrade(self),
+        })
     }
-    let mut debts = agent
-        .work
-        .cleanup_debt
-        .iter()
-        .filter(|debt| debt.step == AgentWorkStep::OpenConversation);
-    let debt = debts.next()?;
-    debts.next().is_none().then_some(debt)
 }
 
-fn no_conversation_identity(agent: &Agent) -> bool {
-    agent.work.warm_conversation_id.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
+#[async_trait::async_trait]
+impl ScopedAgentControls for MongoAgentControls {
+    async fn due_control_in(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        now: std::time::SystemTime,
+        limit: u16,
+        receiver_holds: &std::collections::BTreeSet<layer2_core::AgentId>,
+    ) -> Result<
+        Vec<layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>>,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        self.store
+            .due_scoped_agent_controls(scope, now, limit, receiver_holds)
+            .await
+    }
+
+    async fn claim_control_in(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
+        now: std::time::SystemTime,
+        workspace_wait_revision: Option<u64>,
+    ) -> Result<Option<AgentOperationClaim>, layer2_core::sandbox::store::SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::{
+            OperationContext, OperationResource, QuiescenceTarget,
+        };
+        use layer2_core::sandbox::store::SandboxStoreError;
+        if workspace_wait_revision.is_some() {
+            return Ok(None);
+        }
+        let Some((agent, sandbox, workspace, tree, lease, status, owner_epoch)) = self
+            .store
+            .claim_scoped_agent_control(scope, candidate, now)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let invalid = || {
+            SandboxStoreError::InvalidTransaction("Agent control claim lacks a retained runtime")
+        };
+        let runtime = sandbox.runtime.as_ref().ok_or_else(invalid)?;
+        let runtime_generation = runtime
+            .provision_generation
+            .filter(|generation| *generation > 0)
+            .ok_or_else(invalid)?;
+        let boot_id = runtime
+            .boot_id
+            .clone()
+            .filter(|boot| !boot.is_empty())
+            .ok_or_else(invalid)?;
+        let home_identity = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or_else(invalid)?
+            .identity()
+            .map_err(|_| invalid())?;
+        let context = OperationContext {
+            sandbox_id: sandbox.id,
+            resource: OperationResource::Agent(agent.id.to_string()),
+            owner_epoch,
+            runtime_generation,
+            attempt: agent.work.attempts,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: runtime.runtime_id.clone(),
+                boot_id,
+                slot: agent.id.to_string(),
+                authority_fence: lease.op_fence,
+            },
+            lease,
+        };
+        Ok(Some(AgentOperationClaim {
+            startup: None,
+            context,
+            status,
+            owner: agent.owner,
+            workspace_id: workspace.id,
+            worktree_id: tree.id,
+            worktree: layer3_adapter::wire::v4::WorktreeTarget {
+                workspace: workspace.name,
+                name: tree.name,
+            },
+            home_identity,
+        }))
+    }
+
+    async fn confirm_claim(
+        &self,
+        claim: &AgentOperationClaim,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        let OperationResource::Agent(id) = &claim.context.resource else {
+            return Ok(Confirmed::Superseded);
+        };
+        if !layer2_core::agent_ownership::execution_owner().is_some_and(|owner| {
+            owner.agent_id.as_str() == id
+                && owner.instance_id == claim.context.lease.owner_member
+                && owner.epoch == claim.context.owner_epoch
+        }) {
+            return Ok(Confirmed::StaleFence);
+        }
+        if self
+            .store
+            .scoped_agent_control_custody(&layer2_core::AgentId(id.clone()), &claim.context.lease)
+            .await?
+        {
+            Ok(Confirmed::Applied(()))
+        } else {
+            Ok(Confirmed::Superseded)
+        }
+    }
+
+    async fn run_control(
+        &self,
+        claim: &AgentOperationClaim,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        crate::sandbox::worker::fenced_timeout::ExecError,
+    > {
+        let worker = self.worker.upgrade().ok_or_else(|| {
+            layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+                "Agent worker stopped".into(),
+            )
+        })?;
+        worker.run_claimed_agent_control(&self.store, claim).await
+    }
 }

@@ -190,32 +190,6 @@ impl SandboxWorker {
         }
     }
 
-    pub(super) async fn cleanup_native_home(
-        &self,
-        sandbox: &mut Sandbox,
-        now: SystemTime,
-    ) -> Result<Option<WorkerFailure>, SandboxStoreError> {
-        loop {
-            if let Some(failure) = self.prepare_retirement_cleanup(sandbox, now).await? {
-                return Ok(Some(failure));
-            }
-            let Some(home) = sandbox.lifecycle.home.as_deref() else {
-                return Ok(None);
-            };
-            let next = match crate::sandbox::home_native::next_cleanup(
-                self.dependencies.adapter.as_ref(),
-                home,
-            )
-            .await
-            {
-                Ok(Some(next)) => next,
-                Ok(None) => return Ok(None),
-                Err(error) => return Ok(Some(adapter_failure(error))),
-            };
-            self.save_home(sandbox, next, now, None).await?;
-        }
-    }
-
     async fn save_home(
         &self,
         sandbox: &mut Sandbox,

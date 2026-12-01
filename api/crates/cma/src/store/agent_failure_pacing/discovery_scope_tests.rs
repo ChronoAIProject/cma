@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
-use layer2_core::sandbox::{AgentStatus, AgentWorkStep};
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    AgentStatus,
+};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::{ClientOptions, Hint, ServerAddress};
@@ -328,16 +331,27 @@ async fn unscoped_pipeline_entrypoints_retain_full_backward_compatible_shape() {
 async fn scoped_single_arm_pipelines_preserve_filters_and_pagination_cursor() {
     let store = test_store(false, false);
     let holds = BTreeSet::from([AgentId("agt_held".into())]);
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+    let parent = active_sandbox("sbx_probe");
+    let mut cooling = ready_agent(&parent, "agt_cool");
+    cooling.status = AgentStatus::Starting;
+    cooling.ready_at = None;
+    cooling.work.ready_at = NOW.into();
+    cooling.work.attempts = 2;
+    cooling.work.next_fence = 5;
+    cooling.revision = 9;
+    let admitted_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    cooling.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "startup-cooldown".into(),
+        MajorOpKind::StartAgent,
+        "manager".into(),
+        admitted_ms,
+    ));
     let cooldowns = BTreeMap::from([(
-        AgentId("agt_cool".into()),
-        PendingAgentWork {
-            status: AgentStatus::Ready,
-            step: AgentWorkStep::PublishConnection,
-            ready_at: NOW.into(),
-            attempts: 2,
-            next_fence: 5,
-            control_revision: Some(9),
-        },
+        cooling.id.clone(),
+        PendingAgentWork::from_agent(&cooling).expect("numbered startup has pending work"),
     )]);
     let probe_sandbox = SandboxId("sbx_probe".into());
     let filter = AgentWorkDiscovery {

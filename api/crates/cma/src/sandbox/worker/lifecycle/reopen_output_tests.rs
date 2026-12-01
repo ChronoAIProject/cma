@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::SandboxMutationGuard;
-use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus};
 use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -59,11 +59,14 @@ fn guard() -> AgentReopenGuard {
             owner: layer2_core::SubjectId::new("owner"),
             expected_revision: 1,
             status: SandboxStatus::Reviving,
-            work_step: SandboxWorkStep::RunLifecycleOperation,
-            lease: None,
-            operation: None,
+            op_lease: layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                None,
+                "reopen-fixture".into(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox,
+                "fixture-worker".into(),
+                1,
+            ),
             runtime: None,
-            checkpoint_capture: None,
             background_checkpoint: None,
             checkpoint_epoch_high_water: 0,
         },
@@ -86,45 +89,6 @@ fn output(ack: mpsc::Sender<RuntimeOutputSource>) -> ConversationUpdate {
         ),
         update: None,
     }
-}
-
-#[tokio::test]
-async fn expired_reopen_authority_never_polls_a_ready_effect() {
-    let recorder = Recorder {
-        entered: Notify::new(),
-        release: Notify::new(),
-        committed: Mutex::new(Vec::new()),
-        refuse: false,
-    };
-    let (_send, mut receiver) = mpsc::channel(1);
-    let mut observed = guard();
-    observed.sandbox.lease = Some(layer2_core::sandbox::SandboxWorkLease {
-        holder: "expired-worker".into(),
-        fence: 1,
-        expires_at: "2000-01-01T00:00:00Z".into(),
-    });
-    let mut polls = 0;
-    let effect = async {
-        polls += 1;
-        Ok(())
-    };
-    let result = drain_while(
-        effect,
-        &mut receiver,
-        &recorder,
-        &AgentId("agt_reopen".into()),
-        &observed,
-        false,
-    )
-    .await;
-    assert_eq!(
-        result,
-        Err(AdapterError::Unavailable(
-            "reopen output lifecycle lease expired".into()
-        ))
-    );
-    assert_eq!(polls, 0);
-    assert!(recorder.committed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

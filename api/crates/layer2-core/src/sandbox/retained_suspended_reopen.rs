@@ -3,17 +3,17 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::ActiveOpLease;
 use super::{
     retained_recovery::RetainedRecoverySource,
-    retained_reopen::{digest, RetainedReopenReplay},
+    retained_reopen::{admit_retained_revive, digest, RetainedReopenReplay},
     runtime_recovery_agents::recover_agent,
     store::{
         SandboxRuntimeLossAgentMutation, SandboxRuntimeLossMutation, SandboxRuntimeLossOutcome,
         SandboxStoreError,
     },
-    AgentOperationKind, AgentSkillInstallStatus, AgentStatus, AgentWorkStep,
-    RetainedReopenAccepted, RetainedReopenSnapshot, RuntimeBinding, SandboxEventKind,
-    SandboxReviveCause, SandboxStatus, SandboxWorkStep,
+    AgentOperationKind, AgentSkillInstallStatus, AgentStatus, RetainedReopenAccepted,
+    RetainedReopenSnapshot, RuntimeBinding, SandboxEventKind, SandboxStatus, WorkspaceStatus,
 };
 
 impl RetainedReopenSnapshot {
@@ -39,7 +39,10 @@ impl RetainedReopenSnapshot {
                 .map_err(|_| refused())?;
             if !ids.insert(&workspace.id)
                 || workspace.work.lease.is_some()
-                || workspace.work.step.is_pending()
+                || matches!(
+                    workspace.status,
+                    WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+                )
             {
                 return Err(refused());
             }
@@ -51,9 +54,7 @@ impl RetainedReopenSnapshot {
                 || agent.owner != parent.owner
                 || agent.sandbox_id != parent.id
                 || agent.failure.is_some()
-                || agent.work.lease.is_some()
-                || agent.work.step != AgentWorkStep::None
-                || !agent.work.cleanup_debt.is_empty()
+                || !agent.work.is_settled()
                 || agent.requested_stop_reason.is_some()
                 || agent
                     .work
@@ -135,6 +136,8 @@ pub struct RetainedSuspendedReopenReceipt {
     pub key_sha256: String,
     pub snapshot_sha256: String,
     pub settled_sha256: String,
+    /// The original fence of the admitted Revive. Older receipts encode the
+    /// predecessor operation's authority generation in this same field.
     pub authority_generation: u64,
     pub event_seq: u64,
     pub proof: RetainedSuspendedReopenProof,
@@ -155,6 +158,7 @@ impl From<RetainedSuspendedReopenReceipt> for RetainedReopenReplay {
 pub fn apply_suspended_reopen(
     current: &RetainedReopenSnapshot,
     request: &RetainedSuspendedReopenRequest,
+    lease: ActiveOpLease,
 ) -> Result<(SandboxRuntimeLossMutation, RetainedSuspendedReopenReceipt), SandboxStoreError> {
     if current != &request.snapshot || !hex(&request.key_sha256) {
         return Err(SandboxStoreError::Conflict);
@@ -170,6 +174,9 @@ pub fn apply_suspended_reopen(
     {
         return Err(refused());
     }
+    let operation_id = lease.op_id.clone();
+    let authority_generation = lease.originating_fence();
+    let mut parent = admit_retained_revive(previous, lease, at)?;
     let mut changes = Vec::new();
     for agent in current
         .retained
@@ -189,33 +196,12 @@ pub fn apply_suspended_reopen(
             logs,
         });
     }
-    let mut parent = previous.clone();
     parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
-    parent
-        .lifecycle
-        .start_revive(&parent.id, at.clone(), SandboxReviveCause::RuntimeLost)
-        .map_err(|_| refused())?;
-    let operation = parent
-        .lifecycle
-        .operation
-        .as_ref()
-        .ok_or_else(refused)?
-        .authority();
     let accepted = RetainedReopenAccepted {
-        operation_id: operation.operation_id.clone(),
-        revision: previous.revision.checked_add(1).ok_or_else(refused)?,
+        operation_id,
+        revision: parent.revision,
         accepted_at: at.clone(),
     };
-    let authority_generation = operation.generation;
-    parent.status = SandboxStatus::Reviving;
-    parent.failure = None;
-    parent.lifecycle.paused_notice =
-        Some("Reopening your original conversations on the same saved environment.".into());
-    parent
-        .work
-        .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
-    parent.updated_at = at.clone();
-    parent.revision = accepted.revision;
     parent.validate().map_err(|_| refused())?;
     let settled = changes
         .iter()

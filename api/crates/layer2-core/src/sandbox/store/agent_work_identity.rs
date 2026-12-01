@@ -1,6 +1,7 @@
 use super::agent_work_transition_validation::PublicationKind;
 use super::{AgentWorkMutation, SandboxStoreError};
-use crate::sandbox::{Agent, AgentWorkStep};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus};
 
 pub(super) fn immutable_agent_fields_changed(current: &Agent, next: &Agent) -> bool {
     current.work.worktree_recoveries != next.work.worktree_recoveries
@@ -30,13 +31,10 @@ pub(super) fn first_message_matches(
     kind: super::agent_work_transition_validation::PublicationKind,
 ) -> Result<bool, super::SandboxStoreError> {
     use super::agent_work_transition_validation::PublicationKind;
-    use crate::sandbox::AgentWorkStep;
     let mut expected = current.conversation.first_message.clone();
     if kind == PublicationKind::StartupFailure
-        && matches!(
-            current.work.step,
-            AgentWorkStep::OpenConversation | AgentWorkStep::PublishReady
-        )
+        && (current.work.original_open.is_some()
+            || current.work.cleanup_debt.iter().any(|debt| debt.is_open()))
     {
         if let Some(first) = expected.as_mut() {
             first
@@ -57,11 +55,26 @@ pub(super) fn validate_agent_delta(
         != next.conversation.conversation_id
         || current.conversation.runtime_generation != next.conversation.runtime_generation;
     let opened = kind == PublicationKind::Advance
-        && current.work.step == AgentWorkStep::OpenConversation
+        && current.status == AgentStatus::Starting
         && current.conversation.conversation_id.is_none()
         && current.conversation.runtime_generation.is_none()
+        && current.work.original_open.is_none()
         && next.conversation.conversation_id.is_some()
-        && next.conversation.runtime_generation == Some(1);
+        && next.conversation.runtime_generation == Some(1)
+        && current.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StartAgent
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence == mutation.fence
+                && lease.owner_member == mutation.holder
+                && next.work.original_open.as_ref().is_some_and(|receipt| {
+                    receipt.operation_id
+                        == lease
+                            .effect_keys(current.id.as_str())
+                            .supervisor_operation_key("open_agent_complete")
+                            .as_str()
+                        && receipt.completed_at == mutation.appended_at
+                })
+        });
     let interaction_matches = match mutation.agent_logs.first() {
         Some(crate::sandbox::AgentLogKind::TurnInterrupted { .. })
             if kind == PublicationKind::Stop =>
@@ -98,6 +111,7 @@ pub(super) fn validate_agent_delta(
         PublicationKind::Intent
         | PublicationKind::StartupNotice
         | PublicationKind::Retry
+        | PublicationKind::WorkspaceBound
         | PublicationKind::Advance => unchanged,
         PublicationKind::Ready => {
             current.failure == next.failure

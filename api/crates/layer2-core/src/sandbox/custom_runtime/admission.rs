@@ -1,7 +1,10 @@
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
+use crate::sandbox::lifecycle::{
+    admit, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
+};
 use crate::sandbox::{
     Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxStatus, SandboxWorkStep,
+    SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -35,20 +38,25 @@ impl Sandbox {
                 if update.failure.is_none() {
                     return Ok(false);
                 }
-                if self.work.lease.is_some()
-                    || self.admitted_runtime_update_target() != Some(request.target_image.as_str())
+                if !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+                    || self.work.lease.is_some()
+                    || update.target_version != request.target_image
+                    || self.operation_lease().is_none_or(|lease| {
+                        lease.op_kind != MajorOpKind::UpdateSandboxImage
+                            || lease.phase != OpExecPhase::FencingRollback
+                    })
                 {
                     return Err(invalid());
                 }
                 let mut next = self.clone();
-                next.lifecycle
+                let update = next
+                    .lifecycle
                     .runtime_update
                     .as_mut()
                     .and_then(|state| state.request.as_mut())
-                    .ok_or_else(invalid)?
-                    .failure = None;
-                next.work
-                    .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
+                    .ok_or_else(invalid)?;
+                update.started_at = None;
+                update.failure = None;
                 next.touch_custom_runtime(at)?;
                 *self = next;
                 return Ok(true);
@@ -57,21 +65,30 @@ impl Sandbox {
                 return Err(invalid());
             }
         }
+        let in_flight_update_target = self
+            .runtime_update_request()
+            .filter(|update| update.completed_at.is_none())
+            .map(|update| update.target_version.as_str());
+        let decision = admit(
+            AdmissionState {
+                sandbox: self.status,
+                in_flight_update_target,
+                has_working_agent: false,
+            },
+            AdmissionRequest::Update {
+                target_image: &request.target_image,
+            },
+        );
         if self.revision != request.expected_revision
             || self.effective_custom_runtime_image() != Some(request.expected_image.as_str())
-            || !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-            || self.lifecycle.operation.is_some()
+            || decision != AdmissionDecision::Admit
+            || self.in_flight_operation().is_some()
             || self.lifecycle.checkpoint_capture.is_some()
             || self.lifecycle.runtime_provision.is_some()
             || self.lifecycle.unpublished_recovery.is_some()
             || self.work.lease.is_some()
-            || !matches!(
-                self.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
-            || self
-                .runtime_update_request()
-                .is_some_and(|update| update.completed_at.is_none())
+            || self.credential.pending.is_some()
+            || in_flight_update_target.is_some()
         {
             return Err(invalid());
         }

@@ -272,45 +272,17 @@ async fn release_authority_floor_refuses_fallback_even_when_lane_is_unreadable()
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn compatible_first_claim_preserves_its_legacy_dispatch_pin_after_worker_loss() {
-    use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
-    use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+    use layer2_core::sandbox::store::SandboxStore;
 
     let (client, name, store) =
         crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
     let database = client.database(&name);
     let mut compatible = store.with_managed_runtime_version(image('a'));
     compatible.released_lanes = Some(MongoReleasedRuntimes::open(&database, "deployment-a"));
-    let now = layer2_core::now_rfc3339();
-    let until =
-        layer2_core::rfc3339_at(std::time::SystemTime::now() + std::time::Duration::from_secs(60));
-    let successor_until =
-        layer2_core::rfc3339_at(std::time::SystemTime::now() + std::time::Duration::from_secs(120));
-    let mut sandbox = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
-        "sbx_legacy_dispatch",
-    );
-    sandbox.status = SandboxStatus::Provisioning;
-    sandbox.runtime = None;
-    sandbox.lifecycle = Default::default();
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone());
-    compatible.create_sandbox(sandbox.clone()).await.unwrap();
-    compatible
-        .claim_sandbox_work(&sandbox.id, "first", now, until)
-        .await
-        .unwrap()
-        .unwrap();
+    let sandbox = admit_initial_dispatch(&compatible, "sbx_legacy_dispatch").await;
 
-    expire_work_lease(&database, &sandbox.id).await;
     let successor = compatible.with_managed_runtime_version(image('b'));
-    let resumed = successor
-        .claim_sandbox_work(
-            &sandbox.id,
-            "successor",
-            layer2_core::now_rfc3339(),
-            successor_until,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let resumed = take_over_dispatch(&successor, &sandbox).await;
     assert_eq!(
         successor
             .reserve_initial_runtime_image(&resumed, 1, &image('b'))
@@ -324,44 +296,35 @@ async fn compatible_first_claim_preserves_its_legacy_dispatch_pin_after_worker_l
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_legacy_warm_runtime_binds_the_reserved_replacement_generation() {
-    use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
-    use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::RuntimeBinding;
 
     let (client, name, mut writer) =
         crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
     let database = client.database(&name);
     writer.released_lanes = Some(MongoReleasedRuntimes::open(&database, "deployment-a"));
     let writer = writer.with_managed_runtime_version(image('a'));
-    let at = |seconds| {
-        layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(seconds),
-        )
-    };
-    let mut warm = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
-        "sbx_lost_legacy_warm",
-    );
-    warm.status = SandboxStatus::Provisioning;
-    warm.runtime.as_mut().unwrap().runtime_version = image('a');
-    warm.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, at(0));
-    writer.create_sandbox(warm.clone()).await.unwrap();
-    let mut claimed = writer
-        .claim_sandbox_work(&warm.id, "first", at(0), at(60))
-        .await
-        .unwrap()
-        .unwrap();
+    let mut warm = admit_initial_dispatch(&writer, "sbx_lost_legacy_warm").await;
+    let expected = warm.revision;
+    warm.runtime = Some(RuntimeBinding {
+        runtime_id: "fixture-warm-runtime".into(),
+        runtime_version: image('a'),
+        boot_id: None,
+        provision_generation: Some(1),
+        bound_at: warm.updated_at.clone(),
+    });
+    warm.lifecycle.runtime_generation_high_water = 1;
+    warm.revision += 1;
+    writer.save_sandbox(expected, warm.clone()).await.unwrap();
 
-    let expected = claimed.revision;
-    claimed.runtime = None;
-    claimed.lifecycle.runtime_generation_high_water = 2;
-    claimed.revision += 1;
-    writer.save_sandbox(expected, claimed).await.unwrap();
-    expire_work_lease(&database, &warm.id).await;
+    let expected = warm.revision;
+    warm.runtime = None;
+    warm.lifecycle.runtime_generation_high_water = 2;
+    warm.revision += 1;
+    writer.save_sandbox(expected, warm.clone()).await.unwrap();
+
     let restarted = writer.with_managed_runtime_version(image('b'));
-    let successor = restarted
-        .claim_sandbox_work(&warm.id, "successor", at(0), at(120))
-        .await
-        .unwrap()
-        .unwrap();
+    let successor = take_over_dispatch(&restarted, &warm).await;
     assert_eq!(
         restarted
             .reserve_initial_runtime_image(&successor, 2, &image('b'))
@@ -378,17 +341,79 @@ async fn lost_legacy_warm_runtime_binds_the_reserved_replacement_generation() {
     database.drop().await.unwrap();
 }
 
-async fn expire_work_lease(database: &Database, sandbox: &layer2_core::SandboxId) {
-    let past = "2026-09-05T00:00:00Z";
-    let result = database
-        .collection::<mongodb::bson::Document>("sandboxes")
+async fn admit_initial_dispatch(
+    store: &crate::store::MongoSandboxStore,
+    id: &str,
+) -> layer2_core::sandbox::Sandbox {
+    use crate::store::sandbox_admission::atomic_create::{
+        create_admission_context, insert_create_with_guard,
+    };
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::{SandboxCredentialSource, SandboxOrigin};
+
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let now = mongodb::bson::DateTime::now();
+    let mut sandbox =
+        crate::store::sandbox_admission_mongo_integration_tests::sandbox(id, "dispatch-fixture");
+    sandbox.origin = SandboxOrigin::Manual;
+    sandbox.credential.source = SandboxCredentialSource::Provided {
+        key_sha256: "c".repeat(64),
+    };
+    let ctx = create_admission_context(store, &sandbox, false, now).unwrap();
+    let document = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
+    let mut session = store.client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    insert_create_with_guard(
+        store,
+        &mut session,
+        &sandbox,
+        &ctx,
+        document,
+        now.timestamp_millis(),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("numbered dispatch admission must commit"));
+    session.commit_transaction().await.unwrap();
+    store.get_sandbox(&sandbox.id).await.unwrap().unwrap()
+}
+
+async fn take_over_dispatch(
+    store: &crate::store::MongoSandboxStore,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> layer2_core::sandbox::Sandbox {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use layer2_core::sandbox::store::SandboxStore;
+
+    let result = store
+        .sandboxes
         .update_one(
-            doc! {"_id": sandbox.as_str()},
-            doc! {"$set": {
-                "work_lease_expires_at": past, "record.work.lease.expires_at": past,
-            }},
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": {"op_lease.lease_until_ms": mongodb::bson::DateTime::now().timestamp_millis()}},
         )
         .await
         .unwrap();
     assert_eq!(result.matched_count, 1);
+    let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
+    let previous = store
+        .read_admitted_sandbox_operation(&sandbox.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let successor = store
+        .sandbox_phases("provisioning")
+        .claim_expired_operation(&previous, "successor", previous.owner_epoch + 1)
+        .await
+        .unwrap();
+    let Confirmed::Applied(successor) = successor else {
+        panic!("successor must acquire expired dispatch custody");
+    };
+    assert_eq!(successor.lease.op_id, previous.lease.op_id);
+    assert_eq!(successor.lease.op_fence, previous.lease.op_fence + 1);
+    assert_eq!(
+        successor.lease.deadline_at_ms,
+        previous.lease.deadline_at_ms
+    );
+    store.get_sandbox(&sandbox.id).await.unwrap().unwrap()
 }

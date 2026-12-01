@@ -6,17 +6,15 @@ fn row(id: &str, n: i64) -> RawDocumentBuf {
     RawDocumentBuf::try_from(&doc! {"_id":id,"revision":1_i64,"sidecar":n}).unwrap()
 }
 fn candidate(id: &str) -> AgentConnectionRecoveryCandidate {
-    AgentConnectionRecoveryCandidate {
-        agent_id: layer2_core::AgentId(id.into()),
-        sandbox_id: layer2_core::SandboxId("sbx_test".into()),
-        conversation_id: "conversation".into(),
-        runtime_generation: 1,
-        revision: 1,
-        work_step: layer2_core::sandbox::AgentWorkStep::None,
-        recovery_eligible: true,
-        managed_guidance_revision: 1,
-        managed_context_eligible: true,
-    }
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    let parent = active_sandbox("sbx_test");
+    let mut agent = ready_agent(&parent, id);
+    agent.revision = 1;
+    agent.conversation.conversation_id = Some("conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.conversation.managed_guidance_revision = 1;
+    AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap()
 }
 fn observe(cache: &Observations, row: &RawDocument) {
     let id = row.get_str("_id").unwrap();

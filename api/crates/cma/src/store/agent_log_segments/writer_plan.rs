@@ -4,7 +4,9 @@ use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind
 use mongodb::bson::{self, Binary, RawDocumentBuf};
 
 use super::{corrupt, digest, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE};
+#[cfg(test)]
 use crate::store::agent_log::log_document;
+use crate::store::agent_log_codec::turn_log_document;
 use crate::store::agent_log_integrity::{ensure_append_batch_size, AppendCapacity};
 
 const NORMAL_COUNT: i64 = 10_000;
@@ -40,7 +42,11 @@ pub(super) struct EncodedBatch {
 impl EncodedBatch {
     /// Encode exactly the documents that will be inserted, including query
     /// fields and IDs. Never estimate JSON text or rewrite retained source BSON.
-    pub fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {
+    pub fn for_turn(
+        head: &Head,
+        entries: &[AgentLogEntry],
+        mut active_turn: Option<u64>,
+    ) -> Result<Self, SandboxStoreError> {
         ensure_append_batch_size(entries.len())?;
         let mut rows = Vec::with_capacity(entries.len());
         let mut encoded_bytes = 0_i64;
@@ -56,7 +62,8 @@ impl EncodedBatch {
             {
                 return Err(SandboxStoreError::SequenceConflict);
             }
-            let bytes = bson::serialize_to_vec(&log_document(entry)?).map_err(|_| corrupt())?;
+            let document = turn_log_document(entry, &mut active_turn)?;
+            let bytes = bson::serialize_to_vec(&document).map_err(|_| corrupt())?;
             if bytes.len() > DOCUMENT_BYTES {
                 return Err(capacity());
             }
@@ -73,6 +80,10 @@ impl EncodedBatch {
             incarnation: head.incarnation.clone(),
             expected_seq: head.last_seq,
         })
+    }
+
+    pub fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {
+        Self::for_turn(head, entries, None)
     }
 
     pub fn rows(&self) -> &[RawDocumentBuf] {

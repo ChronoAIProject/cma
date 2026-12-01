@@ -1,93 +1,303 @@
+use super::super::connection_recovery_cases::RetainedConnectionFixture;
+use super::super::sdk_conformance_tests::command_worker_for_startup;
 use super::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{AgentLaunch, ConversationChannel, RuntimeObservation};
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
+use mongodb::bson::{doc, DateTime, Document};
 
-struct SlowFailure {
-    backend: InMemoryHostedBackend,
-    operation: WireOperation,
+fn hold() -> AdapterError {
+    AdapterError::RuntimeLedgerHold("synthetic ledger hold".into())
 }
 
-#[async_trait::async_trait]
-impl HostedBackend for SlowFailure {
-    async fn provision(
-        &self,
-        request: ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        self.backend.provision(request).await
-    }
-    async fn adopt(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
-        self.backend.adopt(handle, request).await
-    }
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        if request.operation() == self.operation {
-            tokio::time::sleep(Duration::from_secs(70)).await;
-        }
-        self.backend.exchange(handle, request).await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        if self.operation == WireOperation::OpenAgent {
-            tokio::time::sleep(Duration::from_secs(70)).await;
-        }
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
-    }
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.backend.teardown(handle).await
-    }
-}
-
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
-    for (step, operation, _) in CASES {
-        let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        h.now = SystemTime::UNIX_EPOCH
-            + Duration::from_secs(
-                SystemTime::now()
+    for (kind, effect) in [
+        (MajorOpKind::StartAgent, ReceiverEffect::Open),
+        (MajorOpKind::StopAgent, ReceiverEffect::Stop),
+        (MajorOpKind::DeleteAgent, ReceiverEffect::Purge),
+    ] {
+        let (fixture, receiver) = scoped_receiver().await;
+        let h = &fixture.harness;
+        let (agent, admitted) = prepare_control(&fixture, "slow-ledger-hold", kind).await;
+        let candidate = fixture.candidate(&agent.id).await;
+        let delay = Duration::from_millis(1_200);
+        receiver.refuse_after(effect, hold(), delay);
+        let began = SystemTime::now();
+        fixture.run(&candidate).await;
+        let pending = h.stored(&agent.id).await;
+        let lease = fixture.lease(&agent.id).await;
+        let ready_at = DateTime::parse_rfc3339_str(&pending.work.ready_at)
+            .unwrap()
+            .to_system_time();
+        assert_eq!(pending.status, agent.status);
+        assert_eq!(pending.conversation, agent.conversation);
+        assert_eq!(pending.work.attempts, 1);
+        assert_eq!(lease.op_id, admitted.op_id);
+        assert_eq!(lease.originating_fence(), admitted.originating_fence());
+        assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        if kind == MajorOpKind::StartAgent {
+            assert!(ready_at >= began + delay);
+            assert!(
+                lease.lease_until_ms <= DateTime::from_system_time(ready_at).timestamp_millis()
+            );
+        } else {
+            // The persisted control clocks are rounded down to whole seconds.
+            let completion = began + delay;
+            assert!(ready_at + Duration::from_secs(1) >= completion + Duration::from_secs(30));
+            assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+        }
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ledger_hold_does_not_publish_startup_or_replace_its_receipt() {
+    let (fixture, receiver) = scoped_receiver().await;
+    let h = &fixture.harness;
+    let (agent, admitted) =
+        prepare_control(&fixture, "startup-ledger-hold", MajorOpKind::StartAgent).await;
+    let sandbox = h.store.get_sandbox(&agent.sandbox_id).await.unwrap();
+    for attempt in 1..=6 {
+        let candidate = fixture.candidate(&agent.id).await;
+        receiver.refuse(ReceiverEffect::Open, hold());
+        fixture.run(&candidate).await;
+        let pending = h.stored(&agent.id).await;
+        let lease = fixture.lease(&agent.id).await;
+        assert_eq!(pending.status, AgentStatus::Starting);
+        assert_eq!(pending.conversation, agent.conversation);
+        assert_eq!(pending.work.attempts, attempt);
+        assert_eq!(lease.op_id, admitted.op_id);
+        assert_eq!(lease.originating_fence(), admitted.originating_fence());
+        assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert_eq!(
+            h.store.get_sandbox(&agent.sandbox_id).await.unwrap(),
+            sandbox
+        );
+        let ready_at = DateTime::parse_rfc3339_str(&pending.work.ready_at)
+            .unwrap()
+            .to_system_time();
+        let wait = ready_at
+            .duration_since(SystemTime::now())
+            .unwrap_or_default();
+        tokio::time::sleep(wait + Duration::from_millis(20)).await;
+        expire_custody_for_takeover(&fixture, &agent, &lease).await;
+    }
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = h.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.conversation.conversation_id.is_some());
+    assert_eq!(ready.work.attempts, 0);
+    let mutations = receiver.mutations();
+    let opens = mutations
+        .iter()
+        .filter(|call| matches!(call, HostedMutation::OpenComplete(_)))
+        .map(request_identity)
+        .collect::<Vec<_>>();
+    assert_eq!(opens.len(), 7);
+    for pair in opens.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+        assert_eq!((&pair[0].1, &pair[0].2), (&pair[1].1, &pair[1].2));
+    }
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ledger_hold_reattaches_the_same_retained_conversation() {
+    let (startup, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(startup);
+    let startup = &fixture.scope;
+    let h = &startup.harness;
+    configure_funding(&startup.database, &h.workspace.owner).await;
+    let agent = h
+        .admit_with_first_message("attachment-ledger-hold", vec![], Some("synthetic input"))
+        .await;
+    let candidate = startup.candidate(&agent.id).await;
+    assert_eq!(startup.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = h.stored(&agent.id).await;
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let authority = startup
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let command = startup
+        .database
+        .collection::<Document>("agent_commands")
+        .find_one(doc! {"agent_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
+    let worker = command_worker_for_startup(h, "ledger-hold-command").await;
+    authority
+        .run(worker.run_scheduled(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    let working = h.stored(&agent.id).await;
+    assert_eq!(working.status, AgentStatus::Working);
+    assert!(working.conversation.active_turn.is_some());
+    let original_command = h.store.get_command(&id).await.unwrap().unwrap();
+    let original_row = startup.row(&agent.id).await;
+    h.registry.detach_owner(&authority.token);
+    assert!(h.registry.resolve(&target).is_none());
+    let original_attempts = receiver.count(ReceiverEffect::Attach);
+    for attempt in 1..=6 {
+        receiver.refuse(ReceiverEffect::Attach, hold());
+        let recovered = fixture.reconcile().await;
+        assert!(!matches!(recovered, Ok(count) if count > 0));
+        assert_eq!(
+            receiver.count(ReceiverEffect::Attach),
+            original_attempts + attempt
+        );
+        assert_eq!(startup.row(&agent.id).await, original_row);
+        assert_eq!(
+            h.store.get_command(&id).await.unwrap().unwrap(),
+            original_command
+        );
+        assert!(h.registry.resolve(&target).is_none());
+    }
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(h.registry.resolve(&target).is_some());
+    assert_eq!(startup.row(&agent.id).await, original_row);
+    assert_eq!(
+        h.store.get_command(&id).await.unwrap().unwrap(),
+        original_command
+    );
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+    assert_eq!(
+        receiver.count(ReceiverEffect::Attach),
+        original_attempts + 7
+    );
+    startup.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_success() {
+    for (kind, effect, terminal) in [
+        (
+            MajorOpKind::StopAgent,
+            ReceiverEffect::Stop,
+            AgentStatus::Stopped,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            ReceiverEffect::Purge,
+            AgentStatus::Deleted,
+        ),
+    ] {
+        let (fixture, receiver) = scoped_receiver().await;
+        let h = &fixture.harness;
+        let (initial, admitted) = prepare_control(&fixture, "ledger-hold", kind).await;
+        let parent = h.store.get_sandbox(&initial.sandbox_id).await.unwrap();
+        let tail = h
+            .store
+            .agent_log_entry(&initial.id, initial.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap();
+        let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+        let first_call = receiver.count(effect);
+        for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
+            let ready = fixture.candidate(&initial.id).await;
+            receiver.refuse(
+                effect,
+                AdapterError::RuntimeLedgerHold("synthetic ledger hold".into()),
+            );
+            fixture.run(&ready).await;
+            let held = h.stored(&initial.id).await;
+            let lease = fixture.lease(&initial.id).await;
+            let row = fixture.row(&initial.id).await;
+            let retry = row.get_document("agent_control_retry").unwrap();
+            assert_eq!(held.status, initial.status);
+            assert_eq!(held.conversation, initial.conversation);
+            assert_eq!(lease.op_id, admitted.op_id);
+            assert_eq!(lease.originating_fence(), admitted.originating_fence());
+            assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
+            assert_eq!(lease.phase, OpExecPhase::Executing);
+            assert_eq!(held.work.attempts, (attempt + 1) as u32);
+            assert_eq!(retry.get_str("operation_id").unwrap(), admitted.op_id);
+            assert_eq!(
+                retry.get_i64("tail_seq").unwrap(),
+                i64::try_from(tail.seq).unwrap()
+            );
+            assert_eq!(
+                retry.get_str("failure_class").unwrap(),
+                "agent_cleanup_receiver_unavailable"
+            );
+            assert_eq!(
+                retry.get_binary_generic("tail_digest").unwrap(),
+                &digest.bytes
+            );
+            assert_eq!(
+                due(&held)
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap()
-                    .as_secs(),
+                    .as_secs()
+                    - layer2_core::seconds_from_rfc3339(&held.updated_at).unwrap(),
+                delay
             );
-        let initial = prepare(&h, step).await;
-        h.adapter = Arc::new(CodexAdapter::new(
-            Arc::new(SlowFailure {
-                backend: h.backend.clone(),
-                operation,
-            }),
-            CodexSandboxSpec::default(),
-        ));
-        refuse(&h, operation);
-        let at = due(&initial).max(h.now);
-        assert!(worker(&h, h.store.clone(), "slow-holder")
-            .run_one(&initial.id, at)
-            .await
-            .unwrap());
-        let held = h.stored(&initial.id).await;
-        assert_eq!(held.work.step, step);
-        assert_eq!(held.status, initial.status);
-        assert!(held.work.lease.is_none());
-        assert_eq!(
-            due(&held),
-            at + Duration::from_secs(100),
-            "{step:?}: retry must follow the completed failure"
-        );
-        assert_eq!(held.work.attempts, 1);
+            assert_eq!(receiver.count(effect), first_call + attempt + 1);
+            assert_eq!(
+                h.store.get_sandbox(&initial.sandbox_id).await.unwrap(),
+                parent
+            );
+            assert_eq!(fixture.run(&ready).await, ScheduleOutcome::Idle);
+            assert_eq!(receiver.count(effect), first_call + attempt + 1);
+            let at = layer2_core::now_rfc3339();
+            let changed = fixture.database.collection::<mongodb::bson::Document>("agents")
+                .update_one(doc! {
+                    "_id": initial.id.as_str(),
+                    "op_lease.op_id": &lease.op_id,
+                    "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap(),
+                    "work_ready_at": &held.work.ready_at,
+                }, doc! {"$set": {
+                    "work_ready_at": &at, "record.work.ready_at": &at,
+                    "op_lease.lease_until_ms": mongodb::bson::DateTime::now().timestamp_millis() - 1,
+                }})
+                .await.unwrap();
+            assert_eq!(changed.modified_count, 1);
+        }
+        let next = fixture.candidate(&initial.id).await;
+        assert_eq!(fixture.run(&next).await, ScheduleOutcome::Completed);
+        let settled = h.stored(&initial.id).await;
+        assert_eq!(settled.status, terminal);
+        assert_eq!(settled.work.attempts, 0);
+        let calls = receiver
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.effect == effect)
+            .skip(first_call)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 7);
+        for pair in calls.windows(2) {
+            assert!(pair[0].fence < pair[1].fence);
+            assert_eq!(pair[0].operation, pair[1].operation);
+            assert_eq!(pair[0].digest, pair[1].digest);
+        }
+        fixture.database.drop().await.unwrap();
     }
 }
