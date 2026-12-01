@@ -193,6 +193,14 @@ impl SandboxTransactionStore for MongoSandboxStore {
         .await
     }
 
+    async fn retire_binding_sandbox(
+        &self,
+        request: &layer2_core::sandbox::store::BindingSandboxRetirement,
+    ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
+        self.retire_bound_sandbox(request, |_, _| self.sandbox_admitted.notify_one())
+            .await
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         Ok(self.commit_with_outcome(transaction).await.map(|_| ())?)
     }
