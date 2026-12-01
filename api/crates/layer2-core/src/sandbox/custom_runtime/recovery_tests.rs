@@ -18,9 +18,19 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
     step(&mut value, |v, f| {
         v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
     });
-    step(&mut value, |v, f| {
-        v.retry_lifecycle(NOW.into(), HOLDER, f, NOW.into())
-    });
+    let update = value.in_flight_operation().unwrap().clone();
+    value
+        .park_failed_runtime_update(
+            TypedFailure {
+                class: "runtime_update_failed".into(),
+                detail: "reopen failed".into(),
+            },
+            &update,
+            NOW.into(),
+        )
+        .unwrap();
+    // Observe the failed reopen after the retry counter has been persisted.
+    value.work.attempts = 1;
     assert!(value.unpublished_recovery_candidate());
     let original = value.clone();
     let snapshot = SandboxUnpublishedRecoverySnapshot {
