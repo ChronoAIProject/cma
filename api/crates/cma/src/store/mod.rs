@@ -182,6 +182,7 @@ pub(crate) mod native_retirement_action;
 pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
+pub(crate) mod outbox_debts;
 mod platform_write_coordination;
 mod profile_documents;
 mod profile_draft_admission;
@@ -241,6 +242,10 @@ mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
 mod schema;
+#[cfg(test)]
+pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
+    schema::floor_indexes::prepare_test_database(database).await;
+}
 #[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
