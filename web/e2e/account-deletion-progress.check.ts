@@ -96,6 +96,15 @@ for (const { theme, width } of [
     await expect(page.getByText(/no account deletion request on record/)).toBeVisible();
     await page.reload();
     await expect(page.getByText(/no account deletion request on record/)).toBeVisible();
+
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/agent-manager$/);
+    const main = page.getByRole('main');
+    await expect(main).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(main.locator(':focus')).toBeVisible();
     expect(reads).toBeGreaterThanOrEqual(5);
     expect(failedMethods).toEqual([]);
     expect(boundary.writes).toEqual([]);

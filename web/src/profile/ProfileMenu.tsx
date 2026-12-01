@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import { ConsentDocuments } from '../auth/ConsentDocuments';
+import { useEffect, useRef, useState } from 'react';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -52,8 +52,7 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
-  const consentDocuments = useContext(ConsentDocuments);
-  const legalTerms = consentDocuments === undefined ? user.legalTerms : consentDocuments;
+  const legalTerms = useConsentDocuments(user.legalTerms);
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();

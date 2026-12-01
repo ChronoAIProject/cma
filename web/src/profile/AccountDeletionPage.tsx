@@ -3,6 +3,7 @@ import { ApiError, type AccountDeletionReceipt } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import { legalTermsOf } from '../auth/types';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import type { ProvisioningStep } from '../sandbox/progress';
@@ -21,7 +22,7 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
   const { state, outage, retry, signIn, sessionReadSignal } = useAuth();
   const client = useCmaClient().accountDeletion;
   const heading = useRef<HTMLHeadingElement>(null);
-  const privacyUrl = legalTermsOf(state)?.privacyUrl;
+  const privacyUrl = useConsentDocuments(legalTermsOf(state))?.privacyUrl;
   const signInToCma = () => void signIn('/agent-manager');
   const signedIn = state.status === 'authenticated' && !state.user.visitor;
   useDocumentTitle('Account deletion', 'task');

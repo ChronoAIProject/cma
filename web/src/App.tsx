@@ -171,6 +171,15 @@ export function App() {
   };
   const deletionVisible = router.route.kind === 'account_deletion';
   const agentVisible = service === undefined && !home && !deletionVisible;
+  const agentBody = useRef<HTMLDivElement>(null);
+  const returnFocusToAgent = useRef(false);
+  useLayoutEffect(() => {
+    if (!agentVisible || !returnFocusToAgent.current) return;
+    returnFocusToAgent.current = false;
+    const body = agentBody.current;
+    // The signed-out and loading views do not have the Agent Manager landmark.
+    (body?.querySelector<HTMLElement>('#agent-manager-main') ?? body)?.focus();
+  }, [agentVisible]);
   const [lastAgentRoute, setLastAgentRoute] = useState<AppRoute>(
     agentVisible ? router.route : { kind: 'agent_manager' },
   );
@@ -203,11 +212,16 @@ export function App() {
       ) : null}
       {deletionVisible ? (
         <ServiceBody>
-          <AccountDeletionPage onBack={() => navigateService(AUTHENTICATED_HOME_ROUTE)} />
+          <AccountDeletionPage
+            onBack={() => {
+              returnFocusToAgent.current = true;
+              navigateService(AUTHENTICATED_HOME_ROUTE);
+            }}
+          />
         </ServiceBody>
       ) : null}
       {agentVisible || visitedAgent ? (
-        <ServiceBody visible={agentVisible}>
+        <ServiceBody visible={agentVisible} focusRef={agentBody}>
           <AgentApp
             router={{ ...router, route: agentVisible ? router.route : lastAgentRoute }}
             authEpoch={authEpoch}
