@@ -424,11 +424,14 @@ pub(in crate::sandbox::store::memory) fn lease_matches(
     current: &ActiveOpLease,
     claimed: &ActiveOpLease,
 ) -> bool {
+    current.phase == OpExecPhase::Executing && same_custody(current, claimed)
+}
+
+pub(super) fn same_custody(current: &ActiveOpLease, claimed: &ActiveOpLease) -> bool {
     current.op_id == claimed.op_id
         && current.op_kind == claimed.op_kind
         && current.op_fence == claimed.op_fence
         && current.owner_member == claimed.owner_member
-        && current.phase == OpExecPhase::Executing
         && current.phase == claimed.phase
         && current.effect_keys("") == claimed.effect_keys("")
         && current.deadline_at_ms == claimed.deadline_at_ms
