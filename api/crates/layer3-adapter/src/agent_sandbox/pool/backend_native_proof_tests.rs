@@ -68,8 +68,6 @@ impl HostedControlTransport for StatusTransport {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: request.sandbox_id,
@@ -82,14 +80,11 @@ impl HostedControlTransport for StatusTransport {
             agent_processes: 0,
         }))
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("status only")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
