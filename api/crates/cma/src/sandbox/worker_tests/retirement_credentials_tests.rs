@@ -140,13 +140,23 @@ async fn exhausted_retirement_records_unresolved_issuance_and_retains_the_slot()
     let stored = h.stored(&active.id).await;
     assert!(stored.retirement_retry_exhausted());
     assert!(!stored.retirement_released_owner_slot());
-    let events = h.store.sandbox_events(&active.id, 0, 100).await.unwrap();
-    assert!(matches!(
-        &events.last().unwrap().kind,
-        SandboxEventKind::WorkStepFailed {
-            failure, ..
-        } if failure.class == "credential_issuance_unresolved"
-    ));
+    assert_eq!(stored.status, SandboxStatus::Retiring);
+    assert_eq!(stored.runtime, active.runtime);
+    assert_eq!(stored.credential.current, active.credential.current);
+    assert!(stored.purge_after.is_none());
+    let retirement = stored.in_flight_operation().unwrap();
+    assert_eq!(
+        retirement.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox
+    );
+    let result = layer2_core::sandbox::SandboxLifecycleResult::observe(
+        &stored,
+        Some(&active.updated_at),
+        now,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.code, Some("retirement_retry_exhausted"));
 }
 
 #[tokio::test]

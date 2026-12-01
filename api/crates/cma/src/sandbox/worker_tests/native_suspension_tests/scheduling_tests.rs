@@ -154,8 +154,24 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     schedule_pause(&f, &active, now).await;
     worker.run_due(now).await.unwrap();
     let paused = f.harness.stored(&active.id).await;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let admitted_at_ms = i64::try_from(
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        paused.operation_lease(),
+        format!("retire:{}", paused.id),
+        MajorOpKind::RetireSandbox,
+        "fixture-member".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
     let mut retiring = paused.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
+    retiring.begin_retirement(rfc3339_at(now), lease).unwrap();
     f.harness
         .store
         .save_sandbox(paused.revision, retiring)

@@ -16,22 +16,23 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     let boot = runtime.boot_id.as_deref().unwrap();
     let generation = runtime.provision_generation.unwrap();
     let at = "2026-01-02T03:04:05Z";
+    let admitted_at_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1000;
+    let mut lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
     let mut pausing = active.clone();
-    pausing.begin_pause(at.into(), None).unwrap();
-    pausing.work.clone_from(&active.work);
+    pausing.begin_pause(at.into(), None, lease.clone()).unwrap();
     let home = pausing
         .retained_home_recovery()
         .unwrap()
         .home_identity
         .clone();
-    let mut lease = ActiveOpLease::successor(
-        None,
-        "fixture-pause".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-member".into(),
-        0,
-    )
-    .unwrap();
     lease.phase = OpExecPhase::FencingRollback;
     pausing.hydrate_operation_lease(Some(lease.clone()));
     let rollback = OperationContext {
@@ -80,7 +81,8 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     assert_eq!(resumed.status, SandboxStatus::Active);
     assert_eq!(resumed.runtime, active.runtime);
     assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
-    assert!(resumed.lifecycle.operation.is_none());
+    assert!(resumed.in_flight_operation().is_none());
+    assert_eq!(resumed.operation_lease(), Some(&rollback.lease));
     assert!(resumed.lifecycle.suspended_runtime.is_none());
 
     restarted.runtime.as_mut().unwrap().boot_id = Some(replacement_boot);

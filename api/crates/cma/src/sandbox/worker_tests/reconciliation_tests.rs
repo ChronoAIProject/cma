@@ -521,13 +521,7 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         let revision = current.revision;
         current.runtime = None;
         current.status = status;
-        current.work = layer2_core::sandbox::SandboxWorkState {
-            authority_protocol: current.work.authority_protocol,
-            execution: current.work.execution,
-            prepared_installation_digest: current.work.prepared_installation_digest.take(),
-            next_fence: current.work.next_fence,
-            ..layer2_core::sandbox::SandboxWorkState::settled(rfc3339_at(now))
-        };
+        current.work.settle(rfc3339_at(now));
         current.lifecycle.checkpoints.latest = Some(
             layer2_core::sandbox::SandboxCheckpointRef::seal(
                 &layer3_adapter::CheckpointReceipt {

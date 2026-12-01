@@ -99,13 +99,7 @@ impl Fixture {
             parent.lifecycle.checkpoint_capture = None;
             parent.lifecycle.operation = None;
             parent.lifecycle.runtime_provision = None;
-            parent.work = layer2_core::sandbox::SandboxWorkState {
-                authority_protocol: parent.work.authority_protocol,
-                execution: parent.work.execution,
-                prepared_installation_digest: parent.work.prepared_installation_digest.take(),
-                next_fence: parent.work.next_fence,
-                ..layer2_core::sandbox::SandboxWorkState::settled(rfc3339_at(self.now))
-            };
+            parent.work.settle(rfc3339_at(self.now));
         })
         .await
     }
