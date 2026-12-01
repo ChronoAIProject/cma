@@ -172,6 +172,7 @@ impl ShardRouter {
         if revised {
             published.revision += 1;
         }
+        metrics::gauge!("cma_shard_owned_buckets").set(assigned_buckets.len() as f64);
         published.view = Some(Arc::new(ShardView {
             sample_sequence: sample.sequence,
             routing_generation: sample.routing_generation,
@@ -203,7 +204,6 @@ impl ShardRouter {
         let mut published = self.published.lock().expect("shard publication lock");
         published.draining = true;
         published.withdraw();
-        metrics::gauge!("cma_shard_owned_buckets").set(0);
     }
 
     pub(crate) fn is_local(&self, sandbox: &SandboxId, now: Instant) -> bool {
@@ -230,7 +230,6 @@ impl ShardRouter {
             let assigned = current
                 .as_ref()
                 .map_or(0, |view| view.my_assigned_buckets().len());
-            metrics::gauge!("cma_shard_owned_buckets").set(assigned as f64);
             match change {
                 Ok(change) if change.revised => {
                     tracing::debug!(
@@ -364,6 +363,7 @@ impl Published {
         if revised {
             self.revision += 1;
         }
+        metrics::gauge!("cma_shard_owned_buckets").set(0);
         PlacementChange {
             revised,
             wake_local_lanes: false,
