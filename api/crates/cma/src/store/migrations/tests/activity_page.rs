@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::migrations::{activity_page_index as page, steps::Step};
+use crate::store::migrations::{
+    activity_channel_index as channel, activity_page_index as page, steps::Step,
+};
 use futures_util::TryStreamExt as _;
 
 #[test]
@@ -46,8 +48,18 @@ fn activity_page_index_is_explicit_nonunique_and_refuses_drift() {
 #[tokio::test]
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn activity_page_migration_is_explicit_idempotent_and_retains_prior_indexes() {
+    explicit_page_index_migration(Step::ActivityPage, page::indexes()[0].clone()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable replica-set MongoDB"]
+async fn activity_channel_migration_is_explicit_idempotent_and_retains_prior_indexes() {
+    explicit_page_index_migration(Step::ActivityChannel, channel::index()).await;
+}
+
+async fn explicit_page_index_migration(step: Step, index: Document) {
     let (client, database, _) = fixture().await;
-    assert!(page::inspect(&database).await.is_err());
+    assert!(step.inspect(&database).await.is_err());
     database
         .run_command(doc! {"createIndexes":"activity","indexes":[
             {"name":"activity_expiry","key":{"recorded_at":1},"expireAfterSeconds":90_i64 * 86400}
@@ -72,8 +84,11 @@ async fn activity_page_migration_is_explicit_idempotent_and_retains_prior_indexe
         .try_collect()
         .await
         .unwrap();
-    assert_eq!(page::inspect(&database).await.unwrap().len(), 1);
-    let ledger = ledger::Ledger::for_step(client, database.clone(), Step::ActivityPage);
+    assert_eq!(
+        step.inspect(&database).await.unwrap(),
+        vec![("activity", index.clone())]
+    );
+    let ledger = ledger::Ledger::for_step(client, database.clone(), step);
     let first = apply_indexes(&ledger, &database, &identity())
         .await
         .unwrap();
@@ -100,7 +115,7 @@ async fn activity_page_migration_is_explicit_idempotent_and_retains_prior_indexe
     }
     drop(store);
     collection
-        .drop_index("activity_recorded_at_id_desc")
+        .drop_index(index.get_str("name").unwrap())
         .await
         .unwrap();
     assert!(apply_indexes(&ledger, &database, &identity())

@@ -16,6 +16,7 @@ use crate::store::{
 pub(super) struct PageIndexes {
     pub(super) global: bool,
     pub(super) audit: bool,
+    pub(super) channel: bool,
 }
 
 pub(super) async fn inspect(
@@ -43,6 +44,14 @@ pub(super) async fn inspect(
     }
     match migrations::activity_audit_index::ready(&existing) {
         Ok(ready) => assessment.capability.audit = ready,
+        Err(_) => {
+            assessment
+                .findings
+                .insert(SchemaFinding::DefinitionMismatch);
+        }
+    }
+    match migrations::activity_channel_index::ready(&existing) {
+        Ok(ready) => assessment.capability.channel = ready,
         Err(_) => {
             assessment
                 .findings

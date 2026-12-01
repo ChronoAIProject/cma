@@ -4,19 +4,17 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt as _;
 use layer2_core::{
-    ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
-    ActivityStore, ActivitySummary, Page, StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,
+    ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord, ActivityStore, ActivitySummary,
+    Page, StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
-    options::Hint,
     Client, Collection,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
     durability::majority_collection,
-    migrations::activity_audit_index,
     schema::{self as document_schema, Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION},
 };
 
@@ -98,6 +96,7 @@ impl<T> ActivityDoc<T> {
 }
 
 mod page_item;
+mod query;
 use page_item::ActivityPageItem;
 
 /// Durable activity adapter with bounded, cursor-based reads.
@@ -136,6 +135,7 @@ impl MongoActivityStore {
         tracing::info!(
             audit_index_ready = assessment.capability.audit,
             global_page_index_ready = assessment.capability.global,
+            channel_page_index_ready = assessment.capability.channel,
             "Activity query index observation"
         );
         Ok(Self {
@@ -298,122 +298,29 @@ impl MongoActivityStore {
         query: &ActivityQuery,
         projection: Option<Document>,
     ) -> Result<Page<T>, StoreError> {
-        query
-            .validate()
-            .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        let default_audit =
-            query.exclude_successful_reads && query.actor.is_none() && query.action.is_none();
-        let use_audit_index = default_audit && self.indexes.audit;
-        let use_global_index = default_audit && !use_audit_index && self.indexes.global;
-        let mut clauses = Vec::<Document>::new();
-        if let Some(actor) = &query.actor {
-            clauses.push(doc! { "record.actor": actor.as_str() });
-        }
-        if let Some(action) = query.action {
-            clauses.push(doc! { "record.action": action_bson(action)? });
-        }
-        if let Some(result) = query.result {
-            clauses.push(doc! { "record.outcome.status": result.as_str() });
-        }
-        if let Some(channel) = query.channel {
-            if channel == ActivityChannel::Unknown {
-                clauses.push(
-                    doc! { "record.detail.activity_channel": { "$in": ["unknown", Bson::Null] } },
-                );
-            } else {
-                clauses.push(doc! { "record.detail.activity_channel": channel.as_str() });
-            }
-        }
-        let (from, before) = query
-            .recorded_bounds_ms()
-            .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        if from.is_some() || before.is_some() {
-            let mut range = Document::new();
-            if let Some(from) = from {
-                range.insert("$gte", DateTime::from_millis(from));
-            }
-            if let Some(before) = before {
-                range.insert("$lt", DateTime::from_millis(before));
-            }
-            clauses.push(doc! { "recorded_at": range });
-        }
-        if use_audit_index {
-            clauses.push(activity_audit_index::filter());
-        } else if query.exclude_successful_reads {
-            let reads = [
-                ActivityAction::Read,
-                ActivityAction::List,
-                ActivityAction::GatewayRecordRead,
-            ]
-            .into_iter()
-            .map(action_bson)
-            .collect::<Result<Vec<_>, _>>()?;
-            clauses.push(doc! {
-                "$nor": [{
-                    "record.action": { "$in": reads },
-                    "record.outcome.status": "succeeded",
-                }],
-            });
-        }
-        let boundary = query.cursor.as_deref().map(decode_cursor).transpose()?;
-        if let Some((recorded_at, id)) = boundary.filter(|_| use_global_index) {
-            // MongoDB's min bound is inclusive on the two-key global index.
-            // Exclude only the exact cursor tuple to keep pagination exclusive.
-            clauses.push(doc! { "$nor": [{ "recorded_at": recorded_at, "_id": id }] });
-        } else if let Some((recorded_at, id)) = boundary.filter(|_| !use_audit_index) {
-            clauses.push(doc! {
-                "$or": [
-                    { "recorded_at": { "$lt": recorded_at } },
-                    { "recorded_at": recorded_at, "_id": { "$lt": id } },
-                ]
-            });
-        }
-        let filter = match clauses.len() {
-            0 => doc! {},
-            1 => clauses.pop().expect("one clause exists"),
-            _ => doc! { "$and": clauses },
-        };
-        let fetch = i64::from(query.limit.saturating_add(1));
+        let page = query::PageQuery::build(query, &self.indexes)?;
+        let fetch = query.limit + 1;
         let entries = self.entries.clone_with_type::<ActivityDoc<T>>();
-        let sort = doc! { "recorded_at": -1, "_id": -1 };
-        let find = entries
-            .find(filter)
+        let mut cursor = entries
+            .find(page.filter)
             .with_options(
                 mongodb::options::FindOptions::builder()
                     .projection(projection)
-                    .batch_size(query.limit + 1)
+                    .batch_size(fetch)
                     .max_time(Duration::from_secs(5))
+                    .hint(page.hint)
+                    .min(page.min)
+                    .sort(query::page_sort())
+                    .limit(i64::from(fetch))
                     .build(),
             )
-            .sort(sort.clone())
-            .limit(fetch);
-        let find = if use_audit_index {
-            let find = find.hint(Hint::Name(activity_audit_index::INDEX.into()));
-            if let Some((recorded_at, id)) = boundary {
-                // The prefix identifies exactly one row. Start beyond its
-                // trailing action key to seek directly to the next page.
-                find.min(doc! {"recorded_at":recorded_at,"_id":id,"record.action":Bson::MaxKey})
-            } else {
-                find
-            }
-        } else if use_global_index {
-            let find = find.hint(Hint::Keys(sort));
-            if let Some((recorded_at, id)) = boundary {
-                find.min(doc! { "recorded_at": recorded_at, "_id": id })
-            } else {
-                find
-            }
-        } else {
-            find
-        };
-        let mut cursor = find
             .await
-            .map_err(|error| StoreError::Unavailable(format!("read activity: {error}")))?;
+            .map_err(|error| activity_read_error("find", page.access_path, &error))?;
         let mut rows = Vec::new();
         while let Some(row) = cursor
             .try_next()
             .await
-            .map_err(|error| StoreError::Unavailable(format!("read activity cursor: {error}")))?
+            .map_err(|error| activity_read_error("cursor", page.access_path, &error))?
         {
             document_schema::require_current(row.document_schema_version)?;
             rows.push(row);
@@ -450,9 +357,24 @@ fn duplicate_batch(error: &mongodb::error::Error) -> bool {
     }
 }
 
-fn action_bson(action: ActivityAction) -> Result<Bson, StoreError> {
-    mongodb::bson::serialize_to_bson(&action)
-        .map_err(|error| StoreError::Malformed(format!("activity action: {error}")))
+fn activity_read_error(
+    stage: &'static str,
+    access_path: query::AccessPath,
+    error: &mongodb::error::Error,
+) -> StoreError {
+    let (category, code) = match error.kind.as_ref() {
+        mongodb::error::ErrorKind::Command(error) => ("command", Some(error.code)),
+        mongodb::error::ErrorKind::BsonDeserialization(_) => ("decode", None),
+        _ => ("driver", None),
+    };
+    tracing::warn!(
+        stage,
+        access_path = access_path.label(),
+        category,
+        code,
+        "Activity page read failed"
+    );
+    StoreError::Unavailable(format!("Activity page {stage} unavailable"))
 }
 
 fn decode_cursor(raw: &str) -> Result<(DateTime, &str), StoreError> {
@@ -468,7 +390,7 @@ fn decode_cursor(raw: &str) -> Result<(DateTime, &str), StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use layer2_core::{ActivityOutcome, SubjectId};
+    use layer2_core::{ActivityAction, ActivityOutcome, SubjectId};
 
     use super::*;
 
