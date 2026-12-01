@@ -191,6 +191,28 @@ impl Drop for Fixture {
     }
 }
 
+#[tokio::test]
+async fn v4_legacy_routes_are_absent() {
+    let fixture = Fixture::new().await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/runtime/checkpoints/test"),
+        (reqwest::Method::PUT, "/runtime/checkpoints/test"),
+        (
+            reqwest::Method::POST,
+            "/runtime/agents/agent-1/manager-ownership/legacy",
+        ),
+    ] {
+        let response = fixture
+            .client
+            .request(method.clone(), format!("http://{}{path}", fixture.address))
+            .header("x-cma-runtime-token", &fixture.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+}
+
 fn id(n: u64) -> String {
     format!("{n:064x}")
 }
