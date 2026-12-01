@@ -236,6 +236,14 @@ async fn conversation_router(
     conversation_router_with_probe(harness, None, "official-sdk-command-worker").await
 }
 
+pub(super) async fn command_worker_for_startup<S: FixtureStore>(
+    harness: &Harness<S>,
+    holder: &str,
+) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
+    let (_, context) = projection_components(harness, None).await;
+    v2_tests::command_worker_for_live_registry(harness, context, holder)
+}
+
 async fn conversation_router_with_probe<S: FixtureStore>(
     harness: &Harness<S>,
     probe: Option<Arc<runtime_tests::RuntimeProbe>>,
