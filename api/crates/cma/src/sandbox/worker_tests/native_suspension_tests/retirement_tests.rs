@@ -140,6 +140,9 @@ mod b5_mongo_contracts {
 
         let before = retirement_snapshot(&database, &parent).await;
         assert!(before.debts.is_empty());
+        let capacity = store.owner_capacity(&parent.owner).await.unwrap();
+        assert_eq!(capacity.counts, [(SandboxStatus::Provisioning, 1)]);
+        assert_eq!(capacity.retiring_released, 0);
         // The production seal writes this field after the guarded parent write and debt inserts.
         database
             .run_command(doc! {
@@ -175,6 +178,9 @@ mod b5_mongo_contracts {
         assert_eq!(receipt.op_fence, predecessor.op_fence + 1);
         let committed = retirement_snapshot(&database, &parent).await;
         assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+        let capacity = store.owner_capacity(&parent.owner).await.unwrap();
+        assert!(capacity.counts.is_empty());
+        assert_eq!(capacity.retiring_released, 1);
         let original_release = committed
             .parent
             .get_document("owner_slot_release_origin")
