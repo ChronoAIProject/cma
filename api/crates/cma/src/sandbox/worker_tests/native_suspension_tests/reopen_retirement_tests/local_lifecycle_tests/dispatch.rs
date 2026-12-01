@@ -105,18 +105,27 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
-    use layer2_core::sandbox::store::AgentStore;
+    use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::seed_accepted_mint;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::{AgentStore, SandboxStore};
     use layer3_adapter::AdapterError;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
     for reply_in_flight in [false, true] {
-        let name = format!("reopen_retirement_{}", uuid::Uuid::new_v4().simple());
-        let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-        let readback = Arc::new(MongoSandboxStore::open(&peer, &name).await.unwrap());
+        let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+        let store = Arc::new(store);
+        let readback = Arc::new(
+            MongoSandboxStore::open(&peer, database.name())
+                .await
+                .unwrap()
+                .enable_agent_ownership("fixture-retirement-peer".into())
+                .await
+                .unwrap(),
+        );
         let at = layer2_core::now_rfc3339();
         let (reviving, _, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
+        seed_accepted_mint(&database, &reviving, "fixture-reopen-mint").await;
         let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
         let ctx = readback
             .read_admitted_sandbox_operation(&reviving.id, shard)
@@ -160,11 +169,14 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
         let retire = async {
             let retired = service.delete(&owner, &reviving.id).await.unwrap();
             assert_eq!(retired.status, SandboxStatus::Retiring);
+            let agent = readback.get_agent(&agent.id).await.unwrap().unwrap();
+            assert_eq!(agent.status, AgentStatus::Deleted);
+            agent
         };
         let dispatch =
             worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch);
-        if reply_in_flight {
-            let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        let terminal = if reply_in_flight {
+            let (result, terminal) = tokio::time::timeout(Duration::from_secs(10), async {
                 tokio::join!(dispatch, adapter.before_releasing_reply(retire))
             })
             .await
@@ -177,8 +189,9 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
                     .unwrap(),
                 Confirmed::StaleFence | Confirmed::Superseded
             ));
+            terminal
         } else {
-            retire.await;
+            let terminal = retire.await;
             let result = tokio::time::timeout(Duration::from_secs(2), dispatch)
                 .await
                 .expect("retirement must refuse the dispatch before reaching the receiver");
@@ -186,17 +199,27 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
                 result,
                 Err(AdapterError::Rejected(message)) if message == "Op 7 batch lost its admitted authority"
             ));
-        }
+            terminal
+        };
         assert_eq!(adapter.executions(), usize::from(reply_in_flight));
+        let parent = readback.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(parent.status, SandboxStatus::Retiring);
+        let retirement = parent.operation_lease().unwrap();
+        assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
+        assert_eq!(retirement.op_fence, ctx.lease.op_fence + 1);
         let current = readback.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(current.status, AgentStatus::Paused);
-        assert_eq!(current.conversation, agent.conversation);
-        let agents = peer.database(&name).collection::<Document>("agents");
+        assert_eq!(current, terminal);
+        assert_eq!(
+            current.conversation.conversation_id,
+            agent.conversation.conversation_id
+        );
+        assert_eq!(current.conversation.settings, agent.conversation.settings);
+        let agents = database.collection::<Document>("agents");
         assert!(agents
             .find_one(doc! {"_id": agent.id.as_str(), "runtime_attachment": {"$exists": true}})
             .await
             .unwrap()
             .is_none());
-        client.database(&name).drop().await.unwrap();
+        database.drop().await.unwrap();
     }
 }
