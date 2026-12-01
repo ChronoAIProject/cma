@@ -222,6 +222,7 @@ pub(in crate::sandbox) fn verify_prepared_transfer(
     let command = startup.first_command.as_ref();
     if transfer_lease.op_kind != MajorOpKind::ClaimPreparedSandbox
         || transfer_lease.phase != OpExecPhase::Executing
+        || startup.sandbox_fence != Some(transfer_lease.op_fence)
         || startup.lease.op_kind != MajorOpKind::StartAgent
         || startup.lease.phase != OpExecPhase::Executing
         || agent.status != AgentStatus::Starting

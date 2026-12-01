@@ -63,6 +63,12 @@ fn prepared_claim_accepts_only_the_next_claim_and_owner_startup_metadata() {
 fn prepared_transfer_binds_the_original_boot_slot_and_conversation() {
     use super::super::prepared_open_ready::verify_prepared_transfer;
     use crate::store::agent_access_fixtures as seed;
+    use layer2_core::ids::{AgentCommandId, AgentResponseId};
+    use layer2_core::resource_access::{ResourceActor, ResourceOwner};
+    use layer2_core::sandbox::agent_io::{
+        AdmissionReceipt, AgentAuthorizationRevision, AgentCommand, AgentCommandEnvelope,
+        AgentCommandSource, AgentSourceKind, AGENT_IO_SCHEMA_VERSION,
+    };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
     use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
@@ -129,6 +135,41 @@ fn prepared_transfer_binds_the_original_boot_slot_and_conversation() {
     let conversation_id = ConversationId::new("retained-prepared-conversation");
     startup.lease.op_fence = 9;
     startup.agent.work.warm_conversation_id = Some(conversation_id.to_string());
+    let command_id = AgentCommandId("prepared-original-command".into());
+    let command = AgentCommand::message("Run the prepared task once");
+    startup.first_command = Some(AdmissionReceipt {
+        envelope: AgentCommandEnvelope {
+            continuation: None,
+            schema_version: AGENT_IO_SCHEMA_VERSION,
+            command_id: command_id.clone(),
+            agent_id: startup.agent.id.clone(),
+            owner: ResourceOwner::Person {
+                subject: startup.agent.owner.clone(),
+            },
+            actor: ResourceActor::Human {
+                subject: startup.agent.owner.clone(),
+            },
+            source: AgentCommandSource {
+                kind: AgentSourceKind::Api,
+                reference: startup.lease.op_id.clone(),
+            },
+            correlation_id: startup.lease.op_id.clone(),
+            authorization: AgentAuthorizationRevision {
+                authority_id: "prepared-startup".into(),
+                policy_revision: 1,
+                grant_revision: None,
+                replay_principal: None,
+            },
+            request_fingerprint: command.fingerprint().unwrap(),
+            command,
+        },
+        response_id: Some(AgentResponseId("prepared-original-response".into())),
+        admitted_at: seed::NOW.into(),
+        agent_order: 1,
+        event_cursor: 1,
+    });
+    let hold = format!("command:{command_id}");
+    startup.first_command_hold = Some(hold.clone());
     let options = crate::sandbox::runtime_mapping::runtime_options(
         &startup.agent,
         &startup.sandbox,
@@ -199,14 +240,34 @@ fn prepared_transfer_binds_the_original_boot_slot_and_conversation() {
         Some(response.receipt.output_stream_id)
     );
     assert_eq!(verified.conversation_generation, 1);
+    assert_eq!(verified.command_id, Some(command_id));
+    assert_eq!(verified.command_hold.as_deref(), Some(hold.as_str()));
     assert_eq!(
         verify_prepared_transfer(&startup, &transfer_lease, &request, &response).unwrap(),
         verified
     );
-    let mut stale = response;
+    let mut stale = response.clone();
     stale.receipt.conversation_id = ConversationId::new("other-conversation");
     assert_eq!(
         verify_prepared_transfer(&startup, &transfer_lease, &request, &stale),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut replaced_hold = startup.clone();
+    replaced_hold.first_command_hold = Some("command:successor".into());
+    assert_eq!(
+        verify_prepared_transfer(&replaced_hold, &transfer_lease, &request, &response),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut successor = startup.clone();
+    successor.sandbox_fence = Some(transfer_lease.op_fence + 1);
+    assert_eq!(
+        verify_prepared_transfer(&successor, &transfer_lease, &request, &response),
+        Err(SandboxStoreError::Conflict)
+    );
+    let wrong_agent = layer2_core::AgentId::generate();
+    startup.first_command.as_mut().unwrap().envelope.agent_id = wrong_agent;
+    assert_eq!(
+        verify_prepared_transfer(&startup, &transfer_lease, &request, &response),
         Err(SandboxStoreError::Conflict)
     );
 }
