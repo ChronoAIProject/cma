@@ -8,6 +8,15 @@ use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_forbidden_cannot_block_the_producer_after_takeover() {
+    let fixture = Fixture::new(true).await;
+    let stream = delivery::stream(&fixture, "delivery-takeover-owner").await;
+    super::super::delivery::exercise_expired_forbidden(&fixture.capture(), &stream).await;
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn measured_claim_preserves_member_and_fences_prior_generation() {
     let fixture = Fixture::new(true).await;
     fixture.parent("measured-claim-owner").await;

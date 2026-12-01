@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::sandbox_events::TransactionEventError;
+use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -64,15 +66,18 @@ impl CaptureStore {
         Ok(producer.forbidden)
     }
 
-    pub(super) async fn forbid_producer(&self, destination: &str) -> Result<(), SandboxStoreError> {
+    pub(super) async fn forbid_producer(
+        &self,
+        destination: &str,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionEventError> {
         let result = self.collection(INVENTORY).update_one(
             doc! {"_id":{"usage_transport_namespace":&self.config.namespace},"document_schema_version":1_i64,"destination":destination},
             doc! {"$set":{"forbidden":true}},
-        ).await.map_err(unavailable)?;
+        ).session(session).await.map_err(TransactionEventError::Driver)?;
         if result.matched_count != 1 {
-            return Err(corrupt());
+            return Err(TransactionEventError::Domain(corrupt()));
         }
-        tracing::error!("usage producer authority refused; delivery is durably stopped");
         Ok(())
     }
 }
