@@ -108,6 +108,10 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             let response = fixture.client.execute(request).await.unwrap();
             if number <= 2 {
                 problem(response, 403, "target_unknown").await;
+                if number == 1 {
+                    envelope.reply["jti"] = "renewed-reply-fixture".into();
+                    problem(fixture.send(&envelope).await, 403, "target_unknown").await;
+                }
                 assert!(fixture.recorder.requests.lock().unwrap().is_empty());
                 if explain {
                     let reply_token = payload["reply_token"].as_str().unwrap();
@@ -147,6 +151,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
         assert_eq!(
             *refusals.0.lock().unwrap(),
             [
+                ("message-1".into(), "target_unknown".into()),
                 ("message-1".into(), "target_unknown".into()),
                 ("message-2".into(), "target_unknown".into()),
             ]

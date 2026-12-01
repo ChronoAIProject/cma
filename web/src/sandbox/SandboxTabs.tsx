@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import type { SandboxTab } from './sandboxTabRoute';
 import './SandboxTabs.css';
@@ -7,6 +7,7 @@ export interface SandboxTabPanel {
   readonly id: SandboxTab;
   readonly label: string;
   readonly content: ReactNode;
+  readonly buttonRef?: RefObject<HTMLButtonElement | null>;
   /**
    * Render only after the tab is first selected.
    *
@@ -75,6 +76,7 @@ export function SandboxTabs({
           <button
             key={tab.id}
             ref={(element) => {
+              if (tab.buttonRef !== undefined) tab.buttonRef.current = element;
               if (element === null) buttons.current.delete(tab.id);
               else buttons.current.set(tab.id, element);
             }}
