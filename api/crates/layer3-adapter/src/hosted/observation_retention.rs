@@ -56,22 +56,9 @@ impl<'a> Fields<'a> {
             });
         }
         let usage = extension.get("usageSnapshot")?;
-        let count = |key| usage.get(key).and_then(Value::as_u64);
         Some(Self::Usage {
             turn: usage.get("turnId")?.as_str()?,
-            counters: ConversationUsage {
-                turn_id: String::new(),
-                input_tokens: count("inputTokens")?,
-                output_tokens: count("outputTokens")?,
-                last_input_tokens: count("lastInputTokens")?,
-                last_output_tokens: count("lastOutputTokens")?,
-                context_used: count("contextUsed")?,
-                context_window: count("contextWindow"),
-                counters_reset: usage
-                    .get("countersReset")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            },
+            counters: super::acp_observations::usage_counters(usage)?,
         })
     }
 

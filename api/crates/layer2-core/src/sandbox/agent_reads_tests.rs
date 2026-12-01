@@ -1217,6 +1217,7 @@ async fn usage_takes_generation_peaks_preserves_context_and_saturates() {
         AgentUsage {
             current_turn: None,
             input_tokens: u64::MAX,
+            cached_input_tokens: None,
             output_tokens: u64::MAX,
             context_used: 300,
             context_window: Some(2_000),

@@ -176,11 +176,13 @@ fn long_turn_keeps_original_model_and_native_identity_with_bounded_state() {
 fn usage(turn: u64, input: u64) -> AgentLogKind {
     AgentLogKind::UsageUpdated {
         input_tokens: input,
+        cached_input_tokens: None,
         output_tokens: 2,
         context_used: 4,
         context_window: Some(8192),
         turn_sequence: Some(turn),
         turn_input_tokens: input,
+        turn_cached_input_tokens: None,
         turn_output_tokens: 2,
     }
 }

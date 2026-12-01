@@ -1,3 +1,4 @@
+use super::super::agent_io::AgentEvent;
 use super::super::conversation_fold::{fold_update, FoldedConversationUpdate};
 use super::super::*;
 use super::fixtures::*;
@@ -30,8 +31,10 @@ fn usage(
     ConversationUpdate::Usage(ConversationUsage {
         turn_id: turn.into(),
         input_tokens: input,
+        cached_input_tokens: None,
         output_tokens: output,
         last_input_tokens: last.0,
+        last_cached_input_tokens: None,
         last_output_tokens: last.1,
         context_used: context,
         context_window: Some(10000),
@@ -109,6 +112,7 @@ fn usage_accounts_every_call_without_context_compaction_or_resume_resets() {
         Some(AgentTurnUsage {
             turn_sequence: 100,
             input_tokens: 40,
+            cached_input_tokens: None,
             output_tokens: 5
         })
     );
@@ -158,6 +162,102 @@ fn first_historical_snapshot_does_not_attribute_entire_lifetime_to_current_turn(
     assert!(!logs
         .iter()
         .any(|log| matches!(log, AgentLogKind::Usage { .. })));
+}
+
+fn split(turn: &str, input: u64, cached: Option<u64>, reset: bool) -> ConversationUpdate {
+    ConversationUpdate::Usage(ConversationUsage {
+        turn_id: turn.into(),
+        input_tokens: input,
+        cached_input_tokens: cached,
+        output_tokens: 0,
+        last_input_tokens: input,
+        last_cached_input_tokens: cached,
+        last_output_tokens: 0,
+        context_used: input,
+        context_window: Some(1000),
+        counters_reset: reset,
+    })
+}
+
+#[test]
+fn cached_usage_keeps_the_same_baseline_on_reconnect_and_starts_a_new_count_period() {
+    let mut agent = test_agent(AgentStatus::Working, None);
+    let first = split("first", 100, Some(40), false);
+    apply(&mut agent, first.clone());
+    agent = serde_json::from_value(serde_json::to_value(&agent).unwrap()).unwrap();
+    assert!(apply(&mut agent, first.clone()).is_empty());
+    agent.conversation.active_turn = Some(100);
+    assert!(apply(&mut agent, first.clone()).is_empty());
+    assert!(apply(&mut agent, first).is_empty());
+    let update = split("next", 120, Some(47), false);
+    assert!(matches!(
+        apply(&mut agent, update.clone()).as_slice(),
+        [AgentLogKind::UsageUpdated {
+            input_tokens: 120,
+            cached_input_tokens: Some(47),
+            turn_sequence: Some(100),
+            turn_input_tokens: 20,
+            turn_cached_input_tokens: Some(7),
+            ..
+        }]
+    ));
+    assert!(apply(&mut agent, update).is_empty());
+    let reset = split("next", 0, None, true);
+    apply(&mut agent, reset.clone());
+    assert!(apply(&mut agent, reset).is_empty());
+    let post_reset = split("next", 35, Some(10), false);
+    assert!(matches!(
+        apply(&mut agent, post_reset.clone()).as_slice(),
+        [AgentLogKind::UsageUpdated {
+            input_tokens: 155,
+            cached_input_tokens: Some(57),
+            turn_input_tokens: 55,
+            turn_cached_input_tokens: Some(17),
+            ..
+        }]
+    ));
+    assert!(apply(&mut agent, post_reset).is_empty());
+    assert!(apply(&mut agent, split("next", 30, Some(9), false)).is_empty());
+}
+
+#[test]
+fn legacy_and_invalid_cache_counts_are_unknown_while_observed_zero_is_known() {
+    let mut agent = test_agent(AgentStatus::Working, None);
+    let legacy = apply(&mut agent, split("first", 40, None, false))
+        .pop()
+        .unwrap();
+    let encoded = serde_json::to_value(&legacy).unwrap();
+    assert!(encoded.get("cached_input_tokens").is_none());
+    assert_eq!(
+        serde_json::from_value::<AgentLogKind>(encoded).unwrap(),
+        legacy
+    );
+    assert!(matches!(
+        apply(&mut agent, split("first", 45, Some(46), false)).as_slice(),
+        [AgentLogKind::UsageUpdated {
+            input_tokens: 45,
+            cached_input_tokens: None,
+            turn_cached_input_tokens: None,
+            ..
+        }]
+    ));
+    agent.conversation.active_turn = Some(100);
+    apply(&mut agent, split("first", 45, Some(20), false));
+    let cached = apply(&mut agent, split("next", 50, Some(20), false))
+        .pop()
+        .unwrap();
+    let event = AgentEvent::try_from(AgentLogEntry {
+        agent_id: agent.id,
+        seq: 10,
+        appended_at: LATER.into(),
+        kind: cached,
+    })
+    .unwrap();
+    let json = serde_json::to_value(event.kind).unwrap();
+    assert_eq!(json["input_tokens"], 50);
+    assert_eq!(json["cached_input_tokens"], 20);
+    assert_eq!(json["turn_input_tokens"], 5);
+    assert_eq!(json["turn_cached_input_tokens"], 0);
 }
 
 #[test]

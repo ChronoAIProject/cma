@@ -244,11 +244,13 @@ fn proves_post_turn_next_turn_and_stopped_advances() {
             T1,
             AgentLogKind::UsageUpdated {
                 input_tokens: 10,
+                cached_input_tokens: None,
                 output_tokens: 20,
                 context_used: 30,
                 context_window: Some(100),
                 turn_sequence: Some(3),
                 turn_input_tokens: 10,
+                turn_cached_input_tokens: None,
                 turn_output_tokens: 20,
             },
         ),

@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 
-const sourceSha256 = "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1";
+const sourceSha256 = "1bb765fa44b82f14a40408ed3dcd242956a052418b053e3456061dc0883158b1";
 const stopMarker = 'const cmaAdministrativeStop = Symbol("native administrative stop");';
 
 function createNativePromptStarter(enabled, onBound) {

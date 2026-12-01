@@ -27,7 +27,7 @@ for (const [file, name] of [
   ['open_completion', 'openCompletion'],
 ]) source = require(path.join(root, file + '.cjs'))[name](source);
 require('node:assert/strict').equal(require('node:crypto').createHash('sha256').update(source).digest('hex'),
-  'ed2ce5c01e53b0a991bab1fd6ccbd44d0182967b3eda44ab21538881be27dc4c');
+  '2713843a213129048d569d5d8f5235d16bd2bd5862b8d4add61efbd1ba454010');
 fs.writeFileSync(dest, source);
 JS
 export CMA_TEST_RUNTIME_BINARY="$repository/api/target/debug/layer4-runtime"

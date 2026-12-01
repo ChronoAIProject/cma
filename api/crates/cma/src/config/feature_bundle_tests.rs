@@ -4,6 +4,28 @@ use layer2_core::SandboxId;
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const INGRESS: &str = "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED";
 const INCREMENTAL_TEXT: &str = "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED";
+
+#[test]
+fn usage_cache_writes_are_default_off_and_require_a_boolean() {
+    const KEY: &str = "CHRONO_AGENT_USAGE_CACHE_ENABLED";
+    assert!(!configured(&[]).unwrap().features.agent_usage_cache);
+    assert!(
+        configured(&[(KEY, "true")])
+            .unwrap()
+            .features
+            .agent_usage_cache
+    );
+    assert!(
+        configured(&[(BUNDLE, &format!("{KEY}=true"))])
+            .unwrap()
+            .features
+            .agent_usage_cache
+    );
+    assert_eq!(
+        configured(&[(KEY, "yes")]).unwrap_err(),
+        format!("{KEY} must be true or false")
+    );
+}
 const IDLE_PACING: &str = "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED";
 const SUBJECT: &str = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
 const MACHINE: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";

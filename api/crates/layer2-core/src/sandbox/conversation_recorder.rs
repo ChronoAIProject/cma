@@ -53,6 +53,7 @@ pub struct DurableAgentUpdateRecorder {
     spend_source: Option<Arc<dyn crate::budget::SpendSource>>,
     coalesce_policy: Option<AgentOutputCoalescePolicy>,
     incremental_text: bool,
+    cached_input: bool,
 }
 
 mod configuration;

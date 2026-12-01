@@ -58,6 +58,7 @@ impl UsageFold {
         AgentUsage {
             current_turn: None,
             input_tokens: self.closed_input.saturating_add(self.input_peak),
+            cached_input_tokens: None,
             output_tokens: self.closed_output.saturating_add(self.output_peak),
             context_used: self.context_used,
             context_window: self.context_window,
@@ -82,11 +83,13 @@ impl super::AgentUsageReading {
         }
         let super::AgentLogKind::UsageUpdated {
             input_tokens,
+            cached_input_tokens,
             output_tokens,
             context_used,
             context_window,
             turn_sequence,
             turn_input_tokens,
+            turn_cached_input_tokens,
             turn_output_tokens,
         } = entry.kind
         else {
@@ -97,12 +100,14 @@ impl super::AgentUsageReading {
             through_seq: agent.conversation.last_seq,
             usage: AgentUsage {
                 input_tokens,
+                cached_input_tokens,
                 output_tokens,
                 context_used,
                 context_window,
                 current_turn: turn_sequence.map(|turn_sequence| super::AgentTurnUsage {
                     turn_sequence,
                     input_tokens: turn_input_tokens,
+                    cached_input_tokens: turn_cached_input_tokens,
                     output_tokens: turn_output_tokens,
                 }),
             },

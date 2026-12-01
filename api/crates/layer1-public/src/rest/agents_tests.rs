@@ -176,12 +176,17 @@ fn optional_reading_shapes_distinguish_absent_context_from_unreported_resources(
         agent_id: "agt_shape".into(),
         through_seq: 0,
         input_tokens: 0,
+        cached_input_tokens: None,
         output_tokens: 0,
         context_used: 0,
         context_window: None,
     })
     .unwrap();
     assert!(usage.get("context_window").is_none());
+    assert_eq!(
+        usage.get("cached_input_tokens"),
+        Some(&serde_json::Value::Null)
+    );
 
     let resources = serde_json::to_value(AgentResourcesView {
         agent_id: "agt_shape".into(),

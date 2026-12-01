@@ -96,10 +96,10 @@ pub(super) fn usage(
     let same = previous.is_some_and(|p| p.conversation_id == *conversation_id);
     // Explicit consumed-counter resets carry no consumed tokens themselves.
     // Context usage may fall at compaction; lifetime usage never does.
-    let delta = if observation.counters_reset
+    let reset = observation.counters_reset
         && observation.input_tokens == 0
-        && observation.output_tokens == 0
-    {
+        && observation.output_tokens == 0;
+    let delta = if reset {
         (0, 0)
     } else if same {
         if observation.input_tokens < next.source_input
@@ -116,6 +116,43 @@ pub(super) fn usage(
     } else {
         (observation.input_tokens, observation.output_tokens)
     };
+    let mut source_cache = observation
+        .cached_input_tokens
+        .filter(|cached| *cached <= observation.input_tokens);
+    let cache_delta = if reset {
+        source_cache = None;
+        None
+    } else if same {
+        let baseline = known_cache(next.source_input, next.source_cached_input_tokens);
+        let difference = source_cache
+            .zip(baseline)
+            .and_then(|(current, previous)| current.checked_sub(previous))
+            .filter(|cached| *cached <= delta.0);
+        if delta.0 == 0 {
+            source_cache = next.source_cached_input_tokens.or(source_cache);
+        } else if baseline.is_some() && difference.is_none() {
+            source_cache = None;
+        }
+        difference
+    } else {
+        source_cache
+    };
+    // An absolute snapshot covers an older reader's missing split when this
+    // period accounts for all lifetime input.
+    next.cached_input_tokens = if same && !reset && next.input_tokens == next.source_input {
+        source_cache.or(if delta.0 == 0 {
+            next.cached_input_tokens
+        } else {
+            None
+        })
+    } else {
+        accumulate_cache(
+            next.input_tokens,
+            next.cached_input_tokens,
+            delta.0,
+            cache_delta,
+        )
+    };
     next.input_tokens = next.input_tokens.saturating_add(delta.0);
     next.output_tokens = next.output_tokens.saturating_add(delta.1);
     if let Some(turn_sequence) = current.conversation.active_turn {
@@ -123,36 +160,50 @@ pub(super) fn usage(
             .current_turn
             .as_ref()
             .is_none_or(|t| t.turn_sequence != turn_sequence);
-        let turn = next.current_turn.get_or_insert(AgentTurnUsage {
-            turn_sequence,
-            input_tokens: 0,
-            output_tokens: 0,
-        });
-        if newly_seen_turn {
-            *turn = AgentTurnUsage {
-                turn_sequence,
-                input_tokens: 0,
-                output_tokens: 0,
-            };
-        }
-        let turn_delta = if previous.is_none() {
-            (
-                observation.last_input_tokens,
-                observation.last_output_tokens,
-            )
-        } else {
-            delta
-        };
-        // A resume snapshot for the previous source turn can update the lifetime
-        // baseline without attributing historical usage to a newly admitted turn.
+        // Replayed snapshots from the previous source turn may arrive more
+        // than once before the new turn emits its first snapshot.
         if !newly_seen_turn || previous.is_none() || next.source_turn != observation.turn_id {
-            turn.input_tokens = turn.input_tokens.saturating_add(turn_delta.0);
-            turn.output_tokens = turn.output_tokens.saturating_add(turn_delta.1);
+            let turn = next
+                .current_turn
+                .filter(|turn| turn.turn_sequence == turn_sequence)
+                .unwrap_or(AgentTurnUsage {
+                    turn_sequence,
+                    input_tokens: 0,
+                    cached_input_tokens: None,
+                    output_tokens: 0,
+                });
+            let (turn_delta, turn_cache) = if reset {
+                ((0, 0), None)
+            } else if previous.is_none() {
+                (
+                    (
+                        observation.last_input_tokens,
+                        observation.last_output_tokens,
+                    ),
+                    observation
+                        .last_cached_input_tokens
+                        .filter(|cached| *cached <= observation.last_input_tokens),
+                )
+            } else {
+                (delta, cache_delta)
+            };
+            next.current_turn = Some(AgentTurnUsage {
+                input_tokens: turn.input_tokens.saturating_add(turn_delta.0),
+                cached_input_tokens: accumulate_cache(
+                    turn.input_tokens,
+                    turn.cached_input_tokens,
+                    turn_delta.0,
+                    turn_cache,
+                ),
+                output_tokens: turn.output_tokens.saturating_add(turn_delta.1),
+                ..turn
+            });
         }
     }
     next.conversation_id = conversation_id.clone();
     next.source_turn = observation.turn_id.clone();
     next.source_input = observation.input_tokens;
+    next.source_cached_input_tokens = source_cache;
     next.source_output = observation.output_tokens;
     next.context_used = observation.context_used;
     next.context_window = observation.context_window;
@@ -173,14 +224,33 @@ pub(super) fn usage(
     )
 }
 
+fn known_cache(input: u64, cached: Option<u64>) -> Option<u64> {
+    cached.or_else(|| (input == 0).then_some(0))
+}
+
+fn accumulate_cache(
+    previous_input: u64,
+    previous_cache: Option<u64>,
+    input_delta: u64,
+    cache_delta: Option<u64>,
+) -> Option<u64> {
+    match cache_delta {
+        Some(cached) => known_cache(previous_input, previous_cache)?.checked_add(cached),
+        None if input_delta == 0 => previous_cache,
+        None => None,
+    }
+}
+
 fn usage_log(usage: &AgentUsageCheckpoint) -> AgentLogKind {
     AgentLogKind::UsageUpdated {
         input_tokens: usage.input_tokens,
+        cached_input_tokens: usage.cached_input_tokens,
         output_tokens: usage.output_tokens,
         context_used: usage.context_used,
         context_window: usage.context_window,
         turn_sequence: usage.current_turn.map(|t| t.turn_sequence),
         turn_input_tokens: usage.current_turn.map_or(0, |t| t.input_tokens),
+        turn_cached_input_tokens: usage.current_turn.and_then(|t| t.cached_input_tokens),
         turn_output_tokens: usage.current_turn.map_or(0, |t| t.output_tokens),
     }
 }

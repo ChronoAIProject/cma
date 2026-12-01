@@ -469,11 +469,13 @@ async fn bounded_usage_projection_matches_the_complete_fold_and_keeps_denials() 
             },
             AgentLogKind::UsageUpdated {
                 input_tokens: 15,
+                cached_input_tokens: None,
                 output_tokens: 9,
                 context_used: 8,
                 context_window: Some(64),
                 turn_sequence: Some(3),
                 turn_input_tokens: 5,
+                turn_cached_input_tokens: None,
                 turn_output_tokens: 3,
             },
         ],

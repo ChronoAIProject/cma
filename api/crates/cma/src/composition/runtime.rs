@@ -210,6 +210,7 @@ pub(super) fn lifecycle_config(
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,
         incremental_text: config.features.incremental_text,
+        agent_usage_cache: config.features.agent_usage_cache,
         access_transport_migration: config.agent_access_transport_migration.clone(),
         managed_documents_enabled: config.document_storage.is_some(),
         event_driven_reconciliation: config.features.event_driven_reconciliation,

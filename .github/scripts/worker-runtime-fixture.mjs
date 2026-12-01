@@ -14,7 +14,7 @@ const binary = process.env.CMA_CODEX_TEST_BINARY;
 const bridge = process.env.CMA_ACP_TEST_BRIDGE;
 assert.equal(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim(), 'codex-cli 0.147.0');
 assert.equal(createHash('sha256').update(readFileSync(bridge)).digest('hex'),
-  'ed2ce5c01e53b0a991bab1fd6ccbd44d0182967b3eda44ab21538881be27dc4c');
+  '2713843a213129048d569d5d8f5235d16bd2bd5862b8d4add61efbd1ba454010');
 const evidence = process.env.CMA_SUPERVISION_EVIDENCE_DIR ?? tmpdir();
 mkdirSync(evidence, { recursive: true });
 const root = mkdtempSync(join(realpathSync(evidence), 'runtime-'));

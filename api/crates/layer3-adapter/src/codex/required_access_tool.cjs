@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 
-const sourceSha256 = "99076a9022c0e09108ac1cb95186c8ddf0b64b7fb30b37158c9483c5c3e9a4d0";
+const sourceSha256 = "8c69d91bc0554d3dc33f4f2f5212ed3d7d342052540036ffb8b389f1b4807cd5";
 const before = `        case "http":
           return {
             "url": mcpServer.url,`;

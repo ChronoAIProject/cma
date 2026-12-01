@@ -144,19 +144,24 @@ pub(super) fn point(
                 input_tokens,
                 output_tokens,
                 ..
-            } => Some((*input_tokens, *output_tokens)),
+            } => Some((*input_tokens, *output_tokens, None)),
             AgentLogKind::UsageUpdated {
                 turn_sequence: Some(observed),
                 turn_input_tokens,
+                turn_cached_input_tokens,
                 turn_output_tokens,
                 ..
-            } if *observed == sequence => Some((*turn_input_tokens, *turn_output_tokens)),
+            } if *observed == sequence => Some((
+                *turn_input_tokens,
+                *turn_output_tokens,
+                *turn_cached_input_tokens,
+            )),
             _ => None,
         };
         if tokens
             != facts
                 .response_usage
-                .map(|v| (v.input_tokens, v.output_tokens))
+                .map(|v| (v.input_tokens, v.output_tokens, v.cached_input_tokens))
         {
             return Err(corrupt("usage source differs from its certified facts"));
         }

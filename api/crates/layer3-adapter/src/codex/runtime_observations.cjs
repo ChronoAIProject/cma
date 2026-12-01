@@ -23,6 +23,9 @@ const usageAfter = `    const total = params.tokenUsage.total;
       last.outputTokens, last.totalTokens];
     if (!counts.every((n) => Number.isSafeInteger(n) && n >= 0) ||
         typeof params.turnId !== "string" || !params.turnId) return null;
+    const cached = ({cachedInputTokens, inputTokens}) =>
+      Number.isSafeInteger(cachedInputTokens) && cachedInputTokens >= 0 &&
+      cachedInputTokens <= inputTokens ? cachedInputTokens : undefined;
     const size = params.tokenUsage.modelContextWindow;
     return {
       sessionUpdate: "usage_update",
@@ -31,7 +34,9 @@ const usageAfter = `    const total = params.tokenUsage.total;
       _meta: { cma: { usageSnapshot: {
         turnId: params.turnId,
         inputTokens: total.inputTokens, outputTokens: total.outputTokens,
+        cachedInputTokens: cached(total),
         lastInputTokens: last.inputTokens, lastOutputTokens: last.outputTokens,
+        lastCachedInputTokens: cached(last),
         contextUsed: last.totalTokens,
         contextWindow: Number.isSafeInteger(size) && size > 0 ? size : null,
         // The pinned provider's fill_to_context_window sentinel zeros consumed

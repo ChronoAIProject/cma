@@ -35,7 +35,7 @@ async function main() {
   );
   assert.equal(
     await digest(process.env.CMA_ACP_TEST_BRIDGE),
-    "84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c",
+    "5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692",
   );
   const atomic = async (name, value) => {
     await writeFile(join(directory, name + ".tmp"), JSON.stringify(value));

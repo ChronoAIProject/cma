@@ -45,6 +45,8 @@ impl AgentRuntimeMetadata {
 pub struct AgentTurnUsage {
     pub turn_sequence: u64,
     pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
     pub output_tokens: u64,
 }
 
@@ -55,8 +57,12 @@ pub struct AgentUsageCheckpoint {
     pub conversation_id: String,
     pub source_turn: String,
     pub source_input: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cached_input_tokens: Option<u64>,
     pub source_output: u64,
     pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
     pub output_tokens: u64,
     pub context_used: u64,
     pub context_window: Option<u64>,

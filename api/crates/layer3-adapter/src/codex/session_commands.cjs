@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 
-const sourceSha256 = "bcbfa2156e69b630fb3777b275ff739efd6c030159348e9cbae79a56ffa663c5";
+const sourceSha256 = "7178aad177a0ec6b412a1fe493c586522a4d0bc5113428b8c3493987f981063d";
 function sessionCommands(source) {
   assert.equal(createHash("sha256").update(source).digest("hex"), sourceSha256,
     "Unexpected ACP source; review session commands before upgrading");

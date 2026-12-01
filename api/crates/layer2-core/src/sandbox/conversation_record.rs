@@ -39,6 +39,8 @@ impl DurableAgentUpdateRecorder {
             ));
         }
         let (source, update) = input.parts();
+        let admitted_update = update.map(|update| self.usage_write_policy(update));
+        let update = admitted_update.as_deref();
         let fingerprint = output::fingerprint(source, update);
         let update_id = if let Some(pending) = &assembly.pending_update {
             if pending.fingerprint != fingerprint

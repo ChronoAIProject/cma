@@ -83,6 +83,24 @@ fn usage_and_agent_pagination_document_runtime_limits_and_problem_responses() {
 }
 
 #[test]
+fn agent_usage_describes_the_optional_cached_subset_at_both_levels() {
+    let document = serde_json::to_value(document()).unwrap();
+    let schemas = &document["components"]["schemas"];
+    for name in ["AgentUsageView", "AgentTurnUsageView"] {
+        let schema = &schemas[name];
+        let cached = &schema["properties"]["cached_input_tokens"];
+        let types = cached["type"].as_array().unwrap();
+        assert!(types.iter().any(|kind| kind == "integer"));
+        assert!(types.iter().any(|kind| kind == "null"));
+        assert!(schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field != "cached_input_tokens"));
+    }
+}
+
+#[test]
 fn receipt_routes_document_retryable_problem_responses() {
     let document = serde_json::to_value(document()).unwrap();
     for path in [

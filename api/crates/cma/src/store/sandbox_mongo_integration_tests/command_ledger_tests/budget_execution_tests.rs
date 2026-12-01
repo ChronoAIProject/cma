@@ -49,8 +49,10 @@ async fn budget_usage_stop_settles_once_and_top_up_accepts_only_new_input() {
             &ConversationUpdate::Usage(ConversationUsage {
                 turn_id: "observed-provider-turn".into(),
                 input_tokens: usage,
+                cached_input_tokens: None,
                 output_tokens: 0,
                 last_input_tokens: usage,
+                last_cached_input_tokens: None,
                 last_output_tokens: 0,
                 context_used: usage,
                 context_window: None,

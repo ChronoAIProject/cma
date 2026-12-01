@@ -28,7 +28,7 @@ async function runtimeFixture(modelOrigin, agentId = 'browser-agent', sandboxId 
   assert(binary && provider && bridge, 'Explicit pinned runtime, provider and bridge required');
   assert.equal(execFileSync(provider, ['--version'], { encoding: 'utf8' }).trim(), 'codex-cli 0.147.0');
   assert.equal(createHash('sha256').update(await readFile(bridge)).digest('hex'),
-    '84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c');
+    '5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692');
   const directory = await mkdtemp(join(tmpdir(), 'cma-browser-http-native-'));
   const home = join(directory, 'home');
   await mkdir(home);

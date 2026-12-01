@@ -51,8 +51,10 @@ async fn ordinary_parent_retains_full_debit_and_refuses_auxiliary_requests_befor
         ConversationUpdate::Usage(ConversationUsage {
             turn_id: "ordinary-provider-turn".into(),
             input_tokens: 7,
+            cached_input_tokens: None,
             output_tokens: 3,
             last_input_tokens: 7,
+            last_cached_input_tokens: None,
             last_output_tokens: 3,
             context_used: 10,
             context_window: None,

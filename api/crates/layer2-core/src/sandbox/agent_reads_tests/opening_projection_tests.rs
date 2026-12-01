@@ -142,11 +142,13 @@ fn opening_usage_summary_matches_full_fold_across_generations_and_later_raw_usag
         },
         AgentLogKind::UsageUpdated {
             input_tokens: 20,
+            cached_input_tokens: None,
             output_tokens: 7,
             context_used: 6,
             context_window: Some(200),
             turn_sequence: Some(3),
             turn_input_tokens: 11,
+            turn_cached_input_tokens: None,
             turn_output_tokens: 4,
         },
         AgentLogKind::ConversationOpened {

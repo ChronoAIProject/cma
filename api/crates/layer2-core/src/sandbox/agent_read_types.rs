@@ -88,6 +88,8 @@ pub struct AgentUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_turn: Option<super::AgentTurnUsage>,
     pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
     pub output_tokens: u64,
     pub context_used: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -199,11 +199,13 @@ async fn stream_pages_recovers_multi_revision_advances_and_non_output_revisions(
     // Non-streaming GET recaptures cleanly when post-turn UsageUpdated advances head.
     *live_source.advance_commits.lock().unwrap() = Some(vec![vec![AgentLogKind::UsageUpdated {
         input_tokens: 5,
+        cached_input_tokens: None,
         output_tokens: 7,
         context_used: 12,
         context_window: Some(128),
         turn_sequence: Some(3),
         turn_input_tokens: 5,
+        turn_cached_input_tokens: None,
         turn_output_tokens: 7,
     }]]);
     let get = observation_scope(

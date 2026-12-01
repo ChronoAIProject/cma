@@ -17,7 +17,7 @@ test('pinned native completion and interruption remain distinct before a replace
   const provider = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim();
   assert.match(provider, /^codex-cli 0\.(147|165)\.0$/);
   const bridgeSha256 = createHash('sha256').update(readFileSync(program)).digest('hex');
-  assert(['84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c', '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4'].includes(bridgeSha256));
+  assert(['5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692', '168d37d4b7335c0f7ad7e1118abe4ec719ed78c049fb2df0473d6ec10ab56a12'].includes(bridgeSha256));
   const directory = mkdtempSync(join(tmpdir(), 'cma-composer-completion-'));
   const home = join(directory, 'home');
   mkdirSync(home);

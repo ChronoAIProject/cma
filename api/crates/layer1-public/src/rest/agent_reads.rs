@@ -16,7 +16,7 @@ use axum::{
 use layer2_core::{
     sandbox::{
         AgentLogKind, AgentResourceReading, AgentTranscript, AgentTranscriptRole,
-        AgentUsageReading, AgentVisibleLogEntry,
+        AgentVisibleLogEntry,
     },
     AgentId,
 };
@@ -274,7 +274,7 @@ pub(crate) async fn usage(
     };
     value
         .map_err(InstanceProblem::from)
-        .map(public_usage)
+        .map(AgentUsageView::from)
         .map(Json)
 }
 
@@ -413,18 +413,6 @@ fn public_transcript(mut value: AgentTranscript) -> Result<AgentTranscriptView, 
         turns,
         next: None,
     })
-}
-
-fn public_usage(value: AgentUsageReading) -> AgentUsageView {
-    AgentUsageView {
-        agent_id: value.agent_id.to_string(),
-        through_seq: value.through_seq,
-        current_turn: value.usage.current_turn.map(Into::into),
-        input_tokens: value.usage.input_tokens,
-        output_tokens: value.usage.output_tokens,
-        context_used: value.usage.context_used,
-        context_window: value.usage.context_window,
-    }
 }
 
 fn public_resources(value: AgentResourceReading) -> AgentResourcesView {

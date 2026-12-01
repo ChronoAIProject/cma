@@ -26,6 +26,8 @@ impl AgentRuntimeMetadataView {
 pub(crate) struct AgentTurnUsageView {
     turn_sequence: u64,
     input_tokens: u64,
+    /// Subset of input tokens served from cache. Null when the split is unknown.
+    cached_input_tokens: Option<u64>,
     output_tokens: u64,
 }
 impl From<layer2_core::sandbox::AgentTurnUsage> for AgentTurnUsageView {
@@ -33,6 +35,7 @@ impl From<layer2_core::sandbox::AgentTurnUsage> for AgentTurnUsageView {
         Self {
             turn_sequence: value.turn_sequence,
             input_tokens: value.input_tokens,
+            cached_input_tokens: value.cached_input_tokens,
             output_tokens: value.output_tokens,
         }
     }
@@ -45,6 +48,21 @@ impl From<layer2_core::sandbox::AgentRuntimeMetadata> for AgentRuntimeMetadataVi
             description: value.description,
             description_source: value.description_source,
             description_is_setup_preview: value.description_is_setup_preview,
+        }
+    }
+}
+
+impl From<layer2_core::sandbox::AgentUsageReading> for super::agent_openapi_shapes::AgentUsageView {
+    fn from(value: layer2_core::sandbox::AgentUsageReading) -> Self {
+        Self {
+            agent_id: value.agent_id.to_string(),
+            through_seq: value.through_seq,
+            current_turn: value.usage.current_turn.map(Into::into),
+            input_tokens: value.usage.input_tokens,
+            cached_input_tokens: value.usage.cached_input_tokens,
+            output_tokens: value.usage.output_tokens,
+            context_used: value.usage.context_used,
+            context_window: value.usage.context_window,
         }
     }
 }

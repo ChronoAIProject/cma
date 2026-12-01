@@ -190,21 +190,25 @@ pub(super) fn fold_agent_log(
             )?,
             AgentLogKind::UsageUpdated {
                 input_tokens,
+                cached_input_tokens,
                 output_tokens,
                 context_used,
                 context_window,
                 turn_sequence,
                 turn_input_tokens,
+                turn_cached_input_tokens,
                 turn_output_tokens,
             } => {
                 usage.observed = Some(AgentUsage {
                     input_tokens: *input_tokens,
+                    cached_input_tokens: *cached_input_tokens,
                     output_tokens: *output_tokens,
                     context_used: *context_used,
                     context_window: *context_window,
                     current_turn: turn_sequence.map(|turn_sequence| super::AgentTurnUsage {
                         turn_sequence,
                         input_tokens: *turn_input_tokens,
+                        cached_input_tokens: *turn_cached_input_tokens,
                         output_tokens: *turn_output_tokens,
                     }),
                 });

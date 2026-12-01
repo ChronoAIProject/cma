@@ -191,17 +191,19 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
         )],
         AgentLogKind::UsageUpdated {
             input_tokens,
+            cached_input_tokens,
             output_tokens,
             context_used,
             context_window,
             turn_sequence,
             turn_input_tokens,
+            turn_cached_input_tokens,
             turn_output_tokens,
         } => vec![delta(
             "/usage",
             json!({
-                "inputTokens": input_tokens, "outputTokens": output_tokens, "contextUsed": context_used, "contextWindow": context_window,
-                "currentTurn": turn_sequence.map(|turn_sequence| json!({"turnSequence": turn_sequence, "inputTokens": turn_input_tokens, "outputTokens": turn_output_tokens}))
+                "inputTokens": input_tokens, "cachedInputTokens": cached_input_tokens, "outputTokens": output_tokens, "contextUsed": context_used, "contextWindow": context_window,
+                "currentTurn": turn_sequence.map(|turn_sequence| json!({"turnSequence": turn_sequence, "inputTokens": turn_input_tokens, "cachedInputTokens": turn_cached_input_tokens, "outputTokens": turn_output_tokens}))
             }),
         )],
         AgentLogKind::ModeChanged { mode } => vec![delta("/mode", json!(mode))],

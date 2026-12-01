@@ -65,11 +65,13 @@ impl Fixture {
         if summary {
             kinds.push(AgentLogKind::UsageUpdated {
                 input_tokens: 123,
+                cached_input_tokens: None,
                 output_tokens: 45,
                 context_used: 8,
                 context_window: Some(200),
                 turn_sequence: Some(3),
                 turn_input_tokens: 23,
+                turn_cached_input_tokens: None,
                 turn_output_tokens: 5,
             });
         }

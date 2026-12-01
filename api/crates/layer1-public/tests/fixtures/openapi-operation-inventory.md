@@ -509,6 +509,10 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v1/agents/{id}/resources` | - | - | 200 AgentResourcesView |
 | `GET /api/v1/agents/{id}/usage` | - | - | 200 AgentUsageView |
 
+Agent usage includes nullable `cached_input_tokens` on the lifetime and
+current-turn views. A number counts the cached subset of `input_tokens`.
+Uncached input is the difference. Null or omission means the split is unknown.
+
 ### Ag-ui
 
 | Operation | Body / Key | Query | Response |
@@ -518,6 +522,9 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v1/agui/events` | - | thread_id*, starting_after, after, follow | 200 SSE |
 | `POST /api/v1/agui/run` | RunRequest | - | 200 SSE |
 | `POST /api/v1/agui/run/receipt` | RunRequest / required Idempotency-Key | - | 200 InputReceipt or null |
+
+Agent usage snapshots include nullable `cachedInputTokens` at the lifetime and
+current-turn levels with the same semantics as the Agent usage endpoint.
 
 ### Trigger launches
 
@@ -578,6 +585,10 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v1/responses/{response_id}` | - | - | 200 ResponseObject |
 | `DELETE /api/v1/responses/{response_id}` | - | - | 422 ProblemDocument |
 | `POST /api/v1/responses/{response_id}/cancel` | - | - | 422 ProblemDocument |
+
+Agent event snapshots and streams include optional `cached_input_tokens` and
+`turn_cached_input_tokens` on `usage_updated` events. Each field is a subset
+of the corresponding input count. Omission means the split is unknown.
 
 ### Profiles
 

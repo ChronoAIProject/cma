@@ -306,6 +306,7 @@ impl FeatureFlags {
             segment_adoption_enabled: tail.segment_adoption_enabled,
             paged_response_events: tail.paged_response_events,
             incremental_text: tail.incremental_text,
+            agent_usage_cache: flag(lookup, "CHRONO_AGENT_USAGE_CACHE_ENABLED")?,
             v2_ui_transport: tail.v2_ui_transport,
             trigger_command_admission: tail.trigger_command_admission,
             github_repository_preflight: tail.github_repository_preflight,
