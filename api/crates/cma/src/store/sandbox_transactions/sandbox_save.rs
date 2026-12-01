@@ -10,7 +10,9 @@ pub(in crate::store) mod operation_phase {
     };
     use crate::store::sandboxes::sandbox_phase_filter;
     use crate::store::transaction_terminal::GuardedTerminal;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+    use cma_am_mongo_primitives::guarded::{
+        check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use mongodb::bson::{self, Document};
     use mongodb::{ClientSession, Collection};
@@ -151,21 +153,11 @@ pub(in crate::store) mod operation_phase {
                     } }],
                 );
             }
-            if collection
-                .find_one(ready)
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?
-                .is_none()
-            {
-                return Ok(Confirmed::Superseded);
-            }
-            // This transaction writes the same document it checked. A concurrent
-            // custody or phase change conflicts even when it preserves the fence.
             let result = self
-                .write_phase(
+                .write_phase_where(
                     ctx,
                     session,
+                    ready,
                     doc! { "$set": {
                         "op_lease.phase": value(&OpExecPhase::FencingRollback)?,
                         CAUSE: value(&cause)?,
@@ -180,18 +172,20 @@ pub(in crate::store) mod operation_phase {
             })
         }
 
-        pub(in crate::store::sandbox_transactions) async fn write_phase(
+        pub(in crate::store::sandbox_transactions) async fn write_phase_where(
             &self,
             ctx: &OperationContext,
             session: &mut ClientSession,
+            predicate: Document,
             mutation: Document,
         ) -> Result<Confirmed<()>, SandboxStoreError> {
-            cma_am_mongo_primitives::guarded_update!(
+            transition_with_fence_where(
                 &self.store.sandboxes,
                 session,
                 ctx.resource_id(),
                 ctx.lease.op_fence,
                 self.status,
+                predicate,
                 mutation,
             )
             .await
@@ -279,22 +273,19 @@ pub(in crate::store) mod operation_phase {
                 FenceCheck::Current => Confirmed::Applied(()),
             };
             let result = if matches!(check, Confirmed::Applied(())) {
-                match self
-                    .read_phase(ctx, OpExecPhase::Executing, Some(&mut session))
-                    .await?
-                {
-                    Some(_) => {
-                        self.write_phase(
-                            ctx,
-                            &mut session,
-                            doc! { "$set": {
-                                RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
-                            } },
-                        )
-                        .await?
-                    }
-                    None => Confirmed::Superseded,
-                }
+                let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
+                predicate.insert("$and", [doc! {
+                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+                }]);
+                self.write_phase_where(
+                    ctx,
+                    &mut session,
+                    predicate,
+                    doc! { "$set": {
+                        RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
+                    } },
+                )
+                .await?
             } else {
                 check
             };

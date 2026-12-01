@@ -54,6 +54,41 @@ pub(super) fn runtime_generation_matches(
     )
 }
 
+pub(super) fn hydrate_sandbox_operation(
+    sandbox: &mut Sandbox,
+    document: &Document,
+) -> Result<(), SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
+    let lease = match document.get("op_lease") {
+        None | Some(Bson::Null) => None,
+        Some(value @ Bson::Document(_)) => {
+            let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
+            if lease.op_id.is_empty()
+                || lease.owner_member.is_empty()
+                || lease.op_fence == 0
+                || lease.originating_fence() == 0
+                || lease.originating_fence() > lease.op_fence
+            {
+                return Err(invalid());
+            }
+            crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
+                .map_err(|_| invalid())?;
+            Some(lease)
+        }
+        Some(_) => return Err(invalid()),
+    };
+    let pending = match document.get("pending_followup_update") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::String(pin)) => Some(pin.clone()),
+        Some(_) => return Err(invalid()),
+    };
+    sandbox.hydrate_operation_lease(lease);
+    sandbox
+        .hydrate_pending_followup_update(pending)
+        .map_err(|_| invalid())
+}
+
 pub(super) mod admitted {
     use super::*;
     use crate::store::MongoSandboxStore;
