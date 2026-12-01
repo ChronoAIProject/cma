@@ -1,13 +1,8 @@
-use tokio::sync::mpsc;
-
-use super::{HostedAgentOpenSettings, HostedBackend};
+use super::HostedBackend;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    SandboxAdapter, SandboxSpec,
-};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{AdapterError, RuntimeHandle, SandboxAdapter, SandboxSpec};
 
 struct ReusedHandleBackend;
 
@@ -22,17 +17,6 @@ impl HostedBackend for ReusedHandleBackend {
         _handle: &RuntimeHandle,
         _request: RequestFrame,
     ) -> crate::Result<ResponseFrame> {
-        Err(AdapterError::Unavailable("not used by this test".into()))
-    }
-
-    async fn open_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _launch: FencedRequest<AgentLaunch>,
-        _resume_conversation: Option<String>,
-        _settings: HostedAgentOpenSettings,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         Err(AdapterError::Unavailable("not used by this test".into()))
     }
 

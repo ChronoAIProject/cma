@@ -218,11 +218,6 @@ impl InMemoryHostedBackend {
         P: MutationPayload + Sync,
         R: Serialize + DeserializeOwned,
     {
-        if envelope.restart_runtime.is_some() {
-            return Err(AdapterError::Rejected(
-                "v4 mutation cannot carry legacy restart authority".into(),
-            ));
-        }
         let slot = match &scope {
             MutationScope::Agent { slot, .. } => Some(slot),
             _ => None,
@@ -337,12 +332,15 @@ mod tests {
             },
             "boot_id": receiver.boot_id,
         });
-        let invalid: BootstrapRuntimeRequest = serde_json::from_value(invalid).unwrap();
-        let refusal = Err(AdapterError::Rejected(
-            "v4 mutation cannot carry legacy restart authority".into(),
-        ));
+        let invalid = serde_json::to_string(&invalid).unwrap();
+        let expect_decode_refusal = || {
+            let error = serde_json::from_str::<BootstrapRuntimeRequest>(&invalid).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("unknown field `restart_runtime`"));
+        };
 
-        assert_eq!(adapter.bootstrap_runtime(&handle, &invalid).await, refusal);
+        expect_decode_refusal();
         let snapshot = backend.snapshot(&handle).await.unwrap();
         assert!(snapshot.workspaces.is_empty());
         assert!(!snapshot.credential_delivered);
@@ -350,7 +348,7 @@ mod tests {
         let admitted = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
         let snapshot = backend.snapshot(&handle).await.unwrap();
         assert_eq!(snapshot.workspaces.len(), 1);
-        assert_eq!(adapter.bootstrap_runtime(&handle, &invalid).await, refusal);
+        expect_decode_refusal();
         assert_eq!(
             adapter.bootstrap_runtime(&handle, &request).await.unwrap(),
             admitted
