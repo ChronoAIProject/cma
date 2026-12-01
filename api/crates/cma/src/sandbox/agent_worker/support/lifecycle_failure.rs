@@ -8,6 +8,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
@@ -132,7 +133,7 @@ impl CommitOperation for StartupCommit<'_> {
     type Error = mongodb::error::Error;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
-        self.0.commit_transaction().await.map_err(Into::into)
+        self.0.commit_guarded().await.map_err(Into::into)
     }
 }
 
@@ -385,6 +386,7 @@ impl ScopedTimeout<'_> {
         let mut session = self.writes.begin().await?;
         let checked = self.check(context, &mut session).await?;
         if checked != Confirmed::Applied(()) {
+            session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(checked);
         }
         let encoded = serialize_to_bson(payload)
@@ -399,14 +401,15 @@ impl ScopedTimeout<'_> {
             .await
             .map_err(write_unavailable)?
         else {
+            session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(Confirmed::Superseded);
         };
         if let Some(existing) = row.get("startup_open_payload") {
-            return if existing == &encoded {
-                self.confirm_observation(&mut session, ()).await
-            } else {
-                Err(SandboxStoreError::Conflict)
-            };
+            if existing == &encoded {
+                return self.confirm_observation(&mut session, ()).await;
+            }
+            session.abort_guarded().await.map_err(write_unavailable)?;
+            return Err(SandboxStoreError::Conflict);
         }
         predicate.insert("startup_open_payload", doc! {"$exists": false});
         self.update(
