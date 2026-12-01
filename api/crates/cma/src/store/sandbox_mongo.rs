@@ -4,8 +4,11 @@ use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, ClientSession, Collection};
 use std::future::Future;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+
+use crate::agent_manager::shard_router::DispatchRouting;
 
 mod handles;
 mod open_reply_loss;
@@ -74,6 +77,7 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(crate) retirement_stop_wake_enabled: bool,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) retirement_wake_subjects: Collection<Document>,
@@ -205,6 +209,24 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn install_sandbox_admission_routing(
+        &self,
+        routing: DispatchRouting,
+    ) -> Result<(), &'static str> {
+        self.sandbox_admission_routing
+            .set(routing)
+            .map_err(|_| "Sandbox admission routing is already installed")
+    }
+
+    pub(crate) fn sandbox_admission_routing(&self) -> Option<&DispatchRouting> {
+        self.sandbox_admission_routing.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_sandbox_admission_routing_fixture(&self) -> Result<(), &'static str> {
+        self.install_sandbox_admission_routing(DispatchRouting::fixture())
+    }
+
     pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self
