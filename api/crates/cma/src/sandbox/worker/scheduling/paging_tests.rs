@@ -12,6 +12,7 @@ struct Pages {
     executed: AtomicUsize,
     claim_error: bool,
     execution_error: bool,
+    first_row_error: bool,
 }
 
 #[async_trait::async_trait]
@@ -57,6 +58,9 @@ impl ScopedSandboxOperations for Pages {
         if self.claim_error {
             return Err(SandboxStoreError::Corrupt("stored claim is invalid".into()));
         }
+        if self.first_row_error && candidate.id.as_str() == "sandbox-unavailable-00" {
+            return Err(SandboxStoreError::Unavailable("first claim failed".into()));
+        }
         if candidate.id.as_str() != "sandbox-ready" {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return Ok(None);
@@ -95,6 +99,24 @@ impl ScopedSandboxOperations for Pages {
         }
         Ok(Outcome::Published)
     }
+}
+
+#[tokio::test]
+async fn due_sweep_continues_after_one_sandbox_returns_a_store_error() {
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let pages = Arc::new(Pages {
+        first_row_error: true,
+        ..Pages::default()
+    });
+    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
+            .await,
+        Err(SandboxStoreError::Unavailable("first claim failed".into())),
+    );
+    assert_eq!(pages.executed.load(Ordering::Relaxed), 1);
+    assert_eq!(pages.scanned.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
