@@ -477,8 +477,9 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             refused.request.rt_op_id = format!("{attempt:064x}");
             // All attempts have the same origin as the accepted attachment.
             // The typed refusal proves these requests never reached admission.
+            let refused = HostedMutation::PrepareResources(refused);
             assert!(matches!(
-                exchange(&HostedMutation::PrepareResources(refused)).await,
+                exchange(&refused).await,
                 Err(AdapterError::StaleFence { current_fence: 8 })
             ));
         }
