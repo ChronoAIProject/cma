@@ -42,9 +42,10 @@ fn delivery_ready(
         .grant_generation_floor
         .ok_or(AgentAccessError::Invalid)?;
     let approved = record.approved_services()?;
+    let sandbox_operation_fence = sandbox.operation_lease().map_or(0, |lease| lease.op_fence);
     if sandbox.runtime.as_ref() != Some(&hot.runtime)
-        || sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
-        || sandbox.lifecycle.operation.is_some()
+        || record.progress.sandbox_operation_fence != Some(sandbox_operation_fence)
+        || sandbox.in_flight_operation().is_some()
         || sandbox
             .credential
             .service_scope
@@ -72,6 +73,9 @@ fn delivery_ready(
             .is_some_and(|current| current.generation > floor)
         && agent.id == record.requester.agent_id
         && agent.conversation.conversation_id.as_deref() == Some(&record.requester.conversation)
-        && agent.conversation.runtime_generation == hot.runtime.provision_generation
+        && agent
+            .conversation
+            .runtime_generation
+            .is_some_and(|generation| generation > 0)
         && sandbox.credential.effective_reaches() == approved)
 }
