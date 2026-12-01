@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::{stream, StreamExt as _};
 use layer2_core::sandbox::{AgentLiveError, AgentUpdateRecorder};
 
 #[test]
@@ -103,8 +104,17 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
 
 #[tokio::test]
 async fn all_384_observers_can_coexist_with_84_controls() {
+    assert_observer_and_control_capacity(2).await;
+}
+
+#[tokio::test]
+async fn local_observers_can_coexist_with_control_capacity() {
+    assert_observer_and_control_capacity(1).await;
+}
+
+async fn assert_observer_and_control_capacity(replicas: usize) {
     let (store, instances) = cluster_with_capacity(
-        1,
+        replicas,
         crate::config::RelayCapacityConfig {
             ordinary_limit: 2,
             ..Default::default()
@@ -114,10 +124,16 @@ async fn all_384_observers_can_coexist_with_84_controls() {
     let id = AgentId("agt-quota-observers".into());
     let (owner, authority) = acquire(&store, &instances, &id).await;
     let instance = &instances[owner];
-    let mut observers = Vec::new();
-    for _ in 0..300 {
-        observers.push(instance.updates.admit_live(&id).await.unwrap().unwrap());
-    }
+    // With two replicas each follower subscription holds a signed HTTP body
+    // and an independent observer permit at the owner.
+    let ingress = &instances[(owner + 1) % replicas];
+    let open_observers = |count| {
+        stream::iter(0..count)
+            .map(|_| async { ingress.updates.admit_live(&id).await.unwrap().unwrap() })
+            .buffer_unordered(64)
+            .collect::<Vec<_>>()
+    };
+    let mut observers = open_observers(300).await;
     assert_eq!(instance.relay.available_slots(capacity::Class::Control), 84);
     authority
         .run(async {
@@ -128,13 +144,15 @@ async fn all_384_observers_can_coexist_with_84_controls() {
         .await
         .unwrap();
     for observer in &mut observers {
-        assert_eq!(observer.recv().await.unwrap().delta, "shared");
+        let fragment = tokio::time::timeout(Duration::from_secs(5), observer.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fragment.delta, "shared");
     }
-    for _ in 300..384 {
-        observers.push(instance.updates.admit_live(&id).await.unwrap().unwrap());
-    }
+    observers.extend(open_observers(84).await);
     assert!(matches!(
-        instance.updates.admit_live(&id).await,
+        ingress.updates.admit_live(&id).await,
         Err(AgentLiveError::Capacity)
     ));
     let ordinary: Vec<_> = (0..2)
@@ -176,10 +194,11 @@ async fn all_384_observers_can_coexist_with_84_controls() {
         .await
         .unwrap();
     for observer in &mut observers {
-        assert_eq!(
-            observer.recv().await.unwrap().delta,
-            "accepted-output-at-capacity"
-        );
+        let fragment = tokio::time::timeout(Duration::from_secs(5), observer.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fragment.delta, "accepted-output-at-capacity");
     }
     drop(controls);
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -190,11 +209,15 @@ async fn all_384_observers_can_coexist_with_84_controls() {
     .await
     .unwrap();
     assert_eq!(instance.relay.available_test_slots(), 0);
+    assert_eq!(ingress.relay.available_test_slots(), 0);
     assert_eq!(instance.relay.available_test_ordinary_slots(), 0);
     drop((ordinary, body_pressure));
     drop(observers);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while instance.relay.available_test_slots() != 384 {
+        while instances
+            .iter()
+            .any(|replica| replica.relay.available_test_slots() != 384)
+        {
             tokio::task::yield_now().await;
         }
     })

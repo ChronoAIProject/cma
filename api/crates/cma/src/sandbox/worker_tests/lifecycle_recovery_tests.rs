@@ -5,7 +5,14 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageRecord,
     Worktree, WorktreeStatus,
 };
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorkspaceRequest, WorktreeRequest};
+use layer3_adapter::{
+    codex::{render_open_agent_plan, CodexConfig},
+    wire::v4::{
+        CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
+        OpenAgentCompleteRequest, RuntimeIdentity, WorkspacePlan, WorktreeTarget,
+    },
+    AgentHomeRequest,
+};
 
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
@@ -232,9 +239,6 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
             workspaces: Arc::new(WorkspaceRecorder {
                 actions: harness.actions.clone(),
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), registry),
@@ -266,77 +270,120 @@ pub(super) async fn prepare_agent_with_conversation(
     agent.work.next_fence = 3;
     let runtime = RuntimeHandle(sandbox.runtime.as_ref().unwrap().runtime_id.clone());
     let name = format!("project-{number}");
-    harness
+    let status = harness.adapter.runtime_status(&runtime).await.unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: 1,
+        runtime: RuntimeIdentity {
+            sandbox_id: status.sandbox_id,
+            generation: status.generation,
+            home_identity: status.home_identity,
+            boot_id: status.boot_id,
+        },
+        workspace_id: Some(agent.workspace_id.to_string()),
+    };
+    let workspace_operation =
+        layer2_core::DeterministicKeyTree::new(agent.workspace_id.as_str(), "fixture-recovery", 1)
+            .supervisor_operation_key("initialize_workspace");
+    let workspace = harness
         .adapter
-        .prepare_workspace(
+        .initialize_workspace(
             &runtime,
-            &WorkspaceRequest::new(
-                format!("workspace:{}:prepare:v1", agent.workspace_id),
-                agent.workspace_id.to_string(),
-                &name,
-                layer3_adapter::WorkspaceSource::Init,
+            &InitializeWorkspaceRequest::new_v4(
+                1,
+                InitializeWorkspacePayload {
+                    rt_op_id: workspace_operation.to_string(),
+                    workspace: WorkspacePlan {
+                        workspace_id: agent.workspace_id.to_string(),
+                        name: name.clone(),
+                        source: layer3_adapter::WorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                    setup: CommandPlan {
+                        commands: vec![],
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                },
+                provenance.clone(),
             ),
         )
         .await
-        .unwrap();
-    let receipt = harness
-        .adapter
-        .add_worktree(
-            &runtime,
-            1,
-            &WorktreeRequest::new(
-                format!("worktree:{name}:wt-1:add:v1"),
-                &name,
-                "wt-1",
-                "a".repeat(40),
-            ),
-        )
-        .await
-        .unwrap();
-    let worktree = Worktree {
+        .unwrap()
+        .receipt
+        .workspace;
+    let mut worktree = Worktree {
         id: agent.worktree_id.clone(),
         workspace_id: agent.workspace_id.clone(),
         sandbox_id: sandbox.id.clone(),
         owner: sandbox.owner.clone(),
         name: "wt-1".into(),
-        path: receipt.path,
-        branch: receipt.branch,
-        base_commit: receipt.base_commit,
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: String::new(),
+        base_commit: workspace.resolved_commit,
         status: WorktreeStatus::Ready,
         agent_id: Some(agent.id.clone()),
         revision: 1,
     };
-    let options = runtime_options(&agent, sandbox, &worktree);
-    harness
+    let open_operation =
+        layer2_core::DeterministicKeyTree::new(agent.id.as_str(), "fixture-recovery", 2)
+            .supervisor_operation_key("open_agent_complete");
+    let home = AgentHomeRequest::new(
+        open_operation.as_str(),
+        runtime_options(&agent, sandbox, &worktree),
+        String::new(),
+        vec![],
+    );
+    let payload = render_open_agent_plan(
+        &home,
+        WorktreeTarget {
+            workspace: workspace.name,
+            name: worktree.name.clone(),
+        },
+        worktree.base_commit.clone(),
+        &CodexConfig::default(),
+    )
+    .unwrap();
+    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
+    let opened = harness
         .adapter
-        .materialize_agent_home(
+        .open_agent_complete(
             &runtime,
-            1,
-            &AgentHomeRequest::new(
-                format!("agent:{}:home:create:v1", agent.id),
-                options.clone(),
-                "",
-                Vec::new(),
+            &OpenAgentCompleteRequest::new_v4(
+                2,
+                payload,
+                MutationProvenance {
+                    originating_fence: 2,
+                    ..provenance
+                },
             ),
         )
         .await
         .unwrap();
-    let (updates, _receiver) = tokio::sync::mpsc::channel(8);
-    let open = AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, conversation);
-    let channel = harness
-        .adapter
-        .open_agent(&runtime, 2, &open, updates)
-        .await
-        .unwrap();
-    // Match the durable process identity published by the startup worker so
-    // retirement can close the same process after a pause or reopen.
+    assert_eq!(opened.authority_fence, 2);
+    assert_eq!(opened.receipt.rt_op_id, open_operation.as_str());
+    assert_eq!(
+        opened.receipt.resources.agent_id.as_str(),
+        agent.id.as_str()
+    );
+    assert_eq!(opened.receipt.resources.worktree_path, worktree.path);
+    assert_eq!(opened.receipt.resources.base_commit, worktree.base_commit);
+    worktree.branch = opened.receipt.resources.branch;
+    let native_conversation = opened.receipt.conversation_id.to_string();
+    if conversation.is_some() {
+        assert!(
+            uuid::Uuid::parse_str(&native_conversation).is_ok(),
+            "native history fixtures require a UUID-backed conversation"
+        );
+    }
     agent.work.receipts.push(AgentWorkReceipt {
         step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id,
-        request_sha256: open.request_sha256,
+        operation_id: open_operation.to_string(),
+        request_sha256,
         completed_at: rfc3339_at(now),
     });
-    agent.conversation.conversation_id = channel.conversation_id;
+    agent.conversation.conversation_id = Some(native_conversation);
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
     harness.store.create_worktree(worktree).await.unwrap();

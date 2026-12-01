@@ -313,8 +313,8 @@ pub(super) async fn budget_servers_with_observation(
         shared_observation,
         true,
         crate::config::RelayCapacityConfig {
-            limit: 100,
-            control_reserve: 0,
+            observer_limit: 100,
+            ..Default::default()
         },
         idle_start.map(PollBarrier::AgentEvents),
         None,

@@ -21,9 +21,6 @@ pub(super) fn workers_with_renewal(
                     workspaces: Arc::new(WorkspaceRecorder {
                         actions: harness.actions.clone(),
                     }),
-                    agents: Arc::new(AgentStopRecorder {
-                        actions: harness.actions.clone(),
-                    }),
                     registry: registry.clone(),
                     updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
                     operations: AgentOperationService::new(harness.store.clone(), registry.clone()),
@@ -58,6 +55,7 @@ mod b3b_mongo_contracts {
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
         AgentContent, CommandClaimRequest,
     };
+    use layer2_core::sandbox::store::AgentStore as _;
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
     use layer3_adapter::{
         ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity,
@@ -144,9 +142,6 @@ mod b3b_mongo_contracts {
                 credentials: harness.credentials,
                 workspaces: Arc::new(WorkspaceRecorder {
                     actions: harness.actions.clone(),
-                }),
-                agents: Arc::new(AgentStopRecorder {
-                    actions: harness.actions,
                 }),
                 registry: registry.clone(),
                 updates: DurableAgentUpdateRecorder::new(store.clone()),
