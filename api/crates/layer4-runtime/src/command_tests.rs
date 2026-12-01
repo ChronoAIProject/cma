@@ -132,3 +132,51 @@ async fn a_command_may_close_its_output_before_it_exits() {
     assert_eq!(receipts[0].exit_code, 0);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn background_writer_is_killed_even_after_closing_its_output() {
+    let root = root("background-writer");
+    let error = run_shell_commands(
+        &["(sleep 2; touch escaped) </dev/null >/dev/null 2>&1 &".into()],
+        &root,
+        &BTreeMap::new(),
+        limits(Duration::from_secs(4), 1024),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "command_left_processes");
+    assert!(!root.join("escaped").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn workspace_setup_uses_the_exact_admitted_stage() {
+    let root = root("setup-stage");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "a".repeat(64);
+    let cwd = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let plan = CommandPlan {
+        commands: vec!["touch setup-ran".into()],
+        timeout_seconds: 1,
+        total_timeout_seconds: 2,
+        output_limit_bytes: 1024,
+    };
+    let error = run_workspace_setup(&config, &"b".repeat(64), &cwd, &plan)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "workspace_setup_path_invalid");
+    assert!(!cwd.join("setup-ran").exists());
+    assert_eq!(
+        run_workspace_setup(&config, &operation, &cwd, &plan)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(cwd.join("setup-ran").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
