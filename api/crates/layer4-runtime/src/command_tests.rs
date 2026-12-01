@@ -4,7 +4,6 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
-#[cfg(target_os = "linux")]
 use layer3_adapter::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
@@ -151,7 +150,6 @@ async fn background_writer_is_killed_even_after_closing_its_output() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_setup_uses_the_exact_admitted_stage() {
     let root = root("setup-stage");
@@ -185,6 +183,25 @@ async fn workspace_setup_uses_the_exact_admitted_stage() {
 }
 
 #[cfg(target_os = "linux")]
+fn setup_sibling() -> (tokio::process::Child, (i32, u64)) {
+    let mut command = tokio::process::Command::new("/bin/sleep");
+    command.arg("30").kill_on_drop(true);
+    // SAFETY: the child calls only setsid before exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn().unwrap();
+    let pid = i32::try_from(child.id().unwrap()).unwrap();
+    let identity = crate::writer_process::slot_process_group::capture_slot_leader(pid).unwrap();
+    (child, identity)
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     crate::writer_fence::SupervisorBoundary::install().unwrap();
@@ -196,11 +213,7 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
         .join(&operation)
         .join("checkout/project");
     std::fs::create_dir_all(&cwd).unwrap();
-    let mut sibling = tokio::process::Command::new("/bin/sleep")
-        .arg("30")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    let (mut sibling, identity) = setup_sibling();
     let plan = CommandPlan {
         commands: vec![
             "printf 'once\\n' >> runs; sleep 30 & child=$!; printf '%s %s' \"$$\" \"$child\" > writers; wait \"$child\"".into(),
@@ -229,7 +242,12 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     assert!(caller.await.unwrap_err().is_cancelled());
     tokio::time::timeout(
         Duration::from_secs(5),
-        join_workspace_setup(&config, &operation, &cwd),
+        crate::install::join_workspace_setup_with_writers(
+            &config,
+            &operation,
+            &cwd,
+            std::future::ready(vec![identity]),
+        ),
     )
     .await
     .unwrap()
@@ -261,11 +279,7 @@ async fn workspace_setup_refuses_finality_for_a_detached_writer() {
         .join(&operation)
         .join("checkout/project");
     std::fs::create_dir_all(&checkout).unwrap();
-    let mut sibling = tokio::process::Command::new("/bin/sleep")
-        .arg("30")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    let (mut sibling, identity) = setup_sibling();
     let plan = CommandPlan {
         commands: vec![r#"
 setsid /bin/sh -c 'exec 3>held; cd /; printf "%s\n" "$$" >&3; exec /bin/sleep 30' </dev/null >/dev/null 2>&1 &
@@ -275,7 +289,14 @@ while [ ! -s held ]; do /bin/sleep 0.01; done
         total_timeout_seconds: 5,
         output_limit_bytes: 1024,
     };
-    let result = run_workspace_setup(&config, &operation, &checkout, &plan).await;
+    let result = crate::install::run_workspace_setup_with_writers(
+        &config,
+        &operation,
+        &checkout,
+        &plan,
+        std::future::ready(vec![identity]),
+    )
+    .await;
     let pid = std::fs::read_to_string(checkout.join("held"))
         .unwrap()
         .trim()
@@ -352,11 +373,67 @@ async fn recovered_setup_accepts_proven_exit_in_the_runtime_namespace() {
         .await
         .unwrap();
     assert!(writer.success());
-    let result = join_workspace_setup(&config, &operation, &checkout).await;
+    let (mut sibling, identity) = setup_sibling();
+    let result = crate::install::join_workspace_setup_with_writers(
+        &config,
+        &operation,
+        &checkout,
+        std::future::ready(vec![identity]),
+    )
+    .await;
     if std::process::id() == 1 {
         result.unwrap();
     } else {
         assert_eq!(result.unwrap_err().code, "command_writer_unconfirmed");
     }
+    assert!(sibling.try_wait().unwrap().is_none());
+    sibling.kill().await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_setup_accepts_a_verified_sibling_started_during_setup() {
+    let root = root("late-setup-sibling");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "9".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let plan = CommandPlan {
+        commands: vec![
+            "touch setup-started; while [ ! -f setup-release ]; do sleep 0.01; done".into(),
+        ],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let (publish_sibling, sibling_identity) = tokio::sync::oneshot::channel();
+    let task = crate::install::run_workspace_setup_with_writers(
+        &config,
+        &operation,
+        &checkout,
+        &plan,
+        async { vec![sibling_identity.await.unwrap()] },
+    );
+    let launch = async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !checkout.join("setup-started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let (sibling, identity) = setup_sibling();
+        publish_sibling.send(identity).unwrap();
+        std::fs::write(checkout.join("setup-release"), []).unwrap();
+        sibling
+    };
+    let (result, mut sibling) = tokio::join!(task, launch);
+    assert_eq!(result.unwrap().len(), 1);
+    assert!(sibling.try_wait().unwrap().is_none());
+    sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

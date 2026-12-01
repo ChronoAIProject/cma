@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 use std::sync::Arc;
 
 use layer3_adapter::wire::v4::*;
@@ -159,6 +157,7 @@ done
     assert!(supervisor.bridge("warm-agent").await.is_none());
 }
 
+#[cfg(target_os = "linux")]
 mod batch {
     use std::collections::BTreeMap;
     use std::sync::Arc;

@@ -197,9 +197,8 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
-    #[cfg(target_os = "linux")]
-    use std::collections::BTreeMap;
     use std::collections::HashMap;
+    use std::future::{ready, Future};
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -214,6 +213,7 @@ mod workspace_setup {
     struct Setup {
         cancel: watch::Sender<bool>,
         joined: watch::Receiver<Option<Result<()>>>,
+        has_commands: bool,
     }
 
     type Setups = HashMap<PathBuf, Setup>;
@@ -237,6 +237,16 @@ mod workspace_setup {
         cwd: &Path,
         plan: &CommandPlan,
     ) -> Result<Vec<CommandReceipt>> {
+        run_workspace_setup_with_writers(config, operation, cwd, plan, ready(Vec::new())).await
+    }
+
+    pub(crate) async fn run_workspace_setup_with_writers(
+        config: &RuntimeConfig,
+        operation: &str,
+        cwd: &Path,
+        plan: &CommandPlan,
+        siblings: impl Future<Output = Vec<(i32, u64)>>,
+    ) -> Result<Vec<CommandReceipt>> {
         validate_setup_directory(config, operation, cwd)?;
         if !crate::paths::path_is_directory(cwd) {
             return Err(invalid_setup_path());
@@ -249,47 +259,68 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
-        let proof = SetupProcesses::before_launch(!plan.commands.is_empty())?;
+        let has_commands = !plan.commands.is_empty();
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
                 return Err(command_join_error());
             }
-            active.insert(cwd.to_owned(), Setup { cancel, joined });
+            active.insert(
+                cwd.to_owned(),
+                Setup {
+                    cancel,
+                    joined,
+                    has_commands,
+                },
+            );
         }
 
         let commands = plan.commands.clone();
-        let cwd = cwd.to_owned();
+        let worker_dir = cwd.to_owned();
         let env = config.process_env.clone();
         let worker = tokio::spawn(async move {
             let cancellation = Box::pin(async move {
                 let _ = cancelled.wait_for(|cancelled| *cancelled).await;
             });
             let result =
-                run_shell_commands_until(&commands, &cwd, &env, limits, cancellation).await;
-            // A retryable error can mean that joining the command failed. Keep its
-            // refusal so the recovery caller cannot infer absence from the path.
-            let finality = match &result {
+                run_shell_commands_until(&commands, &worker_dir, &env, limits, cancellation).await;
+            let session_join = match &result {
                 Err(error) if error.retryable => Err(error.clone()),
-                _ => proof.confirm().await,
+                _ => Ok(()),
             };
-            settle.send_replace(Some(finality.clone()));
-            if result.is_ok() || finality.is_err() {
-                setups()?.remove(&cwd);
-            }
-            finality?;
+            settle.send_replace(Some(session_join));
             result
         });
-        let result = worker.await;
-        // Cancellation is signaled if the caller drops while the worker joins.
+        let result = worker.await.map_err(|_| command_join_error())?;
+        // Dropping the caller during execution still signals cancellation.
         drop(caller);
-        result.map_err(|_| command_join_error())?
+
+        if result.as_ref().is_err_and(|error| !error.retryable) {
+            // A4 will call the explicit join before discarding this checkout.
+            return result;
+        }
+        let finality = match &result {
+            Ok(_) if has_commands && cfg!(target_os = "linux") => verify_siblings(siblings).await,
+            _ => Ok(()),
+        };
+        setups()?.remove(cwd);
+        finality?;
+        result
     }
 
     pub(crate) async fn join_workspace_setup(
         config: &RuntimeConfig,
         operation: &str,
         cwd: &Path,
+    ) -> Result<()> {
+        join_workspace_setup_with_writers(config, operation, cwd, ready(Vec::new())).await
+    }
+
+    pub(crate) async fn join_workspace_setup_with_writers(
+        config: &RuntimeConfig,
+        operation: &str,
+        cwd: &Path,
+        siblings: impl Future<Output = Vec<(i32, u64)>>,
     ) -> Result<()> {
         validate_setup_directory(config, operation, cwd)?;
         let active = setups()?.get(cwd).cloned();
@@ -302,18 +333,17 @@ mod workspace_setup {
                 .map_err(|_| command_join_error())?
                 .clone()
                 .ok_or_else(command_join_error)?;
-            if outcome.is_ok() {
-                setups()?.remove(cwd);
+            outcome?;
+            if active.has_commands {
+                verify_siblings(siblings).await?;
             }
-            return outcome;
+            setups()?.remove(cwd);
+            return Ok(());
         }
-        // Only the serving runtime can assert absence in its complete writer
-        // namespace. Repository files never grant authority to discard.
-        #[cfg(target_os = "linux")]
+        // A restarted runtime can prove absence only inside the PID namespace
+        // it owns, using sibling identities established by its supervisor.
         if std::process::id() == 1 {
-            return crate::writer_process::verify_slot_namespace_absence(&[])
-                .await
-                .map_err(process_proof_error);
+            return verify_siblings(siblings).await;
         }
         Err(command_join_error())
     }
@@ -344,72 +374,29 @@ mod workspace_setup {
         )
     }
 
-    struct SetupProcesses {
+    async fn verify_siblings(siblings: impl Future<Output = Vec<(i32, u64)>>) -> Result<()> {
         #[cfg(target_os = "linux")]
-        baseline: Option<BTreeMap<i32, u64>>,
-    }
-
-    impl SetupProcesses {
-        fn before_launch(has_commands: bool) -> Result<Self> {
-            #[cfg(target_os = "linux")]
-            {
-                Ok(Self {
-                    baseline: has_commands.then(live_processes).transpose()?,
-                })
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                if has_commands {
-                    return Err(command_join_error());
-                }
-                Ok(Self {})
-            }
-        }
-
-        async fn confirm(self) -> Result<()> {
-            #[cfg(target_os = "linux")]
-            if let Some(baseline) = self.baseline {
-                tokio::task::spawn_blocking(move || {
-                    require_no_new_processes(&baseline)?;
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    require_no_new_processes(&baseline)
-                })
-                .await
-                .map_err(|_| command_join_error())??;
-            }
-            Ok(())
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn require_no_new_processes(baseline: &BTreeMap<i32, u64>) -> Result<()> {
-        if live_processes()?
-            .into_iter()
-            .any(|(pid, started)| baseline.get(&pid) != Some(&started))
         {
-            return Err(command_join_error());
+            let siblings = siblings.await;
+            crate::writer_process::verify_slot_namespace_absence(&siblings)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "could not establish workspace setup writer finality");
+                    command_join_error()
+                })
         }
-        Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    fn live_processes() -> Result<BTreeMap<i32, u64>> {
-        Ok(crate::writer_process::process_table()
-            .map_err(process_proof_error)?
-            .into_iter()
-            .filter(|(_, process)| !matches!(process.state, 'Z' | 'X'))
-            .map(|(pid, process)| (pid, process.started))
-            .collect())
-    }
-
-    #[cfg(target_os = "linux")]
-    fn process_proof_error(error: String) -> RuntimeError {
-        tracing::warn!(%error, "could not establish workspace setup writer finality");
-        command_join_error()
+        #[cfg(not(target_os = "linux"))]
+        {
+            drop(siblings);
+            Err(command_join_error())
+        }
     }
 }
 
 pub(crate) use workspace_setup::{join_workspace_setup, run_workspace_setup};
+pub(crate) use workspace_setup::{
+    join_workspace_setup_with_writers, run_workspace_setup_with_writers,
+};
 
 #[cfg(test)]
 #[path = "install_tests.rs"]
