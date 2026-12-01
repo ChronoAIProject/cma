@@ -6,7 +6,7 @@ fn selection(metric: SourceMetric) -> Selection {
     Selection {
         cluster: "example-cluster-01".into(),
         namespace: "example-registry-01".into(),
-        names: vec![if metric.is_pvc() {
+        names: vec![if metric.is_volume() {
             "home-fixture-cold"
         } else {
             "fixture-cold"
@@ -39,6 +39,29 @@ fn measured_production_fixture_preserves_all_four_raw_sources() {
             .samples
             .windows(2)
             .all(|p| (p[1].at - p[0].at - 30.).abs() < 1.));
+    }
+}
+
+#[test]
+fn retained_volume_metric_encodings_are_stable() {
+    for (metric, encoded, code) in [
+        (
+            SourceMetric::VolumeUsed,
+            "pvc_used",
+            "cma.sandbox.disk.pvc_used_gib_seconds",
+        ),
+        (
+            SourceMetric::VolumeCapacity,
+            "pvc_capacity",
+            "cma.sandbox.disk.pvc_capacity_gib_seconds",
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(metric).unwrap(), json!(encoded));
+        assert_eq!(
+            serde_json::from_value::<SourceMetric>(json!(encoded)).unwrap(),
+            metric
+        );
+        assert_eq!(metric.usage_stream_code(), code);
     }
 }
 #[test]

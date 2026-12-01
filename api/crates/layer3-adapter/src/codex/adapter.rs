@@ -243,7 +243,15 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::BootstrapRuntimeResponse> {
         SandboxAdapter::bootstrap_runtime(&self.hosted, handle, request).await
     }
-
+    async fn bootstrap_prepared_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::BootstrapPreparedRuntimeRequest,
+    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
+        self.hosted
+            .bootstrap_prepared_runtime(handle, request)
+            .await
+    }
     async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -251,7 +259,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::InitializeWorkspaceResponse> {
         SandboxAdapter::initialize_workspace(&self.hosted, handle, request).await
     }
-
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -259,7 +266,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::RemoveWorkspaceResponse> {
         SandboxAdapter::remove_workspace(&self.hosted, handle, request).await
     }
-
     async fn open_agent_complete(
         &self,
         handle: &RuntimeHandle,
@@ -267,7 +273,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::OpenAgentCompleteResponse> {
         SandboxAdapter::open_agent_complete(&self.hosted, handle, request).await
     }
-
     async fn purge_agent_slot(
         &self,
         handle: &RuntimeHandle,
@@ -275,7 +280,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::PurgeAgentSlotResponse> {
         SandboxAdapter::purge_agent_slot(&self.hosted, handle, request).await
     }
-
     async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
@@ -283,7 +287,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::RestoreAndReopenBatchResponse> {
         SandboxAdapter::restore_and_reopen_batch(&self.hosted, handle, request).await
     }
-
     async fn prepare_agent_resources(
         &self,
         handle: &RuntimeHandle,
@@ -332,7 +335,6 @@ impl SandboxAdapter for CodexAdapter {
         }
         Ok(response)
     }
-
     async fn rotate_credential(
         &self,
         handle: &RuntimeHandle,

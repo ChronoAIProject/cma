@@ -89,7 +89,7 @@ pub(crate) async fn seed_sandbox_profile_with_capacity(
                 runtime_image,
                 cpu_millis: capacity.cpu_millis,
                 memory_mib: capacity.memory_mib,
-                nyxid_services: vec![ServiceId::new("profile-service")],
+                service_scopes: vec![ServiceId::new("profile-service")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,

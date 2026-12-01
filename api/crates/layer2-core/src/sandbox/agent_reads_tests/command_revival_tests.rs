@@ -348,7 +348,7 @@ impl SandboxCredentialPrerequisite for ChangedConnections {
         parent
             .profile
             .content
-            .nyxid_services
+            .service_scopes
             .push(crate::ServiceId::new("changed-fixture-service"));
         parent.revision += 1;
         self.0.save_sandbox(revision, parent).await.unwrap();
