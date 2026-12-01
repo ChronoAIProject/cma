@@ -291,7 +291,7 @@ async fn admit_paused(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
     let mut paused = fresh;
     paused.status = SandboxStatus::Paused;
     paused.credential = sandbox("credential-template").credential;
-    paused.credential.reaches = paused.profile.content.nyxid_services.clone();
+    paused.credential.reaches = paused.profile.content.service_scopes.clone();
     paused.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1));
     paused.updated_at = MINUTE.into();
@@ -318,7 +318,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.origin = SandboxOrigin::Trigger {
         launch_id: launch_id.into(),
     };
-    value.profile.content.nyxid_services = vec![layer2_core::ServiceId::new("github")];
+    value.profile.content.service_scopes = vec![layer2_core::ServiceId::new("github")];
     value.profile.digest = layer2_core::profiles::content_digest(&value.profile.content).unwrap();
     value.credential.reaches = vec![layer2_core::ServiceId::new("github")];
     value

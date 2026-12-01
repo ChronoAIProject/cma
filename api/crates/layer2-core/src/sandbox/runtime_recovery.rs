@@ -7,6 +7,15 @@ use super::{
 };
 
 impl Sandbox {
+    pub(super) fn runtime_loss_retains_home(&self) -> bool {
+        self.credential.current.is_some()
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.attachment().is_some())
+    }
+
     /// Unbound provisioning/recovery steps are intentional and are not runtime loss.
     pub fn requires_runtime_loss_recovery(&self) -> bool {
         // A just-assigned warm runtime has not delivered user credentials or
@@ -60,93 +69,27 @@ impl Sandbox {
             *self = next;
             return Ok(());
         }
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
-        if self.lifecycle.home.is_some() && self.credential.current.is_some() {
+        if self.runtime_loss_retains_home() {
             if retain_runtime {
-                // Preserve storage-owning provider authority after process loss.
-                // Its worker must quiesce the old incarnation before replacement.
+                // Preserve storage-owning authority until the old incarnation is quiescent.
                 next.lifecycle.suspended_runtime =
                     Some(Box::new(self.runtime.clone().ok_or_else(invalid_recovery)?));
             }
             next.recover_retained_home(self, recovered_agents, &at)?;
-            next.updated_at = at;
-            next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
-            next.validate()?;
-            *self = next;
-            return Ok(());
-        }
-        match next.lifecycle.checkpoints.latest.as_ref() {
-            None => {
-                next.lifecycle.cancel_operation();
-                next.transition(
-                    SandboxStatus::Failed,
-                    at.clone(),
-                    Some(SandboxReviveFailureClass::RuntimeLost.typed_failure(
-                        "the sandbox runtime was lost before a complete checkpoint was saved",
-                    )),
-                )?;
-                next.work.schedule(SandboxWorkStep::None, at.clone());
-            }
-            Some(checkpoint) => {
-                let epoch = checkpoint.epoch;
-                let notice = format!(
-                    "Your sandbox runtime was lost. Your sandbox is being restored from the checkpoint saved at {}.",
-                    checkpoint.sealed_at
-                );
-                match &self.lifecycle.operation {
-                    Some(SandboxLifecycleOperation::Pause { .. }) => {
-                        next.lifecycle.start_pause(
-                            &next.id,
-                            at.clone(),
-                            self.lifecycle.paused_notice.clone(),
-                        )?;
-                        if let Some(SandboxLifecycleOperation::Pause {
-                            phase,
-                            checkpoint_epoch,
-                            ..
-                        }) = next.lifecycle.operation.as_mut()
-                        {
-                            *phase = SandboxPausePhase::PublishPaused;
-                            *checkpoint_epoch = Some(epoch);
-                        }
-                    }
-                    Some(SandboxLifecycleOperation::ImageRotation {
-                        target_runtime_version,
-                        ..
-                    }) => {
-                        let identity = SandboxRotationIdentity::capture(&next, recovered_agents)?;
-                        next.lifecycle.start_image_rotation(
-                            &next.id,
-                            at.clone(),
-                            target_runtime_version.clone(),
-                            identity,
-                        )?;
-                        if let Some(SandboxLifecycleOperation::ImageRotation {
-                            phase,
-                            checkpoint_epoch,
-                            ..
-                        }) = next.lifecycle.operation.as_mut()
-                        {
-                            *phase = SandboxImageRotationPhase::CheckpointVerification;
-                            *checkpoint_epoch = Some(epoch);
-                        }
-                        next.sync_rotation_request_start(&at, target_runtime_version);
-                        next.lifecycle.paused_notice = Some(notice);
-                    }
-                    _ => {
-                        next.lifecycle.start_revive(
-                            &next.id,
-                            at.clone(),
-                            SandboxReviveCause::RuntimeLost,
-                        )?;
-                        if next.status != SandboxStatus::Reviving {
-                            next.transition(SandboxStatus::Reviving, at.clone(), None)?;
-                        }
-                        next.lifecycle.paused_notice = Some(notice);
-                    }
-                }
-            }
+            next.work
+                .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
+        } else {
+            // Keep archive metadata for historical reads. Only a verified retained
+            // home can provide authority for a new runtime.
+            next.lifecycle.cancel_operation();
+            next.transition(
+                SandboxStatus::Failed,
+                at.clone(),
+                Some(SandboxReviveFailureClass::RuntimeLost.typed_failure(
+                    "the sandbox runtime was lost without a recoverable retained home",
+                )),
+            )?;
+            next.work.schedule(SandboxWorkStep::None, at.clone());
         }
         next.updated_at = at;
         next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;

@@ -81,7 +81,7 @@ fn sandbox_profile(id: &str, owner: &str, workspace: WorkspaceProfileRef) -> San
             runtime_image: None,
             cpu_millis: 2_000,
             memory_mib: 4_096,
-            nyxid_services: vec![ServiceId::new("ornn-api")],
+            service_scopes: vec![ServiceId::new("ornn-api")],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -187,15 +187,14 @@ fn validation_protects_platform_and_selected_provider_environment_names() {
     );
     let provider_names = profile.draft.agent_provider.reserved_environment_names();
     assert!(!provider_names.is_empty());
-    for name in [
-        "PATH",
-        "HOME",
-        "NYXID_URL",
-        "NYXID_ACCESS_TOKEN",
-        "CHRONO_SETTING",
-    ]
-    .into_iter()
-    .chain(provider_names.iter().copied())
+    for name in ["PATH", "HOME", "CHRONO_SETTING"]
+        .into_iter()
+        .chain(
+            layer3_adapter::hosted::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES
+                .iter()
+                .copied(),
+        )
+        .chain(provider_names.iter().copied())
     {
         profile.draft.environment_variables[0].name = name.into();
         assert_eq!(

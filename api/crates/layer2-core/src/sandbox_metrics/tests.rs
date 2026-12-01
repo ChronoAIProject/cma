@@ -19,8 +19,8 @@ pub(super) fn binding(kind: BindingKind) -> Binding {
         runtime_container_id: Some("container-1".into()),
         restart_count: Some(0),
         runtime_generation: Some(1),
-        pvc_name: "home-cold-claim".into(),
-        pvc_uid: "volume-uid".into(),
+        volume_name: "home-cold-claim".into(),
+        volume_uid: "volume-uid".into(),
         kind,
         cpu_limit_cores: Some(2.0),
         memory_limit_bytes: Some(1024.0),
@@ -34,7 +34,7 @@ pub(super) fn binding(kind: BindingKind) -> Binding {
 fn series(metric: SourceMetric, values: &[(f64, f64)]) -> PhysicalSeries {
     PhysicalSeries {
         metric,
-        name: if metric.is_pvc() {
+        name: if metric.is_volume() {
             "home-cold-claim"
         } else {
             "cold-claim"
@@ -105,8 +105,8 @@ fn irregular_gauges_hold_at_most_ninety_seconds_and_clip_edges() {
 #[test]
 fn disk_capacity_changes_and_expires_independently_of_usage() {
     let values = [
-        series(SourceMetric::PvcUsed, &[(30., 100.), (90., 200.)]),
-        series(SourceMetric::PvcCapacity, &[(0., 1000.), (60., 2000.)]),
+        series(SourceMetric::VolumeUsed, &[(30., 100.), (90., 200.)]),
+        series(SourceMetric::VolumeCapacity, &[(0., 1000.), (60., 2000.)]),
     ];
     let totals = aggregate::totals(
         &aggregate::aggregate(
@@ -136,9 +136,9 @@ fn stale_samples_end_counter_gauge_and_disk_capacity_coverage() {
         &[(0., 100.), (30., 0.), (60., 200.)],
     );
     memory.samples[1].value = None;
-    let disk = series(SourceMetric::PvcUsed, &[(0., 100.)]);
+    let disk = series(SourceMetric::VolumeUsed, &[(0., 100.)]);
     let mut capacity = series(
-        SourceMetric::PvcCapacity,
+        SourceMetric::VolumeCapacity,
         &[(0., 1000.), (30., 0.), (60., 2000.)],
     );
     capacity.samples[1].value = None;
@@ -161,9 +161,9 @@ fn stale_samples_end_counter_gauge_and_disk_capacity_coverage() {
     assert_eq!(totals[2].capacity_integral, 90_000.);
 }
 #[test]
-fn shared_pvc_is_counted_once_and_conflicting_attachments_are_refused() {
+fn shared_volume_is_counted_once_and_conflicting_attachments_are_refused() {
     let b = binding(BindingKind::Home);
-    let s = series(SourceMetric::PvcUsed, &[(0., 100.)]);
+    let s = series(SourceMetric::VolumeUsed, &[(0., 100.)]);
     let t = aggregate::totals(
         &aggregate::aggregate(
             &[b.clone(), b.clone()],

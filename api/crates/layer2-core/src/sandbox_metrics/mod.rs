@@ -25,7 +25,7 @@ pub const IDENTITY_RETENTION_SECONDS: u64 = 90 * 86_400;
 pub const FRESHNESS_SECONDS: u64 = 90;
 pub const FINALIZATION_DELAY_SECONDS: u64 = 120;
 pub const REPORT_TTL_SECONDS: u64 = 600;
-pub const SOURCE: &str = "victoriametrics:kubelet-resource-and-volume:v1";
+pub const SOURCE: &str = layer3_adapter::sandbox_metrics::REPORT_SOURCE;
 pub const ALGORITHM_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
