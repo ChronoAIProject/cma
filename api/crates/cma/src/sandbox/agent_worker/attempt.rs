@@ -183,7 +183,7 @@ impl AgentWorker {
                 }
                 use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
                 let outcome = claim
-                    .execute(store, operations.as_ref(), &scope_is_current)
+                    .execute(self, operations.as_ref(), &scope_is_current)
                     .await
                     .map_err(|error| {
                         let error = match error {

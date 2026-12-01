@@ -9,8 +9,7 @@ use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentLifecycleStore, AgentStartupClaim, AgentStartupPublication, AgentStartupReady,
-    SandboxStoreError,
+    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, SandboxStoreError,
 };
 #[cfg(test)]
 use layer2_core::sandbox::store::{AgentWorkMutation, MAX_AGENT_CLEANUP_DEBT};
@@ -19,17 +18,15 @@ use layer2_core::sandbox::{Agent, AgentWorkStep};
 use layer2_core::sandbox::{AgentCleanupDebt, ResolvedAgentSkill, Sandbox};
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, MutationProvenance, MutationRefusal,
-    OpenAgentCompletePayload, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
-    PreparedAgentResources, PurgeAgentSlotRequest, PurgeAgentSlotResponse, WorktreeTarget,
+    AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse, PreparedAgentResources, WorktreeTarget,
 };
+use layer3_adapter::{AdapterError, RuntimeHandle};
 
 #[cfg(test)]
 use super::claimed_fence;
 use super::{lifecycle_failure::ScopedTimeout, RequestEvidence};
-#[cfg(test)]
-use crate::sandbox::agent_worker::AgentWorker;
-use crate::sandbox::agent_worker::ConnectionSweep;
+use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     PhaseBError, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
@@ -70,10 +67,19 @@ impl From<PhaseBError> for AgentOpenError {
     }
 }
 
-impl From<MutationRefusal> for AgentOpenError {
-    fn from(refusal: MutationRefusal) -> Self {
-        match refusal {
-            MutationRefusal::StaleFence { .. } => Self::StaleFence,
+impl From<AdapterError> for AgentOpenError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::StaleFence { .. } => Self::StaleFence,
+            AdapterError::AccessRevoked => Self::Superseded,
+            AdapterError::Unavailable(_)
+            | AdapterError::RuntimeLedgerHold(_)
+            | AdapterError::RuntimeStartupHold(_)
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::AtCapacity(_) => {
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            _ => PhaseBError::Fatal.into(),
         }
     }
 }
@@ -132,26 +138,12 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
     async fn open_plan(&self, claim: &AgentOperationClaim)
         -> Result<AgentOpenPlan, AgentOpenError>;
 
-    async fn open_complete(
-        &self,
-        claim: &AgentOperationClaim,
-        request: OpenAgentCompleteRequest,
-    ) -> Result<OpenAgentCompleteResponse, AgentOpenError>;
-
     /// After R1, confirm current custody and reserve newer receiver authority.
     async fn purge_plan(
         &self,
         claim: &AgentOperationClaim,
         rollback: &OperationContext,
     ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
-
-    /// Return a receipt only after the authenticated receiver has fenced the
-    /// slot, removed its resources and verified zero surviving processes.
-    async fn purge_slot(
-        &self,
-        claim: &AgentOperationClaim,
-        request: PurgeAgentSlotRequest,
-    ) -> Result<Option<PurgeAgentSlotResponse>, SandboxStoreError>;
 
     /// Attach the committed conversation and wake its original command.
     async fn attach_ready(
@@ -228,11 +220,12 @@ impl AgentOperationClaim {
 
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
-        store: &dyn AgentLifecycleStore,
+        worker: &AgentWorker,
         operations: &dyn ScopedAgentOperations,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Outcome, ExecError> {
         let context = &self.context;
+        let store = worker.dependencies.store.as_ref();
         match (context.lease.op_kind, self.status) {
             (MajorOpKind::StartAgent, AgentStatus::Starting)
             | (MajorOpKind::StopAgent, AgentStatus::Stopping)
@@ -298,7 +291,7 @@ impl AgentOperationClaim {
         let run = timeout.run(
             context,
             async {
-                match self.open(operations, &may_act).await {
+                match self.open(worker, operations, &may_act).await {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
                     Err(error) => {
@@ -311,7 +304,7 @@ impl AgentOperationClaim {
                     }
                 }
             },
-            async |rollback| self.purge(operations, rollback, &may_act).await,
+            async |rollback| self.purge(worker, operations, rollback, &may_act).await,
             async |receipt: VerifiedAgentOpen| {
                 if !scope_is_current() {
                     return Ok(Confirmed::Superseded);
@@ -400,6 +393,7 @@ impl AgentOperationClaim {
 
     async fn open(
         &self,
+        worker: &AgentWorker,
         operations: &dyn ScopedAgentOperations,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<VerifiedAgentOpen, AgentOpenError> {
@@ -436,8 +430,30 @@ impl AgentOperationClaim {
             },
             plan.provenance,
         );
-        let reply = operations.open_complete(self, request).await?;
+        let runtime = self.inspect_claimed_runtime(worker).await?;
+        if !scope_is_current() {
+            return Err(AgentOpenError::Superseded);
+        }
+        let reply = worker
+            .dependencies
+            .adapter
+            .open_agent_complete(&runtime, &request)
+            .await?;
         self.verify_open_reply(reply, &expected).map_err(Into::into)
+    }
+
+    pub(super) async fn inspect_claimed_runtime(
+        &self,
+        worker: &AgentWorker,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
+        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            worker.dependencies.adapter.as_ref(),
+            &startup.sandbox,
+            &worker.config.deployment_id,
+        )
+        .await?;
+        Ok(runtime)
     }
 
     fn expected_open_resources(&self) -> Option<PreparedAgentResources> {

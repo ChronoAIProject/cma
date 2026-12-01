@@ -56,15 +56,16 @@ impl AgentWorker {
                 succeeded = attached.is_ok(), parent_overlap = true,
                 "Agent parent reads and runtime inspection completed");
         });
-        let (runtime, status) = attached.map_err(adapter_failure)?;
+        let (runtime, _status) = attached.map_err(adapter_failure)?;
         self.confirm_inspection(agent, &sandbox).await?;
         Ok(AgentContext {
             sandbox,
             workspace,
             worktree,
             runtime,
-            agent_resource_preparation: status
-                .is_some_and(|status| status.agent_resource_preparation),
+            #[cfg(test)]
+            agent_resource_preparation: _status
+                .is_some_and(|status| status.ready_process_identity().is_ok()),
         })
     }
 }

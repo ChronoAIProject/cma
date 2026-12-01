@@ -41,6 +41,7 @@ pub(super) struct AgentContext {
     pub(super) workspace: Workspace,
     pub(super) worktree: Worktree,
     pub(super) runtime: RuntimeHandle,
+    #[cfg(test)]
     pub(super) agent_resource_preparation: bool,
 }
 

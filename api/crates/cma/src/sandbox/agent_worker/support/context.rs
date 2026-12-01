@@ -22,6 +22,7 @@ fn report_inspection(
     let reason = error.map(|error| match error {
         AdapterError::Unavailable(_) => "runtime_unavailable",
         AdapterError::AccessRevoked => "authority_lost",
+        AdapterError::StaleFence { .. } => "stale_fence",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
         AdapterError::RuntimeCapacity(_) | AdapterError::AtCapacity(_) => "runtime_at_capacity",
         AdapterError::RuntimeContractMismatch(_) => "runtime_contract_mismatch",
@@ -216,7 +217,7 @@ impl AgentWorker {
             false,
             attached.as_ref().err(),
         );
-        let (attached, status) = attached.map_err(|error| {
+        let (attached, _status) = attached.map_err(|error| {
             // Inspection is read-only. A timeout here cannot hide an uncertain
             // mutation outcome. Other operation failures retain their cadence.
             let eligible = agent.work.step == AgentWorkStep::PublishConnection
@@ -244,8 +245,9 @@ impl AgentWorker {
             workspace,
             worktree,
             runtime: attached,
-            agent_resource_preparation: status
-                .is_some_and(|status| status.agent_resource_preparation),
+            #[cfg(test)]
+            agent_resource_preparation: _status
+                .is_some_and(|status| status.ready_process_identity().is_ok()),
         })
     }
 

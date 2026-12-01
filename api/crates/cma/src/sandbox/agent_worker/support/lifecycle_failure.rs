@@ -382,6 +382,7 @@ impl AgentWorker {
 impl AgentOperationClaim {
     pub(super) async fn purge(
         &self,
+        worker: &AgentWorker,
         operations: &dyn ScopedAgentOperations,
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
@@ -415,8 +416,21 @@ impl AgentOperationClaim {
             },
             plan.provenance,
         );
-        let Some(reply) = operations.purge_slot(self, request).await? else {
+        let runtime = match self.inspect_claimed_runtime(worker).await {
+            Ok(runtime) => runtime,
+            Err(_) => return Ok(None),
+        };
+        if !scope_is_current() {
             return Ok(None);
+        }
+        let reply = match worker
+            .dependencies
+            .adapter
+            .purge_agent_slot(&runtime, &request)
+            .await
+        {
+            Ok(reply) => reply,
+            Err(_) => return Ok(None),
         };
         Self::verify_purge_reply(rollback, plan.authority_fence, reply).map(Some)
     }
