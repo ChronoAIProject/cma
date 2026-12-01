@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:approval-contract": "vitest run --mode approval-contract",
     "e2e": "playwright test --config e2e/playwright.config.ts",
+    "e2e:staging-smoke": "playwright test --config e2e/staging-smoke.config.ts",
     "e2e:mechanics": "playwright test --config e2e/mechanics.config.ts",
     "e2e:typecheck": "tsc --project e2e/tsconfig.json",
     "e2e:owner-timing": "node e2e/owner-timing/run.mjs",
