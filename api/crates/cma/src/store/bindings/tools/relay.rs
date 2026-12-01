@@ -4,6 +4,7 @@ use crate::config::ProviderToolRelay;
 use crate::store::agent_control_transaction::restart::plan::{
     PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
 };
+use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::AgentRestartSource;
@@ -137,6 +138,15 @@ impl MongoProviderToolSource {
         previously_opened: bool,
         session: &mut ClientSession,
     ) -> transaction::Result<HostedProviderToolBinding> {
+        let (_, request, fence, _) = attachment.scope();
+        let numbered = if scope.numbered_open.is_some() {
+            Some(
+                self.read_numbered_open(scope, request, fence, session)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let Some(authority) = self
             .relay
             .as_ref()
@@ -145,20 +155,20 @@ impl MongoProviderToolSource {
             return Ok(attachment);
         };
         let existing = self.relay_record(scope, session).await?;
-        let (_, request, fence, _) = attachment.scope();
         if existing
             .as_ref()
             .is_some_and(|record| record.request != *request || record.fence > fence)
         {
             return Err(refused().into());
         }
-        let retain_relay = if !existing.as_ref().is_some_and(|record| record.confirmed)
-            && scope.numbered_open.is_some()
-        {
-            self.predecessor_used_relay(scope, request, fence, session)
-                .await?
-        } else {
-            false
+        let retain_relay = match numbered {
+            Some((row, OpenPublication::Pending))
+                if !existing.as_ref().is_some_and(|record| record.confirmed) =>
+            {
+                self.predecessor_used_relay(&row, scope, request, fence, session)
+                    .await?
+            }
+            _ => false,
         };
         // Existing connections change transport only through idle maintenance.
         // A successor may enroll setup for the predecessor's confirmed relay.
@@ -184,16 +194,16 @@ impl MongoProviderToolSource {
         }
     }
 
-    async fn predecessor_used_relay(
+    pub(super) async fn read_numbered_open(
         &self,
         scope: &Scope,
         request: &AgentOpenRequest,
         fence: u64,
         session: &mut ClientSession,
-    ) -> transaction::Result<bool> {
-        use crate::store::agent_control_transaction::restart_dispatch::read_work;
-        use layer2_core::sandbox::store::SandboxStoreError;
-
+    ) -> transaction::Result<(Document, OpenPublication)> {
+        let snapshot =
+            crate::store::agent_provenance::read_snapshot(&self.store, &scope.agent_id, session)
+                .await?;
         let row = self
             .store
             .agents
@@ -201,14 +211,43 @@ impl MongoProviderToolSource {
             .session(&mut *session)
             .await?
             .ok_or_else(refused)?;
-        let agent = crate::store::agents::read_agent(&row).map_err(unavailable)?;
-        let work = match read_work(&row, &agent) {
-            Ok(work) => work,
-            Err(SandboxStoreError::Conflict) => return Ok(false),
-            Err(error) => return Err(unavailable(error).into()),
+        let field = if row.contains_key(PINNED_RESTART_DISPATCH) {
+            PINNED_RESTART_DISPATCH
+        } else {
+            SETTLED_RESTART_DISPATCH
         };
+        let pinned: PinnedRestartDispatch = read_witness(&row, field)?;
+        if pinned.attachment != *request {
+            return Err(refused().into());
+        }
+        let identity = OpenIdentity {
+            effect_id: &request.operation_id,
+            request_sha256: &pinned.payload_sha256,
+            provenance: &pinned.provenance,
+            conversation_id: request.resume_conversation.as_deref(),
+            write_fence: fence,
+        };
+        let status = read_verified(&self.store, session, &snapshot.resource.lineage, &identity)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(refused)?;
+        Ok((row, status))
+    }
+
+    async fn predecessor_used_relay(
+        &self,
+        row: &Document,
+        scope: &Scope,
+        request: &AgentOpenRequest,
+        fence: u64,
+        session: &mut ClientSession,
+    ) -> transaction::Result<bool> {
+        use crate::store::agent_control_transaction::restart_dispatch::read_work;
+
+        let agent = crate::store::agents::read_agent(row).map_err(unavailable)?;
+        let work = read_work(row, &agent).map_err(unavailable)?;
         let source = work.acceptance.source.as_ref().ok_or_else(refused)?;
-        let current: PinnedRestartDispatch = read_witness(&row, PINNED_RESTART_DISPATCH)?;
+        let current: PinnedRestartDispatch = read_witness(row, PINNED_RESTART_DISPATCH)?;
         let current_time = mongodb::bson::DateTime::now().timestamp_millis();
         if work.lease.op_kind != MajorOpKind::RestartAgent
             || work.lease.phase != OpExecPhase::Executing
@@ -242,7 +281,7 @@ impl MongoProviderToolSource {
             )
         } else {
             (
-                settled_predecessor(&row, scope, source, predecessor_incarnation)?,
+                settled_predecessor(row, scope, source, predecessor_incarnation)?,
                 true,
             )
         };

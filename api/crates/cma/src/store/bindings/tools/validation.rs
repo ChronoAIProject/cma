@@ -64,13 +64,20 @@ pub(super) fn validate(
     let (mut scope, proxy) = identity(snapshot, binding, conversation, runtime)?;
     let lineage = &snapshot.resource.lineage;
     let agent = lineage.agent.as_ref().ok_or_else(refused)?;
-    if !agent_tool_open::matches(lineage, request)
-        || !agent_tool_open::valid_fence(agent, request, fence)
+    let numbered = numbered_open(&scope.agent_id, request);
+    if numbered.is_none()
+        && (!agent_tool_open::matches(lineage, request)
+            || !agent_tool_open::valid_fence(agent, request, fence))
+        || numbered.is_some()
+            && (fence == 0
+                || !request.has_valid_sha256()
+                || request.options.slot.as_str() != scope.agent_id.as_str()
+                || request.resume_conversation != agent.conversation.conversation_id)
     {
         return Err(refused());
     }
     scope.request_sha256 = request.request_sha256.clone();
-    scope.numbered_open = numbered_open(&scope.agent_id, request).map(str::to_owned);
+    scope.numbered_open = numbered.map(str::to_owned);
     Ok((scope, proxy))
 }
 
