@@ -78,9 +78,11 @@ class FixtureEvidenceTests(unittest.TestCase):
                  'message': '1 Insufficient memory'},
             ]}))
             (failure / 'creation-failure-snapshot.json').write_text(json.dumps({
-                'agent': {'status': 'starting', 'step': 'wait_for_workspace', 'attempts': 3, 'id': 'private-agent'},
-                'sandbox': {'status': 'active', 'step': 'private-step', 'attempts': 'private-value'},
-                'workspace': {'status': 'ready', 'step': 'none', 'attempts': 0, 'commit_resolved': True},
+                'agent': {'status': 'starting', 'operation': {'kind': 'start_agent', 'phase': 'executing',
+                                                           'fence': 3}, 'attempts': 3, 'id': 'private-agent'},
+                'sandbox': {'status': 'active', 'operation': {'kind': 'private-kind', 'phase': 'private-phase',
+                                                            'fence': 'private-fence'}, 'attempts': 'private-value'},
+                'workspace': {'status': 'ready', 'operation': None, 'attempts': 0, 'commit_resolved': True},
                 'worktree': {'status': 'creating', 'base_bound': False},
             }))
             result = summarize_runtime_failure(root)
@@ -89,9 +91,11 @@ class FixtureEvidenceTests(unittest.TestCase):
             self.assertEqual(result['runtime_scheduling_causes'], {'cpu': 1})
             self.assertEqual(result['home_volume_phases'], {'Bound': 1, 'Pending': 1})
             self.assertEqual(result['creation_progress'], {
-                'agent': {'status': 'starting', 'step': 'wait_for_workspace', 'attempts': 3},
-                'sandbox': {'status': 'active', 'step': 'Other', 'attempts': None},
-                'workspace': {'status': 'ready', 'step': 'none', 'attempts': 0, 'commit_resolved': True},
+                'agent': {'status': 'starting', 'operation': {'kind': 'start_agent', 'phase': 'executing',
+                                                           'fence': 3}, 'attempts': 3},
+                'sandbox': {'status': 'active', 'operation': {'kind': 'Other', 'phase': 'Other',
+                                                            'fence': None}, 'attempts': None},
+                'workspace': {'status': 'ready', 'operation': None, 'attempts': 0, 'commit_resolved': True},
                 'worktree': {'status': 'creating', 'base_bound': False},
             })
             self.assertNotIn('private-', json.dumps(result))

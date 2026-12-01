@@ -456,7 +456,7 @@ async fn pipeline_hints_and_owned_candidate_projection_match_active_arms() {
     let store = test_store(false, false);
     let holds = BTreeSet::new();
     let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
-    let projection = doc! {"_id": 1, "work_lease_expires_at": 1, "record.work.step": 1};
+    let projection = doc! {"_id": 1, "work_lease_expires_at": 1, "op_lease": 1};
     let scope = |ordinary, paced| DiscoveryScope {
         ordinary,
         paced,

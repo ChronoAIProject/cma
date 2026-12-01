@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, SandboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
 
 use super::model::{read_manifest, ArchiveState, ManifestDoc, SHARED_RECEIPT_STATE};
@@ -109,7 +109,9 @@ pub(super) async fn retire_deleted_sandboxes(
             || sandbox.status != SandboxStatus::Retired
             || sandbox.runtime.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox
+                .operation_lease()
+                .is_some_and(|lease| lease.op_kind != MajorOpKind::RetireSandbox)
             || sandbox.lifecycle.checkpoint_capture.is_some()
         {
             continue;

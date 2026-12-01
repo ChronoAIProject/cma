@@ -6,10 +6,7 @@ use layer2_core::sandbox::store::{
     SandboxLaunchCommand, SandboxLaunchCommandDisposition, SandboxLaunchCommandResult,
     SandboxLaunchCommandStore,
 };
-use layer2_core::sandbox::{
-    ProvisioningExecution, RuntimeBinding, SandboxCheckpointRef, SandboxLifecycleOperation,
-    SandboxReviveCause,
-};
+use layer2_core::sandbox::{ProvisioningExecution, RuntimeBinding, SandboxCheckpointRef};
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
 use super::*;
@@ -212,9 +209,10 @@ async fn repair_rejections_do_not_mutate_state_or_append_events() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn launch_revive_persists_trigger_cause_and_honors_reuse_origin_mode() {
+async fn launch_revive_persists_numbered_custody_and_honors_reuse_origin_mode() {
     let (client, name) = database("launch_revive").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let created = admit_paused(&store, "created", "launch-created").await;
     let SandboxLaunchCommandResult::Accepted(revived) = store
         .schedule_sandbox_launch_command(SandboxLaunchCommand::revive(
@@ -233,13 +231,26 @@ async fn launch_revive_persists_trigger_cause_and_honors_reuse_origin_mode() {
         revived.disposition,
         SandboxLaunchCommandDisposition::Scheduled
     );
-    assert!(matches!(
-        revived.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::TriggerLaunch,
-            ..
-        })
-    ));
+    let lease = revived.sandbox.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(revived.sandbox.origin, created.origin);
+    assert_eq!(revived.sandbox.lifecycle.home, created.lifecycle.home);
+    assert_eq!(
+        revived.sandbox.retained_runtime_binding(),
+        created.retained_runtime_binding()
+    );
+    let bucket = layer2_core::sandbox_shard_id(created.id.as_str());
+    let saved = store
+        .read_admitted_sandbox_operation(&created.id, bucket)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&saved.lease, lease);
+    assert_eq!(
+        saved.runtime_generation,
+        created.lifecycle.runtime_generation_high_water + 1
+    );
     assert_eq!(
         store
             .sandbox_events(&created.id, 0, 10)
@@ -395,6 +406,7 @@ async fn admit_paused(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
     paused.credential.reaches = paused.profile.content.service_scopes.clone();
     paused.work = SandboxWorkState::settled(MINUTE.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1));
+    bind_retained_launch_home(&mut paused);
     paused.updated_at = MINUTE.into();
     paused.revision = 2;
     paused.validate().unwrap();
@@ -432,7 +444,22 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.runtime = None;
     value.work = SandboxWorkState::settled(MINUTE.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2));
+    bind_retained_launch_home(&mut value);
     value
+}
+
+fn bind_retained_launch_home(sandbox: &mut Sandbox) {
+    let home = native_home(&sandbox.id);
+    let pool = &home.native_pool.as_ref().unwrap().request.pool;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
+        runtime_id: "agent-sandbox:member:sandbox-uid".into(),
+        runtime_version: pool.spec.image.uri.clone(),
+        provision_generation: Some(1),
+        boot_id: Some("b".repeat(32)),
+        bound_at: BOUND_AT.into(),
+    }));
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
 }
 
 fn checkpoint(epoch: u64) -> SandboxCheckpointRef {

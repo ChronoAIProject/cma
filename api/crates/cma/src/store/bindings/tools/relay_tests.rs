@@ -355,6 +355,8 @@ async fn mongo_provider_relay_retained_migration_is_idle_fenced_and_preserves_re
         .prepare_transport(&retained, ORIGIN, NATIVE, 1)
         .await
         .is_err());
+    let unsettled = startup_lease(&agent, "relay-unsettled-startup");
+    assert_eq!(unsettled.op_fence, agent.operation_fence());
     f.idle_intent(agent).await;
     for (origin, native, seq) in [
         ("https://other.example/", NATIVE, 1),
@@ -375,18 +377,18 @@ async fn mongo_provider_relay_retained_migration_is_idle_fenced_and_preserves_re
     let bearer = f.capability(&migrated);
     f.source.authenticate_relay(&bearer, true).await.unwrap();
     assert!(f.source.authenticate_relay(&bearer, false).await.is_err());
-    // A later worker, changed credential generation or queued work invalidates
-    // the original observation and prevents a stale maintenance confirmation.
+    // Fence drift, an unsettled operation at the original fence, or a changed
+    // credential generation must each prevent maintenance confirmation.
     for (collection, filter, mutation) in [
         (
             "agents",
             doc! {"_id":f.conversation.agent_id.as_str()},
-            doc! {"record.work.next_fence":3_i64},
+            doc! {"op_lease": {"op_fence": 3_i64}},
         ),
         (
             "agents",
             doc! {"_id":f.conversation.agent_id.as_str()},
-            doc! {"record.work.step":"publish_connection"},
+            doc! {"op_lease": mongodb::bson::serialize_to_document(&unsettled).unwrap()},
         ),
         (
             "sandboxes",
@@ -399,10 +401,20 @@ async fn mongo_provider_relay_retained_migration_is_idle_fenced_and_preserves_re
             .database(&f.database)
             .collection::<Document>(collection);
         let original = collection.find_one(filter.clone()).await.unwrap().unwrap();
-        collection
+        let updated = collection
             .update_one(filter.clone(), doc! {"$set":mutation})
             .await
             .unwrap();
+        assert_eq!(updated.matched_count, 1);
+        assert_eq!(
+            f.store
+                .get_agent(&f.conversation.agent_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            AgentStatus::Ready,
+        );
         assert!(f
             .source
             .confirm_transport(&migrated, NATIVE, 1)

@@ -1,9 +1,9 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    SandboxCredentialAuthority, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxRotationIdentity, SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoverySnapshot,
-    SandboxUnpublishedRecoveryVerifier,
+    SandboxCredentialAuthority, SandboxUnpublishedRecoveryProof,
+    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier,
 };
 
 struct NeverVerify;
@@ -18,7 +18,7 @@ impl SandboxUnpublishedRecoveryVerifier for NeverVerify {
     }
 }
 
-fn parked_rotation(phase: SandboxImageRotationPhase) -> Sandbox {
+fn failed_manual_update(successor_bound: bool) -> Sandbox {
     let mut sandbox = stored_sandbox("sbx_update", "owner", SandboxStatus::Active, 4);
     sandbox.runtime = Some(RuntimeBinding {
         runtime_id: "agent-sandbox:member:sandbox-uid".into(),
@@ -42,34 +42,44 @@ fn parked_rotation(phase: SandboxImageRotationPhase) -> Sandbox {
     assert!(sandbox
         .request_runtime_update("runtime-v2".into(), false, NOW.into())
         .unwrap());
-    let identity = SandboxRotationIdentity::capture(&sandbox, &[]).unwrap();
+    let at_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "manual-image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "fixture-worker".into(),
+        at_ms,
+    )
+    .unwrap();
     sandbox
-        .begin_image_rotation("runtime-v2".into(), identity, NOW.into())
+        .begin_image_rotation("runtime-v2".into(), NOW.into(), lease.clone())
         .unwrap();
-    if let Some(SandboxLifecycleOperation::ImageRotation { phase: step, .. }) =
-        sandbox.lifecycle.operation.as_mut()
-    {
-        *step = phase;
+    if successor_bound {
+        let successor = sandbox.runtime.as_mut().unwrap();
+        successor.runtime_version = "runtime-v2".into();
+        successor.provision_generation = Some(2);
+        successor.boot_id = Some("c".repeat(32));
+        sandbox.lifecycle.runtime_generation_high_water = 2;
     }
-    if phase == SandboxImageRotationPhase::ConversationReopen {
-        sandbox.runtime.as_mut().unwrap().runtime_version = "runtime-v2".into();
-    }
-    let holder = "fixture-worker";
-    let fence = sandbox
-        .work
-        .claim(holder.into(), NOW, "2026-09-05T01:00:00Z".into())
-        .unwrap();
     sandbox
         .park_failed_runtime_update(
             TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "Synthetic provider refusal".into(),
             },
-            holder,
-            fence,
+            &lease,
             NOW.into(),
         )
         .unwrap();
+    let rollback = sandbox.in_flight_operation().unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    assert_eq!(rollback.op_id, lease.op_id);
+    assert_eq!(rollback.op_fence, lease.op_fence);
+    assert_eq!(rollback.deadline_at_ms, lease.deadline_at_ms);
+    if successor_bound {
+        // This retained failure was observed after the admitted replacement boot.
+        sandbox.work.attempts = 1;
+    }
     sandbox.revision = 1;
     sandbox.validate().unwrap();
     sandbox
@@ -77,18 +87,14 @@ fn parked_rotation(phase: SandboxImageRotationPhase) -> Sandbox {
 
 #[tokio::test]
 async fn parked_update_exposes_the_exact_retry_target_and_keeps_the_pinned_request() {
-    use SandboxImageRotationPhase::{CaptureAndPublishCheckpoint, ConversationReopen};
-    for (phase, recovery, expected) in [
-        (ConversationReopen, true, Some("runtime-v3")),
-        (CaptureAndPublishCheckpoint, true, Some("runtime-v2")),
-        (ConversationReopen, false, None),
+    for (successor_bound, recovery, expected) in [
+        (true, true, Some("runtime-v3")),
+        (false, true, Some("runtime-v2")),
+        (true, false, None),
     ] {
         let mut f = fixture(3);
-        let sandbox = parked_rotation(phase);
-        assert_eq!(
-            sandbox.unpublished_recovery_candidate(),
-            phase == ConversationReopen
-        );
+        let sandbox = failed_manual_update(successor_bound);
+        assert_eq!(sandbox.unpublished_recovery_candidate(), successor_bound);
         f.store.create_sandbox(sandbox.clone()).await.unwrap();
         let mut service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
         if recovery {

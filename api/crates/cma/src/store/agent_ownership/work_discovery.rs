@@ -1,4 +1,4 @@
-//! Scan past peers' work without starving local work or old claimed steps.
+//! Scan past peers' work while keeping local work and recoverable claims discoverable.
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::*;
 use layer2_core::agent_ownership::ParentPlacement;
@@ -6,7 +6,6 @@ use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkDiscovery, Page, PageRequest, SandboxStoreError,
     MAX_PAGE_SIZE,
 };
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 impl MongoSandboxStore {
@@ -143,7 +142,6 @@ impl MongoSandboxStore {
                         "sandbox_id": 1,
                         "work_lease_expires_at": 1,
                         effects::WORK_EPOCH: 1,
-                        "record.work.step": 1,
                     },
                 );
             let mut aggregate = self.agents.aggregate(pipeline);
@@ -219,19 +217,6 @@ impl MongoSandboxStore {
                         Some("assigned_elsewhere")
                     }
                 };
-                if tracing::enabled!(target: "agent_scheduler_failure", tracing::Level::DEBUG)
-                    && row
-                        .get_document("record")
-                        .ok()
-                        .and_then(|record| record.get_document("work").ok())
-                        .and_then(|work| work.get_str("step").ok())
-                        == Some("wait_for_workspace")
-                {
-                    let agent_hash = format!("{:x}", Sha256::digest(id.as_str().as_bytes()));
-                    tracing::debug!(target: "agent_scheduler_failure", parent: None,
-                        discovery_id = discovery_id.map(tracing::field::display), agent_hash, decision = skip.unwrap_or("candidate"), "Observed Workspace wait during Agent discovery"
-                    );
-                }
                 if skip.is_some() {
                     continue;
                 }

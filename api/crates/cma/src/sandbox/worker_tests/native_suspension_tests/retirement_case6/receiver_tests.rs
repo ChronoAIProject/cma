@@ -3,6 +3,7 @@ use super::support::open_manager;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::worker_tests::{base_retirement::retirement_snapshot, lifecycle_queue_tests};
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::AgentStatus;
 use std::time::{Duration, SystemTime};
@@ -38,7 +39,10 @@ pub(super) async fn reachable_retirement_receiver_brings_only_its_failed_close_d
         SystemTime::UNIX_EPOCH + Duration::from_millis(receipt.accepted_at_ms.try_into().unwrap());
     assert_eq!(deleted.work.ready_at, rfc3339_at(accepted_at));
     assert!(deleted.work.lease.is_none());
-    assert!(!deleted.work.step.is_pending());
+    // The parent seal fences the child with its own retirement operation.
+    assert!(deleted.operation_lease().is_none_or(|lease| {
+        lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == receipt.op_id
+    }));
     let still_active = fixture.store.get_agent(&sibling.id).await.unwrap().unwrap();
     assert_eq!(still_active.revision, sibling.revision);
     assert_eq!(still_active.ready_at, sibling.ready_at);

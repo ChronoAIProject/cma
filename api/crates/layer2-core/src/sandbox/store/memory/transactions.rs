@@ -3,6 +3,57 @@ use super::*;
 
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
+    async fn admit_operator_retirement(
+        &self,
+        sandbox: &Sandbox,
+        requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+        crate::seconds_from_rfc3339(requested_at).ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid retirement timestamp",
+        ))?;
+        let mut state = self.lock();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("invalid in-memory store clock".into())
+            })?;
+        let current = state
+            .sandboxes
+            .get(&sandbox.id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if current != sandbox || current.lifecycle.runtime_provision.is_some() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            operator_retirement_operation_id(current),
+            MajorOpKind::RetireSandbox,
+            "in-memory-operator-retirement".into(),
+            now_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        let mut next = current.clone();
+        next.begin_retirement(requested_at.to_owned(), lease)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let mut candidate = state.clone();
+        candidate.sandboxes.insert(next.id.clone(), next.clone());
+        append_sandbox_event(
+            &mut candidate,
+            &next.id,
+            requested_at.to_owned(),
+            SandboxEventKind::StatusChanged {
+                from: sandbox.status,
+                to: next.status,
+            },
+        )?;
+        *state = candidate;
+        Ok(next)
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let mut candidate = state.clone();
@@ -110,4 +161,97 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         *state = candidate;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
+    use crate::sandbox::lifecycle::MajorOpKind;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let store = InMemorySandboxStore::default();
+    let parent = crate::sandbox::retained_reopen_tests::fixture()
+        .snapshot
+        .retained
+        .sandbox;
+    store
+        .lock()
+        .sandboxes
+        .insert(parent.id.clone(), parent.clone());
+    let requested_at = "2026-01-01T00:00:00Z";
+    let before_ms = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let retired = store
+        .admit_operator_retirement(&parent, requested_at)
+        .await
+        .unwrap();
+    let lease = retired.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+    assert!(lease.lease_until_ms >= before_ms + 5_000);
+    assert!(lease.deadline_at_ms >= before_ms + 30_000);
+    assert_eq!(retired.updated_at, requested_at);
+    let state = store.lock();
+    assert_eq!(
+        state.sandbox_events[&parent.id][0].appended_at,
+        requested_at
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use crate::sandbox::SandboxRuntimeProvisionReservation;
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = crate::sandbox::retained_reopen_tests::fixture()
+        .snapshot
+        .retained
+        .sandbox;
+    parent.status = SandboxStatus::Provisioning;
+    parent.failure = None;
+    parent.runtime = None;
+    let previous = ActiveOpLease::successor(
+        None,
+        "fixture-create".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture".into(),
+        10_000,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(previous));
+    let mut reserved = parent.clone();
+    reserved.lifecycle.runtime_provision = Some(SandboxRuntimeProvisionReservation {
+        operation_id: "fixture-create".into(),
+        generation: 1,
+    });
+    store
+        .lock()
+        .sandboxes
+        .insert(parent.id.clone(), reserved.clone());
+    let requested_at = "2026-01-01T00:00:00Z";
+    assert!(matches!(
+        store
+            .admit_operator_retirement(&reserved, requested_at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    {
+        let mut state = store.lock();
+        assert_eq!(state.sandboxes.get(&parent.id), Some(&reserved));
+        assert!(!state.sandbox_events.contains_key(&parent.id));
+        state.sandboxes.insert(parent.id.clone(), parent.clone());
+    }
+    let retired = store
+        .admit_operator_retirement(&parent, requested_at)
+        .await
+        .unwrap();
+    assert_eq!(retired.status, SandboxStatus::Retiring);
+    assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
+    assert_eq!(store.lock().sandbox_events[&parent.id].len(), 1);
 }

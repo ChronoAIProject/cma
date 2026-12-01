@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_tests::lease;
+use crate::sandbox::runtime_update_lifecycle_tests::image;
+use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use crate::sandbox::{
-    AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
+    Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
     AgentOperationService, AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, SandboxStatus,
-    SandboxWorkState,
+    DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, Sandbox,
+    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus,
 };
 
 use super::fixtures::*;
@@ -19,10 +22,7 @@ const GRACE_ELAPSED: &str = "2026-09-05T00:15:01Z";
 #[tokio::test]
 async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox =
-        seed_transition(&store, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
@@ -79,10 +79,7 @@ async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
 #[tokio::test]
 async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox =
-        seed_transition(&store, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(1);
     let service = AgentOperationService::new(store.clone(), registry);
@@ -113,10 +110,7 @@ async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
 #[tokio::test]
 async fn lifecycle_queue_ambiguous_write_waits_for_execution_evidence() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox =
-        seed_transition(&store, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Err(layer3_adapter::AdapterError::Rejected(
         "receipt disappeared".into(),
     )));
@@ -193,10 +187,7 @@ async fn lifecycle_queue_ambiguous_write_waits_for_execution_evidence() {
 #[tokio::test]
 async fn lifecycle_queue_rejects_a_non_fifo_sequence_before_runtime_input() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox =
-        seed_transition(&store, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
@@ -219,14 +210,7 @@ async fn lifecycle_queue_rejects_a_non_fifo_sequence_before_runtime_input() {
 #[tokio::test]
 async fn image_rotation_queues_input_while_an_agent_is_transiently_ready() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let agent = test_agent(AgentStatus::Ready, None);
-    let sandbox = seed_transition(
-        &store,
-        SandboxStatus::Rotating,
-        MajorOpKind::UpdateSandboxImage,
-    )
-    .await;
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::UpdateSandboxImage).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
@@ -259,10 +243,7 @@ async fn image_rotation_queues_input_while_an_agent_is_transiently_ready() {
 #[tokio::test]
 async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resend() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox =
-        seed_transition(&store, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let inputs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -340,7 +321,7 @@ async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resen
     assert_eq!(registry.resolutions(), 1);
 }
 
-async fn queue(service: &AgentOperationService, agent: &crate::sandbox::Agent, text: &str) -> u64 {
+async fn queue(service: &AgentOperationService, agent: &Agent, text: &str) -> u64 {
     match service
         .send_message(&owner(), &agent.id, text.into())
         .await
@@ -351,36 +332,89 @@ async fn queue(service: &AgentOperationService, agent: &crate::sandbox::Agent, t
     }
 }
 
-async fn seed_transition(
-    store: &InMemorySandboxStore,
-    status: SandboxStatus,
-    kind: MajorOpKind,
-) -> crate::sandbox::Sandbox {
-    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
-    sandbox.id = crate::SandboxId("sbx_operations".into());
-    sandbox.status = status;
-    sandbox.work = SandboxWorkState::settled(NOW.into());
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
-        None,
-        format!("queue:{}", sandbox.id),
-        kind,
-        "fixture-member".into(),
-        now_ms,
-    ));
+async fn seed_transition(store: &InMemorySandboxStore, kind: MajorOpKind) -> (Sandbox, Agent) {
+    let mut sandbox = native();
+    let mut agent = test_agent(AgentStatus::Ready, None);
+    agent.sandbox_id = sandbox.id.clone();
+    sandbox.updated_at = NOW.into();
+    sandbox.last_activity_at = NOW.into();
+    let agent_generation = agent.conversation.runtime_generation.unwrap();
+    let source_generation = if kind == MajorOpKind::ReviveSandbox {
+        agent_generation - 1
+    } else {
+        agent_generation
+    };
+    sandbox.lifecycle.runtime_generation_high_water = source_generation;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(source_generation);
+    let admitted = match kind {
+        MajorOpKind::ReviveSandbox => {
+            let pause = lease(
+                sandbox.operation_lease(),
+                "queue-pause",
+                MajorOpKind::PauseSandbox,
+                NOW,
+            );
+            sandbox.begin_pause(NOW.into(), None, pause).unwrap();
+            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+            sandbox
+                .transition(SandboxStatus::Paused, NOW.into(), None)
+                .unwrap();
+            sandbox.validate().unwrap();
+            let admitted = lease(sandbox.operation_lease(), "queue-revive", kind, NOW);
+            sandbox
+                .begin_revive(
+                    SandboxReviveCause::AgentMessage,
+                    NOW.into(),
+                    admitted.clone(),
+                )
+                .unwrap();
+            admitted
+        }
+        MajorOpKind::UpdateSandboxImage => {
+            let target = image('b');
+            SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(&agent)).unwrap();
+            assert!(sandbox
+                .request_runtime_update(target.clone(), false, NOW.into())
+                .unwrap());
+            let admitted = lease(sandbox.operation_lease(), "queue-update", kind, NOW);
+            sandbox
+                .begin_image_rotation(target, NOW.into(), admitted.clone())
+                .unwrap();
+            admitted
+        }
+        _ => panic!("queue fixture does not cover {kind:?}"),
+    };
+    assert_eq!(admitted.op_kind, kind);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(sandbox.in_flight_operation(), Some(&admitted));
     sandbox.revision = 1;
+    sandbox.validate().unwrap();
     store.create_sandbox(sandbox.clone()).await.unwrap();
-    sandbox
+    store.create_agent(agent.clone()).await.unwrap();
+    (sandbox, agent)
 }
 
-async fn publish_active(
-    store: &InMemorySandboxStore,
-    mut sandbox: crate::sandbox::Sandbox,
-) -> crate::sandbox::Sandbox {
+async fn publish_active(store: &InMemorySandboxStore, mut sandbox: Sandbox) -> Sandbox {
     let revision = sandbox.revision;
+    let mut runtime = sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .unwrap()
+        .clone();
+    let generation = sandbox.lifecycle.runtime_generation_high_water + 1;
+    runtime.provision_generation = Some(generation);
+    runtime.boot_id = Some("c".repeat(32));
+    runtime.bound_at = LATER.into();
+    sandbox.validate_resumed_binding(&runtime).unwrap();
+    sandbox.lifecycle.suspended_runtime = None;
+    sandbox.lifecycle.runtime_generation_high_water = generation;
+    sandbox.runtime = Some(runtime);
+    sandbox.lifecycle.cancel_operation();
     sandbox
         .transition(SandboxStatus::Active, LATER.into(), None)
         .unwrap();
+    sandbox.validate().unwrap();
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     sandbox
 }

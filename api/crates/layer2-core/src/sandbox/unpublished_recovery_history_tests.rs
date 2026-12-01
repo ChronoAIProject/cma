@@ -83,17 +83,29 @@ fn production_shape_admits_older_publication_without_process_receipts() {
     held.validate().unwrap();
     let requested = request(held.clone());
     assert_eq!(requested.proof.conversations.len(), 1);
-    let mutation = apply_unpublished_runtime_recovery(&held, &requested).unwrap();
+    let lease = recovery_fixture_lease(MajorOpKind::UpdateSandboxImage);
+    let mutation = apply_unpublished_runtime_recovery(&held, &requested, lease.clone()).unwrap();
     assert_eq!(requested.snapshot.agents, held.agents);
     assert_eq!(mutation.sandbox.lifecycle.home, held.sandbox.lifecycle.home);
-    let Some(SandboxLifecycleOperation::ImageRotation { identity, .. }) =
-        mutation.sandbox.lifecycle.operation
-    else {
-        panic!("recovery must retain its original live conversation");
+    assert_eq!(mutation.sandbox.in_flight_operation(), Some(&lease));
+    let recovery = mutation
+        .sandbox
+        .lifecycle
+        .unpublished_recovery
+        .as_deref()
+        .expect("durable recovery admission");
+    assert_eq!(recovery.operation_id, lease.op_id);
+    assert_eq!(
+        recovery.identity,
+        SandboxRotationIdentity::capture(&held.sandbox, &held.agents).unwrap()
+    );
+    assert_eq!(recovery.proof.as_ref(), &requested.proof);
+    let [conversation] = recovery.proof.conversations.as_slice() else {
+        panic!("recovery must retain exactly one live conversation");
     };
-    assert_eq!(identity.agents.len(), 1);
-    assert_eq!(identity.agents[0].agent_id, held.agents[0].id);
-    assert_eq!(identity.agents[0].conversation_id, "native-original");
+    assert_eq!(conversation.agent_id, held.agents[0].id);
+    assert_eq!(conversation.conversation_id, "native-original");
+    assert!(recovery.quiescence.is_none());
 }
 
 #[test]
@@ -196,7 +208,8 @@ fn terminal_only_recovery_requires_original_boot_and_provider_proof() {
     let requested = request(held.clone());
     assert!(requested.proof.conversations.is_empty());
     assert!(requested.proof.boot_id.is_some());
-    apply_unpublished_runtime_recovery(&held, &requested).unwrap();
+    let lease = recovery_fixture_lease(MajorOpKind::UpdateSandboxImage);
+    apply_unpublished_runtime_recovery(&held, &requested, lease.clone()).unwrap();
     for case in 0..4 {
         let mut changed = requested.clone();
         match case {
@@ -217,7 +230,7 @@ fn terminal_only_recovery_requires_original_boot_and_provider_proof() {
             _ => unreachable!(),
         }
         assert!(
-            apply_unpublished_runtime_recovery(&held, &changed).is_err(),
+            apply_unpublished_runtime_recovery(&held, &changed, lease.clone()).is_err(),
             "case {case}"
         );
     }

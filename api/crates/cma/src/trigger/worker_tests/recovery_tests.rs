@@ -246,9 +246,9 @@ async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
 
 #[tokio::test]
 async fn trigger_waits_for_pause_to_settle_before_reviving() {
-    use layer2_core::sandbox::SandboxLifecycleOperation;
-    use layer2_core::sandbox::SandboxPausePhase::{CaptureAndPublishCheckpoint, TeardownRuntime};
-    for pause_phase in [CaptureAndPublishCheckpoint, TeardownRuntime] {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let sandbox_id = SandboxId("sbx_inflight_pause".into());
         let harness = Harness::new(
             LaunchAuthorityClass::Visitor,
@@ -263,12 +263,19 @@ async fn trigger_waits_for_pause_to_settle_before_reviving() {
             SandboxStatus::Active,
             SandboxOrigin::Manual,
         );
-        sandbox.begin_pause(stamp(0), None).unwrap();
-        match sandbox.lifecycle.operation.as_mut() {
-            Some(SandboxLifecycleOperation::Pause { phase, .. }) => *phase = pause_phase,
-            _ => panic!("expected an admitted pause"),
-        }
-        assert_eq!(sandbox.can_cancel_pause(), pause_phase != TeardownRuntime);
+        let mut lease = ActiveOpLease::successor(
+            sandbox.operation_lease(),
+            "fixture-pause".into(),
+            MajorOpKind::PauseSandbox,
+            "fixture-worker".into(),
+            i64::try_from(layer2_core::seconds_from_rfc3339(&stamp(0)).unwrap() * 1_000).unwrap(),
+        )
+        .unwrap();
+        lease.phase = phase;
+        sandbox.status = SandboxStatus::Pausing;
+        sandbox.hydrate_operation_lease(Some(lease.clone()));
+        assert_eq!(sandbox.in_flight_operation(), Some(&lease));
+        assert_eq!(sandbox.can_cancel_pause(), phase == OpExecPhase::Executing);
         harness.driver.put_sandbox(sandbox.clone());
         harness.run(1).await;
         let waiting = harness.launch();
@@ -279,9 +286,13 @@ async fn trigger_waits_for_pause_to_settle_before_reviving() {
         assert_eq!(harness.driver.sandbox_value(&sandbox_id), sandbox);
         harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
             sandbox.status = SandboxStatus::Paused;
-            sandbox.runtime = None;
-            sandbox.lifecycle.operation = None;
+            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
         });
+        assert!(harness
+            .driver
+            .sandbox_value(&sandbox_id)
+            .in_flight_operation()
+            .is_none());
         harness.run(2).await;
         assert_eq!(harness.launch().state, LaunchState::SandboxPending);
         assert_eq!(
