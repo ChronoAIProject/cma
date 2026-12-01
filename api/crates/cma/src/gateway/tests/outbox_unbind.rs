@@ -22,7 +22,17 @@ use unbind::{ConnectionCustody, QualifiedUnbind, UnbindAuthority, UnbindFailure}
 const OWNER: &str = "fixture-organization";
 const GRANT: &str = "synthetic-owner-grant";
 const CHANNEL: &str = "/v1/channels/channel%2Ffixture?expected_version=17";
+const REQUALIFIED_CHANNEL: &str = "/v1/channels/channel%2Ffixture?expected_version=18";
 const CONNECTION: &str = "/v1/channel-connections/connection%2Ffixture";
+
+fn fixture_target() -> UnbindTarget {
+    UnbindTarget {
+        channel_id: "channel/fixture".into(),
+        connection_ref: "connection/fixture".into(),
+        binding_id: "binding-fixture".into(),
+        version: 17,
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Reply {
@@ -99,6 +109,15 @@ impl Peer {
         owner: &str,
         connection: ConnectionCustody,
     ) -> Result<String, UnbindFailure> {
+        self.unbind_requalified(owner, connection, None).await
+    }
+
+    async fn unbind_requalified(
+        &self,
+        owner: &str,
+        connection: ConnectionCustody,
+        requalified: Option<&UnbindTarget>,
+    ) -> Result<String, UnbindFailure> {
         let resource_owner = ResourceOwner::Organization {
             subject: SubjectId::new(owner),
         };
@@ -107,12 +126,7 @@ impl Peer {
             "unbind",
             "binding-fixture",
         );
-        let target = UnbindTarget {
-            channel_id: "channel/fixture".into(),
-            connection_ref: "connection/fixture".into(),
-            binding_id: "binding-fixture".into(),
-            version: 17,
-        };
+        let target = fixture_target();
         unbind::unbind_targets(
             &self.gateway,
             &self.connections,
@@ -123,6 +137,7 @@ impl Peer {
                 qualified_targets: &[QualifiedUnbind {
                     target: &target,
                     connection,
+                    requalified,
                 }],
             },
             std::slice::from_ref(&target),
@@ -221,10 +236,7 @@ async fn d3_outbox_202_conflict_and_wrong_owner_cannot_settle() {
             Reply::Gateway(202),
             UnbindFailure::Retry(AttemptError::ProofUnavailable),
         ),
-        (
-            Reply::Gateway(409),
-            UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
-        ),
+        (Reply::Gateway(409), UnbindFailure::VersionConflict),
         (
             Reply::Gateway(403),
             UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
@@ -252,6 +264,33 @@ async fn d3_outbox_202_conflict_and_wrong_owner_cannot_settle() {
         Err(UnbindFailure::Permanent(AttemptError::AuthorityMismatch))
     );
     peer.assert_calls(&[]);
+}
+
+#[tokio::test]
+async fn d3_outbox_requalifies_only_the_original_binding() {
+    let peer = Peer::start([
+        Reply::Gateway(409),
+        Reply::Gateway(204),
+        Reply::Gateway(204),
+    ])
+    .await;
+    assert_eq!(
+        peer.unbind(OWNER, ConnectionCustody::Exclusive).await,
+        Err(UnbindFailure::VersionConflict),
+    );
+    let mut current = fixture_target();
+    current.version = 18;
+    let mut replacement = current.clone();
+    replacement.binding_id = "replacement-binding".into();
+    assert_eq!(
+        peer.unbind_requalified(OWNER, ConnectionCustody::Exclusive, Some(&replacement))
+            .await,
+        Err(UnbindFailure::Permanent(AttemptError::AuthorityMismatch)),
+    );
+    peer.unbind_requalified(OWNER, ConnectionCustody::Exclusive, Some(&current))
+        .await
+        .unwrap();
+    peer.assert_calls(&[CHANNEL, REQUALIFIED_CHANNEL, CONNECTION]);
 }
 
 #[tokio::test]

@@ -16,6 +16,7 @@ pub(crate) enum UnbindFailure {
     Retry(AttemptError),
     Permanent(AttemptError),
     CustodyLost,
+    VersionConflict,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -29,6 +30,9 @@ pub(crate) enum ConnectionCustody {
 pub(crate) struct QualifiedUnbind<'a> {
     pub target: &'a UnbindTarget,
     pub connection: ConnectionCustody,
+    /// An independently verified revision of the same owner and binding after
+    /// the Gateway refused the recorded version. Unknown delivery keeps it absent.
+    pub requalified: Option<&'a UnbindTarget>,
 }
 
 pub(crate) struct UnbindAuthority<'a> {
@@ -86,9 +90,22 @@ pub(super) async fn unbind_targets(
 
     let mut qualified = BTreeMap::new();
     for proof in qualified_targets {
+        let version = match proof.requalified {
+            Some(current)
+                if current.channel_id == proof.target.channel_id
+                    && current.connection_ref == proof.target.connection_ref
+                    && current.binding_id == proof.target.binding_id
+                    && current.version > proof.target.version =>
+            {
+                current.version
+            }
+            Some(_) => return Err(Permanent(AttemptError::AuthorityMismatch)),
+            None => proof.target.version,
+        };
+        let qualified_target = (version, proof.connection);
         if qualified
-            .insert(proof.target, proof.connection)
-            .is_some_and(|custody| custody != proof.connection)
+            .insert(proof.target, qualified_target)
+            .is_some_and(|existing| existing != qualified_target)
         {
             return Err(Permanent(AttemptError::AuthorityMismatch));
         }
@@ -97,8 +114,9 @@ pub(super) async fn unbind_targets(
     let mut bindings = BTreeSet::new();
     let mut references = BTreeMap::new();
     for target in targets {
-        let connection = qualified
+        let (version, connection) = qualified
             .get(target)
+            .copied()
             .ok_or(Retry(AttemptError::ProofUnavailable))?;
         if !valid_channel(&target.channel_id, target.version)
             || super::connections::reference(&target.connection_ref).is_err()
@@ -107,8 +125,8 @@ pub(super) async fn unbind_targets(
             return Err(Permanent(AttemptError::InvalidPayload));
         }
         if channels
-            .insert(target.channel_id.as_str(), target.version)
-            .is_some_and(|v| v != target.version)
+            .insert(target.channel_id.as_str(), version)
+            .is_some_and(|v| v != version)
         {
             return Err(Permanent(AttemptError::InvalidPayload));
         }
@@ -116,14 +134,14 @@ pub(super) async fn unbind_targets(
         references
             .entry(target.connection_ref.as_str())
             .and_modify(|custody| {
-                if *connection == ConnectionCustody::Shared {
+                if connection == ConnectionCustody::Shared {
                     *custody = ConnectionCustody::Shared;
                 }
             })
-            .or_insert(*connection);
+            .or_insert(connection);
     }
 
-    for (channel, version) in channels {
+    for (&channel, &version) in &channels {
         if !is_current() {
             return Err(CustodyLost);
         }
@@ -131,6 +149,9 @@ pub(super) async fn unbind_targets(
             .delete_channel(grant.expose(), resource_owner, channel, version)
             .await
             .map_err(transport)?;
+        if reply.status() == StatusCode::CONFLICT {
+            return Err(UnbindFailure::VersionConflict);
+        }
         exact_delete(reply).await?;
     }
     for (id, custody) in &references {
@@ -149,8 +170,14 @@ pub(super) async fn unbind_targets(
     if !is_current() {
         return Err(CustodyLost);
     }
-    let evidence = serde_json::to_vec(&(effect_key.as_str(), resource_owner, bindings, references))
-        .map_err(|_| Permanent(AttemptError::InvalidPayload))?;
+    let evidence = serde_json::to_vec(&(
+        effect_key.as_str(),
+        resource_owner,
+        bindings,
+        channels,
+        references,
+    ))
+    .map_err(|_| Permanent(AttemptError::InvalidPayload))?;
     Ok(format!("{:x}", Sha256::digest(evidence)))
 }
 
