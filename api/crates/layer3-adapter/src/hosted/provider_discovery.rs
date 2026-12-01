@@ -11,11 +11,12 @@ pub(super) struct AttachmentMutation {
     issued: BTreeMap<AgentSlot, (u64, u64)>,
     active: Vec<AttachmentReservation>,
     pub(super) dispatch: Arc<NativeHttpObservation>,
+    pub(super) routed_dispatch: AtomicBool,
 }
 
 impl Drop for AttachmentMutation {
     fn drop(&mut self) {
-        if self.dispatch.request_started() {
+        if self.dispatch.request_started() || self.routed_dispatch.load(Ordering::Acquire) {
             for (_, dispatched) in &self.active {
                 dispatched.store(true, Ordering::Release);
             }
@@ -131,6 +132,7 @@ impl ProviderHostedControlTransport {
             issued,
             active,
             dispatch: Arc::new(NativeHttpObservation::default()),
+            routed_dispatch: AtomicBool::new(false),
         })
     }
 

@@ -2,6 +2,7 @@
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
@@ -37,15 +38,23 @@ impl ProviderHostedControlTransport {
             .await?;
         let dispatch = attachment.dispatch.clone();
         let receipt = match self
-            .mutation_receipt(handle, mutation, provenance, &dispatch)
+            .mutation_receipt(
+                handle,
+                mutation,
+                provenance,
+                &dispatch,
+                &attachment.routed_dispatch,
+            )
             .await
         {
             Ok(receipt) => receipt,
             Err(error) => {
-                if !dispatch.request_started()
+                if (!dispatch.request_started()
+                    && !attachment.routed_dispatch.load(Ordering::Acquire))
                     || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
                 {
                     dispatch.clear();
+                    attachment.routed_dispatch.store(false, Ordering::Release);
                     self.forget_unadmitted_attachment(handle, &mut attachment)
                         .await;
                 }
@@ -74,16 +83,20 @@ impl ProviderHostedControlTransport {
         mutation: &HostedMutation,
         provenance: &crate::wire::v4::MutationProvenance,
         dispatch: &Arc<NativeHttpObservation>,
+        routed_dispatch: &AtomicBool,
     ) -> crate::Result<HostedMutationReceipt> {
         if let Some(router) = &self.owner_router {
             if let Some(request) = mutation.control_request() {
-                dispatch.record_request_started();
-                if let Some(response) = router.route_v4(handle, &request).await {
-                    let receipt = HostedMutationReceipt::from(response?);
+                if let Some(response) = router
+                    .route_v4_with_dispatch(handle, &request, routed_dispatch)
+                    .await
+                {
+                    let response = response?;
+                    routed_dispatch.store(true, Ordering::Release);
+                    let receipt = HostedMutationReceipt::from(response);
                     control_correlation::validate_mutation(mutation, &receipt)?;
                     return Ok(receipt);
                 }
-                dispatch.clear();
             }
         }
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {

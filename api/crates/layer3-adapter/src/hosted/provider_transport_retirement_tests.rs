@@ -357,3 +357,41 @@ async fn overlapping_attachment_refusals_keep_only_potentially_sent_orders() {
         }
     }
 }
+
+#[tokio::test]
+async fn missing_owner_router_releases_same_origin_attachment_orders() {
+    use crate::owner_control::OwnerControlRoute;
+    use crate::wire::v4::{CredentialPlan, PrepareAgentResourcesPayload};
+
+    let provider = listener().await;
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{}", provider.local_addr().unwrap()),
+        "fixture",
+    ))
+    .unwrap()
+    .with_owner_router(OwnerControlRoute::new("fixture"));
+    let handle = RuntimeHandle::new("runtime-one");
+    let (open, receipt) = super::super::open::open_fixture();
+    for attempt in 0..=super::super::binding::ATTACHMENT_OPERATION_HISTORY {
+        let mutation = HostedMutation::PrepareResources(FencedRequest::new_v4(
+            open.authority_fence,
+            PrepareAgentResourcesPayload {
+                rt_op_id: format!("{attempt:064x}"),
+                credential: CredentialPlan {
+                    value: crate::RuntimeCredential::new("fixture"),
+                    custody_generation: Some(1),
+                    github_route: None,
+                },
+                resources: open.request.resources.clone(),
+                conversation_id: receipt.receipt.conversation_id.clone(),
+                launch: open.request.launch.clone(),
+            },
+            open.provenance.clone().unwrap(),
+        ));
+        assert!(matches!(
+            transport.exchange_mutation(&handle, &mutation).await,
+            Err(AdapterError::Unavailable(_))
+        ));
+    }
+    assert!(transport.state.lock().await.attachment_order.is_empty());
+}
