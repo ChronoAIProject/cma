@@ -1,7 +1,9 @@
 //! Do not strand a newly claimed connection lease after known-aborted publication.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{
+    execution_authority, AgentPlacementTarget, ScopedCandidate, WorkScope,
+};
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkPublicationParents, SandboxStoreError,
 };
@@ -16,7 +18,7 @@ const MAX_RELEASE_RETRIES: usize = 8;
 
 /// Unknown transaction commit results do not prove that the commit aborted;
 /// releasing their lease could race with a background commit. Their recovery is
-/// bounded by the 150s claim cap on `PublishConnection` / `DispatchFirstMessage`.
+/// bounded by the 150s claim cap on `PublishConnection`.
 pub(super) fn is_ambiguous_commit(error: &SandboxStoreError) -> bool {
     matches!(
         error,
@@ -52,21 +54,29 @@ impl AgentWorker {
         {
             return Ok(false);
         }
-        let coordinator = self
-            .config
-            .ownership
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
         let placement = AgentPlacementTarget {
             agent_id: observed.agent_id.clone(),
             sandbox_id: candidate.sandbox_id.clone(),
         };
-        let Some(authority) = coordinator
-            .acquire_target(&placement)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(false);
+        // The routed sweep has already acquired the exact placement. Never
+        // substitute a fresh epoch for a stale or differently scoped execution.
+        let authority = match execution_authority() {
+            Some(authority) => authority,
+            None => {
+                let coordinator = self
+                    .config
+                    .ownership
+                    .as_ref()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                let Some(authority) = coordinator
+                    .acquire_target(&placement)
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                else {
+                    return Ok(false);
+                };
+                authority
+            }
         };
         if authority.placement_target() != Some(&placement)
             || authority.token.agent_id != observed.agent_id
@@ -76,6 +86,9 @@ impl AgentWorker {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent recovery receiver has different placement",
             ));
+        }
+        if !authority.is_current() {
+            return Ok(false);
         }
         let target = LiveAgentTarget {
             agent_id: observed.agent_id.clone(),
@@ -149,10 +162,6 @@ impl AgentWorker {
         match claimed.work.step {
             AgentWorkStep::PublishConnection => self
                 .retry_connection_publication(claimed, now)
-                .await
-                .or(Err(error)),
-            AgentWorkStep::DispatchFirstMessage => self
-                .release_stranded_dispatch_claim(claimed, now)
                 .await
                 .or(Err(error)),
             _ => Err(error),
