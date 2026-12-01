@@ -387,3 +387,26 @@ fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
 #[cfg(test)]
 #[path = "workspace_source_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+pub(crate) async fn restart_after_writer_release(
+    config: &crate::config::RuntimeConfig,
+) -> std::sync::Arc<crate::supervisor::Supervisor> {
+    use std::time::Duration;
+
+    use crate::{supervisor::Supervisor, writer_fence::SupervisorBoundary};
+
+    // The old Supervisor's SQLite worker releases custody on its own thread.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
+                Err(error) if error.code == "mutation_ledger_writer_held" => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                result => return result.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("old SQLite worker released runtime ledger custody")
+}

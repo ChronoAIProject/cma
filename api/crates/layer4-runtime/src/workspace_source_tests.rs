@@ -412,13 +412,17 @@ impl RecoveryFixture {
             server.abort();
             assert!(server.await.unwrap_err().is_cancelled());
         }
-        drop(self.runtime.take());
-        let runtime = crate::supervisor::Supervisor::start(
-            self.config.clone(),
-            crate::writer_fence::SupervisorBoundary::default(),
-        )
-        .await
-        .unwrap();
+        let runtime = if let Some(previous) = self.runtime.take() {
+            drop(previous);
+            restart_after_writer_release(&self.config).await
+        } else {
+            crate::supervisor::Supervisor::start(
+                self.config.clone(),
+                crate::writer_fence::SupervisorBoundary::default(),
+            )
+            .await
+            .unwrap()
+        };
         let auth = crate::control_auth::ControlAuth::from_token("1".repeat(64)).unwrap();
         let router = crate::link::router(runtime.clone()).layer(
             axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
