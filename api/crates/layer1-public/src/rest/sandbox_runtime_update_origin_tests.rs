@@ -1,7 +1,6 @@
 use super::*;
 use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
 use layer2_core::profiles::EnvironmentVariable;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::SandboxRuntimeImageOrigin::{ManagedMachine, UserSelected};
 use layer3_adapter::PinnedReleasedRuntime;
 
@@ -142,17 +141,8 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     initial.credential.key_generation = 0;
     initial.credential.delivered = false;
     initial.credential.current = None;
+    initial.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
     initial.revision = 1;
-    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-    let lease = ActiveOpLease::successor(
-        None,
-        "fixture-shared-desktop".into(),
-        MajorOpKind::ProvisionSandbox,
-        "fixture-worker".into(),
-        now_ms,
-    )
-    .unwrap();
-    initial.hydrate_operation_lease(Some(lease));
     let name = SandboxAdmissionName::Exact(initial.name.clone());
     let admission = SandboxAdmission::new(initial, name, 4, NOW.into()).unwrap();
     shared_desktop.revision = 2;

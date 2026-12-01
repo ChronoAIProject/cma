@@ -1,7 +1,5 @@
 use super::*;
-use layer2_core::sandbox::{
-    RuntimeBinding, SandboxRuntimeUpdateService, SandboxWorkState, TypedFailure,
-};
+use layer2_core::sandbox::{RuntimeBinding, SandboxRuntimeUpdateService, TypedFailure};
 const PATH: &str = "/api/v1/sandboxes/sbx_update/runtime-update";
 
 #[path = "sandbox_retained_recovery_tests.rs"]
@@ -59,7 +57,7 @@ pub(in crate::rest) fn native_runtime_update_sandbox(
     });
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work = SandboxWorkState::settled(NOW.into());
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     sandbox.validate().unwrap();
     sandbox
 }
