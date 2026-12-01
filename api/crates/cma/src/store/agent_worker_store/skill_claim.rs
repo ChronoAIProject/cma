@@ -45,7 +45,43 @@ fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
     };
     let ready = as_date("$work_ready_at");
     let expiry = as_date("$work_lease_expires_at");
+    let matching_settlement = doc! {"$and": [
+        {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+        {"$ne": ["$op_lease.op_id", ""]},
+        {"$eq": [{"$type": "$agent_settled_operation"}, "object"]},
+        {"$eq": ["$agent_settled_operation.operation_id", "$op_lease.op_id"]},
+        {"$in": [{"$type": "$agent_settled_operation.op_fence"}, ["int", "long"]]},
+        {"$eq": ["$agent_settled_operation.op_fence", "$op_lease.op_fence"]},
+    ]};
+    let settled_lease = doc! {"$and": [
+        {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+        {"$gt": ["$op_lease.op_fence", 0]},
+        {"$or": [
+            {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1]},
+            matching_settlement,
+        ]},
+    ]};
+    let available_custody = doc! {"$or": [
+        {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
+        {"$cond": [
+            {"$eq": [{"$type": "$op_lease"}, "object"]},
+            settled_lease,
+            false,
+        ]},
+    ]};
     let skills = "$record.work.live_skills";
+    let pending_skill = doc! {"$let": {
+        "vars": {"skill": {"$cond": [
+            {"$isArray": skills}, {"$arrayElemAt": [skills, -1]}, Bson::Null,
+        ]}},
+        "in": {"$and": [
+            {"$eq": ["$$skill.status", "pending"]},
+            {"$eq": [{"$type": "$$skill.origin.operation_id"}, "string"]},
+            {"$ne": ["$$skill.origin.operation_id", ""]},
+            {"$in": [{"$type": "$$skill.origin.originating_fence"}, ["int", "long"]]},
+            {"$gt": ["$$skill.origin.originating_fence", 0]},
+        ]},
+    }};
     doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
         "status": "ready",
@@ -55,46 +91,14 @@ fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
         "channel_reuse_cleanup_execution": {"$exists": false},
         "$expr": {"$and": [
             {"$eq": [{"$type": "$status"}, "string"]},
-            {"$or": [
-                {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
-                {"$cond": [
-                    {"$eq": [{"$type": "$op_lease"}, "object"]},
-                    {"$and": [
-                        {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
-                        {"$gt": ["$op_lease.op_fence", 0]},
-                        {"$or": [
-                            {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1]},
-                            {"$and": [
-                                {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
-                                {"$ne": ["$op_lease.op_id", ""]},
-                                {"$eq": [{"$type": "$agent_settled_operation"}, "object"]},
-                                {"$eq": ["$agent_settled_operation.operation_id", "$op_lease.op_id"]},
-                                {"$in": [{"$type": "$agent_settled_operation.op_fence"}, ["int", "long"]]},
-                                {"$eq": ["$agent_settled_operation.op_fence", "$op_lease.op_fence"]},
-                            ]},
-                        ]},
-                    ]},
-                    false,
-                ]},
-            ]},
+            available_custody,
             {"$ne": [ready.clone(), Bson::Null]},
             {"$lte": [ready, "$$NOW"]},
             {"$or": [
                 {"$in": [{"$type": "$work_lease_expires_at"}, ["missing", "null"]]},
                 {"$and": [{"$ne": [expiry.clone(), Bson::Null]}, {"$lte": [expiry, "$$NOW"]}]},
             ]},
-            {"$let": {
-                "vars": {"skill": {"$cond": [
-                    {"$isArray": skills}, {"$arrayElemAt": [skills, -1]}, Bson::Null,
-                ]}},
-                "in": {"$and": [
-                    {"$eq": ["$$skill.status", "pending"]},
-                    {"$eq": [{"$type": "$$skill.origin.operation_id"}, "string"]},
-                    {"$ne": ["$$skill.origin.operation_id", ""]},
-                    {"$in": [{"$type": "$$skill.origin.originating_fence"}, ["int", "long"]]},
-                    {"$gt": ["$$skill.origin.originating_fence", 0]},
-                ]},
-            }},
+            pending_skill,
         ]},
     }
 }
