@@ -152,6 +152,7 @@ pub(crate) fn assess(
     if let Some(latency) = rule.latency {
         checks.push(latency_check(
             &evidence,
+            "e2e",
             latency.start,
             latency.end,
             latency.cap_ms,
@@ -225,29 +226,35 @@ fn mark(mark: Mark) -> &'static str {
     }
 }
 
-fn latency_check(e: &Evidence<'_>, start: Mark, end: Mark, cap: Option<u64>) -> Check {
+pub(super) fn latency_check(
+    e: &Evidence<'_>,
+    name: &'static str,
+    start: Mark,
+    end: Mark,
+    cap: Option<u64>,
+) -> Check {
     let start = e.event(mark(start))?;
     let end_event = e.event(mark(end))?;
-    let measure = observe(e.result.sample.measurements.get("e2e"), "e2e")?;
-    require(&measure.start == start, "e2e_start")?;
+    let measure = observe(e.result.sample.measurements.get(name), name)?;
+    require(&measure.start == start, name)?;
     if end == Mark::TurnInterruptedAndReady {
         let ready = e.event("agent_ready")?;
         let other = if &measure.end == end_event {
             ready
         } else {
-            require(&measure.end == ready, "e2e_end")?;
+            require(&measure.end == ready, name)?;
             end_event
         };
         let order = sample_latency(&other.at, &measure.end.at, e.clocks)
-            .map_err(|_| Rejection::Contradicted("e2e_end"))?;
-        require(order.upper_ns >= 0, "e2e_end")?;
+            .map_err(|_| Rejection::Contradicted(name))?;
+        require(order.upper_ns >= 0, name)?;
         if order.lower_ns < 0 {
             return Err(Rejection::Missing("later_interrupt_terminal"));
         }
     } else {
-        require(&measure.end == end_event, "e2e_end")?;
+        require(&measure.end == end_event, name)?;
     }
-    let ns = e.ns("e2e")?;
+    let ns = e.ns(name)?;
     if let Some(cap) = cap {
         require(ns <= u128::from(cap) * 1_000_000, "operation_cap")?;
     }

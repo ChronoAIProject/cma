@@ -1,5 +1,6 @@
 use super::{
-    assessment::{verdict, Evidence},
+    assessment::{latency_check, verdict, Evidence},
+    catalog::Mark,
     predicates::{observe, require, Check, Rejection},
 };
 use crate::alv2::{evidence::sample_latency, reconcile, types::*};
@@ -232,9 +233,12 @@ fn turn_interrupt(e: &Evidence<'_>, variant: &str) -> Check {
     e.event("next_turn_completed")?;
     if variant == "turn_mid_tool_interrupt" {
         e.flag_is("tool_active_before", true)?;
-        require(
-            e.ns("interrupt")? <= 1_500_000_000,
-            "interrupt_fault_terminal",
+        latency_check(
+            e,
+            "interrupt",
+            Mark::InterruptDispatch,
+            Mark::TurnInterruptedAndReady,
+            Some(1_500),
         )?;
     }
     Ok(())
@@ -358,9 +362,6 @@ fn gateway(e: &Evidence<'_>) -> Check {
                 .all(|binding| binding == &target || active_after.contains(binding)),
         "only_target_binding_changed",
     )?;
-    let added = active_after
-        .iter()
-        .filter(|binding| !active_before.contains(binding));
     if routed {
         let permitted = ids(after, "permitted_new_target_ids")?;
         let replacement = e.event("permitted_route_observed")?;
@@ -372,13 +373,24 @@ fn gateway(e: &Evidence<'_>) -> Check {
             replacement.witness.artifact.locator.as_ref(),
             "permitted_target_identity",
         )?;
-        require(
-            added.count() == 1 && permitted.contains(&FactItem::Id(target.clone())),
-            "permitted_gateway_replacement",
-        )
+        let target = FactItem::Id(target.clone());
+        require(permitted.contains(&target), "permitted_gateway_replacement")?;
+        gateway_binding_additions(active_before, active_after, Some(&target))
     } else {
-        require(added.count() == 0, "unexpected_gateway_binding")
+        gateway_binding_additions(active_before, active_after, None)
     }
+}
+
+pub(super) fn gateway_binding_additions(
+    before: &[FactItem],
+    after: &[FactItem],
+    permitted_replacement: Option<&FactItem>,
+) -> Check {
+    let additions = after.iter().filter(|binding| !before.contains(binding));
+    require(
+        additions.eq(permitted_replacement),
+        "unexpected_gateway_binding",
+    )
 }
 
 fn ids<'a>(record: &'a Reconcile, key: &'static str) -> Result<&'a [FactItem], Rejection> {

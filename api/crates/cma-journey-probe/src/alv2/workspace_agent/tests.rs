@@ -185,6 +185,9 @@ fn agent_stop_restart_requires_same_context_and_settlement() {
 
 #[test]
 fn gateway_unbind_compares_actual_target_identity() {
+    use super::row_checks::gateway_binding_additions;
+    use crate::alv2::types::{FactItem, Id};
+
     let before = ids(&["old", "control"]);
     let after = ids(&["control"]);
     let connections = ids(&["shared-connection"]);
@@ -223,6 +226,28 @@ fn gateway_unbind_compares_actual_target_identity() {
     assert_eq!(
         gateway_unbind(&evidence),
         Err(Rejection::Contradicted("actual_signed_ingress_on_target"))
+    );
+
+    let binding = |id| FactItem::Id(Id::new(id).unwrap());
+    let control = binding("control");
+    let old = binding("old");
+    let replacement = binding("replacement");
+    let before = [old, control.clone()];
+    assert_eq!(
+        gateway_binding_additions(
+            &before,
+            &[control.clone(), replacement.clone()],
+            Some(&replacement),
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        gateway_binding_additions(
+            &before,
+            &[control, binding("unrelated")],
+            Some(&replacement)
+        ),
+        Err(Rejection::Contradicted("unexpected_gateway_binding"))
     );
 }
 
