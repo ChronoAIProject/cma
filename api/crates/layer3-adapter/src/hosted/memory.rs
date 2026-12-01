@@ -18,7 +18,10 @@ use crate::{
 mod state;
 use authority::{MutationLedger, MutationScope};
 pub use state::InMemoryRuntimeSnapshot;
-use state::{channel, memory_observation, refused, require_credential, CredentialRequests};
+use state::{
+    channel, memory_observation, refused, require_credential, CredentialRequests,
+    InstallSkillRequests, LostLifecycleResponses,
+};
 #[path = "memory_authority.rs"]
 mod authority;
 #[path = "memory_bootstrap.rs"]
@@ -72,10 +75,10 @@ pub struct InMemoryHostedBackend {
     retained_homes: Arc<Mutex<BTreeMap<String, MemoryRuntime>>>,
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
     credential_requests: Arc<OnceLock<CredentialRequests>>,
+    install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
-    #[cfg(test)]
-    lost_lifecycle_responses: Arc<StdMutex<BTreeSet<String>>>,
+    lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
     corrupt_install_receipt: Arc<AtomicBool>,
     corrupt_capture_digest: Arc<AtomicBool>,
     inventory_unavailable: Arc<AtomicBool>,
@@ -439,6 +442,9 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::InstallSkillRequest,
     ) -> crate::Result<lifecycle::InstallSkillResponse> {
+        if let Some(observation) = self.install_skill_requests.get() {
+            observation.record(handle, request);
+        }
         self.mutate(
             handle,
             MutationScope::agent(request, &request.request.install.agent_id)?,

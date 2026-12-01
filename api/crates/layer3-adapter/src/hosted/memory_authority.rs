@@ -198,14 +198,6 @@ impl MutationLedger {
 }
 
 impl InMemoryHostedBackend {
-    #[cfg(test)]
-    pub(in crate::hosted) fn lose_next_lifecycle_response(&self, rt_op_id: &str) {
-        self.lost_lifecycle_responses
-            .lock()
-            .expect("in-memory lifecycle lost-response queue lock")
-            .insert(rt_op_id.to_owned());
-    }
-
     pub(super) async fn mutate<P, R>(
         &self,
         handle: &RuntimeHandle,
@@ -289,17 +281,18 @@ impl InMemoryHostedBackend {
         // its runtime without borrowing the admission state.
         let fingerprint = envelope.request.fingerprint()?;
         let mut ledger = std::mem::take(&mut runtime.ledger);
+        let mut executed = false;
         let receipt = ledger.execute(admission, fingerprint, || {
+            executed = true;
             effect(runtime, &envelope.request)
         });
         runtime.ledger = ledger;
-        #[cfg(test)]
-        if receipt.is_ok()
+        if executed
+            && receipt.is_ok()
             && self
                 .lost_lifecycle_responses
-                .lock()
-                .expect("in-memory lifecycle lost-response queue lock")
-                .remove(envelope.request.rt_op_id())
+                .get()
+                .is_some_and(|losses| losses.take(handle, envelope.request.rt_op_id()))
         {
             return Err(AdapterError::Unavailable(
                 "runtime lifecycle response lost after effect".into(),
