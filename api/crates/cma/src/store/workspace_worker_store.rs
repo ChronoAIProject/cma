@@ -9,7 +9,7 @@ use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{Sandbox, Workspace};
+use layer2_core::sandbox::{Sandbox, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 
@@ -30,6 +30,21 @@ type DueKey = (String, WorkspaceId);
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
+    async fn settle_paused_workspace_work(
+        &self,
+        workspace: &Workspace,
+        at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        match self
+            .commit_workspace_removal(&workspace.id, &workspace.owner, at, Some(workspace))
+            .await
+        {
+            Ok(result) => Ok(result.status == WorkspaceStatus::Removed),
+            Err(SandboxStoreError::WorkspaceRemovalSandboxPaused) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn publish_workspace_initialization(
         &self,
         claimed: &Workspace,

@@ -258,6 +258,7 @@ pub(super) async fn apply_removal(
     id: &WorkspaceId,
     owner: &SubjectId,
     now: &str,
+    claimed: Option<&Workspace>,
     session: &mut mongodb::ClientSession,
 ) -> Result<Workspace, ApplyError> {
     let document = store
@@ -271,20 +272,30 @@ pub(super) async fn apply_removal(
     if &workspace.owner != owner {
         return Err(ApplyError::Domain(SandboxStoreError::NotFound));
     }
-    if matches!(
-        workspace.status,
-        WorkspaceStatus::Removing | WorkspaceStatus::Removed
-    ) {
+    if workspace.status == WorkspaceStatus::Removed {
         return Ok(workspace);
     }
-    lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
+    let removing = workspace.status == WorkspaceStatus::Removing;
+    if claimed.is_some_and(|claim| {
+        !removing || !super::work_lease_update::workspace_matches(Some(&workspace), claim)
+    }) {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     let parent_row = store
         .sandboxes
         .find_one(doc! { "_id": workspace.sandbox_id.as_str() })
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
+        .map_err(ApplyError::Driver)?;
+    if removing
+        && parent_row
+            .as_ref()
+            .and_then(|row| row.get_str("status").ok())
+            != Some("paused")
+    {
+        return Ok(workspace);
+    }
+    let parent_row = parent_row.ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
     let parent = read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
     if parent.owner != *owner {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
@@ -300,7 +311,6 @@ pub(super) async fn apply_removal(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
 
-    lock_workspace(store, &workspace, session).await?;
     let children_terminal = validate_removal_children(store, &workspace, session).await?;
     let paused = if parent.status == SandboxStatus::Paused {
         let home_retained = parent
@@ -315,6 +325,9 @@ pub(super) async fn apply_removal(
             .and_then(|value| u64::try_from(value).ok())
             .filter(|fence| *fence > 0);
         let Some(op_fence) = current_fence.filter(|_| children_terminal && home_retained) else {
+            if removing {
+                return Ok(workspace);
+            }
             return Err(ApplyError::Domain(
                 SandboxStoreError::WorkspaceRemovalSandboxPaused,
             ));
@@ -326,12 +339,6 @@ pub(super) async fn apply_removal(
     } else {
         None
     };
-    workspace
-        .transition(WorkspaceStatus::Removing, now.to_string(), None)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::Remove, now.to_string());
     let previous: Option<ActiveOpLease> = document
         .get("op_lease")
         .filter(|lease| !matches!(lease, Bson::Null))
@@ -339,6 +346,22 @@ pub(super) async fn apply_removal(
         .map(mongodb::bson::deserialize_from_bson)
         .transpose()
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    if removing && previous.is_none() {
+        return Ok(workspace);
+    }
+    lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
+    lock_workspace(store, &workspace, claimed, session).await?;
+    use super::workspace_admission::commit::settle_paused_workspace_removal;
+    if let (true, Some(parent), Some(lease)) = (removing, &paused, &previous) {
+        return settle_paused_workspace_removal(store, session, workspace, lease, parent, now)
+            .await;
+    }
+    workspace
+        .transition(WorkspaceStatus::Removing, now.to_string(), None)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    workspace
+        .work
+        .schedule(WorkspaceWorkStep::Remove, now.to_string());
     let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(
@@ -369,10 +392,8 @@ pub(super) async fn apply_removal(
     {
         PreemptionOutcome::Applied { fence } if fence == lease.op_fence => match paused {
             Some(parent) => {
-                super::workspace_admission::commit::settle_paused_workspace_removal(
-                    store, session, workspace, &lease, &parent, now,
-                )
-                .await
+                settle_paused_workspace_removal(store, session, workspace, &lease, &parent, now)
+                    .await
             }
             None => Ok(workspace),
         },
@@ -383,12 +404,19 @@ pub(super) async fn apply_removal(
 async fn lock_workspace(
     store: &MongoSandboxStore,
     workspace: &Workspace,
+    claim: Option<&Workspace>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
+    let mut filter = workspace_removal_filter(workspace)?;
+    if let Some(claimed) = claim {
+        let custody =
+            super::work_claim_authority::workspace_claim(claimed).map_err(ApplyError::Domain)?;
+        filter = doc! {"$and": [filter, custody]};
+    }
     let locked = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(workspace_removal_filter(workspace)?),
+            crate::store::work_schema::query(filter),
             doc! { "$inc": { "removal_lock_fence": 1_i64 } },
         )
         .session(session)

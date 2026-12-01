@@ -18,6 +18,15 @@ pub struct WorkspacePreparationCompletion {
 /// Durable workspace lifecycle discovery and lease fencing.
 #[async_trait]
 pub trait WorkspaceWorkerStore: Send + Sync {
+    /// Convert an in-flight removal when the persisted parent proves it is offline.
+    async fn settle_paused_workspace_work(
+        &self,
+        _workspace: &Workspace,
+        _at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
     /// Publish a verified initialization and its event under the same operation.
     async fn publish_workspace_initialization(
         &self,

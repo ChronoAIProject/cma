@@ -105,6 +105,9 @@ impl WorkspaceWorker {
             if parent.retirement_archive_pending() {
                 return Err(SandboxStoreError::Conflict);
             }
+            if self.settle_paused_removal(&parent, &workspace, now).await? {
+                return Ok(());
+            }
         }
         match workspace.work.step {
             WorkspaceWorkStep::Prepare => self.prepare(workspace, now).await,

@@ -124,6 +124,21 @@ pub(super) fn removal_parent_blocker(
 }
 
 impl WorkspaceWorker {
+    pub(super) async fn settle_paused_removal(
+        &self,
+        parent: &Sandbox,
+        workspace: &Workspace,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        if parent.status != SandboxStatus::Paused || parent.owner != workspace.owner {
+            return Ok(false);
+        }
+        self.dependencies
+            .store
+            .settle_paused_workspace_work(workspace, rfc3339_at(now))
+            .await
+    }
+
     pub(super) async fn remove_child_agents(
         &self,
         workspace: &Workspace,

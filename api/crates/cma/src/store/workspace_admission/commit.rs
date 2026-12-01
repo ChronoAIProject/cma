@@ -190,4 +190,69 @@ impl MongoSandboxStore {
         }
         Err(exhausted("workspace admission", last_transient))
     }
+    pub(in crate::store) async fn commit_workspace_removal(
+        &self,
+        id: &WorkspaceId,
+        owner: &SubjectId,
+        now: String,
+        claimed: Option<&Workspace>,
+    ) -> Result<Workspace, SandboxStoreError> {
+        let mut last_transient = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            retry_delay(attempt).await;
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            if let Err(error) = start_transaction(&mut session).await {
+                if is_transient(&error) {
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                return Err(SandboxStoreError::Unavailable(error.to_string()));
+            }
+            let workspace = match apply_removal(self, id, owner, &now, claimed, &mut session).await
+            {
+                Ok(workspace) => workspace,
+                Err(ApplyError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
+                    if is_transient(&error) =>
+                {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                Err(ApplyError::Retry(error)) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                Err(ApplyError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => return Ok(workspace),
+                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
+                CommitOutcome::Unknown(error) => {
+                    return if reconcile_workspace(self, &workspace).await? {
+                        Ok(workspace)
+                    } else {
+                        Err(SandboxStoreError::Unavailable(format!(
+                            "workspace removal admission commit remained unknown: {error}"
+                        )))
+                    };
+                }
+                CommitOutcome::Failed(error) => {
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            }
+        }
+        Err(exhausted("workspace removal admission", last_transient))
+    }
 }
