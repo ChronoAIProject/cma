@@ -9,7 +9,9 @@ const FOURTH: &str = "2026-09-05T00:04:00Z";
 
 async fn full_history() -> Fixture {
     let mut f = Fixture::new(100).await;
-    let kind = fixture::retained_failure(f.agent.work.step.operation_name(), "runtime_unavailable");
+    let stop = f.agent.operation_lease().unwrap();
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+    let kind = fixture::retained_failure("close_process", "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
@@ -48,11 +50,13 @@ async fn proposal(f: &Fixture, at: &str, due: &str, ledger: bool) -> AgentWorkMu
     } else {
         plan_agent_runtime_startup_hold_retry
     };
+    let lease = f.agent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
     plan(
         &f.agent,
         tail.as_ref(),
-        "worker",
-        f.agent.work.lease.as_ref().unwrap().fence,
+        &lease.owner_member,
+        lease.op_fence,
         at,
         due,
     )
@@ -114,7 +118,18 @@ async fn startup_hold_reserves_one_tail_reuses_metadata_and_appends_after_ledger
                 Some(expected.clone())
             );
             assert_eq!(expected.status, original.status);
-            assert_eq!(expected.work.step, original.work.step);
+            let original_stop = original.operation_lease().unwrap();
+            let claimed_stop = f.agent.operation_lease().unwrap();
+            let retried_stop = expected.operation_lease().unwrap();
+            assert_eq!(retried_stop, claimed_stop);
+            assert_eq!(retried_stop.op_kind, original_stop.op_kind);
+            assert_eq!(retried_stop.op_id, original_stop.op_id);
+            assert_eq!(
+                retried_stop.originating_fence(),
+                original_stop.originating_fence()
+            );
+            assert_eq!(retried_stop.deadline_at_ms, original_stop.deadline_at_ms);
+            assert!(retried_stop.op_fence > original_stop.op_fence);
             assert_eq!(expected.work.receipts, original.work.receipts);
             assert_eq!(
                 expected.work.attempts,
