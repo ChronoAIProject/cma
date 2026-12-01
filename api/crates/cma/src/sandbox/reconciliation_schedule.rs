@@ -223,6 +223,7 @@ impl SandboxReconciler {
             attempt.start(current.phase);
             dispatched = true;
             let binding_step = current.phase == Phase::Bindings;
+            let routed_binding_page = view.is_some() && current.phase == Phase::Authority;
             let fence = *orphan_fence;
             let step = async {
                 let run = current.step(self, now, view.as_deref(), fence, shutdown);
@@ -236,11 +237,17 @@ impl SandboxReconciler {
                     (None, _) => run.await,
                 }
             };
-            let operation = tokio::time::timeout_at(deadline, step);
-            let result = if binding_step {
-                layer3_adapter::binding_diagnostics::scope(deadline, operation).await
+            let result = if routed_binding_page {
+                // Scoped adoption bounds admission and drains its admitted
+                // bindings. The ordinary per-item timeout would cancel that drain.
+                Ok(step.await)
             } else {
-                operation.await
+                let operation = tokio::time::timeout_at(deadline, step);
+                if binding_step {
+                    layer3_adapter::binding_diagnostics::scope(deadline, operation).await
+                } else {
+                    operation.await
+                }
             };
             match result {
                 Ok(Ok(items)) => attempt.record(items),
