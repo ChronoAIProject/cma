@@ -1,5 +1,5 @@
 import { createParser, type EventSourceMessage } from 'eventsource-parser';
-import { ProtocolError } from '../errors.js';
+import { ProtocolError, TransportError } from '../errors.js';
 import { raceWithAbortSignal } from '../http.js';
 import { retainedOutputAvailability } from '../agents/retained-output.js';
 import { record, text } from '../schema.js';
@@ -35,21 +35,49 @@ export async function* frames(
   });
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = response.body.getReader();
+  let unfinished = false;
+  let line: 'empty' | 'comment' | 'field' = 'empty';
+  let previousCarriageReturn = false;
   try {
     while (true) {
       const { done, value } = await raceWithAbortSignal(signal, () => reader.read());
       if (value !== undefined && value.byteLength > MAX_PENDING_BYTES) {
         throw new ProtocolError('AG-UI transport chunk exceeds the decoding boundary');
       }
+      if (done) {
+        try {
+          decoder.decode();
+        } catch (cause) {
+          throw new TransportError('AG-UI stream ended during a UTF-8 character', { cause });
+        }
+        if (unfinished || line === 'field')
+          throw new TransportError('AG-UI stream ended before the SSE frame was complete');
+        return;
+      }
       try {
-        parser.feed(done ? decoder.decode() : decoder.decode(value, { stream: true }));
+        const chunk = decoder.decode(value, { stream: true });
+        let start = 0;
+        for (const lineBreak of chunk.matchAll(/[\r\n]/g)) {
+          const end = lineBreak.index;
+          if (end > start || lineBreak[0] !== '\n' || !previousCarriageReturn) {
+            if (line === 'empty' && end > start) line = chunk[start] === ':' ? 'comment' : 'field';
+            if (line !== 'comment') unfinished = line === 'field';
+            line = 'empty';
+          }
+          previousCarriageReturn = lineBreak[0] === '\r';
+          start = end + 1;
+        }
+        if (start < chunk.length) {
+          if (line === 'empty') line = chunk[start] === ':' ? 'comment' : 'field';
+          previousCarriageReturn = false;
+        }
+        parser.feed(chunk);
       } catch (cause) {
         throw new ProtocolError('AG-UI stream is not valid UTF-8 or SSE', { cause });
       }
       if (failure !== undefined) throw failure;
       while (pending.length > 0) yield pending.shift() as AgentConversationEvent;
       pendingBytes = 0;
-      if (done) return;
     }
   } finally {
     void reader.cancel().catch(() => undefined);
