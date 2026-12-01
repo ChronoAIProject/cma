@@ -27,6 +27,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
+const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
 
 pub(in crate::store) fn create_admission_context(
     store: &MongoSandboxStore,
@@ -45,42 +46,53 @@ pub(in crate::store) fn create_admission_context(
         .ok_or_else(|| {
             SandboxStoreError::Unavailable("Sandbox create placement is unavailable".into())
         })?;
-    let (kind, runtime_generation, claim) = if prepared {
-        let runtime_generation = sandbox
-            .runtime
-            .as_ref()
-            .and_then(|binding| binding.provision_generation)
-            .filter(|generation| *generation > 0)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let claim = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.native_pool.as_ref())
-            .and_then(|native| native.claim.as_ref())
-            .filter(|claim| claim.request.runtime_generation == runtime_generation)
-            .ok_or(SandboxStoreError::Conflict)?;
-        (
-            MajorOpKind::ClaimPreparedSandbox,
-            runtime_generation,
-            Some(ProviderObjectVersion {
-                uid: claim.uid.clone(),
-                resource_version: claim.resource_version.clone(),
-            }),
-        )
+    let kind = if prepared {
+        MajorOpKind::ClaimPreparedSandbox
     } else {
-        if sandbox.runtime.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        (MajorOpKind::ProvisionSandbox, 1, None)
+        MajorOpKind::ProvisionSandbox
     };
-    let operation_id = format!("create:{}", sandbox.id);
+    initial_create_context(sandbox, kind, member, admitted_at.timestamp_millis())
+}
+
+fn initial_create_context(
+    sandbox: &Sandbox,
+    kind: MajorOpKind,
+    member: String,
+    admitted_at_ms: i64,
+) -> Result<OperationContext, SandboxStoreError> {
+    let (runtime_generation, claim) = match kind {
+        MajorOpKind::ClaimPreparedSandbox => {
+            let runtime_generation = sandbox
+                .runtime
+                .as_ref()
+                .and_then(|binding| binding.provision_generation)
+                .filter(|generation| *generation > 0)
+                .ok_or(SandboxStoreError::Conflict)?;
+            let claim = sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.native_pool.as_ref())
+                .and_then(|native| native.claim.as_ref())
+                .filter(|claim| claim.request.runtime_generation == runtime_generation)
+                .ok_or(SandboxStoreError::Conflict)?;
+            (
+                runtime_generation,
+                Some(ProviderObjectVersion {
+                    uid: claim.uid.clone(),
+                    resource_version: claim.resource_version.clone(),
+                }),
+            )
+        }
+        MajorOpKind::ProvisionSandbox if sandbox.runtime.is_none() => (1, None),
+        _ => return Err(SandboxStoreError::Conflict),
+    };
     let lease = ActiveOpLease::successor(
         None,
-        operation_id,
+        format!("create:{}", sandbox.id),
         kind,
         member,
-        admitted_at.timestamp_millis(),
+        admitted_at_ms,
     )
     .ok_or(SandboxStoreError::Conflict)?;
     Ok(OperationContext {
@@ -98,6 +110,32 @@ pub(in crate::store) fn create_admission_context(
     })
 }
 
+fn validate_initial_create_context(
+    sandbox: &Sandbox,
+    ctx: &OperationContext,
+    parent: &Document,
+    admitted_at_ms: i64,
+) -> Result<(), SandboxStoreError> {
+    let invalid = || SandboxStoreError::InvalidTransaction(INVALID_CREATE_AUTHORITY);
+    let lease = &ctx.lease;
+    let expected = initial_create_context(
+        sandbox,
+        lease.op_kind,
+        lease.owner_member.clone(),
+        admitted_at_ms,
+    )
+    .map_err(|_| invalid())?;
+    if ctx != &expected
+        || sandbox.status != SandboxStatus::Provisioning
+        || parent.get_str("_id").ok() != Some(sandbox.id.as_str())
+        || parent.get_str("owner").ok() != Some(sandbox.owner.as_str())
+        || parent.get_str("status").ok() != Some("provisioning")
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Admits the parent and mint guard with the owner's existing admission
 /// transaction. The caller holds the owner fence and owns the commit.
 pub(in crate::store) async fn insert_create_with_guard(
@@ -108,41 +146,14 @@ pub(in crate::store) async fn insert_create_with_guard(
     mut parent: Document,
     admitted_at_ms: i64,
 ) -> Result<Option<GuardRef>, ApplyError> {
+    validate_initial_create_context(sandbox, ctx, &parent, admitted_at_ms)
+        .map_err(ApplyError::Domain)?;
     let invalid = || {
         ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-            "invalid initial Sandbox create authority",
+            INVALID_CREATE_AUTHORITY,
         ))
     };
     let lease = &ctx.lease;
-    if !matches!(ctx.resource, OperationResource::Sandbox)
-        || ctx.sandbox_id != sandbox.id
-        || sandbox.status != SandboxStatus::Provisioning
-        || parent.get_str("_id").ok() != Some(sandbox.id.as_str())
-        || parent.get_str("owner").ok() != Some(sandbox.owner.as_str())
-        || parent.get_str("status").ok() != Some("provisioning")
-        || !matches!(
-            lease.op_kind,
-            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-        )
-        || lease.phase != OpExecPhase::Executing
-        || lease.op_fence != 1
-        || lease.originating_fence() != 1
-        || lease.op_id.is_empty()
-        || lease.owner_member.is_empty()
-        || lease.lease_until_ms <= admitted_at_ms
-        || lease.deadline_at_ms <= lease.lease_until_ms
-        || ctx.owner_epoch == 0
-        || ctx.runtime_generation == 0
-        || ctx.attempt != 0
-    {
-        return Err(invalid());
-    }
-    let QuiescenceTarget::Allocation { allocation_id, .. } = &ctx.quiescence_target else {
-        return Err(invalid());
-    };
-    if allocation_id.is_empty() {
-        return Err(invalid());
-    }
     if lease.op_kind == MajorOpKind::ProvisionSandbox {
         let mut image_pin = Document::new();
         pin_first_dispatch(store, &parent, sandbox, &mut image_pin).map_err(ApplyError::Domain)?;
@@ -374,3 +385,57 @@ mod terminal;
 #[cfg(test)]
 pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{cold_allocation_dispatch, cold_home_dispatch};
+
+#[cfg(test)]
+mod admission_context_tests {
+    use super::*;
+
+    #[test]
+    fn cold_create_admission_rejects_changed_authority_and_target() {
+        let mut sandbox = crate::store::agent_access_fixtures::sandbox("create-context");
+        sandbox.status = SandboxStatus::Provisioning;
+        let admitted_at_ms = 1_000;
+        let context = initial_create_context(
+            &sandbox,
+            MajorOpKind::ProvisionSandbox,
+            "fixture-member".into(),
+            admitted_at_ms,
+        )
+        .unwrap();
+        let row = doc! {
+            "_id": sandbox.id.as_str(),
+            "owner": sandbox.owner.as_str(),
+            "status": "provisioning",
+        };
+        assert_eq!(context.lease.op_fence, 1);
+        assert_eq!(context.lease.deadline_at_ms, admitted_at_ms + 120_000);
+        validate_initial_create_context(&sandbox, &context, &row, admitted_at_ms).unwrap();
+
+        let mut wrong_operation = context.clone();
+        wrong_operation.lease.op_id = "fixture-other-operation".into();
+        let mut wrong_deadline = context.clone();
+        wrong_deadline.lease.deadline_at_ms += 1;
+        let mut wrong_epoch = context.clone();
+        wrong_epoch.owner_epoch += 1;
+        let mut wrong_generation = context.clone();
+        wrong_generation.runtime_generation += 1;
+        let mut wrong_target = context;
+        wrong_target.quiescence_target = QuiescenceTarget::Allocation {
+            allocation_id: "sbx-other-allocation".into(),
+            claim: None,
+            controller: None,
+        };
+        for invalid in [
+            wrong_operation,
+            wrong_deadline,
+            wrong_epoch,
+            wrong_generation,
+            wrong_target,
+        ] {
+            assert!(matches!(
+                validate_initial_create_context(&sandbox, &invalid, &row, admitted_at_ms),
+                Err(SandboxStoreError::InvalidTransaction(_))
+            ));
+        }
+    }
+}
