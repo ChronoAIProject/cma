@@ -15,7 +15,7 @@ impl MongoSandboxStore {
         target: &RetireTarget<'_>,
         now_ms: i64,
         retention: std::time::Duration,
-    ) -> Result<RetirementPublication, SandboxStoreError> {
+    ) -> std::result::Result<RetirementPublication, SandboxStoreError> {
         self.retirement_transaction(
             async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
             async |result| {
@@ -472,7 +472,7 @@ mod tests;
 pub(in crate::store) fn qualify_retirement_snapshot(
     row: &Document,
     outcome: RetirementOutcome,
-) -> Result<RetirementOutcome, SandboxStoreError> {
+) -> std::result::Result<RetirementOutcome, SandboxStoreError> {
     let invalid =
         || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
     let (sandbox, _, seal) = Seal::read_snapshot(row)?;

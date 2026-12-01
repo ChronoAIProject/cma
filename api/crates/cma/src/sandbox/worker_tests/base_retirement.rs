@@ -281,12 +281,12 @@ pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandbox
     );
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn failed_retirement_revocation_is_durable_debt_and_retried() {
+pub(super) async fn exercise_retirement_revocation_retry(
+    error: crate::store::outbox_debts::AttemptError,
+) {
     use super::retirement_credentials_tests::CredentialRetirementFixture;
     use crate::sandbox::native_retire::RetirementPublication;
-    use crate::store::outbox_debts::{AttemptError, AttemptResult, WriteDisposition};
+    use crate::store::outbox_debts::{AttemptResult, WriteDisposition};
     use layer2_core::OutboxStatus;
 
     let fixture = CredentialRetirementFixture::open().await;
@@ -297,7 +297,7 @@ async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     let debts = fixture.store.outbox_debts();
     let retry = AttemptResult::Retry {
         next_attempt_at_ms: retry_at,
-        error: AttemptError::Unavailable,
+        error,
     };
     assert_eq!(
         debts.finish_claim(&claim, retry, now_ms).await.unwrap(),
@@ -354,9 +354,7 @@ async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     fixture.database.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn removal_rechecks_original_retirement_custody_after_grace() {
+pub(super) async fn exercise_removal_rechecks_original_retirement_custody() {
     use super::retirement_credentials_tests::CredentialRetirementFixture;
     use crate::sandbox::native_retire::RetirementPublication;
     use crate::store::outbox_debts::{AttemptResult, WriteDisposition};

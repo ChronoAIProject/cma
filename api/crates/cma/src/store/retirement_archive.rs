@@ -464,7 +464,7 @@ pub(super) async fn holds_checkpoint_key(database: &Database, key: &str) -> Resu
 pub(in crate::store) fn validate_expected_debts(
     origin: &Origin,
     expected: &ExpectedDebtGroups,
-) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+) -> std::result::Result<(), crate::store::sandbox_transactions::ApplyError> {
     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
     let groups = [
         (CredentialRevoke, &expected.credential),

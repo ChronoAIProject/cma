@@ -5,7 +5,8 @@ mod dispatch;
 
 mod b5_reopen_mongo {
     use super::*;
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, TimeoutPersistence};
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::{
         complete_c1b_retained_revive, retained_worker,
     };
@@ -13,9 +14,6 @@ mod b5_reopen_mongo {
     use crate::store::MongoSandboxStore;
     use layer3_adapter::wire::v4::RuntimeIdentity;
     use mongodb::bson::{doc, Document};
-
-    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-    use crate::sandbox::worker::fenced_timeout::RollbackCause;
 
     #[derive(Clone, Copy, Debug)]
     enum HeldOutcome {

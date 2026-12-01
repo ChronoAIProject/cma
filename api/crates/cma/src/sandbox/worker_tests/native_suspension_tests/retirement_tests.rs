@@ -145,7 +145,7 @@ mod b5_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn failed_retirement_revocation_is_durable_debt_and_retried() {
-        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_retirement_revocation_retry(
+        crate::sandbox::worker_tests::base_retirement::exercise_retirement_revocation_retry(
             crate::store::outbox_debts::AttemptError::Unavailable,
         )
         .await;
@@ -154,7 +154,7 @@ mod b5_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
-        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_retirement_revocation_retry(
+        crate::sandbox::worker_tests::base_retirement::exercise_retirement_revocation_retry(
             crate::store::outbox_debts::AttemptError::ProofUnavailable,
         )
         .await;
@@ -163,7 +163,7 @@ mod b5_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked() {
-        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_removal_rechecks_original_retirement_custody().await;
+        crate::sandbox::worker_tests::base_retirement::exercise_removal_rechecks_original_retirement_custody().await;
     }
 
     #[tokio::test]
