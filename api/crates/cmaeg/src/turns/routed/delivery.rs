@@ -411,7 +411,7 @@ impl RoutedDelivery {
                         *message,
                         reply_gate,
                         destination,
-                        answer_response_id.map(str::to_owned),
+                        super::delivery_receipts::reply_source(frame, answer_response_id),
                     );
                     let result = scope
                         .run("automatic_reply", tokio::time::timeout(SEND_WINDOW, send))

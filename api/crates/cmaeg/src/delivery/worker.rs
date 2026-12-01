@@ -65,8 +65,8 @@ async fn handle(
                 first_send_done: true,
                 gate: reply.gate.as_ref(),
             };
-            let result = match &reply.default_destination {
-                Some((destination, operation)) => {
+            let (result, confirmed_part_ids) = match &reply.default_destination {
+                Some((destination, operation)) => (
                     sender
                         .default_reply(
                             &context,
@@ -75,13 +75,19 @@ async fn handle(
                             destination,
                             operation,
                         )
-                        .await
+                        .await,
+                    Vec::new(),
+                ),
+                None => {
+                    let (result, effects) =
+                        sender.reply(&context, &reply.event, &reply.message).await;
+                    (result, effects.confirmed_part_ids)
                 }
-                None => sender.reply(&context, &reply.event, &reply.message).await.0,
             };
             let step = match reply.source {
                 ReplySource::Tool => DeliveryStep::ToolReply,
                 ReplySource::Stream => DeliveryStep::Answer,
+                ReplySource::Failure => DeliveryStep::Failure,
                 ReplySource::Acknowledgement => DeliveryStep::Ack,
             };
             sender
@@ -98,7 +104,11 @@ async fn handle(
                         .default_destination
                         .as_ref()
                         .map(|(destination, _)| destination),
-                    reply.answer_response_id.as_deref(),
+                    super::activity_observation::Observation {
+                        answer_response_id: reply.answer_response_id.as_deref(),
+                        confirmed_part_ids,
+                        ..Default::default()
+                    },
                 )
                 .await;
             let _ = reply.receipt.send(result);
@@ -160,6 +170,7 @@ async fn handle(
             let step = match source {
                 ReplySource::Tool => DeliveryStep::ToolReply,
                 ReplySource::Stream => DeliveryStep::Answer,
+                ReplySource::Failure => DeliveryStep::Failure,
                 ReplySource::Acknowledgement => DeliveryStep::Ack,
             };
             let result = reply(sender, state, &message, step, None).await;
