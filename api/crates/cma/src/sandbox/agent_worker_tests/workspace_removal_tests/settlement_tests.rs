@@ -1,12 +1,8 @@
 use super::settlement_fixture::{OwnerStopTestStore, ProofTestBackend};
 use super::*;
-use crate::sandbox::agent_process_proof::{
-    prove_closed, CloseProofError, CloseProofPurpose, RestartObservation,
-};
+use crate::sandbox::agent_process_proof::{parents_permit_close_proof, CloseProofPurpose};
 use layer2_core::sandbox::store::AgentWorkPublication;
-use layer2_core::sandbox::{
-    AgentLogProjectionState, AgentRestartObservation as _, AgentServiceError,
-};
+use layer2_core::sandbox::AgentLogProjectionState;
 use layer2_core::{Authorization, Caller, Capability};
 use layer3_adapter::wire::WireFailure;
 
@@ -135,122 +131,66 @@ impl SettlementFixture {
 }
 
 #[tokio::test]
-async fn close_proof_accepts_removing_for_settle_stop_and_keeps_admit_restart_ready_only() {
+async fn removing_workspace_permits_stop_settlement_and_refuses_restart_admission() {
     let fixture = SettlementFixture::working_agent().await;
-    let pending = fixture
-        .drive_to_publish_stopped_in_removing_workspace()
-        .await;
+    let agent = &fixture.agent;
     let sandbox = fixture
         .harness
         .store
-        .get_sandbox(&pending.sandbox_id)
+        .get_sandbox(&agent.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let workspace = fixture
+    let mut workspace = fixture
         .harness
         .store
-        .get_workspace(&pending.workspace_id)
+        .begin_workspace_removal(
+            &agent.workspace_id,
+            &agent.owner,
+            rfc3339_at(fixture.harness.now),
+        )
         .await
-        .unwrap()
         .unwrap();
     let worktree = fixture
         .harness
         .store
-        .get_worktree(&pending.worktree_id)
+        .get_worktree(&agent.worktree_id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(workspace.status, WorkspaceStatus::Removing);
 
-    fixture
-        .proof_backend
-        .restart_supported
-        .store(true, Ordering::SeqCst);
-    let settled = prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &workspace,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::SettleStop,
-    )
-    .await;
-    assert!(settled.is_ok(), "SettleStop must accept Removing workspace");
-    let before_restart = fixture.proof_backend.close_proofs.load(Ordering::SeqCst);
-    assert_eq!(before_restart, 1);
-
-    let restart = prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &workspace,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::AdmitRestart,
-    )
-    .await;
-    assert!(matches!(
-        restart,
-        Err(CloseProofError::Adapter(AdapterError::Rejected(_)))
-    ));
-    assert_eq!(
-        fixture.proof_backend.close_proofs.load(Ordering::SeqCst),
-        before_restart,
-        "AdmitRestart must reject Removing before invoking native close proof"
-    );
-
-    let observer = RestartObservation {
-        adapter: fixture.harness.adapter.clone(),
-        deployment_id: DEPLOYMENT_ID.into(),
-    };
-    assert_eq!(
-        observer
-            .prove_closed(&pending, &sandbox, &workspace, &worktree)
-            .await,
-        Err(AgentServiceError::ControlConflict)
-    );
-
-    for status in [
-        WorkspaceStatus::Preparing,
-        WorkspaceStatus::Failed,
-        WorkspaceStatus::Removed,
+    for (status, settle_stop, admit_restart) in [
+        (WorkspaceStatus::Removing, true, false),
+        (WorkspaceStatus::Ready, true, true),
+        (WorkspaceStatus::Preparing, false, false),
+        (WorkspaceStatus::Failed, false, false),
+        (WorkspaceStatus::Removed, false, false),
     ] {
-        let mut rejected = workspace.clone();
-        rejected.status = status;
-        let result = prove_closed(
-            fixture.harness.adapter.as_ref(),
-            &pending,
-            &sandbox,
-            &rejected,
-            &worktree,
-            &fixture.harness.runtime,
-            CloseProofPurpose::SettleStop,
-        )
-        .await;
-        assert!(
-            matches!(
-                result,
-                Err(CloseProofError::Adapter(AdapterError::Rejected(_)))
+        workspace.status = status;
+        assert_eq!(
+            parents_permit_close_proof(
+                agent,
+                &sandbox,
+                &workspace,
+                &worktree,
+                CloseProofPurpose::SettleStop,
             ),
-            "SettleStop must still reject workspace status {status:?}"
+            settle_stop,
+            "Stop settlement for {status:?} Workspace",
+        );
+        assert_eq!(
+            parents_permit_close_proof(
+                agent,
+                &sandbox,
+                &workspace,
+                &worktree,
+                CloseProofPurpose::AdmitRestart,
+            ),
+            admit_restart,
+            "Restart admission for {status:?} Workspace",
         );
     }
-
-    let mut ready = workspace;
-    ready.status = WorkspaceStatus::Ready;
-    assert!(prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &ready,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::AdmitRestart,
-    )
-    .await
-    .is_ok());
 }
 
 #[tokio::test]

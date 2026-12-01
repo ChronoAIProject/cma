@@ -404,7 +404,6 @@ impl AgentWorkerStore for OwnerStopTestStore {
 
 pub(super) struct ProofTestBackend {
     pub(super) backend: InMemoryHostedBackend,
-    pub(super) restart_supported: AtomicBool,
     pub(super) status_failures: Mutex<VecDeque<AdapterError>>,
     pub(super) close_proof_failures: Mutex<VecDeque<Result<WireFailure, AdapterError>>>,
     pub(super) close_proofs: AtomicUsize,
@@ -414,7 +413,6 @@ impl ProofTestBackend {
     pub(super) fn new(backend: InMemoryHostedBackend) -> Arc<Self> {
         Arc::new(Self {
             backend,
-            restart_supported: AtomicBool::new(false),
             status_failures: Mutex::default(),
             close_proof_failures: Mutex::default(),
             close_proofs: AtomicUsize::new(0),
@@ -459,13 +457,7 @@ impl HostedBackend for ProofTestBackend {
                 return Err(error);
             }
         }
-        match self.backend.exchange(handle, request).await? {
-            ResponseFrame::RuntimeStatus(mut status) => {
-                status.agent_process_restart = self.restart_supported.load(Ordering::SeqCst);
-                Ok(ResponseFrame::RuntimeStatus(status))
-            }
-            response => Ok(response),
-        }
+        self.backend.exchange(handle, request).await
     }
 
     async fn exchange_mutation(
