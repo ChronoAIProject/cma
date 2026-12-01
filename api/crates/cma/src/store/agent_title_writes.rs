@@ -2,6 +2,7 @@
 
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -234,15 +235,12 @@ async fn apply_title(
         let Some(filter) = automatic_parent_filter(&row, &current, parent.as_ref())? else {
             return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
         };
-        let guarded = super::work_lease_update::with_fence(
-            &store.sandboxes,
-            filter,
-            None,
-            "title_publication_fence",
-            session,
-        )
-        .await
-        .map_err(ApplyError::Driver)?;
+        let guarded = store
+            .sandboxes
+            .update_one(filter, publication_fence_write())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
         if guarded.matched_count != 1 {
             return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
         }
@@ -296,7 +294,18 @@ async fn apply_title(
     if let TitleMutation::Automatic { claim, .. } = mutation {
         filter.extend(lease_filter(claim, state.stored.is_some()));
         crate::store::agent_title_effect::publication_filter(&mut filter, claim, &state);
-        fence_automatic_agent(&mut filter, &row, &current)?;
+        let Some(guard) = automatic_agent_filter(filter.clone(), &row, &current)? else {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        };
+        let guarded = store
+            .agents
+            .update_one(guard, publication_fence_write())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        }
     }
     let updated = store
         .agents
@@ -379,16 +388,20 @@ fn automatic_parent_filter(
     if current.as_ref() != Some(admitted) {
         return Ok(None);
     }
-    title_parent_filter(parent_row, admitted)
-        .map(Some)
-        .map_err(ApplyError::Domain)
+    title_generation_filter(
+        agent.sandbox_id.as_str(),
+        RuntimeGenerationField::SandboxProvision,
+        admitted,
+        "parent_generation",
+        title_parent_filter(parent_row, admitted).map_err(ApplyError::Domain)?,
+    )
 }
 
-fn fence_automatic_agent(
-    filter: &mut Document,
+fn automatic_agent_filter(
+    mut filter: Document,
     row: &Document,
     agent: &Agent,
-) -> Result<(), ApplyError> {
+) -> Result<Option<Document>, ApplyError> {
     let admitted = row
         .get_document(CLAIM_LINEAGE)
         .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))?;
@@ -396,11 +409,37 @@ fn fence_automatic_agent(
         CLAIM_LINEAGE:admitted,
         "owner":agent.owner.as_str(),
         "sandbox_id":agent.sandbox_id.as_str(),
-        "status":{"$ne":"deleted"},
-        "record.conversation.runtime_generation":admitted.get("agent_generation")
-            .ok_or(ApplyError::Domain(AgentTitleStoreError::Corrupt))?,
     });
-    Ok(())
+    title_generation_filter(
+        agent.id.as_str(),
+        RuntimeGenerationField::AgentConversation,
+        admitted,
+        "agent_generation",
+        filter,
+    )
+}
+
+fn title_generation_filter(
+    id: &str,
+    field: RuntimeGenerationField,
+    lineage: &Document,
+    key: &str,
+    predicate: Document,
+) -> Result<Option<Document>, ApplyError> {
+    let generation = match lineage.get(key) {
+        Some(Bson::Int64(value)) if *value > 0 => *value as u64,
+        Some(Bson::Null) => return Ok(None),
+        _ => return Err(ApplyError::Domain(AgentTitleStoreError::Corrupt)),
+    };
+    side_write_generation_filter(id, field, generation, predicate, &publication_fence_write())
+        .map(Some)
+        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))
+}
+
+fn publication_fence_write() -> Document {
+    // The log writer owns the aggregate replacement. Touch each guard row
+    // first so a concurrent generation change conflicts with this transaction.
+    doc! {"$inc": {"title_publication_fence": 1_i64}}
 }
 
 async fn load_agent(

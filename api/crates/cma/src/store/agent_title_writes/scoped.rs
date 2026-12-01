@@ -41,11 +41,7 @@ pub(super) async fn apply(
             return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
         };
         let guarded = scope
-            .update_one(
-                &store.sandboxes,
-                filter,
-                doc! {"$inc": {"title_publication_fence": 1_i64}},
-            )
+            .update_one(&store.sandboxes, filter, publication_fence_write())
             .await
             .map_err(ApplyError::Driver)?;
         if guarded.matched_count != 1 {
@@ -83,7 +79,16 @@ pub(super) async fn apply(
     if let TitleMutation::Automatic { claim, .. } = mutation {
         filter.extend(lease_filter(claim, state.stored.is_some()));
         crate::store::agent_title_effect::publication_filter(&mut filter, claim, &state);
-        fence_automatic_agent(&mut filter, &row, &current)?;
+        let Some(guard) = automatic_agent_filter(filter.clone(), &row, &current)? else {
+            return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
+        };
+        let guarded = scope
+            .update_one(&store.agents, guard, publication_fence_write())
+            .await
+            .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
+        }
     }
     // Completion fields bind the exact original claim or user operation token.
     // They are allocated before retry and exclude the changing Agent head.

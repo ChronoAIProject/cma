@@ -51,10 +51,21 @@ pub(super) fn title_lineage(
     {
         return Ok(None);
     }
-    let parent_generation = parent
+    let Some(parent_generation) = parent
         .runtime
         .as_ref()
-        .and_then(|runtime| runtime.provision_generation);
+        .and_then(|runtime| runtime.provision_generation)
+        .filter(|generation| *generation > 0)
+    else {
+        return Ok(None);
+    };
+    let Some(agent_generation) = agent
+        .conversation
+        .runtime_generation
+        .filter(|generation| *generation > 0)
+    else {
+        return Ok(None);
+    };
     Ok(Some(doc! {
         "agent_id": agent.id.as_str(),
         "sandbox_id": parent.id.as_str(),
@@ -62,18 +73,14 @@ pub(super) fn title_lineage(
         "workspace_id": agent.workspace_id.as_str(),
         "worktree_id": agent.worktree_id.as_str(),
         "conversation_id": agent.conversation.conversation_id.as_deref(),
-        "agent_generation": title_generation(agent.conversation.runtime_generation)?,
+        "agent_generation": title_generation(agent_generation)?,
         "parent_generation": title_generation(parent_generation)?,
         "parent_fence": title_parent_fence(parent_row)?,
     }))
 }
 
-fn title_generation(generation: Option<u64>) -> Result<Bson, AgentTitleStoreError> {
-    generation
-        .map(|value| signed(value, "title runtime generation").map(Bson::Int64))
-        .transpose()
-        .map(|value| value.unwrap_or(Bson::Null))
-        .map_err(|_| AgentTitleStoreError::Corrupt)
+fn title_generation(generation: u64) -> Result<i64, AgentTitleStoreError> {
+    signed(generation, "title runtime generation").map_err(|_| AgentTitleStoreError::Corrupt)
 }
 
 fn title_parent_fence(row: &Document) -> Result<Bson, AgentTitleStoreError> {
