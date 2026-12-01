@@ -52,9 +52,15 @@ impl SandboxWorker {
                 continue;
             };
             let started = Instant::now();
-            let expiry = purge_claim_expiry(now)?;
+            let claim_now = SystemTime::now();
+            let expiry = purge_claim_expiry(claim_now)?;
             let claimed = match store
-                .claim_sandbox_work(&candidate.id, scope.member_instance_id, at.clone(), expiry)
+                .claim_sandbox_work(
+                    &candidate.id,
+                    scope.member_instance_id,
+                    rfc3339_at(claim_now),
+                    expiry,
+                )
                 .await
             {
                 Ok(Some(claimed)) => claimed,
