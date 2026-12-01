@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentLifecycleOperationEvent, AgentLifecycleOperationView } from '../api/client';
 import { agentMascotAssets } from '../brand/agentMascotAssets';
 import { PreparationView } from './PreparationView';
+import { recordPreparationObservation } from './preparationObservation';
 import { derivePreparationView, type PreparationFacts } from './preparationPresentation';
 
 it('shows one original request and keeps recovery actions outside collapsed setup details', () => {
@@ -73,8 +74,199 @@ const succeeded = { id: receipt.id, status: 'succeeded', phase: 'completed', eve
 
 afterEach(() => vi.useRealTimers());
 
+it.each([
+  [-200, [1, 2, 3]],
+  [0, [1, 2, 3]],
+  [4_400, [6, 7, 4]],
+  [86_400_000, [6, 7, 4]],
+] as const)(
+  'keeps overlapping setup times on the server timeline with a browser offset of %i ms',
+  async (offset, durations) => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+    const accepted = Date.parse('2026-01-01T00:00:00.900Z');
+    vi.setSystemTime(accepted + offset);
+    const event = (sequence: number, phase: string, status: string, seconds: number) => ({
+      sequence,
+      phase,
+      status,
+      message: 'Synthetic event',
+      occurred_at: new Date(accepted + seconds * 1000).toISOString(),
+    });
+    const phases = ['sandbox_ready', 'workspace_runtime', 'key_scope_ready'];
+    const steps = phases.flatMap((phase, index) => [
+      event(index + 1, phase, 'running', 0),
+      event(index + 4, phase, 'ready', durations[index]!),
+    ]);
+    // Completion order can differ from the order of the rows.
+    steps.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+    const operation: AgentLifecycleOperationView = {
+      id: receipt.id,
+      status: 'running',
+      phase: 'agent_startup',
+      accepted_at: new Date(accepted).toISOString(),
+      events: [
+        { ...event(8, 'agent_startup', 'running', 0), occurred_at: 'unknown' },
+        ...steps.map((step, index) => ({ ...step, sequence: index + 1 })).reverse(),
+        event(7, 'agent_startup', 'running', Math.max(...durations)),
+      ],
+    };
+    const draw = (value: AgentLifecycleOperationView) => (
+      <PreparationView
+        model={derivePreparationView({
+          receipt,
+          operation: value,
+          environmentReady: true,
+          agentId: 'agent',
+        })}
+      />
+    );
+    const view = render(draw(operation));
+    const elapsed = Math.max(...durations);
+    expect(
+      within(screen.getByRole('list', { name: 'Task preparation steps' })).getByText(
+        'Cloud computer ready',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Starting the Agent.');
+    const list = screen.getByRole('list', { name: 'Agent setup steps' });
+    for (const [index, name] of ['Sandbox', 'Workspace', 'Service access'].entries()) {
+      const row = within(list).getByText(name).closest('li')!;
+      expect(row).toHaveTextContent(`Ready${durations[index]}s elapsed`);
+    }
+    const time = view.container.querySelector('time')!;
+    time.focus();
+    expect(screen.getByText(`Setup elapsed: ${elapsed}s`)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    view.rerender(draw({ ...operation, events: [...operation.events, operation.events[0]!] }));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByText(`Setup elapsed: ${elapsed + 2}s`)).toBeVisible();
+    expect(time).toHaveFocus();
+
+    view.rerender(
+      draw({
+        ...operation,
+        status: 'succeeded',
+        agent_id: 'agent',
+        events: [...operation.events, event(9, 'agent_startup', 'ready', elapsed + 3)],
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText(`Setup elapsed: ${elapsed + 3}s`)).toBeVisible();
+    expect(time).toHaveFocus();
+  },
+);
+
+it('resumes from server progress received while hidden and keeps the focused timestamp', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  const acceptedAt = '2026-01-01T00:00:00Z';
+  const progress = (sequence: number, seconds: number): AgentLifecycleOperationEvent => ({
+    sequence,
+    phase: 'agent_startup',
+    status: 'running',
+    message: 'Synthetic event',
+    occurred_at: new Date(Date.parse(acceptedAt) + seconds * 1000).toISOString(),
+  });
+  const operation: AgentLifecycleOperationView = {
+    id: receipt.id,
+    status: 'waiting_for_connection',
+    phase: 'agent_startup',
+    accepted_at: acceptedAt,
+    events: [progress(1, 4)],
+  };
+  const draw = (value: AgentLifecycleOperationView) => (
+    <PreparationView
+      model={derivePreparationView({ receipt, operation: value, environmentReady: true })}
+    />
+  );
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  try {
+    recordPreparationObservation(operation);
+    const view = render(draw(operation));
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for connection');
+    const time = view.container.querySelector('time')!;
+    time.focus();
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event('visibilitychange'));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByText('Setup elapsed: 4s')).toBeVisible();
+    const updated = {
+      ...operation,
+      status: 'running',
+      phase: 'recoverable_pending',
+      events: [progress(1, 4), progress(2, 9)],
+    };
+    recordPreparationObservation(updated);
+    view.rerender(draw(updated));
+    expect(screen.getByRole('status')).toHaveTextContent('Setup is taking longer than expected');
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    vi.setSystemTime(0);
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.focus(window);
+    expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
+    expect(time).toHaveFocus();
+    const repeated = { ...updated, events: updated.events.map((event) => ({ ...event })) };
+    recordPreparationObservation(repeated, updated);
+    view.unmount();
+    render(draw(repeated));
+    expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
+it('does not report a reversed step duration or accept success for another Agent as ready', () => {
+  const operation: AgentLifecycleOperationView = {
+    id: receipt.id,
+    status: 'succeeded',
+    phase: 'completed',
+    agent_id: 'other-agent',
+    accepted_at: '2026-01-01T00:00:00Z',
+    events: [
+      {
+        sequence: 1,
+        phase: 'sandbox_ready',
+        status: 'running',
+        message: '',
+        occurred_at: '2026-01-01T00:00:05Z',
+      },
+      {
+        sequence: 2,
+        phase: 'sandbox_ready',
+        status: 'ready',
+        message: '',
+        occurred_at: '2026-01-01T00:00:04Z',
+      },
+    ],
+  };
+  render(
+    <PreparationView model={derivePreparationView({ receipt, operation, agentId: 'agent' })} />,
+  );
+  expect(screen.getByRole('heading', { name: 'Preparing your Agent' })).toBeVisible();
+  const sandbox = screen.getByText('Sandbox', { exact: true }).closest('li')!;
+  expect(within(sandbox).getByText('Ready')).toBeVisible();
+  expect(within(sandbox).queryByText(/elapsed/)).toBeNull();
+  expect(screen.getByText('Setup elapsed: 5s')).toBeVisible();
+});
+
+it('withholds setup elapsed when the operation has no usable acceptance time', () => {
+  const model = derivePreparationView({
+    receipt,
+    operation: {
+      id: receipt.id,
+      status: 'running',
+      phase: 'sandbox_ready',
+      accepted_at: 'unknown',
+      events: [],
+    },
+  });
+  render(<PreparationView model={model} />);
+  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  expect(screen.queryByText(/^Setup elapsed/)).toBeNull();
+});
+
 it.each([false, true])('shows live setup immediately with a shared desktop=%s', async (desktop) => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
   const accepted = Date.now() - 5_000;
   const event = (
     sequence: number,
@@ -110,10 +302,10 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
   expect(row('Service access')).toHaveAttribute('aria-current', 'step');
   expect(row('Service access').querySelector('.statedot__ping')).toBeInTheDocument();
   expect(within(row('Agent startup')).getByText('Waiting')).toBeVisible();
-  expect(screen.getByText('Setup elapsed: 5s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed: 2s')).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent('Setting up service access.');
   await act(() => vi.advanceTimersByTimeAsync(1_000));
-  expect(screen.getByText('Setup elapsed: 6s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed: 3s')).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent('Setting up service access.');
 
   const phase = desktop ? 'desktop_preparation' : 'workspace_runtime';
@@ -142,12 +334,12 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
   expect(screen.getByRole('status')).toHaveTextContent('Checking setup updates');
   expect(list.querySelector('.statedot__ping')).toBeNull();
   expect(within(row(label)).getByText('In progress')).toBeVisible();
-  expect(screen.getByText('Setup elapsed: 21s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();
   act(() => {
     vi.setSystemTime(accepted + 25_000);
     fireEvent.focus(window);
   });
-  expect(screen.getByText('Setup elapsed: 25s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();
 
   view.rerender(draw({ ...running, status: 'failed', phase: 'failed' }));
   expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();
@@ -172,16 +364,16 @@ it.each([
   ['rest', { receipt, readError: 'Read interrupted' }, 'Setup updates interrupted'],
   ['failed', { receipt, setupFailure: 'Confirmed failure' }, 'Setup needs attention'],
   ['rest', { receipt, environmentReady: true }, 'Cloud computer ready'],
-  ['rest', { receipt, operation: succeeded }, 'Cloud computer ready'],
+  ['preparing', { receipt, operation: succeeded }, 'Preparing your Agent'],
   [
     'ready',
     { receipt, operation: { ...succeeded, agent_id: 'agent' }, agentId: 'agent' },
     'Cloud computer ready',
   ],
   [
-    'rest',
+    'preparing',
     { receipt, operation: { ...succeeded, agent_id: 'old-agent' }, agentId: 'agent' },
-    'Cloud computer ready',
+    'Preparing your Agent',
   ],
 ] as const)(
   'uses one decorative %s poster with the existing setup text',

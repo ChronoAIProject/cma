@@ -28,13 +28,14 @@ export function derivePreparationView(facts: PreparationFacts) {
     facts.receipt && facts.operation?.id === facts.receipt.id ? facts.operation : undefined;
   const accepted = Boolean(facts.receipt) || facts.requestAccepted === true;
   const started = facts.initialTask === 'started';
-  const ready = facts.environmentReady === true || operation?.status === 'succeeded';
+  const cloudComputerReady = facts.environmentReady === true || operation?.status === 'succeeded';
   const waiting =
     facts.connectionRequired === true || operation?.status === 'waiting_for_connection';
   const agentReady =
     operation?.status === 'succeeded' &&
     Boolean(operation.agent_id?.trim()) &&
     (facts.agentId === undefined || operation.agent_id === facts.agentId);
+  const ready = agentReady || (operation === undefined && cloudComputerReady);
   const failed = facts.setupFailure !== undefined || operation?.status === 'failed';
   const stage: PreparationStage = started
     ? 'started'
@@ -61,13 +62,29 @@ export function derivePreparationView(facts: PreparationFacts) {
     ready: 'Cloud computer ready',
     started: 'Started',
   };
-  const last = orderedProvisioningEvents(operation)
-    .filter((event) => Number.isFinite(Date.parse(event.occurred_at)))
-    .at(-1);
   const acceptedAt =
     operation?.accepted_at && Number.isFinite(Date.parse(operation.accepted_at))
       ? operation.accepted_at
       : undefined;
+  const beginning = acceptedAt ? Date.parse(acceptedAt) : undefined;
+  const timed = orderedProvisioningEvents(operation)
+    .map((event) => ({ event, time: Date.parse(event.occurred_at) }))
+    .filter(({ time }) => Number.isFinite(time) && (beginning === undefined || time >= beginning));
+  const last = timed.at(-1)?.event.occurred_at;
+  // Later sequences can carry earlier timestamps. Keep the furthest observed
+  // instant as the clock floor while retaining sequence order for progress.
+  const observed =
+    beginning === undefined
+      ? undefined
+      : timed.reduce((latest, item) => Math.max(latest, item.time), beginning);
+  const final = timed
+    .filter(({ event }) =>
+      failed
+        ? event.status === 'failed'
+        : agentReady && event.phase === 'agent_startup' && event.status === 'ready',
+    )
+    .at(-1)?.time;
+  const live = observed !== undefined && !started && !failed && !agentReady && !facts.readError;
   const action = stage === 'ready' && agentReady ? 'ready' : (setupActions[stage] ?? 'rest');
   return {
     stage,
@@ -76,11 +93,22 @@ export function derivePreparationView(facts: PreparationFacts) {
     title: facts.canonicalTitle?.trim() || 'New agent',
     label: labels[stage],
     visual: { action, label: labels[stage] },
-    headline: stage === 'preparing' ? 'Getting its cloud computer ready' : labels[stage],
+    headline:
+      stage === 'preparing'
+        ? cloudComputerReady
+          ? 'Preparing your Agent'
+          : 'Getting its cloud computer ready'
+        : labels[stage],
     accepted,
     acceptedAt,
-    progressAt: last?.occurred_at,
-    ready,
+    progressAt: last,
+    cloudComputerReady,
+    timing: {
+      observed,
+      end: final ?? observed,
+      live,
+      atLastUpdate: !live && final === undefined,
+    },
     started,
     animate: stage === 'preparing',
     notStarted: accepted && stage !== 'failed' && facts.initialTask === 'not-started',

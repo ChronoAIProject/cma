@@ -2,11 +2,11 @@ import { useMemo, type ReactNode } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { AgentMascot } from '../brand/AgentMascot';
 import { AgentProvisioningProgress } from '../create/AgentProvisioningProgress';
-import { provisioningDuration } from '../create/agentProvisioning';
-import { useProvisioningClock } from '../create/useProvisioningClock';
+import { formatProvisioningDuration, provisioningDurationMs } from '../create/agentProvisioning';
 import { Badge } from '../ui/Badge';
 import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
+import { usePreparationClock } from './usePreparationClock';
 import './PreparationView.css';
 
 export interface PreparationMotionContext {
@@ -22,12 +22,12 @@ interface PreparationMotion extends PreparationMotionContext {
   readonly incarnation?: string;
 }
 
-function EvidenceTime({ value, now }: { readonly value: string; readonly now: number }) {
+function EvidenceTime({ value, now }: { readonly value: string; readonly now?: number }) {
   const absolute = new Date(value).toLocaleString();
-  const relative = provisioningDuration(value, now);
+  const relative = formatProvisioningDuration(provisioningDurationMs(value, now));
   return (
     <time dateTime={value} title={absolute} aria-label={absolute} tabIndex={0}>
-      {relative === undefined || relative === '0s' ? 'Just now' : `${relative} ago`}
+      {relative === undefined ? absolute : relative === '0s' ? 'Just now' : `${relative} ago`}
     </time>
   );
 }
@@ -58,8 +58,7 @@ export function PreparationView({
     () => ({ client, viewerId, authEpoch, requestKey, agentId, incarnation }),
     [client, viewerId, authEpoch, requestKey, agentId, incarnation],
   );
-  const updating = model.accepted && !model.ready && !model.started && model.stage !== 'failed';
-  const now = useProvisioningClock(updating && visible !== false);
+  const now = usePreparationClock(model, visible !== false);
   if (model.started) return null;
   return (
     <section className="preparation" aria-label="Task preparation">
@@ -104,13 +103,15 @@ export function PreparationView({
           ) : null}
         </li>
         <li
-          data-state={model.ready ? 'confirmed' : 'pending'}
+          data-state={model.cloudComputerReady ? 'confirmed' : 'pending'}
           aria-current={
-            model.accepted && !model.ready && model.stage !== 'failed' ? 'step' : undefined
+            model.accepted && !model.cloudComputerReady && model.stage !== 'failed'
+              ? 'step'
+              : undefined
           }
         >
           <strong>
-            {model.ready
+            {model.cloudComputerReady
               ? 'Cloud computer ready'
               : model.stage === 'failed'
                 ? 'Setup stopped'
@@ -134,6 +135,7 @@ export function PreparationView({
         operation={model.operation}
         task={{
           now,
+          atLastUpdate: model.timing.atLastUpdate,
           stage: model.stage,
           label: model.label,
           phaseHistoryUnavailable: Boolean(recordedProgress && !model.operation),

@@ -4,7 +4,8 @@ import { StateDot } from '../ui/StateDot';
 import {
   agentProvisioningSteps,
   orderedProvisioningEvents,
-  provisioningDuration,
+  formatProvisioningDuration,
+  provisioningDurationMs,
   provisioningStepDot,
   provisioningStepTiming,
   provisioningStepState,
@@ -40,7 +41,8 @@ export function AgentProvisioningProgress({
   readonly task?: {
     readonly stage: PreparationStage;
     readonly label: string;
-    readonly now: number;
+    readonly now?: number;
+    readonly atLastUpdate: boolean;
     readonly phaseHistoryUnavailable: boolean;
   };
 }) {
@@ -49,26 +51,24 @@ export function AgentProvisioningProgress({
   const events = orderedProvisioningEvents(operation);
   const active = ['queued', 'running', 'waiting_for_connection'].includes(status);
   const ownClock = useProvisioningClock(active && task === undefined);
-  const now = task?.now ?? ownClock;
+  const now = task ? task.now : ownClock;
   const startedAt = task
     ? operation?.accepted_at
     : (operation?.accepted_at ?? events.find((event) => event.status === 'running')?.occurred_at);
-  const timedEvents = events.filter((event) => Number.isFinite(Date.parse(event.occurred_at)));
-  const completedAt = timedEvents
-    .filter((event) =>
-      status === 'failed'
-        ? event.status === 'failed'
-        : event.phase === 'agent_startup' && event.status === 'ready',
-    )
-    .at(-1)?.occurred_at;
-  const lastKnownTime =
-    task && !active && !completedAt ? timedEvents.at(-1)?.occurred_at : undefined;
-  const elapsed = provisioningDuration(
-    startedAt,
-    active ? now : Date.parse(completedAt ?? lastKnownTime ?? ''),
-  );
+  const completedAt =
+    !task && !active
+      ? events
+          .filter(
+            (event) =>
+              Number.isFinite(Date.parse(event.occurred_at)) &&
+              (status === 'failed'
+                ? event.status === 'failed'
+                : event.phase === 'agent_startup' && event.status === 'ready'),
+          )
+          .at(-1)?.occurred_at
+      : undefined;
   const elapsedLabel = task
-    ? lastKnownTime
+    ? task.atLastUpdate
       ? 'Setup elapsed at last update'
       : 'Setup elapsed'
     : 'Provisioning elapsed';
@@ -83,6 +83,17 @@ export function AgentProvisioningProgress({
       : provisioningStepState(phase, events, status, operation),
     ...provisioningStepTiming(phase, events, status, now),
   }));
+  const measured = provisioningDurationMs(
+    startedAt,
+    task || active ? now : Date.parse(completedAt ?? ''),
+  );
+  // Overlapping phases each keep their own duration. A skewed event must
+  // never put the overall timer behind a duration we can already show.
+  const elapsed = formatProvisioningDuration(
+    task && measured !== undefined
+      ? steps.reduce((total, step) => Math.max(total, step.durationMs ?? 0), measured)
+      : measured,
+  );
   // Four Ready steps are not success: only the operation's own success with
   // the Agent it created may say the Agent is ready to open.
   const succeeded = status === 'succeeded' && operation?.agent_id !== undefined;
@@ -95,7 +106,7 @@ export function AgentProvisioningProgress({
   const current =
     activeSteps.find((step) => step.phase === operation?.phase) ??
     activeSteps.find((step) => step.phase === lastActive?.phase);
-  const slow = current?.start !== undefined && now - Date.parse(current.start) >= slowPhaseAfterMs;
+  const slow = (current?.durationMs ?? 0) >= slowPhaseAfterMs;
   const activity = current && phaseActivity[current.phase];
   let message = task?.label ?? 'Waiting for the next confirmed stage.';
   if (status === 'failed') {
@@ -140,7 +151,8 @@ export function AgentProvisioningProgress({
         {message}
       </p>
       <ol className="agent-lifecycle-steps" aria-label="Agent setup steps">
-        {steps.map(({ phase, label, state, duration }) => {
+        {steps.map(({ phase, label, state, durationMs }) => {
+          const duration = formatProvisioningDuration(durationMs);
           const isCurrent =
             (task === undefined || task.stage === 'preparing') && phase === current?.phase;
           const dot = provisioningStepDot(state);
