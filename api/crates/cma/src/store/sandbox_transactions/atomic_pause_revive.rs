@@ -539,6 +539,14 @@ impl MongoSandboxStore {
             wake.notify_one();
         }
         self.sandbox_admitted.notify_one();
+        tracing::info!(
+            sandbox_id = %ctx.sandbox_id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            cause = ?cause,
+            receipt_sha256 = %proof_sha256,
+            "Revive rollback publication confirmed"
+        );
         Ok(result)
     }
 
@@ -1313,11 +1321,14 @@ impl MongoSandboxStore {
                 )
                 .await?;
             }
-            terminal = Some(write);
+            let ready_count = mutation.agents.iter().filter(|change| {
+                change.agent.status == layer2_core::sandbox::AgentStatus::Ready
+            }).count();
+            terminal = Some((write, ready_count, mutation.agents.len(), tombstones.len()));
             Ok(Confirmed::Applied(()))
         }.await;
-        let write = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(write)) => write,
+        let (write, ready_count, requested_count, tombstone_count) = match (staged, terminal) {
+            (Ok(Confirmed::Applied(())), Some(result)) => result,
             (outcome, _) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
@@ -1339,6 +1350,17 @@ impl MongoSandboxStore {
         }
         self.agent_parent_ready.notify_waiters();
         self.sandbox_admitted.notify_one();
+        tracing::info!(
+            sandbox_id = %ctx.sandbox_id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            generation = ctx.runtime_generation,
+            ready_count,
+            failed_count = requested_count - ready_count,
+            tombstone_count,
+            receipt_sha256 = %receipt_sha256,
+            "Revive publication confirmed"
+        );
         Ok(result)
     }
 
