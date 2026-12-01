@@ -1,4 +1,4 @@
-//! Exercise both real discovery arms after a keyed publication adopts v2.
+//! Observe retained connection candidates before and after keyed log adoption.
 use super::*;
 use crate::store::agent_log_segments::{schema, writer_gate};
 use layer2_core::sandbox::store::AgentLogPublicationIdentity;
@@ -53,69 +53,24 @@ async fn adopt(store: &MongoSandboxStore, agent: &Agent) -> Agent {
 async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
     let (client, name) = database("capacity_due_segmented").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let legacy = ready_conversation_fixture(&store, "legacy-due").await;
-    let original = fixture::ready_with_created(&store, "segmented-due").await;
-    failure(&store, &original.id, 0, PARENT).await;
-    failure(&store, &original.id, 30, PARENT).await;
+    let legacy = settle_fixture(
+        &store,
+        ready_conversation_fixture(&store, "legacy-due").await,
+    )
+    .await;
+    let original = settle_fixture(
+        &store,
+        fixture::ready_with_created(&store, "segmented-due").await,
+    )
+    .await;
     let adopted = adopt(&store, &original).await;
-    let mut expected = vec![legacy.id.clone(), adopted.id.clone()];
-    expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-
-    // Rebuild the advisory hint on an adopted record through the production
-    // post-publication CAS. No aggregate or format field may be rewritten.
-    store
-        .agents
-        .update_one(
-            doc! {"_id": adopted.id.as_str()},
-            doc! {"$unset": {FIELD: ""}},
-        )
-        .await
-        .unwrap();
     let before = store
         .agents
         .find_one(doc! {"_id": adopted.id.as_str()})
         .await
         .unwrap()
         .unwrap();
-    let sandbox = store
-        .get_sandbox(&adopted.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace = store
-        .get_workspace(&adopted.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let worktree = store
-        .get_worktree(&adopted.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    crate::store::agent_failure_pacing::record(
-        &store,
-        &AgentWorkMutation {
-            expected_agent_revision: adopted.revision - 1,
-            holder: "worker".into(),
-            fence: adopted.work.next_fence - 1,
-            agent: adopted.clone(),
-            appended_at: stamp(30),
-            worktree: None,
-            sandbox_event: None,
-            agent_logs: vec![super::fixture::retained_connection_failure(
-                PARENT, "fixture",
-            )],
-        },
-        &AgentRetryObservation {
-            agent_revision: adopted.revision - 1,
-            command_admission_generation: 0,
-            sandbox_revision: sandbox.revision,
-            workspace_revision: workspace.revision,
-            worktree_revision: worktree.revision,
-        },
-    )
-    .await
-    .unwrap();
+    failure(&store, &adopted, 30, PARENT).await;
     let mut after = store
         .agents
         .find_one(doc! {"_id": adopted.id.as_str()})
@@ -128,10 +83,47 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
     );
     after.remove(FIELD);
     assert_eq!(before, after);
-    assert_eq!(
-        store.due_agent_work(&stamp(31), 10).await.unwrap(),
-        vec![legacy.id.clone()]
-    );
+
+    let buckets = [
+        layer2_core::sandbox_shard_id(legacy.sandbox_id.as_str()),
+        layer2_core::sandbox_shard_id(adopted.sandbox_id.as_str()),
+    ];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let mut expected = [candidate(&legacy), candidate(&adopted)];
+    expected.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+    let first = store
+        .live_agent_connections_in(&scope, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(first.candidates[0].id, expected[0]);
+    assert_eq!(first.candidates.len(), 1);
+    let cursor = first.next.expect("the second format remains discoverable");
+    let second = store
+        .live_agent_connections_in(&scope, Some(&cursor), 1)
+        .await
+        .unwrap();
+    assert_eq!(second.candidates[0].id, expected[1]);
+    assert_eq!(second.candidates.len(), 1);
+    assert!(second.next.is_none());
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&legacy), instant(31))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Due(_)
+    ));
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&adopted), instant(31))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
 
     // Parent progress wakes the future-paced arm before work_ready_at. The
     // unrelated v1 parent predicates still retain their original schema.
@@ -143,14 +135,19 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        store.due_agent_work(&stamp(31), 10).await.unwrap(),
-        expected
-    );
-    assert_eq!(
-        store.due_agent_work(&stamp(31), 1).await.unwrap(),
-        expected[..1]
-    );
+    let now = instant(31);
+    let ConnectionRetryAdmission::Due(observed) = store
+        .admit_connection_retry(&candidate(&adopted), now)
+        .await
+        .unwrap()
+    else {
+        panic!("a new parent revision must wake the held connection");
+    };
+    // Record the new parent revision so the final check tests expiry.
+    assert!(store
+        .record_connection_retry(&observed, PARENT, now, Duration::from_secs(30))
+        .await
+        .unwrap());
     assert_eq!(
         store.get_agent(&adopted.id).await.unwrap(),
         Some(adopted.clone())
@@ -164,10 +161,20 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        store.due_agent_work(&stamp(60), 10).await.unwrap(),
-        expected
-    );
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&adopted), instant(60))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&adopted), instant(61))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Due(_)
+    ));
     assert_eq!(
         store
             .agents
@@ -178,8 +185,7 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
         before
     );
 
-    // A discovered ID grants no lease. Malformed v2 fails before parent/CAS
-    // writes; it cannot select the legacy path or downgrade the envelope.
+    // A previously valid candidate grants no authority over a malformed row.
     store
         .agents
         .update_one(
@@ -190,7 +196,7 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
         .unwrap();
     assert!(matches!(
         store
-            .claim_agent_work(&adopted.id, "claim", stamp(60), stamp(120))
+            .admit_connection_retry(&candidate(&adopted), instant(61))
             .await,
         Err(SandboxStoreError::Corrupt(_))
     ));

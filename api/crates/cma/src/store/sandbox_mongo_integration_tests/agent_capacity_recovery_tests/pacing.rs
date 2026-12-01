@@ -1,84 +1,61 @@
 use super::*;
+use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
-use layer2_core::sandbox::store::{plan_agent_repeated_failure, AgentRetryObservation};
+use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
 use std::{
     collections::BTreeSet,
     time::{Duration, SystemTime},
 };
 
-const PARENT: &str = "agent_parent_not_ready";
-const FIELD: &str = "worker_failure_pacing_v1";
+const PARENT: ConnectionRetryRefusal = ConnectionRetryRefusal::ParentNotReady;
+pub(super) const FIELD: &str = "retained_connection_retry_v1";
 
 mod segmented;
 
-fn stamp(seconds: u64) -> String {
-    layer2_core::rfc3339_at(
-        SystemTime::UNIX_EPOCH
-            + Duration::from_secs(layer2_core::seconds_from_rfc3339(NOW).unwrap() + seconds),
-    )
+fn instant(seconds: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(NOW).unwrap() + seconds)
 }
 
-async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &str) {
-    let at = stamp(seconds);
-    store
-        .append_agent_log(
-            id,
-            at.clone(),
-            super::fixture::retained_connection_failure(class, "read-only parent observation"),
-        )
-        .await
-        .unwrap();
-    let current = store
-        .claim_agent_work(id, "worker", stamp(seconds), stamp(seconds + 600))
+fn stamp(seconds: u64) -> String {
+    layer2_core::rfc3339_at(instant(seconds))
+}
+
+pub(super) async fn settle_fixture(store: &MongoSandboxStore, mut agent: Agent) -> Agent {
+    agent.work.settle(agent.work.ready_at.clone());
+    agent.revision += 1;
+    replace_agent_fixture(store, &agent).await;
+    store.get_agent(&agent.id).await.unwrap().unwrap()
+}
+
+fn candidate(agent: &Agent) -> AgentConnectionRecoveryCandidate {
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
+    assert!(candidate.recovery_eligible);
+    candidate
+}
+
+async fn failure(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    seconds: u64,
+    class: ConnectionRetryRefusal,
+) {
+    let at = instant(seconds);
+    let ConnectionRetryAdmission::Due(observed) = store
+        .admit_connection_retry(&candidate(agent), at)
         .await
         .unwrap()
-        .unwrap();
-    let observed = AgentRetryObservation {
-        agent_revision: current.revision,
-        command_admission_generation: store
-            .agent_command_admission_generation(id)
-            .await
-            .unwrap()
-            .unwrap(),
-        sandbox_revision: store
-            .get_sandbox(&current.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
-        workspace_revision: store
-            .get_workspace(&current.workspace_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
-        worktree_revision: store
-            .get_worktree(&current.worktree_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
+    else {
+        panic!("retained connection retry must be due at {seconds}");
     };
-    let marker = store
-        .agent_log_entry(id, current.conversation.last_seq)
+    assert!(store
+        .record_connection_retry(&observed, class, at, Duration::from_secs(30))
         .await
-        .unwrap()
-        .unwrap();
-    let retry = plan_agent_repeated_failure(
-        &current,
-        Some(&marker),
-        class,
-        "worker",
-        current.work.lease.as_ref().unwrap().fence,
-        &at,
-        &stamp(seconds + 30),
-    )
-    .unwrap()
-    .expect("retained failure must authorize exactly one retry");
-    store
-        .commit_agent_work_repeated_failure(retry, Some(observed))
+        .unwrap());
+    assert!(!store
+        .record_connection_retry(&observed, class, at, Duration::from_secs(30))
         .await
-        .unwrap();
+        .unwrap());
 }
 
 #[tokio::test]
@@ -86,21 +63,18 @@ async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &
 async fn parent_pacing_survives_restart_wakes_progress_and_preserves_inputs() {
     let (client, name) = database("capacity_parent_pacing").await;
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let original = ready_conversation_fixture(&store, "parent").await;
+    let original = settle_fixture(&store, ready_conversation_fixture(&store, "parent").await).await;
     for at in [0, 30, 90, 210, 450] {
-        failure(&store, &original.id, at, PARENT).await;
+        failure(&store, &original, at, PARENT).await;
     }
     store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert!(store
-        .due_agent_work(&stamp(480), 1)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .claim_agent_work(&original.id, "other", stamp(480), stamp(1000))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&original), instant(480))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
     let row = store
         .agents
         .find_one(doc! {"_id": original.id.as_str()})
@@ -112,20 +86,15 @@ async fn parent_pacing_survives_restart_wakes_progress_and_preserves_inputs() {
         stamp(750)
     );
     assert!(!row.get_document("record").unwrap().contains_key(FIELD));
-    let saved = store.get_agent(&original.id).await.unwrap().unwrap();
-    assert_eq!(saved.work.receipts, original.work.receipts);
     assert_eq!(
-        saved.conversation.first_message,
-        original.conversation.first_message
+        store.get_agent(&original.id).await.unwrap(),
+        Some(original.clone())
     );
-    assert_eq!(
-        saved.conversation.queued_messages,
-        original.conversation.queued_messages
-    );
-    assert_eq!(
-        saved.conversation.last_seq,
-        original.conversation.last_seq + 5
-    );
+    assert!(store
+        .agent_log(&original.id, original.conversation.last_seq, 10)
+        .await
+        .unwrap()
+        .is_empty());
     store
         .sandboxes
         .update_one(
@@ -134,11 +103,7 @@ async fn parent_pacing_survives_restart_wakes_progress_and_preserves_inputs() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        store.due_agent_work(&stamp(481), 1).await.unwrap(),
-        vec![original.id.clone()]
-    );
-    failure(&store, &original.id, 481, PARENT).await;
+    failure(&store, &original, 481, PARENT).await;
     let row = store
         .agents
         .find_one(doc! {"_id": original.id.as_str()})
@@ -157,10 +122,11 @@ async fn parent_pacing_survives_restart_wakes_progress_and_preserves_inputs() {
 async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
     let (client, name) = database("capacity_parent_stop").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let agent = ready_conversation_fixture(&store, "stop").await;
-    failure(&store, &agent.id, 0, "agent_runtime_unavailable").await;
-    failure(&store, &agent.id, 30, "agent_runtime_unavailable").await;
-    failure(&store, &agent.id, 90, PARENT).await;
+    let agent = settle_fixture(&store, ready_conversation_fixture(&store, "stop").await).await;
+    let runtime = ConnectionRetryRefusal::RuntimeUnavailable;
+    failure(&store, &agent, 0, runtime).await;
+    failure(&store, &agent, 30, runtime).await;
+    failure(&store, &agent, 90, PARENT).await;
     let row = store
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})
@@ -171,7 +137,14 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
         row.get_document(FIELD).unwrap().get_str("until").unwrap(),
         stamp(120)
     );
-    failure(&store, &agent.id, 120, PARENT).await;
+    failure(&store, &agent, 120, PARENT).await;
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&agent), instant(121))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
     let current = store.get_agent(&agent.id).await.unwrap().unwrap();
     store
         .schedule_agent_stop(AgentStopRequest {
@@ -189,11 +162,9 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
         buckets: &buckets,
         placement_revision: 1,
     };
-    let due = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&stamp(121)).unwrap());
     assert_eq!(
         store
-            .due_scoped_agent_controls(&scope, due, 1, &BTreeSet::new())
+            .due_scoped_agent_controls(&scope, instant(121), 1, &BTreeSet::new())
             .await
             .unwrap(),
         vec![ScopedCandidate {
@@ -203,6 +174,13 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
             placement_revision: scope.placement_revision,
         }]
     );
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate(&agent), instant(121))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Superseded
+    ));
     let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(stopped.status, AgentStatus::Stopping);
