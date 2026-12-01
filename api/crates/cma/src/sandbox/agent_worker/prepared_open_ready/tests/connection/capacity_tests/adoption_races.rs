@@ -7,7 +7,7 @@ const WITNESS: &str = "pending_worker_log_adoption_v1";
 
 async fn selected(app: Option<String>) -> (Fixture, Agent) {
     let fixture = Fixture::with_adoption(app, true).await;
-    let full = initialize_connection(&fixture).await;
+    let full = initialize_ready(&fixture).await;
     adoption_policy(&fixture.client, &fixture.name, full.id.as_str(), 0, true).await;
     (fixture, full)
 }
@@ -41,7 +41,16 @@ async fn no_publication(fixture: &Fixture) {
             0
         );
     }
-    assert_eq!(fixture.sends.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        fixture
+            .client
+            .database(&fixture.name)
+            .collection::<Document>("agent_commands")
+            .count_documents(doc! { "agent_id": fixture.agent.id.as_str() })
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -53,19 +62,20 @@ async fn closure_before_and_after_admission() {
         let client = fixture.client.clone();
         let barrier = adoption_probe::arm(&fixture.name, boundary);
         let finish = tokio::spawn(async move {
-            let result = finish_now(&fixture).await;
+            let result = finish_ready(&fixture).await;
             (fixture, result)
         });
         wait(&barrier).await;
         adoption_policy(&client, &database, full.id.as_str(), 1, false).await;
         barrier.resume.notify_one();
         let (fixture, result) = finish.await.unwrap();
-        result.unwrap();
         if boundary == Boundary::BeforeAdmission {
-            assert_capacity_failure(&fixture, &full).await;
+            assert_eq!(result, Err(SandboxStoreError::AgentLogCapacityExceeded));
+            assert_capacity_refused(&fixture, &full).await;
             no_publication(&fixture).await;
         } else {
-            check_publication(&fixture, &full, 1).await;
+            result.unwrap();
+            check_publication(&fixture, &full, 2).await;
         }
         fixture.cleanup().await;
     }
@@ -75,7 +85,7 @@ async fn closure_before_and_after_admission() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn wrong_explicit_cohort_keeps_the_ordinary_capacity_result() {
     let fixture = Fixture::with_adoption(None, true).await;
-    let full = initialize_connection(&fixture).await;
+    let full = initialize_ready(&fixture).await;
     crate::store::native_prepared::tests::open_ready_fixture::adoption_policies(
         &fixture.client,
         &fixture.name,
@@ -85,8 +95,11 @@ async fn wrong_explicit_cohort_keeps_the_ordinary_capacity_result() {
         true,
     )
     .await;
-    finish_now(&fixture).await.unwrap();
-    assert_capacity_failure(&fixture, &full).await;
+    assert_eq!(
+        finish_ready(&fixture).await,
+        Err(SandboxStoreError::AgentLogCapacityExceeded)
+    );
+    assert_capacity_refused(&fixture, &full).await;
     no_publication(&fixture).await;
     fixture.cleanup().await;
 }
@@ -100,7 +113,7 @@ async fn original_claim_and_stale_revision_fence_are_preserved_during_staging() 
     let retained = fixture.store.clone();
     let barrier = adoption_probe::arm(&fixture.name, Boundary::Admitted);
     let finish = tokio::spawn(async move {
-        let result = finish_now(&fixture).await;
+        let result = finish_ready(&fixture).await;
         (fixture, result)
     });
     wait(&barrier).await;
@@ -167,18 +180,7 @@ async fn lost_publication_acknowledgment_replays_after_closure_restart_and_later
         .await
         .unwrap()
         .unwrap();
-    let original = fixture
-        .worker
-        .progress_mutation(
-            claimed,
-            AgentWorkStep::DispatchFirstMessage,
-            now,
-            None,
-            Vec::new(),
-            None,
-            None,
-        )
-        .unwrap();
+    let original = ready_proposal(&fixture, &claimed, now);
     let mut parents = fixture.context.publication_parents();
     parents.worktree_revision = worker_store
         .get_worktree(&full.worktree_id)
@@ -210,7 +212,7 @@ async fn lost_publication_acknowledgment_replays_after_closure_restart_and_later
         .unwrap();
     assert!(result.is_ok() || matches!(result, Err(SandboxStoreError::Unavailable(_))));
     crate::store::test_visibility::majority_barrier(&admin, &db).await;
-    let published = check_publication(&fixture, &full, 1).await;
+    let published = check_publication(&fixture, &full, 2).await;
     adoption_policy(&admin, &db, full.id.as_str(), 1, false).await;
     let restarted = MongoSandboxStore::open(&admin, &db).await.unwrap();
     let later_event = AgentLogKind::ConversationGap { frames: 1 };
@@ -268,10 +270,9 @@ async fn owner_cleanup_supersedes_staged_adoption() {
         } else {
             fixture.store.clone()
         };
-        let worker = fixture.worker.clone();
         let barrier = adoption_probe::arm(&fixture.name, Boundary::Admitted);
         let finish = tokio::spawn(async move {
-            let result = finish_now(&fixture).await;
+            let result = finish_ready(&fixture).await;
             (fixture, result)
         });
         wait(&barrier).await;
@@ -291,12 +292,12 @@ async fn owner_cleanup_supersedes_staged_adoption() {
         };
         let stopped = tokio::time::timeout(
             Duration::from_secs(30),
-            publish_confirmed_stop(&worker, &store, &cleanup),
+            publish_confirmed_stop(&store, &cleanup),
         )
         .await
         .expect("stop publication must finish while adoption is paused");
         assert_eq!(stopped.status, AgentStatus::Stopped);
-        assert_eq!(stopped.work.step, AgentWorkStep::None);
+        assert!(stopped.work.is_settled());
         let cleanup = if delete {
             let AgentControlResult::Scheduled(deletion) = store
                 .schedule_agent_delete(AgentDeleteRequest {
@@ -325,16 +326,12 @@ async fn owner_cleanup_supersedes_staged_adoption() {
     }
 }
 
-async fn publish_confirmed_stop(
-    worker: &AgentWorker,
-    store: &MongoSandboxStore,
-    cleanup: &Agent,
-) -> Agent {
-    use layer2_core::sandbox::{AgentStopReason, SandboxEventKind};
-    for (step, next) in [
-        (AgentWorkStep::FenceInteraction, AgentWorkStep::CloseProcess),
-        (AgentWorkStep::CloseProcess, AgentWorkStep::PublishStopped),
-        (AgentWorkStep::PublishStopped, AgentWorkStep::None),
+async fn publish_confirmed_stop(store: &MongoSandboxStore, cleanup: &Agent) -> Agent {
+    use layer2_core::sandbox::AgentStopReason;
+    for (position, next_position) in [
+        ("fence_interaction", "close_process"),
+        ("close_process", "publish_stopped"),
+        ("publish_stopped", "none"),
     ] {
         let now = SystemTime::now();
         let stamp = rfc3339_at(now);
@@ -348,31 +345,62 @@ async fn publish_confirmed_stop(
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(claim.work.step, step);
-        let evidence = (step == AgentWorkStep::CloseProcess).then(|| RequestEvidence {
-            step,
-            operation_id: format!("agent:{}:close:v1", claim.id),
-            request_sha256: "b".repeat(64),
-        });
-        let mut mutation = worker
-            .progress_mutation(claim.clone(), next, now, evidence, Vec::new(), None, None)
+        assert_eq!(claim.work.step.operation_name(), position);
+        let lease = claim.work.lease.as_ref().unwrap();
+        let mut next = claim.clone();
+        next.work
+            .advance(
+                &lease.holder,
+                lease.fence,
+                retained_position(next_position),
+                stamp.clone(),
+            )
             .unwrap();
-        if step == AgentWorkStep::PublishStopped {
-            mutation.agent.revision -= 1;
-            mutation
-                .agent
-                .transition(AgentStatus::Stopped, stamp, Some(AgentStopReason::Owner))
-                .unwrap();
-            mutation.agent_logs = vec![AgentLogKind::Stopped {
+        let mut logs = Vec::new();
+        let mut event = None;
+        if position == "close_process" {
+            next.work
+                .receipts
+                .push(layer2_core::sandbox::AgentWorkReceipt {
+                    step: claim.work.step,
+                    operation_id: format!("agent:{}:close:v1", claim.id),
+                    request_sha256: "b".repeat(64),
+                    completed_at: stamp.clone(),
+                });
+        }
+        if position == "publish_stopped" {
+            next.transition(
+                AgentStatus::Stopped,
+                stamp.clone(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+            logs.push(AgentLogKind::Stopped {
                 reason: "owner".into(),
-            }];
-            mutation.sandbox_event = Some(SandboxEventKind::AgentStatusChanged {
+            });
+            next.conversation.last_seq += 1;
+            event = Some(SandboxEventKind::AgentStatusChanged {
                 agent_id: cleanup.id.clone(),
                 from: claim.status,
                 to: AgentStatus::Stopped,
             });
+        } else {
+            next.revision += 1;
+            next.updated_at.clone_from(&stamp);
         }
-        store.commit_agent_work(mutation).await.unwrap();
+        store
+            .commit_agent_work(AgentWorkMutation {
+                expected_agent_revision: claim.revision,
+                holder: lease.holder.clone(),
+                fence: lease.fence,
+                appended_at: stamp,
+                worktree: None,
+                sandbox_event: event,
+                agent: next,
+                agent_logs: logs,
+            })
+            .await
+            .unwrap();
     }
     store.get_agent(&cleanup.id).await.unwrap().unwrap()
 }
@@ -392,7 +420,7 @@ async fn unresolved_publication_blocks_replacement_before_and_after_original_lea
     let db = fixture.name.clone();
     let barrier = adoption_probe::arm(&db, Boundary::BeforeCommit);
     let mut finish = tokio::spawn(async move {
-        let result = finish_now(&fixture).await;
+        let result = finish_ready(&fixture).await;
         (fixture, result)
     });
     tokio::select! {
