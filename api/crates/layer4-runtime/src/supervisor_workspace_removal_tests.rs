@@ -188,20 +188,11 @@ pub(super) struct WorkspaceFixture {
 
 impl WorkspaceFixture {
     pub(super) async fn new(name: &str, boundary: SupervisorBoundary) -> Self {
-        Self::at_generation(name, 1, boundary).await
-    }
-
-    pub(super) async fn at_generation(
-        name: &str,
-        generation: u64,
-        boundary: SupervisorBoundary,
-    ) -> Self {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
             .join(format!("workspace-{name}-{}", uuid::Uuid::new_v4()));
         let mut config = RuntimeConfig::for_test(root.join("home"));
-        config.generation = generation;
         let transfer = root.join("transfer");
         config.home_identity = Some("a".repeat(43));
         config.checkpoint_root = transfer.join("cma-checkpoints");
@@ -239,6 +230,23 @@ impl WorkspaceFixture {
         .await
         .expect("dropped runtime must release its retained ledger");
         self.supervisor = Some(supervisor);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn replace_without_old_journal(&mut self) {
+        drop(self.supervisor.take());
+        std::fs::remove_dir_all(&self.config.home).unwrap();
+        self.config.generation += 1;
+        self.config.state_root = self.root.join("replacement-state");
+        let transfer = self.root.join("replacement-transfer");
+        self.config.checkpoint_root = transfer.join("cma-checkpoints");
+        self.config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for path in [&self.config.home, &self.config.state_root, &transfer] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        self.restart().await;
     }
 
     pub(super) fn request(&self, fence: u64, workspace_id: Option<&str>, request: Value) -> Value {
