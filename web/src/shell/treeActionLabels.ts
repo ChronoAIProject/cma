@@ -132,7 +132,6 @@ export function actionTargetContext(
 
 export function sandboxTreeActionLabels(
   groups: readonly { readonly items: readonly TreeProps['items'][number][] }[],
-  route: TreeProps['route'],
   refreshError: TreeProps['refreshError'],
   currentTask: TreeProps['currentTask'],
 ): {
@@ -155,17 +154,9 @@ export function sandboxTreeActionLabels(
       });
       for (const workspace of workspaces) {
         if (workspace.status === 'removed') continue;
-        const selectedAgent =
-          route.kind === 'agent'
-            ? workspace.agents.find((agent) => agent.id === route.agentId)
-            : undefined;
-        const workspaceLabel =
-          selectedAgent?.runtimeMetadata?.workingDirectory?.trim() ||
-          workspace.path ||
-          workspace.name;
         workspaceTargets.push({
           id: workspace.id,
-          label: workspaceLabel,
+          label: workspace.path || workspace.name,
           context: [sandbox.name],
         });
         for (const agent of workspace.agents) {

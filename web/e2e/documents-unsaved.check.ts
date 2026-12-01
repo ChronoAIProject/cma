@@ -8,6 +8,7 @@ import {
 } from './documents-capacity.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { registerDocumentRedesignCases } from './redesign-document.cases';
+import './documents.link-checklist';
 
 registerDocumentRedesignCases();
 

@@ -43,6 +43,7 @@ const original = () => ({
     "design-correction.check.ts",
     "task-home-states.check.ts",
     "theme-palette.check.ts",
+    "sign-in-landing-focus.check.ts",
     "future.check.ts",
   ],
   webServer: {
@@ -77,7 +78,12 @@ test("wrapper preserves full design, future registrations, projects, timeouts an
   const palette = configure(original(), { ...options, suite: "palette" });
   // The design config is split, never narrowed: the remainder keeps future
   // registrations and together the suites run every configured entry once.
-  assert.deepEqual(config.testMatch, ["design-correction.check.ts", "task-home-states.check.ts", "future.check.ts"]);
+  assert.deepEqual(config.testMatch, [
+    "design-correction.check.ts",
+    "task-home-states.check.ts",
+    "sign-in-landing-focus.check.ts",
+    "future.check.ts",
+  ]);
   assert.deepEqual(palette.testMatch, ["theme-palette.check.ts"]);
   assert.deepEqual([...config.testMatch, ...palette.testMatch].sort(), [...input.testMatch].sort());
   assert.equal(palette.webServer.cwd, options.web);
@@ -132,7 +138,12 @@ test("configuration mutations cannot remove coverage or reuse a server", () => {
       assert.throws(() => configure(input, { ...options, suite }));
     }
   }
-  for (const entry of ["design-correction.check.ts", "task-home-states.check.ts", "theme-palette.check.ts"])
+  for (const entry of [
+    "design-correction.check.ts",
+    "task-home-states.check.ts",
+    "theme-palette.check.ts",
+    "sign-in-landing-focus.check.ts",
+  ])
     for (const suite of ["design", "palette"]) {
       const input = original();
       input.testMatch = input.testMatch.filter((match) => match !== entry);
@@ -277,7 +288,7 @@ async function fixture(t, body) {
     join(web, "vite.config.mjs"),
     "export default {define:{__CHRONO_BUILD_SHA__:JSON.stringify(process.env.CHRONO_BUILD_SHA)}};",
   );
-  const design = ["design-correction", "task-home-states", "theme-palette"];
+  const design = ["design-correction", "task-home-states", "theme-palette", "sign-in-landing-focus"];
   for (const name of design) await cp(join(web, "e2e/shell-layout.check.ts"), join(web, `e2e/${name}.check.ts`));
   await writeFile(
     join(web, "e2e/design-correction.config.ts"),
@@ -380,8 +391,7 @@ for (const suite of ["shell", "design", "palette"])
     const receipt = await runSuite(suite, f);
     assert.equal(receipt.status, "passed");
     assert.equal(receipt.revision, f.revision);
-    // The synthetic design config has three entries; the split runs two and one.
-    assert.equal(receipt.cases.length, { shell: 1, design: 2, palette: 1 }[suite]);
+    assert.equal(receipt.cases.length, { shell: 1, design: 3, palette: 1 }[suite]);
     assert.equal(receipt.productionPreviewClosed, suite === "shell");
     await closed(receipt.port);
     await assert.rejects(runSuite(suite, f), /EEXIST/);

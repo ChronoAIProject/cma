@@ -66,6 +66,7 @@
 }
 @container (max-width: 639px) {
   .usage-inventory-table thead {
+    --usage-header-clipped: 1;
     position: absolute;
     width: 1px;
     height: 1px;

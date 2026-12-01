@@ -115,16 +115,4 @@ function CodeBlockView({ node }: NodeViewProps) {
 }
 export const DocumentCodeBlock = CodeBlock.extend({
   addNodeView: () => ReactNodeViewRenderer(CodeBlockView),
-  renderMarkdown(node, helpers) {
-    const code = helpers.renderChildren(node.content ?? []);
-    const language = String(node.attrs?.language ?? '');
-    const backtick = String.fromCharCode(96);
-    const marker = language.includes(backtick) ? '~' : backtick;
-    let fenceLength = 3;
-    for (const run of code.matchAll(new RegExp(marker + '+', 'g'))) {
-      fenceLength = Math.max(fenceLength, run[0].length + 1);
-    }
-    const fence = marker.repeat(fenceLength);
-    return [fence + language, code, fence].join('\n');
-  },
 });

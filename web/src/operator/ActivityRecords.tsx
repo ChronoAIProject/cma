@@ -10,6 +10,7 @@ import { ActivityCoverageNote } from './ActivityCoverageNote';
 import { singaporeTime, type ActivityFilters } from './activityFilters';
 import { ActivityResultCell } from './activityResult';
 import type { OperatorClient } from './client';
+import { operatorFailure } from './failure';
 import { FailureNotice, RecordControls, Timestamp, useRecords } from './records';
 
 const COLUMNS = [
@@ -52,6 +53,20 @@ function activityHasFilters(filters: ActivityFilters): boolean {
     filters.from ||
     filters.before,
   );
+}
+
+function activityReadFailure(error: unknown) {
+  const failure = operatorFailure(error);
+  if (
+    error instanceof ApiError &&
+    (error.status === 401 || error.status === 403 || error.code === 'invalid_admin_request')
+  ) {
+    return failure;
+  }
+  return {
+    ...failure,
+    message: 'Could not load Activity records. Use Refresh records to try again.',
+  };
 }
 
 function activityStatusMessage({
@@ -118,7 +133,7 @@ export function ActivityRecords({
         }),
     [client, filters, onAccessDenied],
   );
-  const records = useRecords(load, { retainOnError: false });
+  const records = useRecords(load, { retainOnError: false, describeFailure: activityReadFailure });
   const refresh = useRef<HTMLButtonElement>(null);
   const focusedRowControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {

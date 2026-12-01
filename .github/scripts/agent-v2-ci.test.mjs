@@ -123,13 +123,15 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
   );
 });
 
-test("Usage shards include the Activity accessibility matrix", () => {
+test("Usage shards include the Activity and inventory sort accessibility matrices", () => {
   const usageConfig = readFileSync(
     new URL("../../web/e2e/usage.config.ts", import.meta.url),
     "utf8",
   );
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
+  assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
+  assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
 });
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {
