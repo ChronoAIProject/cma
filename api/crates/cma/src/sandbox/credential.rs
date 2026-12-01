@@ -285,4 +285,4 @@ fn classify_issuer(error: KeyIssuerError) -> CredentialError {
 
 #[cfg(test)]
 #[path = "credential_tests.rs"]
-mod tests;
+pub(in crate::sandbox) mod tests;

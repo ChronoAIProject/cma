@@ -1,13 +1,12 @@
-use layer3_adapter::{
-    same_runtime_writer, RuntimeStatusRequest, WorkspaceRemovalObservation,
-    WorkspaceRemovalOutcome, WorkspaceRemovalRequest, WorkspaceRemovalSupport,
-    WorkspaceRemoveReceipt, WORKSPACE_REMOVAL_PROTOCOL,
-};
+use std::path::{Path, PathBuf};
 
-use super::{writers_held_error, Supervisor, WriterFence};
+use layer3_adapter::AgentSlot;
+
+use super::agent::receipts::SlotBinding;
+use super::Supervisor;
+use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::workspace_journal::{self, Begin};
-use crate::workspace_removal_paths::{self, Presence};
+use crate::paths::safe_component;
 
 impl Supervisor {
     pub(crate) fn removal_writer_guard(&self) -> Result<Option<std::fs::File>> {
@@ -17,137 +16,218 @@ impl Supervisor {
         crate::workspace_removal_writer::guard(&self.config, &self.boot_id).map(Some)
     }
 
-    pub(super) async fn workspace_removal_support(
+    /// The caller holds the operation and removal-writer guards.
+    pub(crate) async fn ensure_historical_workspace_removal_idle(
         &self,
-        request: RuntimeStatusRequest,
-    ) -> Result<WorkspaceRemovalSupport> {
-        self.require_removal_process_boundary()?;
-        let _writer = crate::workspace_removal_writer::guard(&self.config, &self.boot_id)?;
-        Ok(WorkspaceRemovalSupport {
-            runtime: self.runtime_status(request).await?,
-            protocol_version: WORKSPACE_REMOVAL_PROTOCOL,
-        })
-    }
-
-    pub(super) async fn reconcile_workspace_removal(
-        &self,
-        request: WorkspaceRemovalRequest,
-    ) -> Result<WorkspaceRemovalObservation> {
-        request.validate().map_err(|_| invalid())?;
-        self.require_removal_process_boundary()?;
-        let _operation = self.operation_gate.lock().await;
-        self.mutations.require_serving().await?;
-        if self.held_checkpoint.lock().await.is_some() {
-            return Err(writers_held_error());
+        workspace_id: &str,
+        workspace_name: &str,
+    ) -> Result<()> {
+        self.ensure_workspace_idle(workspace_name).await?;
+        let home = &self.config.home;
+        let workspace_root = home.join(workspace_name);
+        let agent_root = home.join(".cma/agents");
+        if !crate::agent_home::existing_parents_are_directories(home, &agent_root)? {
+            return Ok(());
         }
-        self.require_credentialed().await?;
-        let _writer = crate::workspace_removal_writer::guard(&self.config, &self.boot_id)?;
-        let current = self.runtime_status(request.runtime_request()).await?;
-        if !same_runtime_writer(&current, &request.runtime) {
-            return Err(invalid());
-        }
-        self.ensure_workspace_idle(&request.request.name).await?;
-        let roots = self
-            .agents
-            .read()
-            .await
-            .values()
-            .filter_map(|agent| agent.bridge.writer_session_root())
-            .collect::<Vec<_>>();
-        let mut writers = WriterFence::quiesce(roots, self.writer_boundary).map_err(|error| {
-            RuntimeError::unavailable("workspace_removal_writers_unavailable", error)
-        })?;
-        // No await between the final home/boot authority check and filesystem IO.
-        // The cross-process writer lock also excludes replacement initialization.
-        crate::persistent_home::verify(&self.config)?.ok_or_else(invalid)?;
-        let effect = self.reconcile_workspace_paths(&request);
-        writers.resume().map_err(|error| {
-            RuntimeError::unavailable("workspace_removal_writer_resume_failed", error)
-        })?;
-        let (receipt, outcome) = effect?;
-        let runtime = self.runtime_status(request.runtime_request()).await?;
-        let observation = WorkspaceRemovalObservation {
-            runtime,
-            receipt,
-            outcome,
-        };
-        observation.validate_for(&request).map_err(|_| invalid())?;
-        Ok(observation)
-    }
-
-    fn require_removal_process_boundary(&self) -> Result<()> {
-        #[cfg(target_os = "linux")]
-        if self.writer_boundary.root.is_none() && !cfg!(test) {
-            return Err(invalid());
-        }
-        #[cfg(not(target_os = "linux"))]
-        if !cfg!(test) {
-            return Err(invalid());
+        for entry in std::fs::read_dir(agent_root).map_err(writer_inventory_io)? {
+            let entry = entry.map_err(writer_inventory_io)?;
+            let name = entry.file_name().into_string().map_err(|_| {
+                RuntimeError::rejected(
+                    "workspace_writer_inventory_invalid",
+                    "invalid Agent slot name",
+                )
+            })?;
+            if !entry.file_type().map_err(writer_inventory_io)?.is_dir() {
+                return Err(RuntimeError::rejected(
+                    "workspace_writer_inventory_invalid",
+                    "Agent slot inventory contains a non-directory",
+                ));
+            }
+            let binding = match SlotBinding::read(&self.config, &AgentSlot::new(name)) {
+                Ok(Some(binding)) => binding,
+                Ok(None) => continue,
+                // The slot reader can reject mismatched resource paths before the writer check.
+                Err(error) if error.code == "agent_slot_identity_changed" => {
+                    return Err(writer_unconfirmed());
+                }
+                Err(error) => return Err(error),
+            };
+            let Some(worktree) = verified_writer_worktree(&self.config, &binding)? else {
+                continue;
+            };
+            if binding.workspace == workspace_id || worktree.starts_with(&workspace_root) {
+                return Err(RuntimeError::rejected(
+                    "workspace_agent_open",
+                    "workspace has a recorded Agent writer without a completed Stop",
+                ));
+            }
         }
         Ok(())
     }
-
-    fn reconcile_workspace_paths(
-        &self,
-        frame: &WorkspaceRemovalRequest,
-    ) -> Result<(WorkspaceRemoveReceipt, WorkspaceRemovalOutcome)> {
-        let config = &self.config;
-        let request = &frame.request;
-        // Path inspection precedes journal admission, so unsafe/mismatched bytes
-        // cannot acquire a new successful canonical removal barrier.
-        let presence =
-            workspace_removal_paths::inspect(&config.home, &request.workspace_id, &request.name)?;
-        crate::workspace_removal_intent::record(config, request)?;
-        let began = workspace_journal::begin::<WorkspaceRemoveReceipt, _>(
-            &config.state_root,
-            &config.home,
-            config.allow_local_git,
-            &config.sandbox_id,
-            &request.workspace_id,
-            "remove",
-            &request.operation_id,
-            &request.request_sha256,
-            request,
-        )?;
-        let (receipt, ticket) = match began {
-            Begin::Completed(receipt) => (receipt, None),
-            Begin::New(ticket) | Begin::Started(ticket) => (
-                WorkspaceRemoveReceipt {
-                    operation_id: request.operation_id.clone(),
-                    request_sha256: request.request_sha256.clone(),
-                    workspace_id: request.workspace_id.clone(),
-                },
-                Some(ticket),
-            ),
-            Begin::Failed(error) | Begin::Indeterminate(error) => return Err(error),
-        };
-        if presence == Presence::Successor {
-            if ticket.is_some() {
-                return Err(RuntimeError::rejected(
-                    "workspace_incarnation_mismatch",
-                    "Workspace path belongs to a successor; no current removal was performed",
-                ));
-            }
-            return Ok((receipt, WorkspaceRemovalOutcome::SuccessorPresent));
-        }
-        if presence == Presence::Original {
-            crate::workspace_source::remove(&config.home, &request.workspace_id, &request.name)?;
-        }
-        if workspace_removal_paths::inspect(&config.home, &request.workspace_id, &request.name)?
-            != Presence::Absent
-        {
-            return Err(RuntimeError::unavailable(
-                "workspace_removal_unconfirmed",
-                "Workspace absence could not be confirmed",
-            ));
-        }
-        if let Some(ticket) = ticket {
-            ticket.complete(&receipt)?;
-        }
-        Ok((receipt, WorkspaceRemovalOutcome::CurrentlyAbsent))
-    }
 }
 
-fn invalid() -> RuntimeError {
-    RuntimeError::rejected("workspace_removal_runtime_invalid", "guarded Workspace removal requires the exact current credentialed runtime boot and writer boundary")
+pub(super) fn verified_writer_worktree(
+    config: &RuntimeConfig,
+    binding: &SlotBinding,
+) -> Result<Option<PathBuf>> {
+    if binding.writer.is_none() {
+        return Ok(None);
+    }
+    let resources = binding.resources.as_ref().ok_or_else(writer_unconfirmed)?;
+    for (component, field) in [
+        (binding.workspace.as_str(), "workspace id"),
+        (binding.worktree.workspace.as_str(), "workspace name"),
+        (binding.worktree.name.as_str(), "worktree name"),
+    ] {
+        safe_component(component, field).map_err(|_| writer_unconfirmed())?;
+    }
+    let worktree = crate::worktree::expected_path(
+        &config.home,
+        &binding.worktree.workspace,
+        &binding.worktree.name,
+    );
+    // The process launches from the prepared resources, so neither record
+    // can prove the writer is outside the removal target on its own.
+    if resources.agent_id != binding.slot
+        || Path::new(&resources.home) != config.agent_home(binding.slot.as_str())
+        || Path::new(&resources.worktree_path) != worktree
+    {
+        return Err(writer_unconfirmed());
+    }
+    Ok(Some(worktree))
+}
+
+fn writer_unconfirmed() -> RuntimeError {
+    RuntimeError::unavailable(
+        "workspace_writer_unconfirmed",
+        "recorded Agent writer does not have matching prepared resources",
+    )
+}
+
+fn writer_inventory_io(error: std::io::Error) -> RuntimeError {
+    RuntimeError::unavailable("workspace_writer_inventory_unavailable", error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::agent::receipts::SlotWriter;
+    use crate::supervisor::indexed_tests::fixture::retained_config;
+    use crate::workspace_journal::{self, Begin};
+    use crate::writer_fence::SupervisorBoundary;
+    use layer3_adapter::wire::v4::{PreparedAgentResources, WorktreeTarget};
+    use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+
+    #[tokio::test]
+    async fn historical_removal_waits_for_unambiguous_writer_resources() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-workspace-writer-{}", uuid::Uuid::new_v4()));
+        let config = retained_config(&root);
+        let supervisor = Supervisor::start(config.clone(), SupervisorBoundary::default())
+            .await
+            .unwrap();
+        let target = config.home.join("target");
+        std::fs::create_dir_all(target.join(".git/info")).unwrap();
+        std::fs::write(target.join(".git/info/cma-workspace-id"), "target_id").unwrap();
+        let sibling_worktree = crate::worktree::expected_path(&config.home, "sibling", "writer");
+        std::fs::create_dir_all(&sibling_worktree).unwrap();
+        let sibling_sentinel = sibling_worktree.join("sentinel");
+        std::fs::write(&sibling_sentinel, "sibling writer").unwrap();
+
+        let removal =
+            WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
+        let journal = || {
+            workspace_journal::begin::<WorkspaceRemoveReceipt, _>(
+                &config.state_root,
+                &config.home,
+                config.allow_local_git,
+                &config.sandbox_id,
+                &removal.workspace_id,
+                "remove",
+                &removal.operation_id,
+                &removal.request_sha256,
+                &removal,
+            )
+            .unwrap()
+        };
+        assert!(matches!(journal(), Begin::New(_)));
+        let slot = AgentSlot::new("writer");
+        let operation = "a".repeat(64);
+        let make_binding =
+            |workspace_id: &str, workspace_name: &str, launch_workspace: Option<&str>| {
+                SlotBinding {
+                    slot: slot.clone(),
+                    workspace: workspace_id.into(),
+                    worktree: WorktreeTarget {
+                        workspace: workspace_name.into(),
+                        name: slot.as_str().into(),
+                    },
+                    operation: operation.clone(),
+                    resources: launch_workspace.map(|name| PreparedAgentResources {
+                        agent_id: slot.clone(),
+                        worktree_path: crate::worktree::expected_path(
+                            &config.home,
+                            name,
+                            slot.as_str(),
+                        )
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                        branch: crate::worktree::slot_branch(slot.as_str(), &operation),
+                        base_commit: "b".repeat(40),
+                        home: config.agent_home(slot.as_str()).to_str().unwrap().into(),
+                    }),
+                    home_identity: None,
+                    home_plan_digest: None,
+                    home_adoption: None,
+                    worktree_identity: None,
+                    worktree_stage_attempt: 0,
+                    registration: None,
+                    conversation: None,
+                    writer: Some(SlotWriter {
+                        boot: "c".repeat(32),
+                        operation: operation.clone(),
+                    }),
+                }
+            };
+
+        let unrelated = make_binding("sibling_id", "sibling", Some("sibling"));
+        let mut wrong_slot = unrelated.clone();
+        wrong_slot.resources.as_mut().unwrap().agent_id = AgentSlot::new("other-writer");
+        let mut wrong_home = unrelated.clone();
+        wrong_home.resources.as_mut().unwrap().home =
+            config.agent_home("other-writer").to_str().unwrap().into();
+        for record in [
+            make_binding("sibling_id", "sibling", Some("target")),
+            make_binding("target_id", "target", Some("sibling")),
+            make_binding("sibling_id", "sibling", None),
+            wrong_slot,
+            wrong_home,
+        ] {
+            record.write(&config).unwrap();
+            supervisor.recover_journals().await.unwrap();
+            assert!(matches!(journal(), Begin::Started(_)));
+            assert!(target.is_dir());
+            assert_eq!(
+                std::fs::read_to_string(&sibling_sentinel).unwrap(),
+                "sibling writer"
+            );
+        }
+
+        unrelated.write(&config).unwrap();
+        supervisor.recover_journals().await.unwrap();
+        let Begin::Completed(receipt) = journal() else {
+            panic!("verified sibling writer must not block historical removal");
+        };
+        assert_eq!(receipt.request_sha256, removal.request_sha256);
+        assert!(!target.exists());
+        assert_eq!(
+            std::fs::read_to_string(sibling_sentinel).unwrap(),
+            "sibling writer"
+        );
+        drop(supervisor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

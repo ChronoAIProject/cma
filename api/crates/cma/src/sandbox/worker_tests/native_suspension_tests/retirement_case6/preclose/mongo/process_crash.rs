@@ -1,107 +1,145 @@
-use super::*;
-use crate::agent_manager::AgentManager;
-use crate::sandbox::native_retirement_delivery::CaptureDelivery;
-use crate::store::native_retirement_action::{RetirementPhase, RetirementRecords};
+use super::super::super::support::{open_manager, register_manager, seed_accepted_mint};
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
+};
+use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
+use crate::sandbox::worker_tests::lifecycle_queue_tests;
+use crate::store::outbox_debts::{
+    AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, HomeReleaseTarget, WriteDisposition,
+};
+use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::MaintenancePolicy;
-use layer2_core::AgentId;
-use mongodb::event::{command::CommandEvent, EventHandler};
+use layer2_core::sandbox::store::{AgentStore, SandboxStore};
+use layer2_core::{
+    sandbox_shard_id, AgentId, CompensationDebtKind, DeterministicKeyTree, OutboxStatus, SandboxId,
+};
+use mongodb::{bson::DateTime, Client};
+use std::time::{Duration, SystemTime};
 use std::{io::Write, os::unix::process::ExitStatusExt, process::Stdio};
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    net::TcpListener,
+    process::Command,
+    time::timeout,
+};
 
-const PROCESS_DATABASE: &str = "CMA_TEST_RETIREMENT_CRASH_DATABASE";
-const PROCESS_POINT: &str = "CMA_TEST_RETIREMENT_CRASH_POINT";
-const PROCESS_SANDBOX: &str = "CMA_TEST_RETIREMENT_CRASH_SANDBOX";
-const PROCESS_AGENT: &str = "CMA_TEST_RETIREMENT_CRASH_AGENT";
-const TEST: &str = concat!(
-    module_path!(),
-    "::retirement_capture_survives_manager_process_loss"
-);
+const MONGO_URI: &str = "CHRONO_TEST_MONGODB_URI";
+const CRASH_DATABASE: &str = "CMA_TEST_B5B_CRASH_DATABASE";
+const CRASH_AGENT: &str = "CMA_TEST_B5B_CRASH_AGENT";
+const CRASH_RELAY: &str = "CMA_TEST_B5B_CRASH_RELAY";
+const CRASH_BEFORE_SEAL: &str = "CMA_TEST_B5B_CRASH_BEFORE_SEAL";
+const CRASH_SANDBOX: &str = "sbx_b5b_process_loss";
+const CRASH_MEMBER: &str = "fixture-retire-child";
+const SURVIVOR: &str = "fixture-retire-survivor";
+const CRASH_OPERATION: &str = "fixture-owner-delete";
+const ORIGINAL_MINT: &str = "fixture-original-mint";
 const BOUND: Duration = Duration::from_secs(25);
+const RETENTION: Duration = Duration::from_secs(3_600);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CrashPoint {
-    BeforeBind,
-    ReportReply,
-    AfterAdmission,
+fn mongo_uri() -> String {
+    std::env::var(MONGO_URI)
+        .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set")
 }
 
-impl CrashPoint {
-    fn name(self) -> &'static str {
-        match self {
-            Self::BeforeBind => "before_bind",
-            Self::ReportReply => "report_reply",
-            Self::AfterAdmission => "after_admission",
-        }
-    }
-}
-
-async fn manager(
-    client: &Client,
-    name: &str,
-    id: &str,
-    policy: MaintenancePolicy,
-) -> (Arc<MongoSandboxStore>, Arc<AgentManager>) {
-    let store = Arc::new(
-        MongoSandboxStore::open(client, name)
-            .await
-            .unwrap()
-            .enable_agent_ownership(id.into())
-            .await
-            .unwrap(),
-    );
-    let manager = AgentManager::register_with_policy(
-        store.clone(),
-        Arc::new(LiveAgentRegistry::default()),
-        "http://127.0.0.1:1".into(),
-        4,
-        false,
-        policy,
-    )
-    .await
-    .unwrap();
-    manager
-        .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
+async fn seal_before_process_loss(name: String) {
+    assert!(name
+        .strip_prefix("cma_b5_routes_")
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()));
+    let client = Client::with_uri_str(mongo_uri()).await.unwrap();
+    let database = client.database(&name);
+    let address = std::env::var(CRASH_RELAY).unwrap();
+    let (store, manager) = open_manager(&database, CRASH_MEMBER, address).await;
+    let agent = AgentId(std::env::var(CRASH_AGENT).unwrap());
+    let _authority = manager.coordinator.acquire(&agent).await.unwrap().unwrap();
+    let sandbox = store
+        .get_sandbox(&SandboxId(CRASH_SANDBOX.into()))
+        .await
+        .unwrap()
         .unwrap();
-    manager.activate().await.unwrap();
-    (store, manager)
+    if std::env::var_os(CRASH_BEFORE_SEAL).is_some() {
+        await_termination("retirement seal not started").await;
+        return;
+    }
+    let request = RetireRequest {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: CRASH_OPERATION,
+        member: CRASH_MEMBER,
+        now_ms: DateTime::now().timestamp_millis(),
+    };
+    assert!(matches!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Sealed(_)
+    ));
+    // Announce only after Mongo confirms the seal. The parent terminates
+    // this Manager before it can deliver the receipt or start a debt worker.
+    await_termination("retirement seal committed").await;
+}
+
+async fn await_termination(message: &str) {
+    {
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "\n{message}").unwrap();
+        output.flush().unwrap();
+    }
+    std::future::pending::<()>().await;
+}
+
+pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_process_loss(
+    test: &str,
+) {
+    exercise(test, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_capture_survives_manager_process_loss() {
+    let test = concat!(
+        module_path!(),
+        "::retirement_capture_survives_manager_process_loss"
+    );
+    Box::pin(exercise(test, true)).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let client = Client::with_uri_str(uri).await.unwrap();
+    let client = Client::with_uri_str(mongo_uri()).await.unwrap();
     for policy in [
         MaintenancePolicy::Legacy,
         MaintenancePolicy::ContainFailures,
     ] {
-        let name = format!("retirement_drain_{}", Uuid::new_v4().simple());
-        let (store, manager) = manager(&client, &name, "draining-owner", policy).await;
-        let agent = AgentId("captured-agent".into());
-        manager.coordinator.acquire(&agent).await.unwrap().unwrap();
-        let delivery = CaptureDelivery::new(store, 1);
-        manager
-            .register_retirement_capture(delivery.tasks.clone())
-            .unwrap();
+        let database = client.database(&format!("b5b_drain_{}", uuid::Uuid::new_v4().simple()));
+        let tasks = crate::agent_lifecycle::LifecycleDrain::completing(1);
+        let (_, manager) = register_manager(
+            &database,
+            "fixture-draining-member",
+            "http://127.0.0.1:1".into(),
+            policy,
+            tasks.clone(),
+        )
+        .await;
+        let child = AgentId("fixture-owned-agent".into());
+        manager.coordinator.acquire(&child).await.unwrap().unwrap();
         let (release, wait) = tokio::sync::oneshot::channel();
-        assert!(delivery.tasks.spawn(async move { wait.await.unwrap() }));
+        assert!(tasks.spawn_fixture(async move { wait.await.unwrap() }));
         let draining = tokio::spawn({
             let manager = manager.clone();
             async move { manager.drain().await }
         });
         timeout(Duration::from_secs(3), async {
-            while !delivery.tasks.is_closed() {
+            while !tasks.is_closed() {
                 tokio::task::yield_now().await;
             }
         })
         .await
         .unwrap();
         assert!(!manager.is_ready());
-        assert!(!delivery.tasks.spawn(async {}));
+        assert!(!tasks.spawn_fixture(async {}));
         assert!(manager
             .coordinator
             .store
-            .owner(&agent)
+            .owner(&child)
             .await
             .unwrap()
             .is_some());
@@ -115,331 +153,264 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         assert!(manager
             .coordinator
             .store
-            .owner(&agent)
+            .owner(&child)
             .await
             .unwrap()
             .is_none());
-        client.database(&name).drop().await.unwrap();
+        database.drop().await.unwrap();
     }
 }
 
-fn crash_boundary() -> ! {
-    std::io::stdout().write_all(b"!").unwrap();
-    std::io::stdout().flush().unwrap();
-    loop {
-        std::thread::park();
+async fn exercise(test: &str, before_seal: bool) {
+    if let Ok(name) = std::env::var(CRASH_DATABASE) {
+        return seal_before_process_loss(name).await;
     }
-}
-
-async fn record(
-    store: &MongoSandboxStore,
-    owner: &AgentManager,
-    parent: &Sandbox,
-    child: &Agent,
-    point: Option<CrashPoint>,
-) {
-    let offer = store.retirement_capture_offer(parent, child).await.unwrap();
-    let authority = owner.coordinator.acquire(&child.id).await.unwrap().unwrap();
-    let claim = timeout(
-        BOUND,
-        authority.run(async {
-            loop {
-                let now = SystemTime::now();
-                if let Some(claim) = store
-                    .claim_agent_work(
-                        &child.id,
-                        &authority.token.instance_id,
-                        rfc3339_at(now),
-                        rfc3339_at(now + BOUND),
-                    )
-                    .await
-                    .unwrap()
-                {
-                    break claim;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    if point == Some(CrashPoint::BeforeBind) {
-        crash_boundary();
-    }
-    let bound = authority
-        .run(store.bind_retirement_capture(&claim, offer, Uuid::new_v4()))
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let seeded = store.seed_native_retirement_fixture(CRASH_SANDBOX).await;
+    let sandbox = store
+        .get_sandbox(&seeded.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let capture = receive_for(parent, &bound, authority, "404 Not Found").await;
-    if point == Some(CrashPoint::ReportReply) {
-        let name = std::env::var(PROCESS_DATABASE).unwrap();
-        Client::with_uri_str(local_uri()).await.unwrap().database("admin").run_command(doc! {
-            "configureFailPoint":"failCommand", "mode":{"times":1},
-            "data":{"failCommands":["update"],"appName":name,
-                "writeConcernError":{"code":64,"errmsg":"synthetic retirement reply uncertainty"}},
-        }).await.unwrap();
-    }
-    store
-        .complete_retirement_capture(&bound, capture.sealed().unwrap())
+    let (_, channel) = store
+        .seed_b5_owned_route(&database, &sandbox, "process-loss", "c")
+        .await;
+    seed_accepted_mint(&database, &sandbox, ORIGINAL_MINT).await;
+    let mut agent = lifecycle_queue_tests::ready_agent(&sandbox, SystemTime::now());
+    agent.conversation.runtime_generation = seeded.runtime.provision_generation;
+    store.create_agent(agent.clone()).await.unwrap();
+    store.seed_b5_command(&sandbox, &agent, false).await;
+    let before = retirement_snapshot(&database, &sandbox).await;
+    assert!(before.debts.is_empty());
+    assert_eq!(before.hierarchy["agent_commands"].len(), 1);
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
-}
-
-async fn retirement_crash_owner(name: String) {
-    assert!(name
-        .strip_prefix("retirement_crash_")
-        .is_some_and(|id| Uuid::parse_str(id).is_ok()));
-    let point = std::env::var(PROCESS_POINT).unwrap();
-    let uri = local_uri();
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.app_name = Some(name.clone());
-    options.retry_writes = Some(false);
-    options.command_event_handler = Some(EventHandler::callback(|event| {
-        if let CommandEvent::Succeeded(event) = event {
-            if event.command_name == "update" && event.reply.contains_key("writeConcernError") {
-                crash_boundary();
-            }
-        }
-    }));
-    let client = Client::with_options(options).unwrap();
-    let (store, owner) = manager(&client, &name, "crash-owner", MaintenancePolicy::Legacy).await;
-    let sandbox_id = SandboxId(std::env::var(PROCESS_SANDBOX).unwrap());
-    let agent_id = AgentId(std::env::var(PROCESS_AGENT).unwrap());
-    let parent = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
-    let child = store.get_agent(&agent_id).await.unwrap().unwrap();
-    match point.as_str() {
-        "before_bind" => {
-            record(
-                &store,
-                &owner,
-                &parent,
-                &child,
-                Some(CrashPoint::BeforeBind),
-            )
-            .await
-        }
-        "report_reply" => {
-            record(
-                &store,
-                &owner,
-                &parent,
-                &child,
-                Some(CrashPoint::ReportReply),
-            )
-            .await
-        }
-        "after_admission" => {
-            use crate::store::native_retirement_action::{
-                capture::RetirementCaptureConsumer, RetirementAction,
-            };
-            record(&store, &owner, &parent, &child, None).await;
-            let child = store.get_agent(&child.id).await.unwrap().unwrap();
-            let parent = timeout(BOUND, async {
-                loop {
-                    let now = SystemTime::now();
-                    if let Some(parent) = store
-                        .claim_sandbox_work(
-                            &sandbox_id,
-                            "crash-owner",
-                            rfc3339_at(now),
-                            rfc3339_at(now + Duration::from_secs(3)),
-                        )
-                        .await
-                        .unwrap()
-                    {
-                        break parent;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            })
-            .await
-            .unwrap();
-            let participants = [child];
-            let captured = store
-                .observed(&parent, &participants)
-                .await
-                .unwrap()
-                .unwrap();
-            let (observation, fences) = captured.observation();
-            let action =
-                RetirementAction::new(&parent, observation, &participants, fences).unwrap();
-            RetirementCaptureConsumer::admit(store.as_ref(), &parent, &action, &captured)
-                .await
-                .unwrap();
-            crash_boundary();
-        }
-        _ => panic!("unknown retirement crash checkpoint"),
-    }
-    panic!("owner continued past the crash checkpoint");
-}
-
-fn local_uri() -> String {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let parsed = url::Url::parse(&uri).unwrap();
-    assert_eq!(parsed.scheme(), "mongodb");
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert!(parsed.username().is_empty() && parsed.password().is_none());
-    assert!(parsed
-        .query_pairs()
-        .any(|(key, value)| key == "directConnection" && value == "true"));
-    uri
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable local replica set"]
-async fn retirement_capture_survives_manager_process_loss() {
-    if let Ok(name) = std::env::var(PROCESS_DATABASE) {
-        return retirement_crash_owner(name).await;
-    }
-    let uri = local_uri();
-    let client = Client::with_uri_str(&uri).await.unwrap();
-    for point in [
-        CrashPoint::BeforeBind,
-        CrashPoint::ReportReply,
-        CrashPoint::AfterAdmission,
-    ] {
-        let name = format!("retirement_crash_{}", Uuid::new_v4().simple());
-        let result = tokio::spawn(exercise(point, client.clone(), name.clone(), uri.clone())).await;
-        client
-            .database("admin")
-            .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
-            .await
-            .unwrap();
-        client.database(&name).drop().await.unwrap();
-        result.unwrap();
-    }
-}
-
-async fn exercise(point: CrashPoint, client: Client, name: String, uri: String) {
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let (fixture, mut parent, mut children, _) = active_siblings().await;
-    let mut child = children.remove(0);
-    child.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::SandboxRetired);
-    let now = SystemTime::now();
-    child
-        .work
-        .schedule(AgentWorkStep::CloseProcess, rfc3339_at(now));
-    composed::seed(&fixture, &store, &mut parent, &mut child, now).await;
-    let delivery = CaptureDelivery::new(store.clone(), 1);
-    let worker =
-        composed::parent_worker(&fixture, store.clone(), "initial-parent", Some(&delivery));
-    assert!(worker.run_one(&parent.id, SystemTime::now()).await.unwrap());
-    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let child = store.get_agent(&child.id).await.unwrap().unwrap();
-    let mut owner = Command::new(std::env::current_exe().unwrap())
+    let relay = format!("http://{}", listener.local_addr().unwrap());
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
-            TEST.strip_prefix("cma::").unwrap_or(TEST),
+            test.strip_prefix("cma::").unwrap_or(test),
             "--ignored",
             "--nocapture",
         ])
         .env_clear()
-        .env(PROCESS_DATABASE, &name)
-        .env(PROCESS_POINT, point.name())
-        .env(PROCESS_SANDBOX, parent.id.as_str())
-        .env(PROCESS_AGENT, child.id.as_str())
-        .env("CHRONO_TEST_MONGODB_FAILPOINT_URI", uri)
+        .env(MONGO_URI, mongo_uri())
+        .env(CRASH_DATABASE, database.name())
+        .env(CRASH_AGENT, agent.id.as_str())
+        .env(CRASH_RELAY, &relay)
         .env("RUST_MIN_STACK", "33554432")
         .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    assert_ne!(owner.id().unwrap(), std::process::id());
-    let mut output = owner.stdout.take().unwrap();
+        .kill_on_drop(true);
+    let barrier = if before_seal {
+        command.env(CRASH_BEFORE_SEAL, "1");
+        "retirement seal not started"
+    } else {
+        "retirement seal committed"
+    };
+    let mut child = command.spawn().unwrap();
+    assert_ne!(child.id().unwrap(), std::process::id());
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     timeout(BOUND, async {
         loop {
-            if output.read_u8().await.unwrap() == b'!' {
+            let line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("Manager exited before confirming the seal");
+            if line == barrier {
                 break;
             }
         }
     })
     .await
-    .expect("owner process must reach the selected crash boundary");
-    owner.start_kill().unwrap();
-    let status = timeout(BOUND, owner.wait()).await.unwrap().unwrap();
-    assert_eq!(status.signal(), Some(libc::SIGKILL));
-    let (store, survivor) = manager(&client, &name, "survivor", MaintenancePolicy::Legacy).await;
+    .expect("Manager did not reach the retirement seal boundary");
+    child.start_kill().unwrap();
+    assert_eq!(
+        timeout(BOUND, child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .signal(),
+        Some(libc::SIGKILL)
+    );
+
+    let survivor_client = Client::with_uri_str(mongo_uri()).await.unwrap();
+    let survivor_database = survivor_client.database(database.name());
+    let (store, survivor) = open_manager(&survivor_database, SURVIVOR, relay).await;
     assert!(survivor.is_ready());
-
-    let rows = client.database(&name).collection::<Document>("sandboxes");
-    let row = rows
-        .find_one(doc! {"_id":parent.id.as_str()})
-        .read_concern(ReadConcern::majority())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        phase(&row),
-        if point == CrashPoint::BeforeBind {
-            "offered"
-        } else {
-            "observed"
-        }
-    );
-    let action = store.action(&parent.id).await.unwrap();
-    assert_eq!(
-        action.as_ref().map(|value| &value.phase),
-        (point == CrashPoint::AfterAdmission).then_some(&RetirementPhase::Admitted)
-    );
-    let receiver = Receiver::new(&fixture, &parent).await;
-    fixture
-        .backend
-        .retirement_incarnation
-        .store(1, Ordering::SeqCst);
-    let successor = composed::parent_worker(&fixture, store.clone(), "survivor", None);
-    composed::run_due(&successor, &parent.id).await;
-    assert_eq!(store.action(&parent.id).await.unwrap(), action);
-    let pending = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert_eq!(pending.status, SandboxStatus::Retiring);
-    assert_eq!(pending.runtime, parent.runtime);
-    assert!(!pending.lifecycle.home.unwrap().released);
-    assert!(!fixture
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    assert_eq!(receiver.calls.load(Ordering::SeqCst), 0);
-    println!(
-        "retirement-process-loss checkpoint={} pending=true provider_retirements=0",
-        point.name()
-    );
-
-    if point != CrashPoint::BeforeBind {
-        fixture
-            .backend
-            .retirement_incarnation
-            .store(0, Ordering::SeqCst);
-        let admission = (point == CrashPoint::ReportReply).then_some(&delivery);
-        let successor = composed::parent_worker(&fixture, store.clone(), "survivor", admission);
-        for _ in 0..10 {
-            if store.get_sandbox(&parent.id).await.unwrap().unwrap().status
-                == SandboxStatus::Retired
-            {
-                break;
-            }
-            composed::run_due(&successor, &parent.id).await;
-        }
-        let retired = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-        assert_eq!(retired.status, SandboxStatus::Retired);
-        assert!(retired.runtime.is_none());
-        assert!(retired.lifecycle.home.unwrap().released);
-        assert!(store.action(&parent.id).await.unwrap().is_none());
+    if before_seal {
         assert_eq!(
-            fixture
-                .backend
-                .calls
-                .snapshot()
-                .iter()
-                .filter(|call| call.as_str() == "retire-alternative")
-                .count(),
-            1
+            retirement_snapshot(&survivor_database, &sandbox).await,
+            before
         );
-        println!(
-            "retirement-process-loss checkpoint={} retired=true provider_retirements=1",
-            point.name()
+        let request = RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: CRASH_OPERATION,
+            member: SURVIVOR,
+            now_ms: DateTime::now().timestamp_millis(),
+        };
+        assert!(matches!(
+            store.seal_retirement(&request).await.unwrap(),
+            RetirementOutcome::Sealed(_)
+        ));
+    }
+    let committed = retirement_snapshot(&survivor_database, &sandbox).await;
+    assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+    assert_eq!(
+        committed.quota.as_ref().unwrap().get_i64("fence").unwrap(),
+        1
+    );
+    assert_eq!(
+        committed.hierarchy["agents"][0].get_str("status").unwrap(),
+        "deleted"
+    );
+    assert_eq!(
+        committed.hierarchy["agent_commands"][0]
+            .get_str("status")
+            .unwrap(),
+        "interrupted"
+    );
+    let receipt: RetirementReceipt = mongodb::bson::deserialize_from_document(
+        committed
+            .parent
+            .get_document("retirement_seal")
+            .unwrap()
+            .get_document("receipt")
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(receipt.op_id, CRASH_OPERATION);
+    assert_eq!(receipt.op_fence, 1);
+    let request = RetireRequest {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: "fixture-retried-delete",
+        member: SURVIVOR,
+        now_ms: DateTime::now().timestamp_millis(),
+    };
+    assert_eq!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+    assert_eq!(
+        retirement_snapshot(&survivor_database, &sandbox).await,
+        committed
+    );
+    let target = RetireTarget {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        store
+            .publish_retirement(&target, request.now_ms, RETENTION)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+
+    let writer = store.outbox_debts();
+    let candidates = writer
+        .due_in(&[sandbox_shard_id(sandbox.id.as_str())], request.now_ms, 10)
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 3);
+    let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &receipt.op_id, receipt.op_fence);
+    let homes = crate::sandbox::native_retire::original_home_targets(&seeded.home).unwrap();
+    let [HomeReleaseTarget::Confirmed(original_home)] = homes.as_slice() else {
+        panic!("fixture must own one confirmed native home");
+    };
+    for kind in [
+        CompensationDebtKind::CredentialRevoke,
+        CompensationDebtKind::ChannelUnbind,
+        CompensationDebtKind::HomeStorageRelease,
+    ] {
+        let candidate = candidates
+            .iter()
+            .find(|candidate| candidate.kind == kind)
+            .unwrap();
+        assert_eq!(candidate.debt_key, keys.compensation_debt_key(kind));
+        assert_eq!(candidate.origin_fence, Some(receipt.op_fence));
+        assert_eq!(candidate.owner_id, sandbox.owner);
+        match &candidate.payload {
+            DebtPayload::Credentials(targets) if kind == CompensationDebtKind::CredentialRevoke => {
+                assert_eq!(
+                    targets.as_slice(),
+                    &[CredentialTarget::Mint {
+                        mint_op_id: ORIGINAL_MINT.into(),
+                        provider_identity: "a".repeat(64),
+                        request_digest: "b".repeat(64),
+                    }]
+                )
+            }
+            DebtPayload::Channels(targets) if kind == CompensationDebtKind::ChannelUnbind => {
+                assert_eq!(targets, std::slice::from_ref(&channel))
+            }
+            DebtPayload::Home(target) if kind == CompensationDebtKind::HomeStorageRelease => {
+                assert_eq!(target, original_home)
+            }
+            other => panic!("unexpected original settlement target: {other:?}"),
+        }
+        let ClaimOutcome::Claimed(claim) = writer
+            .claim_in(candidate, SURVIVOR, request.now_ms, request.now_ms + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("the survivor must claim the original debt");
+        };
+        assert_eq!(
+            writer
+                .finish_claim(
+                    &claim,
+                    AttemptResult::Settled {
+                        evidence_id: format!("fixture-confirmed-{}", kind.as_str()),
+                    },
+                    request.now_ms
+                )
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled)
         );
     }
-    receiver.server.abort();
+    let terminal = store
+        .publish_retirement(&target, request.now_ms, RETENTION)
+        .await
+        .unwrap();
+    let RetirementPublication::Retired { purge_after } = terminal else {
+        panic!("all three original debts settled");
+    };
+    let settled = retirement_snapshot(&survivor_database, &sandbox).await;
+    assert_eq!(settled.quota, committed.quota);
+    assert_eq!(settled.hierarchy, committed.hierarchy);
+    assert_eq!(settled.debts.len(), committed.debts.len());
+    for (original, paid) in committed.debts.iter().zip(&settled.debts) {
+        for key in ["_id", "op_id", "op_fence", "payload"] {
+            assert_eq!(original.get(key), paid.get(key), "debt field {key}");
+        }
+        assert_eq!(paid.get_str("status").unwrap(), "settled");
+    }
+    assert_eq!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Retired {
+            receipt,
+            purge_after
+        }
+    );
+    assert_eq!(
+        retirement_snapshot(&survivor_database, &sandbox).await,
+        settled
+    );
+    assert!(
+        timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err(),
+        "whole retirement contacted the Agent receiver"
+    );
+    survivor.drain().await.unwrap();
+    survivor_database.drop().await.unwrap();
 }

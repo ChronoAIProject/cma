@@ -27,7 +27,7 @@ use fixture::{seed, Replica};
 
 async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
     let store = &replicas.last().unwrap().coordinator.store;
-    let preferred = super::super::super::tests::preferred_member(store.as_ref(), id).await;
+    let preferred = crate::agent_manager::relay::tests::preferred_member(store.as_ref(), id).await;
     let index = replicas
         .iter()
         .position(|r| r.coordinator.instance_id == preferred)

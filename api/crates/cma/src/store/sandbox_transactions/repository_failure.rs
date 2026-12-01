@@ -10,8 +10,12 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+use super::super::sandbox_mongo::record_bson;
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
+use crate::store::native_retirement_action::REVIEWED_RECEIPT_FIELD;
+use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
 
 pub(super) async fn settle(
     store: &MongoSandboxStore,
@@ -20,13 +24,13 @@ pub(super) async fn settle(
     failed: &Workspace,
     runtime: &RepositoryPreparationRuntime,
     at: &str,
-) -> Result<(), ApplyError> {
+) -> Result<Option<RetirementOutcome>, ApplyError> {
     let Some(failure) = failed
         .failed
         .as_ref()
         .filter(|reason| reason.class.starts_with("repository_"))
     else {
-        return Ok(());
+        return Ok(None);
     };
     if before.status != WorkspaceStatus::Preparing
         || before.work.step != WorkspaceWorkStep::Prepare
@@ -39,7 +43,7 @@ pub(super) async fn settle(
         )
         || failed.status != WorkspaceStatus::Failed
     {
-        return Ok(());
+        return Ok(None);
     }
 
     let Some(parent) = find(
@@ -49,15 +53,15 @@ pub(super) async fn settle(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let sandbox = read_sandbox(&parent).map_err(ApplyError::Domain)?;
     let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
-        return Ok(());
+        return Ok(None);
     };
     if !same_allocation(&sandbox, before, runtime) {
         tracing::debug!("Repository failure cleanup skipped: allocation authority changed");
-        return Ok(());
+        return Ok(None);
     }
 
     let database = store.client.database(&store.sandboxes.namespace().db);
@@ -74,7 +78,7 @@ pub(super) async fn settle(
         .await
         .map_err(ApplyError::Driver)?
     else {
-        return Ok(());
+        return Ok(None);
     };
     if !original_repository_task(&operation, before)
         || !original_allocation(store, &sandbox, &operation, session).await?
@@ -83,33 +87,38 @@ pub(super) async fn settle(
         tracing::debug!(
             "Repository failure cleanup skipped: original operation lacks exclusive custody"
         );
-        return Ok(());
+        return Ok(None);
     }
     let Some(agent_id) = fence_starting_hierarchy(store, before, &operation, session).await? else {
         tracing::debug!(
             "Repository failure cleanup skipped: Agent or worktree may have other work"
         );
-        return Ok(());
+        return Ok(None);
     };
 
-    let mut retiring = sandbox.clone();
-    retiring
-        .begin_retirement(at.to_owned())
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let change = SandboxEventKind::StatusChanged {
-        from: sandbox.status,
-        to: SandboxStatus::Retiring,
-    };
-    sandbox_save::apply(
+    let now_ms = layer2_core::seconds_from_rfc3339(at)
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let retire_id = format!("repository-retire:{operation_id}");
+    let outcome = super::atomic_retire::seal_in_transaction(
         store,
         session,
-        (None, None),
-        sandbox.revision,
-        &retiring,
-        at,
-        &change,
+        &RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: &retire_id,
+            member: store
+                .agent_manager_instance
+                .as_deref()
+                .unwrap_or("repository-failure"),
+            now_ms,
+        },
     )
     .await?;
+    if !matches!(outcome, RetirementOutcome::Sealed(_)) {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
 
     // The operation and the teardown obligation commit together. A restart
     // cannot lose the original error or resume provisioning this operation.
@@ -128,7 +137,7 @@ pub(super) async fn settle(
     if changed.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    Ok(())
+    Ok(Some(outcome))
 }
 
 async fn original_allocation(
@@ -160,7 +169,7 @@ fn same_allocation(
         && sandbox.id == workspace.sandbox_id
         && matches!(
             sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
         && sandbox.lifecycle.operation.is_none()
         && sandbox.lifecycle.runtime_provision.is_none()
@@ -399,4 +408,77 @@ async fn find(
         .session(session)
         .await
         .map_err(ApplyError::Driver)
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn confirm_retirement_seal(
+        &self,
+        outcome: RetirementOutcome,
+        reviewed: Option<&ReviewedRetirementReceipt>,
+    ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
+        let mut filter = match &outcome {
+            RetirementOutcome::Retired { purge_after, .. } => {
+                doc! { "status": "retired", "purge_after": purge_after }
+            }
+            _ => doc! { "status": { "$in": ["retiring", "retired"] } },
+        };
+        let receipt = outcome.receipt();
+        filter.extend(doc! {
+            "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
+            "owner_slot_released": true,
+            "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
+        });
+        if let Some(reviewed) = reviewed {
+            filter.insert(
+                REVIEWED_RECEIPT_FIELD,
+                record_bson(reviewed).map_err(SandboxStoreError::Corrupt)?,
+            );
+        }
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        if let Some(expected) = reviewed {
+            if Self::decode_reviewed_retirement_receipt(&row)?.as_ref() != Some(expected) {
+                return Ok(None);
+            }
+        }
+        qualify_retirement_snapshot(&row, outcome).map(Some)
+    }
+}
+
+/// Workspace reconciliation calls this on the parent in its own snapshot.
+pub(super) fn qualify_retirement_snapshot(
+    row: &Document,
+    outcome: RetirementOutcome,
+) -> Result<RetirementOutcome, SandboxStoreError> {
+    let invalid =
+        || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
+    let (sandbox, _, seal) = super::atomic_retire::Seal::read_snapshot(row)?;
+    if &seal.receipt != outcome.receipt() {
+        return Err(invalid());
+    }
+    match (sandbox.status, &outcome) {
+        (SandboxStatus::Retired, _) => {
+            let purge_after = row.get_str("purge_after").map_err(|_| invalid())?;
+            if matches!(&outcome, RetirementOutcome::Retired { purge_after: expected, .. } if expected != purge_after)
+            {
+                return Err(invalid());
+            }
+            Ok(RetirementOutcome::Retired {
+                receipt: seal.receipt,
+                purge_after: purge_after.into(),
+            })
+        }
+        (
+            SandboxStatus::Retiring,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_),
+        ) => Ok(outcome),
+        _ => Err(invalid()),
+    }
 }

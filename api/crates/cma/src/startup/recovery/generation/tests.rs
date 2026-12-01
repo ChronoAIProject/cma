@@ -1,4 +1,5 @@
 use super::*;
+use reqwest::StatusCode;
 
 #[tokio::test(start_paused = true)]
 async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
@@ -11,7 +12,7 @@ async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
     let teardown = finish_drain(
         &gate,
         starting + shutdown::CONTAINED_PROCESS_LIMIT,
-        std::future::pending(),
+        std::future::pending::<Result<(), String>>(),
     );
     let ((), result) = tokio::join!(request, teardown);
     assert!(result.is_err());
@@ -126,37 +127,370 @@ async fn ordinary_sigterm_allows_a_thirty_second_request_with_containment_off() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn first_publication_waits_a_bounded_time_for_the_last_required_worker() {
-    for recovers in [false, true] {
-        let dependency = Dependency::default();
-        let workers = crate::worker_supervision::Workers::new();
-        for snapshot in workers.snapshot() {
-            if snapshot.required && snapshot.worker != "agents" {
-                let worker = workers.get(snapshot.worker);
-                worker.scheduled();
-                worker.waiting(NO_STARTUP_PROGRESS * 2, "fixture");
-            }
+async fn first_publication_admits_before_catch_up_and_rejects_fatal_worker_loss() {
+    use crate::worker_supervision::{self, Workers};
+
+    let gate = Gate::new();
+    let workers = Workers::new();
+    let app = Router::new().route("/probe", get(|| async { "admitted" }));
+    let generation = gate::Generation::new(app, None, None, None);
+    let waiting = workers.snapshot();
+    assert!(waiting
+        .iter()
+        .any(|worker| worker.required && !worker.available()));
+    assert!(gate.publish(generation));
+    assert_eq!(response(&gate, "/probe").await, axum::http::StatusCode::OK);
+
+    let (stop, shutdown) = watch::channel(false);
+    let worker = worker_supervision::spawn(
+        (),
+        workers.get("agents"),
+        shutdown,
+        |_, _, _| Box::pin(async {}),
+        |_| Box::pin(async {}),
+    );
+    timeout(Duration::from_secs(20), wait_for_worker_failure(&workers))
+        .await
+        .expect("repeated worker exit must become terminal");
+    gate.withdraw();
+    assert_eq!(
+        response(&gate, "/probe").await,
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+    );
+    stop.send_replace(true);
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn drain_during_publish_cannot_reopen_generation() {
+    let gate = Gate::new();
+    let generation = gate::Generation::new(
+        Router::new()
+            .route("/ready", get(crate::health::liveness))
+            .route("/readyz", get(crate::health::liveness)),
+        None,
+        None,
+        None,
+    );
+    let (activated, pending) = tokio::sync::oneshot::channel();
+    let publish = tokio::spawn({
+        let gate = gate.clone();
+        let generation = generation.clone();
+        async move {
+            pending.await.unwrap();
+            gate.publish(generation)
         }
-        let first_publication = wait_ready(Some(&dependency), || {
-            // The isolated control holds the database and manager checks green.
-            workers.snapshot().iter().all(|worker| worker.available())
-        });
-        let delayed_worker = async {
-            if recovers {
-                tokio::time::sleep(NO_STARTUP_PROGRESS / 2).await;
-                let last_worker = workers.get("agents");
-                last_worker.scheduled();
-                last_worker.waiting(NO_STARTUP_PROGRESS, "fixture");
-            }
-        };
-        let starting = Clock::now();
-        let (result, ()) = tokio::join!(first_publication, delayed_worker);
-        assert_eq!(result.is_ok(), recovers);
-        let expected = if recovers {
-            NO_STARTUP_PROGRESS / 2
+    });
+    gate.close_for(DrainCause::PreStop);
+    activated.send(()).unwrap();
+    assert!(!publish.await.unwrap());
+    gate.withdraw();
+    assert!(!gate.publish(generation));
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(
+            response(&gate, path).await,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+}
+
+async fn response(gate: &Gate, path: &str) -> axum::http::StatusCode {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt as _;
+    gate.router()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn unusable_mongo_configuration_returns_a_terminal_error() {
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_MONGODB_URI",
+        "mongodb://localhost/?maxPoolSize=not-a-size",
+    )])
+    .unwrap();
+    assert_eq!(
+        connect_probe(&config).await.unwrap_err(),
+        "MongoDB startup probe configuration is invalid",
+    );
+}
+
+#[tokio::test]
+async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
+    for (startup_health, containment) in [
+        ("false", "false"),
+        ("false", "true"),
+        ("true", "false"),
+        ("true", "true"),
+    ] {
+        assert_cold_start(startup_health, containment).await;
+    }
+}
+
+async fn assert_cold_start(startup_health: &str, containment: &str) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // Accept the MongoDB connection and leave its handshake pending.
+    let unavailable_mongo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mongo_uri = format!(
+        "mongodb://{}/?directConnection=true",
+        unavailable_mongo.local_addr().unwrap(),
+    );
+    let origin = format!("http://{address}");
+    let config = crate::config::test_fixture::configured(&[
+        ("CHRONO_MONGODB_URI", &mongo_uri),
+        ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
+        ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &origin),
+        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", startup_health),
+        (
+            "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+            containment,
+        ),
+    ])
+    .unwrap();
+    let key = config
+        .auth_encryption_key
+        .agent_manager_signing_key(&config.deployment_id);
+    let app = tokio::spawn(super::super::serve_on(
+        listener,
+        config,
+        telemetry::task_cohort::Cache::default(),
+        Instant::now(),
+        #[cfg(feature = "qualification-hooks")]
+        None,
+    ));
+    let (_stalled_connection, _) = timeout(Duration::from_secs(5), unavailable_mongo.accept())
+        .await
+        .expect("MongoDB connection during boot")
+        .unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    for (path, status) in [
+        ("/live", StatusCode::OK),
+        ("/livez", StatusCode::OK),
+        ("/ready", StatusCode::SERVICE_UNAVAILABLE),
+        ("/readyz", StatusCode::SERVICE_UNAVAILABLE),
+        ("/api/v1/agents", StatusCode::SERVICE_UNAVAILABLE),
+        ("/api/v1/agents/fixture", StatusCode::SERVICE_UNAVAILABLE),
+        (
+            "/api/v1/agent-lifecycle/fixture",
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+        ("/api/v1/sandboxes", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        assert_eq!(
+            client
+                .get(format!("{origin}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status,
+            "{path} with startup health serving {startup_health} and failure containment {containment}"
+        );
+    }
+    let path = format!("{origin}{}", agent_manager::relay::DRAIN);
+    assert_eq!(
+        client.post(&path).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        client
+            .get(format!("{origin}/livez"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    if startup_health != "true" || containment != "true" {
+        app.abort();
+        assert!(app.await.unwrap_err().is_cancelled());
+        return;
+    }
+    let headers = agent_manager::relay::signed_drain_headers(key).unwrap();
+    assert_eq!(
+        client
+            .post(path)
+            .headers(headers)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    timeout(Duration::from_secs(2), app)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn contained_sigterm_acknowledges_joined_custody_within_twenty_five_seconds() {
+    assert_contained_sigterm(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn contained_sigterm_refuses_unconfirmed_request_custody_at_its_deadline() {
+    assert_contained_sigterm(false).await;
+}
+
+async fn assert_contained_sigterm(release: bool) {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt as _;
+
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+        "true",
+    )])
+    .unwrap();
+    let gate = Gate::new();
+    let generation = gate::Generation::new(
+        Router::new().route("/stream", get(|| async { "held" })),
+        None,
+        None,
+        None,
+    );
+    assert!(gate.publish(generation.clone()));
+    let response = gate
+        .router()
+        .oneshot(Request::get("/stream").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let started = Clock::now();
+    gate.close();
+    let owner = async {
+        let result = teardown(&config, &gate, generation, None, ShutdownCoordinator::new()).await;
+        (started.elapsed(), result)
+    };
+    let client = async {
+        // Finish well after readiness has been withdrawn.
+        tokio::time::sleep(if release {
+            Duration::from_secs(3)
         } else {
-            NO_STARTUP_PROGRESS
-        };
-        assert!((expected..=expected + READY_POLL).contains(&starting.elapsed()));
+            PRESTOP_LIMIT
+        })
+        .await;
+        for path in ["/ready", "/readyz"] {
+            assert_eq!(
+                self::response(&gate, path).await,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        if !release {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(response);
+    };
+    let ((elapsed, result), ()) = tokio::join!(owner, client);
+    if release {
+        result.unwrap();
+        assert!((Duration::from_secs(3)..=Duration::from_secs(25)).contains(&elapsed));
+    } else {
+        assert!(result.is_err());
+        assert_eq!(elapsed, PRESTOP_LIMIT);
+    }
+}
+
+pub(in crate::startup::recovery) fn test_runtime_role(
+    database: &str,
+    omit_ledger: bool,
+) -> mongodb::bson::Document {
+    use cma_service_migrations::lifecycle_v2 as migration;
+
+    use mongodb::bson::Document;
+
+    fn collection(grant: &Document) -> Option<&str> {
+        grant
+            .get_document("resource")
+            .ok()?
+            .get_str("collection")
+            .ok()
+    }
+    let mut role = crate::store::isolation::replicas::role(database, true);
+    let privileges = role.get_array_mut("privileges").unwrap();
+    for (namespace, required) in [
+        (migration::LEDGER, "find"),
+        (migration::OUTBOX_DEBTS, "listIndexes"),
+        ("agent_log", "listIndexes"),
+    ] {
+        assert!(
+            privileges.iter().any(|entry| {
+                let grant = entry.as_document().unwrap();
+                let actions = grant.get_array("actions").unwrap();
+                collection(grant) == Some(namespace)
+                    && actions
+                        .iter()
+                        .any(|action| action.as_str() == Some(required))
+            }),
+            "generated runtime role must grant {required} on {namespace}"
+        );
+    }
+    if omit_ledger {
+        privileges.retain_mut(|entry| {
+            let grant = entry.as_document_mut().unwrap();
+            if collection(grant) != Some(migration::LEDGER) {
+                return true;
+            }
+            let actions = grant.get_array_mut("actions").unwrap();
+            actions.retain(|action| action.as_str() != Some("find"));
+            !actions.is_empty()
+        });
+    }
+    role
+}
+
+pub(in crate::startup::recovery) fn bind_test_address() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string()
+}
+
+pub(in crate::startup::recovery) async fn prepare_historical_store(db: &mongodb::Database) {
+    crate::store::MongoSandboxStore::open(db.client(), db.name())
+        .await
+        .unwrap();
+}
+
+pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+    use mongodb::bson::{doc, serialize_to_document};
+
+    let mut home = SandboxHome::reserve(
+        &layer2_core::SandboxId(id.into()),
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "creation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: format!("fixture-home-{id}"),
+        storage_generation: "creation".into(),
+    })
+    .unwrap();
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    doc! {
+        "next_authority": 1_i64,
+        "home": serialize_to_document(&home).unwrap(),
+        "home_recovery": { "home_identity": home_identity, "source_generation": 1_i64 },
+        "runtime_generation_high_water": 1_i64,
     }
 }

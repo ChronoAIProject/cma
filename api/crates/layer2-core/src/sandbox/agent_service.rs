@@ -35,8 +35,8 @@ use super::store::{
     PageRequest, SandboxStoreError,
 };
 use super::{
-    Agent, AgentLogEntry, AgentOrigin, AgentRuntimeError, AgentRuntimeRegistry, AgentStatus,
-    AgentWorkStep, FirstMessageRecord, Sandbox, Workspace, WorkspaceStatus,
+    lifecycle::MajorOpKind, Agent, AgentLogEntry, AgentOrigin, AgentRuntimeError,
+    AgentRuntimeRegistry, AgentStatus, FirstMessageRecord, Sandbox, Workspace, WorkspaceStatus,
 };
 
 const MAX_TITLE_SCALARS: usize = 64;
@@ -81,8 +81,8 @@ pub enum AgentServiceError {
     CreationConflict,
     #[error("agent status does not permit this operation: {status:?}")]
     StatusConflict { status: AgentStatus },
-    #[error("agent lifecycle work conflicts with this operation: {step:?}")]
-    WorkConflict { step: AgentWorkStep },
+    #[error("agent lifecycle work conflicts with this operation: {op_kind:?}")]
+    WorkConflict { op_kind: MajorOpKind },
     #[error("agent stop reason conflicts with the durable request")]
     StopReasonConflict,
     #[error("agent changed while the operation was requested")]

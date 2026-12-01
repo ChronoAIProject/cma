@@ -14,10 +14,6 @@ fn live() -> Sandbox {
     value.runtime.as_mut().unwrap().provision_generation = Some(1);
     value.lifecycle.runtime_generation_high_water = 1;
     value.credential.reaches = services(&["baseline", "repository"]);
-    value.work = SandboxWorkState::new(
-        SandboxWorkStep::WaitForCredentialRotation,
-        "2026-09-06T00:00:00Z".into(),
-    );
     value.validate().unwrap();
     value
 }
@@ -28,9 +24,47 @@ fn delivery_completed(value: &mut Sandbox) {
     value.validate().unwrap();
 }
 
-#[test]
-fn exact_live_scope_removes_creation_and_added_services_without_changing_runtime() {
-    let before = live();
+#[tokio::test]
+async fn exact_live_scope_removes_creation_and_added_services_without_changing_runtime() {
+    let store = InMemorySandboxStore::default();
+    let mut before = live();
+    store.create_sandbox(before.clone()).await.unwrap();
+    let mut paused = before.clone();
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    paused.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
+    paused.revision += 1;
+    store
+        .save_sandbox(before.revision, paused.clone())
+        .await
+        .unwrap();
+    let grant = paused
+        .grant_service_access(&before.owner, &services(&["mail"]), NOW.into())
+        .unwrap()
+        .unwrap();
+    store
+        .commit(SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: None,
+            released_runtime: None,
+            expected_revision: paused.revision - 1,
+            sandbox: Box::new(paused.clone()),
+            event_at: NOW.into(),
+            event: SandboxEventKind::ServiceAccessGranted { grant },
+        })
+        .await
+        .unwrap();
+    before.credential = paused.credential;
+    before.updated_at = NOW.into();
+    delivery_completed(&mut before);
+    before.revision = paused.revision + 1;
+    store
+        .save_sandbox(paused.revision, before.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        before.credential.effective_reaches(),
+        services(&["baseline", "mail", "repository"])
+    );
     let mut value = before.clone();
     let scope = value
         .revise_live_service_access(
@@ -76,8 +110,34 @@ fn exact_live_scope_removes_creation_and_added_services_without_changing_runtime
     assert_eq!(value.lifecycle, before.lifecycle);
     assert_eq!(value.last_activity_at, before.last_activity_at);
     assert_eq!(value.status, SandboxStatus::Active);
-    assert!(value.work.is_due(NOW));
-    assert_eq!(value.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert_eq!(value.work, before.work);
+
+    let event = SandboxEventKind::ServiceAccessRevised {
+        scope: Box::new(scope),
+    };
+    let transaction = || SandboxTransaction::SaveSandboxAndAppend {
+        command_revival: None,
+        released_runtime: None,
+        expected_revision: before.revision,
+        sandbox: Box::new(value.clone()),
+        event_at: NOW.into(),
+        event: event.clone(),
+    };
+    store.commit(transaction()).await.unwrap();
+    assert!(store.commit(transaction()).await.is_err());
+    let persisted = store.get_sandbox(&before.id).await.unwrap().unwrap();
+    assert!(persisted.needs_service_access_credential());
+    assert_eq!(persisted, value);
+    assert_eq!(
+        store
+            .sandbox_events(&before.id, 0, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.kind == event)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -164,14 +224,8 @@ fn live_revision_refuses_unsettled_or_foreign_authority_atomically() {
             3 => desired = services(&["invalid scope"]),
             4 => value.status = SandboxStatus::Paused,
             5 => value.runtime = None,
-            6 => value.work.step = SandboxWorkStep::MintRotatedCredential,
-            7 => {
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: "other".into(),
-                    fence: 1,
-                    expires_at: "2026-09-06T00:00:00Z".into(),
-                })
-            }
+            6 => value.status = SandboxStatus::Pausing,
+            7 => value.status = SandboxStatus::Rotating,
             8 => value.credential.pending = value.credential.current.clone(),
             9 => value.credential.revoke_debt.push(SandboxRevokeDebt {
                 provider_key_id: "old".into(),

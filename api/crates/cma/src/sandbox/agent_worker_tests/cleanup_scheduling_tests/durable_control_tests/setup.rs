@@ -1,4 +1,6 @@
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 
 impl Fixture {
     pub(super) async fn new(deleting: bool) -> Self {
@@ -86,30 +88,15 @@ impl Fixture {
                 .await
                 .unwrap(),
         );
-        let h = Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-        let agent = h.admit("repro", vec![]).await;
-        let mut agent = h.drive_ready(&agent.id).await;
-        if deleting {
-            store
-                .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                    target: AgentControlTarget::from(&agent),
-                    reason: AgentStopReason::Owner,
-                    requested_at: layer2_core::now_rfc3339(),
-                })
-                .await
-                .unwrap();
-            for _ in 0..5 {
-                h.worker
-                    .run_one(&agent.id, SystemTime::now())
-                    .await
-                    .unwrap();
-            }
-            agent = h.stored(&agent.id).await;
-            assert_eq!(agent.status, AgentStatus::Stopped);
-        }
-        if segmented {
-            store.install_segmented_control_fixture(&agent).await;
-        }
+        let mut h = Harness::with_store_services_home(
+            store.clone(),
+            Arc::new(EmptyAgentSkillResolver),
+            1,
+            None,
+            true,
+        )
+        .await;
+        h.now = SystemTime::now();
         let ownership = Arc::new(MongoAgentOwnership::open(&admin, &name).await.unwrap());
         let operations = Arc::new(
             MongoOperationStore::open_for_test(&admin, &name)
@@ -140,16 +127,68 @@ impl Fixture {
             );
             listeners.push(listener);
         }
-        let selected = candidates(&agent.id, &ownership.membership().await.unwrap(), None).unwrap()
-            [0]
+        for coordinator in &coordinators {
+            coordinator.refresh_membership_view().await.unwrap();
+        }
+        let selected = preferred_member(
+            &h.workspace.sandbox_id,
+            &ownership.membership().await.unwrap(),
+        )
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone();
         let owner = coordinators
             .iter()
             .position(|c| c.instance_id == selected)
             .unwrap();
+        let startup_store = Arc::new(
+            store
+                .as_ref()
+                .clone()
+                .enable_agent_ownership(selected.clone())
+                .await
+                .unwrap(),
+        );
+        let startup = AgentWorker::new(
+            AgentWorkerDependencies {
+                store: startup_store.clone(),
+                adapter: h.adapter.clone(),
+                skills: Arc::new(EmptyAgentSkillResolver),
+                registry: h.registry.clone(),
+                updates: h.updates.clone(),
+                operations: AgentOperationService::new(startup_store.clone(), h.registry.clone()),
+            },
+            AgentWorkerConfig::new(&selected, DEPLOYMENT_ID)
+                .with_ownership(Some(coordinators[owner].clone())),
+        );
+        install_worker_operations(&startup, &startup_store);
+        let admitted = h.admit("repro", Vec::new()).await;
+        assert!(startup
+            .run_one(&admitted.id, SystemTime::now())
+            .await
+            .unwrap());
+        let mut agent = h.stored(&admitted.id).await;
+        assert_eq!(agent.status, AgentStatus::Ready);
+        if deleting {
+            store
+                .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
+                    target: AgentControlTarget::from(&agent),
+                    reason: AgentStopReason::Owner,
+                    requested_at: layer2_core::now_rfc3339(),
+                })
+                .await
+                .unwrap();
+            assert!(startup.run_one(&agent.id, SystemTime::now()).await.unwrap());
+            agent = h.stored(&agent.id).await;
+            assert_eq!(agent.status, AgentStatus::Stopped);
+        }
+        if segmented {
+            store.install_segmented_control_fixture(&agent).await;
+        }
+        let placement = store.fixture_agent_placement(&agent).await;
         let authority = coordinators[owner]
-            .acquire(&agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .unwrap();
@@ -231,18 +270,31 @@ impl Fixture {
             );
             let address = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let worker_store = if effect_fence {
+                store.clone()
+            } else {
+                Arc::new(
+                    store
+                        .as_ref()
+                        .clone()
+                        .enable_agent_ownership(coordinator.instance_id.clone())
+                        .await
+                        .unwrap(),
+                )
+            };
             let worker = AgentWorker::new(
                 AgentWorkerDependencies {
-                    store: store.clone(),
+                    store: worker_store.clone(),
                     adapter: h.adapter.clone(),
                     skills: Arc::new(EmptyAgentSkillResolver),
                     registry: live,
                     updates,
                     operations: ops,
                 },
-                AgentWorkerConfig::new(format!("worker-{i}"), DEPLOYMENT_ID)
+                AgentWorkerConfig::new(&coordinator.instance_id, DEPLOYMENT_ID)
                     .with_ownership(Some(coordinator.clone())),
             );
+            install_worker_operations(&worker, &worker_store);
             replicas.push(Replica {
                 coordinator,
                 worker,
@@ -274,4 +326,17 @@ impl Fixture {
             cancel_after_admission,
         }
     }
+}
+
+fn install_worker_operations(worker: &Arc<AgentWorker>, store: &Arc<MongoSandboxStore>) {
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
 }

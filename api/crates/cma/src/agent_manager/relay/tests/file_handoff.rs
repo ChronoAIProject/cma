@@ -19,7 +19,7 @@ use std::sync::{
 };
 
 #[path = "file_handoff/home.rs"]
-pub(super) mod home;
+mod home;
 #[path = "file_handoff/owner_admission.rs"]
 mod owner_admission;
 #[path = "file_handoff/runtime.rs"]

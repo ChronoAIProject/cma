@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
     PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::AgentStopRequest;
 use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 use tokio::time::Instant;
@@ -177,16 +178,15 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
         .await
         .unwrap();
     let control = h.stored(&agent.id).await;
-    assert_eq!(control.work.step, AgentWorkStep::FenceInteraction);
+    let stop = control.operation_lease().expect("owner Stop is admitted");
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
     assert_eq!(
         enabled.due_work(h.now, 1).await.unwrap().as_slice(),
         std::slice::from_ref(&agent.id)
     );
     assert!(enabled.run_one(&agent.id, h.now).await.unwrap());
-    assert_ne!(
-        h.stored(&agent.id).await.work.step,
-        AgentWorkStep::FenceInteraction
-    );
+    let current = h.stored(&agent.id).await;
+    assert_ne!(current.operation_lease(), Some(stop));
     assert_eq!(
         store.calls.lock().unwrap().get("claim_agent_work"),
         Some(&1)
@@ -210,6 +210,9 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
     let (owners, owner) = coordinator().await;
     let worker = runner(&h, store.clone(), Some(owner), true);
     let _ = record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
+    let before = h.stored(&control.id).await;
+    let stop = before.operation_lease().expect("owner Stop is admitted");
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
     // Only the advisory reads are delayed. The claim and post-work read use
     // the healthy store, and the held sibling can still be verified.
     store.delay_read("get_agent", 1, Duration::from_secs(2));
@@ -223,10 +226,8 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
     .expect("both advisory reads must time out before the control loses its slot")
     .unwrap());
     assert!(started.elapsed() >= Duration::from_millis(300));
-    assert_ne!(
-        h.stored(&control.id).await.work.step,
-        AgentWorkStep::FenceInteraction
-    );
+    let current = h.stored(&control.id).await;
+    assert_ne!(current.operation_lease(), Some(stop));
     assert_eq!(
         store.calls.lock().unwrap().get("claim_agent_work"),
         Some(&1)

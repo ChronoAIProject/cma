@@ -8,10 +8,7 @@ async fn fixture() -> (
 ) {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let mut parent = sandbox("sbx_recovery", SandboxStatus::Active, vec![], 4);
-    parent
-        .work
-        .schedule(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    let parent = sandbox("sbx_recovery", SandboxStatus::Active, vec![], 4);
     store.create_sandbox(parent.clone()).await.unwrap();
     let service = WorkspaceService::new(store.clone(), profiles);
     let mut workspace = service
@@ -27,7 +24,7 @@ async fn fixture() -> (
         .unwrap();
     let revision = workspace.revision;
     workspace.work.execution = Some(ProvisioningExecution::default());
-    workspace.work.schedule(WorkspaceWorkStep::None, NOW.into());
+    workspace.work.reset_schedule(NOW.into());
     workspace
         .transition(
             WorkspaceStatus::Failed,
@@ -46,23 +43,52 @@ async fn fixture() -> (
     (store, service, workspace, parent)
 }
 
+async fn seed_historical_recovery(
+    store: &InMemorySandboxStore,
+    original: &Workspace,
+    parent: &Sandbox,
+    actor: &Caller,
+    key: &str,
+) -> Workspace {
+    let mut recovered = original.clone();
+    recovered
+        .admit_prepare_recovery(parent, actor, key, false, false, NOW.into())
+        .unwrap();
+    store
+        .save_workspace(original.revision, recovered.clone())
+        .await
+        .unwrap();
+    recovered
+}
+
 #[tokio::test]
-async fn prepare_recovery_preserves_original_identity_and_replays_concurrent_admission() {
+async fn prepare_recovery_preserves_original_identity_and_replays_concurrent_requests() {
     let (store, service, original, parent) = fixture().await;
     let owner = caller("consumer");
+    assert_eq!(
+        service.recover_prepare(&owner, &original.id, "first").await,
+        Err(WorkspaceServiceError::RecoveryConflict)
+    );
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(original.clone())
+    );
+    let historical = seed_historical_recovery(&store, &original, &parent, &owner, "first").await;
     let (one, two) = tokio::join!(
         service.recover_prepare(&owner, &original.id, "first"),
         service.recover_prepare(&owner, &original.id, "first")
     );
     let recovered = one.unwrap();
     assert_eq!(recovered, two.unwrap());
+    assert_eq!(recovered, historical);
     assert_eq!(recovered.id, original.id);
     assert_eq!(recovered.profile, original.profile);
     assert_eq!(recovered.source, original.source);
     assert_eq!(recovered.path, original.path);
     assert_eq!(recovered.created_at, original.created_at);
     assert_eq!(recovered.origin, original.origin);
-    assert_eq!(recovered.work.step, WorkspaceWorkStep::RecoverPrepare);
+    assert!(recovered.has_pending_operation());
+    assert!(!recovered.is_initial_preparation());
     assert_eq!(recovered.status, WorkspaceStatus::Preparing);
     assert!(recovered.ready_at.is_none());
     assert!(recovered.resolved_commit.is_none());
@@ -91,7 +117,7 @@ async fn prepare_recovery_preserves_original_identity_and_replays_concurrent_adm
 
 #[tokio::test]
 async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_changed_source() {
-    let (store, service, mut original, _) = fixture().await;
+    let (store, service, mut original, parent) = fixture().await;
     let revision = original.revision;
     let url = "https://github.com/example/original".to_string();
     let reference = Some("release".to_string());
@@ -111,10 +137,13 @@ async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_chan
         .save_workspace(revision, original.clone())
         .await
         .unwrap();
+    let owner = caller("consumer");
+    let historical = seed_historical_recovery(&store, &original, &parent, &owner, "snapshot").await;
     let recovered = service
-        .recover_prepare(&caller("consumer"), &original.id, "snapshot")
+        .recover_prepare(&owner, &original.id, "snapshot")
         .await
         .unwrap();
+    assert_eq!(recovered, historical);
     let request = &recovered.work.prepare_recovery.as_ref().unwrap().original;
     assert_eq!(
         request.source,
@@ -156,23 +185,19 @@ async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_chan
     };
     *source_commit = Some("b".repeat(40));
     completed.record_resolved_commit("c".repeat(40)).unwrap();
-    completed
-        .work
-        .schedule(WorkspaceWorkStep::Setup, NOW.into());
-    let receipt_request =
-        layer3_adapter::WorkspacePrepareRecoveryRequest::new("snapshot", request.clone(), None);
+    completed.work.reset_schedule(NOW.into());
     completed.work.prepare_recovery.as_mut().unwrap().attempts[0].completion =
         Some(WorkspacePrepareRecoveryCompletion {
             prepared: layer3_adapter::WorkspaceReceipt {
-                operation_id: receipt_request.operation_id.clone(),
-                request_sha256: receipt_request.request_sha256.clone(),
+                operation_id: "snapshot".into(),
+                request_sha256: "a".repeat(64),
                 workspace_id: original.id.to_string(),
                 name: original.name.clone(),
                 path: original.path.clone(),
                 resolved_commit: "c".repeat(40),
                 source_commit: Some("b".repeat(40)),
             },
-            preserved_path: receipt_request.preserved_path(),
+            preserved_path: "/home/cma/recovery-original".into(),
             original_journal_sha256: "d".repeat(64),
         });
     completed.validate_prepare_recovery_binding().unwrap();
@@ -200,8 +225,8 @@ async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_chan
 }
 
 #[tokio::test]
-async fn prepare_recovery_admin_is_audited_and_foreign_or_unprivileged_cannot_admit() {
-    let (store, service, original, _) = fixture().await;
+async fn prepare_recovery_replays_audited_admin_and_refuses_other_actors() {
+    let (store, service, original, parent) = fixture().await;
     assert_eq!(
         service
             .recover_prepare(&caller("foreign"), &original.id, "foreign")
@@ -225,10 +250,18 @@ async fn prepare_recovery_admin_is_audited_and_foreign_or_unprivileged_cannot_ad
         SubjectId("operator".into()),
         Authorization::new([Capability::ControlAnySandbox]),
     );
+    let historical = seed_historical_recovery(&store, &original, &parent, &admin, "admin").await;
     let recovered = service
         .recover_prepare(&admin, &original.id, "admin")
         .await
         .unwrap();
+    assert_eq!(recovered, historical);
+    assert_eq!(
+        service
+            .recover_prepare(&caller("consumer"), &original.id, "admin")
+            .await,
+        Err(WorkspaceServiceError::RecoveryConflict)
+    );
     assert_eq!(recovered.owner, original.owner);
     assert_eq!(
         recovered.work.prepare_recovery.unwrap().attempts[0].requested_by,
@@ -237,21 +270,17 @@ async fn prepare_recovery_admin_is_audited_and_foreign_or_unprivileged_cannot_ad
 }
 
 #[tokio::test]
-async fn prepare_recovery_new_key_after_terminal_failure_retains_attempts_and_old_key_never_reschedules(
-) {
-    let (store, service, original, _) = fixture().await;
+async fn prepare_recovery_replays_each_retained_attempt_and_refuses_fresh_work() {
+    let (store, service, original, parent) = fixture().await;
     let owner = caller("consumer");
-    let mut failed = service
-        .recover_prepare(&owner, &original.id, "first")
-        .await
-        .unwrap();
+    let mut failed = seed_historical_recovery(&store, &original, &parent, &owner, "first").await;
     let revision = failed.revision;
     let failure = TypedFailure {
         class: "retry_failed".into(),
         detail: "terminal".into(),
     };
     failed.work.prepare_recovery.as_mut().unwrap().attempts[0].failed = Some(failure.clone());
-    failed.work.schedule(WorkspaceWorkStep::None, NOW.into());
+    failed.work.reset_schedule(NOW.into());
     failed
         .transition(WorkspaceStatus::Failed, NOW.into(), Some(failure))
         .unwrap();
@@ -266,10 +295,24 @@ async fn prepare_recovery_new_key_after_terminal_failure_retains_attempts_and_ol
             .unwrap(),
         failed
     );
-    let second = service
-        .recover_prepare(&owner, &original.id, "second")
-        .await
-        .unwrap();
+    assert_eq!(
+        service
+            .recover_prepare(&owner, &original.id, "second")
+            .await,
+        Err(WorkspaceServiceError::RecoveryConflict)
+    );
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(failed.clone())
+    );
+    let second = seed_historical_recovery(&store, &failed, &parent, &owner, "second").await;
+    assert_eq!(
+        service
+            .recover_prepare(&owner, &original.id, "second")
+            .await
+            .unwrap(),
+        second
+    );
     let attempts = &second.work.prepare_recovery.as_ref().unwrap().attempts;
     assert_eq!(attempts.len(), 2);
     assert!(attempts[0].failed.is_some());
@@ -293,7 +336,13 @@ async fn prepare_recovery_refuses_used_changed_or_pending_authority_without_muta
         |w| w.resolved_commit = Some("a".repeat(40)),
         |w| w.next_worktree_number = 2,
         |w| w.removed_at = Some(NOW.into()),
-        |w| w.work.step = WorkspaceWorkStep::Prepare,
+        |w| {
+            w.work.lease = Some(WorkspaceWorkLease {
+                holder: "fixture-worker".into(),
+                fence: 1,
+                expires_at: "2026-09-05T00:01:00Z".into(),
+            });
+        },
         |w| w.profile.digest = "changed".into(),
         |w| w.work.execution = None,
     ];
@@ -314,7 +363,7 @@ async fn prepare_recovery_refuses_used_changed_or_pending_authority_without_muta
         assert_eq!(workspace, original);
     }
     let mut pending = parent.clone();
-    pending.work.step = SandboxWorkStep::RunLifecycleOperation;
+    pending.status = SandboxStatus::Pausing;
     let mut workspace = original.clone();
     assert!(workspace
         .admit_prepare_recovery(&pending, &owner, "first", false, false, NOW.into())

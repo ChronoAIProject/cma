@@ -28,7 +28,21 @@ pub(super) struct Descriptor {
 impl Descriptor {
     pub(super) fn load(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(&config.state_root.join(MANIFEST))?;
-        let descriptor = Self::decode(config, &bytes, active_format(config)?.as_deref())?;
+        let captured: Self = serde_json::from_slice(&bytes).map_err(|_| hold())?;
+        let active = active_format(config)?;
+        let bound = if active != captured.active_v2_sha256 {
+            let path = config.state_root.join("mutation-ledger-v2.current.json");
+            if !io::exists(&path)? {
+                return Err(hold());
+            }
+            let historical =
+                crate::ledger_format::converted_predecessor_descriptor(config, &io::read(&path)?)?
+                    .ok_or_else(hold)?;
+            Some(format!("{:x}", Sha256::digest(historical)))
+        } else {
+            active
+        };
+        let descriptor = Self::decode(config, &bytes, bound.as_deref())?;
         if io::read(&descriptor.marker())? != bytes {
             return Err(hold());
         }

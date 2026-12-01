@@ -69,7 +69,7 @@ async fn published_response_errors_match_the_http_contract() {
             path,
             "post",
             conflict,
-            StatusCode::CONFLICT,
+            StatusCode::UNPROCESSABLE_ENTITY,
             "agent_command_key_conflict",
             "Idempotency-Key",
         )

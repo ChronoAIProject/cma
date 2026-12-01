@@ -112,74 +112,7 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
-    use layer2_core::sandbox::{
-        store::{
-            SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
-            SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
-        },
-        SandboxLifecycleOperation, SandboxStatus,
-    };
-
-    let (client, name, store, agent, observed) = fixture().await;
-    let SandboxLifecycleCommandResult::Accepted(pause) = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            observed.sandbox.id.clone(),
-            observed.sandbox.owner.clone(),
-            layer2_core::now_rfc3339(),
-            None,
-        ))
-        .await
-        .unwrap()
-    else {
-        panic!("owner pause admission was refused");
-    };
-    assert_eq!(
-        pause.disposition,
-        SandboxLifecycleCommandDisposition::Scheduled
-    );
-    assert_eq!(pause.sandbox.status, SandboxStatus::Pausing);
-    assert!(matches!(
-        pause.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause { .. })
-    ));
-    assert!(pause.sandbox.lifecycle.home.is_some());
-    let paused = store
-        .get_sandbox(&observed.sandbox.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(paused, pause.sandbox);
-    let done = completion(&agent, &observed.worktree);
-    let stale = store
-        .commit_prepared_agent_open_ready(done.clone(), observed.clone())
-        .await;
-    assert!(matches!(
-        stale,
-        Err(SandboxStoreError::Conflict) | Ok(false)
-    ));
-    let current = PreparedAgentOpenContext {
-        sandbox: paused,
-        ..observed
-    };
-    assert!(!store
-        .commit_prepared_agent_open_ready(done, current.clone())
-        .await
-        .unwrap());
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-    for (collection, id) in [
-        (&store.sandboxes, current.sandbox.id.as_str()),
-        (&store.workspaces, current.workspace.id.as_str()),
-        (&store.worktrees, current.worktree.id.as_str()),
-        (&store.native_prepared, current.sandbox.id.as_str()),
-    ] {
-        let row = collection
-            .find_one(doc! {"_id": id})
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!row.contains_key("agent_prepared_open_ready_fence"));
-    }
-    client.database(&name).drop().await.unwrap();
+    super::startup::assert_pause_fences_startup().await;
 }
 
 #[tokio::test]

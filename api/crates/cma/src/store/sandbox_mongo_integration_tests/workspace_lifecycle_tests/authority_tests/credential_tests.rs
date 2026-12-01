@@ -72,7 +72,7 @@ impl Fixture {
             .with_renewable_work(enabled);
         let mut row = provisioning_sandbox(Kind::Sandbox.id());
         row.credential.reaches = vec![layer2_core::ServiceId::new("fixture-service")];
-        row.profile.content.nyxid_services = row.credential.reaches.clone();
+        row.profile.content.service_scopes = row.credential.reaches.clone();
         let mint_step = SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, at(-1));
         if let Some(origin) = origin {
             use crate::store::work_schema::floor;
@@ -90,7 +90,6 @@ impl Fixture {
                 layer2_core::profiles::content_digest(&row.profile.content).unwrap();
             let name = SandboxAdmissionName::Exact(row.name.clone());
             let mut admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
-            admission.sandbox.status = SandboxStatus::Installing;
             admission.sandbox.work = mint_step;
             let document = crate::store::sandboxes::admitted_sandbox_document(
                 &admission.sandbox,
@@ -118,7 +117,6 @@ impl Fixture {
                 .unwrap();
             session.commit_transaction().await.unwrap();
         } else {
-            row.status = SandboxStatus::Installing;
             row.work = mint_step;
             store.create_sandbox(row).await.unwrap();
         }
@@ -132,6 +130,7 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(claim.status, SandboxStatus::Provisioning);
         let custody = Arc::new(
             MongoSandboxCredentialStore::open(&client, &name, "work-contract", &key)
                 .await

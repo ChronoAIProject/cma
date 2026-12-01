@@ -1,4 +1,4 @@
-use layer2_core::StoreError;
+use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
 use layer3_adapter::hosted::{CheckpointArchiveReceipt, MAX_CHECKPOINT_ARCHIVE_BYTES};
 use layer3_adapter::Result as AdapterResult;
 use mongodb::bson::{doc, DateTime, Document};
@@ -14,6 +14,7 @@ use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 pub(super) const MANIFESTS: &str = "checkpoint_objects";
 pub(super) const GATES: &str = "checkpoint_archive_gates";
 pub(super) const TOMBSTONES: &str = "checkpoint_archive_tombstones";
+pub(super) const SHARED_RECEIPT_STATE: &str = "shared_receipt";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ArchiveIdentity {
@@ -57,6 +58,27 @@ pub(super) enum ArchiveState {
     Deleting,
 }
 
+/// Persisted capture authority for a staged offline export. A successor claim
+/// uses a new object key so deletion of an abandoned stage cannot erase it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SnapshotExportOrigin {
+    pub(super) capture_epoch: u64,
+    pub(super) claim_fence: u64,
+}
+
+impl SnapshotExportOrigin {
+    fn stage_id(self, sandbox_id: &str) -> AdapterResult<String> {
+        if self.capture_epoch == 0 || self.claim_fence == 0 {
+            return Err(rejected("snapshot export capture authority is invalid"));
+        }
+        let capture_id = format!("{sandbox_id}-checkpoint-{}", self.capture_epoch);
+        let key = DeterministicKeyTree::new(sandbox_id, capture_id, self.claim_fence)
+            .supervisor_operation_key("offline_snapshot_export.archive_stage");
+        Ok(format!("cpa_{}", &key.as_str()[..32]))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ManifestDoc {
@@ -71,11 +93,110 @@ pub(super) struct ManifestDoc {
     pub state: ArchiveState,
     pub upload_confirmed: bool,
     pub cleanup_after: DateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) snapshot_export: Option<SnapshotExportOrigin>,
+}
+
+/// A capture that reused another stage still owns its immutable receipt.
+/// Its own stage can be reclaimed independently of this record.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SharedArchiveReceipt {
+    #[serde(rename = "_id")]
+    pub(super) id: String,
+    pub(super) document_schema_version: i64,
+    pub(super) state: String,
+    pub(super) sandbox_id: String,
+    pub(super) snapshot_export: SnapshotExportOrigin,
+    pub(super) object_reference: String,
+    pub(super) sha256: String,
+    pub(super) size_bytes: i64,
+    pub(super) published_stage_id: String,
+}
+
+impl SharedArchiveReceipt {
+    pub(super) fn id_for(stage: &ManifestDoc) -> String {
+        format!("shared_{}", stage.id)
+    }
+
+    pub(super) fn new(
+        stage: &ManifestDoc,
+        snapshot_export: SnapshotExportOrigin,
+        winner: &ManifestDoc,
+    ) -> Self {
+        Self {
+            id: Self::id_for(stage),
+            document_schema_version: DOCUMENT_SCHEMA_VERSION,
+            state: SHARED_RECEIPT_STATE.into(),
+            sandbox_id: stage.sandbox_id.clone(),
+            snapshot_export,
+            object_reference: winner.object_reference.clone(),
+            sha256: winner.sha256.clone(),
+            size_bytes: winner.size_bytes,
+            published_stage_id: winner.id.clone(),
+        }
+    }
+
+    pub(super) fn accepts(&self, stage: &ManifestDoc, identity: &ArchiveIdentity) -> bool {
+        self.id == Self::id_for(stage)
+            && self.document_schema_version == DOCUMENT_SCHEMA_VERSION
+            && self.state == SHARED_RECEIPT_STATE
+            && self.sandbox_id == stage.sandbox_id
+            && Some(self.snapshot_export) == stage.snapshot_export
+            && self.object_reference == identity.object_reference
+            && self.sha256 == identity.sha256
+            && self.size_bytes == identity.size_bytes as i64
+    }
+
+    pub(super) fn document(&self) -> AdapterResult<Document> {
+        mongodb::bson::serialize_to_document(self)
+            .map_err(|_| unavailable("snapshot export receipt could not be encoded"))
+    }
+
+    pub(super) fn read(document: Document) -> AdapterResult<Self> {
+        mongodb::bson::deserialize_from_document(document)
+            .map_err(|_| unavailable("snapshot export receipt is corrupt"))
+    }
 }
 
 impl ManifestDoc {
+    pub(super) fn for_snapshot_export(
+        sandbox_id: &str,
+        identity: &ArchiveIdentity,
+        origin: SnapshotExportOrigin,
+        now: DateTime,
+    ) -> AdapterResult<Self> {
+        validate_sandbox_id(sandbox_id)?;
+        Ok(Self::stage(
+            origin.stage_id(sandbox_id)?,
+            sandbox_id,
+            identity,
+            Some(origin),
+            now,
+        ))
+    }
+
+    #[cfg(test)]
     pub(super) fn new(sandbox_id: &str, identity: &ArchiveIdentity, now: DateTime) -> Self {
-        let id = format!("cpa_{}", uuid::Uuid::new_v4().simple());
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+        Self::stage(
+            format!("cpa_{sequence:032x}"),
+            sandbox_id,
+            identity,
+            None,
+            now,
+        )
+    }
+
+    fn stage(
+        id: String,
+        sandbox_id: &str,
+        identity: &ArchiveIdentity,
+        snapshot_export: Option<SnapshotExportOrigin>,
+        now: DateTime,
+    ) -> Self {
         Self {
             object_key: crate::store::checkpoint_storage::checkpoint_object_key(
                 object_key(sandbox_id, &id),
@@ -89,6 +210,7 @@ impl ManifestDoc {
             size_bytes: identity.size_bytes as i64,
             state: ArchiveState::Uploading,
             upload_confirmed: false,
+            snapshot_export,
             cleanup_after: DateTime::from_millis(
                 now.timestamp_millis()
                     .saturating_add(UPLOAD_LIFETIME.as_millis() as i64),
@@ -157,12 +279,7 @@ pub(super) fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
         })
-        && (manifest.object_key == object_key(&manifest.sandbox_id, &manifest.id)
-            || manifest.object_key
-                == crate::store::checkpoint_storage::checkpoint_object_key(
-                    object_key(&manifest.sandbox_id, &manifest.id),
-                    manifest.size_bytes as u64,
-                ))
+        && valid_stage_identity(&manifest)
         && manifest.cleanup_after.timestamp_millis() > 0
         && (manifest.state != ArchiveState::Published || manifest.upload_confirmed)
         && (manifest.state != ArchiveState::Uploading || !manifest.upload_confirmed)
@@ -178,6 +295,21 @@ pub(super) fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
         Ok(manifest)
     } else {
         Err(unavailable("checkpoint archive metadata is corrupt"))
+    }
+}
+
+fn valid_stage_identity(manifest: &ManifestDoc) -> bool {
+    let key = object_key(&manifest.sandbox_id, &manifest.id);
+    let versioned_key = crate::store::checkpoint_storage::checkpoint_object_key(
+        key.clone(),
+        manifest.size_bytes as u64,
+    );
+    match manifest.snapshot_export {
+        Some(origin) => {
+            origin.stage_id(&manifest.sandbox_id).as_deref().ok() == Some(manifest.id.as_str())
+                && manifest.object_key == versioned_key
+        }
+        None => manifest.object_key == key || manifest.object_key == versioned_key,
     }
 }
 
@@ -222,4 +354,48 @@ pub(super) fn manifest_indexes() -> Vec<IndexModel> {
 #[cfg(test)]
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+#[cfg(test)]
+mod snapshot_export_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_stage_replays_its_capture_authority_and_isolates_successor_cleanup() {
+        let digest = sha256_hex(b"exported home");
+        let identity =
+            ArchiveIdentity::from_input(format!("home-{digest}.cma"), digest, 13).unwrap();
+        let stage = |capture_epoch, claim_fence| {
+            ManifestDoc::for_snapshot_export(
+                "sbx_offline_export",
+                &identity,
+                SnapshotExportOrigin {
+                    capture_epoch,
+                    claim_fence,
+                },
+                DateTime::from_millis(1),
+            )
+        };
+        let original = stage(3, 4).unwrap();
+        let replay = stage(3, 4).unwrap();
+        assert_eq!(original, replay);
+        assert_ne!(original.object_key, stage(3, 5).unwrap().object_key);
+        assert_ne!(original.object_key, stage(4, 4).unwrap().object_key);
+        assert!(stage(0, 4).is_err());
+        assert!(stage(3, 0).is_err());
+        assert_eq!(
+            read_manifest(manifest_document(&original).unwrap()).unwrap(),
+            original
+        );
+
+        let mut changed = original.clone();
+        changed.snapshot_export.as_mut().unwrap().claim_fence += 1;
+        assert!(read_manifest(manifest_document(&changed).unwrap()).is_err());
+
+        let historical =
+            ManifestDoc::new("sbx_offline_export", &identity, DateTime::from_millis(1));
+        let document = manifest_document(&historical).unwrap();
+        assert!(!document.contains_key("snapshot_export"));
+        assert_eq!(read_manifest(document).unwrap(), historical);
+    }
 }

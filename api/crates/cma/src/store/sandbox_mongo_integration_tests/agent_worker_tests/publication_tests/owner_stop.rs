@@ -139,7 +139,7 @@ async fn check_owner_stop_fences(
         .await
         .unwrap();
     agent.status = AgentStatus::Working;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.conversation.active_turn = Some(3);
     agent.conversation.last_seq = history.len() as u64;
     agent.revision += 1;
@@ -157,9 +157,7 @@ async fn check_owner_stop_fences(
         };
 
         enable_segments(&store, &agent).await;
-        let adopted = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        };
+        let adopted = AgentLogKind::ConversationGap { frames: 1 };
         store
             .append_agent_log_keyed(
                 &agent.id,

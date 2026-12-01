@@ -79,7 +79,7 @@ function createNativeStopCoordinator(enabled) {
     if (!entry || entry.target.turnId !== turnId || entry.target.dispatchKey !== dispatchKey || entry.fenced) {
       return { status: "hold" };
     }
-    if (typeof receipt !== "string" || !/^[a-f0-9]{32}$/.test(receipt)) return { status: "hold" };
+    if (typeof receipt !== "string" || !/^[a-f0-9]{64}$/.test(receipt)) return { status: "hold" };
     if (entry.receipt) return { status: entry.receipt === receipt ? "pending" : "hold" };
     entry.receipt = receipt;
     try {
@@ -200,7 +200,12 @@ function applyNativeBoundDispatch(source) {
 
 function withoutNativeBoundDispatch(source) {
   if (!source.includes(stopMarker)) return source;
-  const edits = nativeBoundDispatchEdits().reverse().map(([before, after]) => [after, before]);
+  // An already packaged historical composition can still be inspected.
+  const historical = createHash("sha256").update(source).digest("hex") === "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4";
+  const edits = nativeBoundDispatchEdits().reverse().map(([before, after]) => [
+    historical ? after.replace("{64}$/.test(receipt)", "{32}$/.test(receipt)") : after,
+    before,
+  ]);
   const original = replaceNativeBoundDispatch(source, edits);
   assert.equal(createHash("sha256").update(original).digest("hex"), sourceSha256,
     "Unexpected pre-binding ACP composition");

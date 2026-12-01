@@ -1,12 +1,13 @@
 use super::*;
 use layer3_adapter::hosted::{
-    AgentSandboxBackend, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
+    AgentSandboxBackend, HostedBackend, HostedControlTransport, HostedMutation,
+    HostedMutationReceipt,
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
-    HomeVolumeRequest, HomeVolumeStore, RuntimeObservation, RuntimeStatus,
+    HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
+    RuntimeObservation, RuntimeStatus,
 };
 
 pub(super) struct Transport(pub Arc<Control>);
@@ -45,21 +46,16 @@ impl HostedControlTransport for Transport {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
         }))
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("startup must not open agents")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("startup must not issue runtime mutations")
     }
     async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("startup must not retire a retained runtime")
@@ -134,15 +130,12 @@ impl HostedBackend for Backend {
             self.other.exchange(handle, request).await
         }
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("startup must not open agents")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("startup must not issue runtime mutations")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("startup must not tear down retained runtimes")

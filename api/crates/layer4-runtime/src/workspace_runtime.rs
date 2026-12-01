@@ -1,65 +1,10 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{WorkspaceReceipt, WorkspaceRemoveReceipt};
-use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::workspace_journal::{self, Begin, Pending, Ticket};
-
-pub(crate) async fn dispatch(
-    config: RuntimeConfig,
-    operation_guard: OwnedMutexGuard<()>,
-    held_checkpoint: Arc<Mutex<Option<crate::supervisor::HeldCheckpoint>>>,
-    removal_writer: Option<std::fs::File>,
-    request: RequestFrame,
-) -> Result<ResponseFrame> {
-    tokio::spawn(async move {
-        // The supervisor checked live and durable Agent inventory while
-        // holding this same gate; retain it even if the caller disconnects.
-        let _operation = operation_guard;
-        let _removal_writer = removal_writer;
-        crate::persistent_home::verify(&config)?;
-        if held_checkpoint.lock().await.is_some() {
-            return Err(RuntimeError::rejected(
-                "checkpoint_writers_held",
-                "operation is not permitted while checkpoint writers are held",
-            ));
-        }
-        if !matches!(
-            crate::install::recover(&config)?,
-            crate::install_state::RecoveryState::Completed
-                | crate::install_state::RecoveryState::Inherited(_)
-        ) {
-            return Err(RuntimeError::rejected(
-                "install_state_invalid",
-                "workspace mutation requires a durable completed installation",
-            ));
-        }
-        dispatch_locked(&config, request).await
-    })
-    .await
-    .map_err(join_error)?
-}
-
-async fn dispatch_locked(config: &RuntimeConfig, request: RequestFrame) -> Result<ResponseFrame> {
-    match request {
-        RequestFrame::PrepareWorkspace(request) => prepare(config, request).await,
-        RequestFrame::RecoverWorkspacePrepare(frame) => {
-            crate::workspace_prepare_recovery::execute(config, &frame.request)
-                .await
-                .map(ResponseFrame::RecoverWorkspacePrepare)
-        }
-        RequestFrame::WorkspaceSetup(request) => setup(config, request).await,
-        RequestFrame::RemoveWorkspace(request) => remove(config, request),
-        _ => Err(RuntimeError::rejected(
-            "workspace_operation_invalid",
-            "workspace dispatcher received another operation",
-        )),
-    }
-}
+use crate::workspace_journal::{self, Pending, Ticket};
 
 pub(crate) async fn recover_locked(
     config: &RuntimeConfig,
@@ -104,45 +49,16 @@ pub(crate) async fn recover_locked(
     Ok(())
 }
 
-async fn prepare(
-    config: &RuntimeConfig,
-    request: layer3_adapter::WorkspaceRequest,
-) -> Result<ResponseFrame> {
-    crate::workspace_source::validate_clone_depth(request.clone_depth)?;
-    if !request.has_valid_sha256() {
-        return Err(invalid_digest());
-    }
-    match workspace_journal::begin::<WorkspaceReceipt, _>(
-        &config.state_root,
-        &config.home,
-        config.allow_local_git,
-        &config.sandbox_id,
-        &request.workspace_id,
-        "prepare",
-        &request.operation_id,
-        &request.request_sha256,
-        &request,
-    )? {
-        Begin::Completed(receipt) => Ok(ResponseFrame::PrepareWorkspace(receipt)),
-        Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-        Begin::New(ticket) | Begin::Started(ticket) => {
-            execute_prepare(config, request, ticket).await
-        }
-    }
-}
-
 async fn execute_prepare(
     config: &RuntimeConfig,
     request: layer3_adapter::WorkspaceRequest,
     ticket: Ticket,
-) -> Result<ResponseFrame> {
+) -> Result<WorkspaceReceipt> {
     match recover_prepared_receipt(config, &request).await {
-        Ok(Some(receipt)) => {
-            finish_recoverable(ticket, Ok(receipt), ResponseFrame::PrepareWorkspace)
-        }
+        Ok(Some(receipt)) => finish_recoverable(ticket, Ok(receipt)),
         Ok(None) => {
             let result = prepare_in_staging(config, &request).await;
-            finish_recoverable(ticket, result, ResponseFrame::PrepareWorkspace)
+            finish_recoverable(ticket, result)
         }
         Err(error) if error.retryable => Err(error),
         Err(error) if error.code == "workspace_prepare_indeterminate" => {
@@ -152,7 +68,7 @@ async fn execute_prepare(
             tracing::warn!(detail = %error, "workspace preparation recovery failed closed");
             Err(indeterminate)
         }
-        Err(error) => finish_recoverable(ticket, Err(error), ResponseFrame::PrepareWorkspace),
+        Err(error) => finish_recoverable(ticket, Err(error)),
     }
 }
 
@@ -276,87 +192,12 @@ fn publish_staged(
     })
 }
 
-async fn setup(
-    config: &RuntimeConfig,
-    request: layer3_adapter::WorkspaceSetupRequest,
-) -> Result<ResponseFrame> {
-    crate::command::CommandLimits::install(
-        request.timeout_seconds,
-        request.total_timeout_seconds,
-        request.output_limit_bytes,
-    )?;
-    if !request.has_valid_sha256() {
-        return Err(invalid_digest());
-    }
-    match workspace_journal::begin::<layer3_adapter::SetupReceipt, _>(
-        &config.state_root,
-        &config.home,
-        config.allow_local_git,
-        &config.sandbox_id,
-        &request.workspace_id,
-        "setup",
-        &request.operation_id,
-        &request.request_sha256,
-        &request,
-    )? {
-        Begin::Completed(receipt) => Ok(ResponseFrame::WorkspaceSetup(receipt)),
-        Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-        Begin::Started(ticket) => Err(ticket
-            .indeterminate("workspace setup may have executed; explicit recovery is required")?),
-        Begin::New(ticket) => {
-            let result = crate::workspace_setup::run(config, &request).await;
-            finish_setup(ticket, result)
-        }
-    }
-}
-
-fn remove(
-    config: &RuntimeConfig,
-    request: layer3_adapter::WorkspaceRemoveRequest,
-) -> Result<ResponseFrame> {
-    if !request.has_valid_sha256() {
-        return Err(invalid_digest());
-    }
-    match workspace_journal::begin::<WorkspaceRemoveReceipt, _>(
-        &config.state_root,
-        &config.home,
-        config.allow_local_git,
-        &config.sandbox_id,
-        &request.workspace_id,
-        "remove",
-        &request.operation_id,
-        &request.request_sha256,
-        &request,
-    )? {
-        Begin::Completed(receipt) => {
-            match crate::workspace_removal_paths::inspect(&config.home, &request.workspace_id, &request.name)? {
-                crate::workspace_removal_paths::Presence::Original => Err(RuntimeError::rejected(
-                    "workspace_removal_reconciliation_required",
-                    "the removed Workspace reappeared; a current boot-correlated reconciliation is required",
-                )),
-                crate::workspace_removal_paths::Presence::Absent | crate::workspace_removal_paths::Presence::Successor => Ok(ResponseFrame::RemoveWorkspace(receipt)),
-            }
-        }
-        Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-        Begin::New(ticket) | Begin::Started(ticket) => {
-            if crate::workspace_removal_intent::requires_current(config, &request)? {
-                return Err(RuntimeError::rejected(
-                    "workspace_removal_reconciliation_required",
-                    "this removal requires a current boot-correlated reconciliation",
-                ));
-            }
-            execute_remove(config, request, ticket)
-        }
-    }
-}
-
 fn execute_remove(
     config: &RuntimeConfig,
     request: layer3_adapter::WorkspaceRemoveRequest,
     ticket: Ticket,
-) -> Result<ResponseFrame> {
-    let result =
-        crate::workspace_source::remove(&config.home, &request.workspace_id, &request.name);
+) -> Result<()> {
+    let result = crate::workspace_source::remove(&config.home, &request);
     let receipt = WorkspaceRemoveReceipt {
         operation_id: request.operation_id,
         request_sha256: request.request_sha256,
@@ -365,7 +206,7 @@ fn execute_remove(
     match result {
         Ok(()) => {
             ticket.complete(&receipt)?;
-            Ok(ResponseFrame::RemoveWorkspace(receipt))
+            Ok(())
         }
         Err(error) => {
             if !error.retryable {
@@ -400,10 +241,19 @@ async fn recover_remove(
         return Ok(());
     }
     let _removal_writer = supervisor.removal_writer_guard()?;
-    match supervisor.ensure_workspace_idle(&request.name).await {
-        // Keep the original intent pending while allowing the Agent's close
-        // request to run. Recovery will retry after its durable close receipt.
-        Err(error) if error.code == "workspace_agent_open" => return Ok(()),
+    match supervisor
+        .ensure_historical_workspace_removal_idle(&request.workspace_id, &request.name)
+        .await
+    {
+        // Keep the original intent pending so fenced Stop or repair can settle custody.
+        Err(error)
+            if matches!(
+                error.code.as_str(),
+                "workspace_agent_open" | "workspace_writer_unconfirmed"
+            ) =>
+        {
+            return Ok(())
+        }
         result => result?,
     }
     execute_remove(config, request, pending.ticket)
@@ -421,15 +271,11 @@ fn staging_root(home: &Path) -> PathBuf {
     home.join(".cma").join("preparing")
 }
 
-fn finish_recoverable<T: serde::Serialize>(
-    ticket: Ticket,
-    result: Result<T>,
-    response: impl FnOnce(T) -> ResponseFrame,
-) -> Result<ResponseFrame> {
+fn finish_recoverable<T: serde::Serialize>(ticket: Ticket, result: Result<T>) -> Result<T> {
     match result {
         Ok(receipt) => {
             ticket.complete(&receipt)?;
-            Ok(response(receipt))
+            Ok(receipt)
         }
         Err(error) => {
             if !error.retryable {
@@ -440,35 +286,9 @@ fn finish_recoverable<T: serde::Serialize>(
     }
 }
 
-fn finish_setup(
-    ticket: Ticket,
-    result: Result<layer3_adapter::SetupReceipt>,
-) -> Result<ResponseFrame> {
-    match result {
-        Ok(receipt) => {
-            ticket.complete(&receipt)?;
-            Ok(ResponseFrame::WorkspaceSetup(receipt))
-        }
-        Err(error) if error.retryable => Err(ticket.indeterminate(
-            "workspace setup may have executed before its outcome became durable",
-        )?),
-        Err(error) => {
-            ticket.fail(&error)?;
-            Err(error)
-        }
-    }
-}
-
 fn invalid_digest() -> RuntimeError {
     RuntimeError::rejected(
         "workspace_request_digest_invalid",
         "workspace request digest does not match its execution fields",
-    )
-}
-
-fn join_error(error: tokio::task::JoinError) -> RuntimeError {
-    RuntimeError::unavailable(
-        "workspace_operation_join_failed",
-        format!("workspace operation task stopped: {error}"),
     )
 }

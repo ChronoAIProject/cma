@@ -1,8 +1,9 @@
 use super::*;
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeInspection, RuntimeStatusRequest,
+    AgentSlot, ConversationChannel, ConversationUpdate, RuntimeInspection, RuntimeStatusRequest,
 };
 use std::collections::VecDeque;
 
@@ -131,20 +132,44 @@ impl HostedBackend for CoherentBackend {
         self.backend.exchange(handle, request).await
     }
 
-    async fn open_agent(
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        assert!(resume.is_some(), "health must verify the original session");
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        let running = self.backend.snapshot(handle).await.unwrap();
+        let original = running.agents.get(slot).expect("prepared Agent slot");
+        assert_eq!(original.0.as_ref(), conversation_id);
+        assert!(running
+            .worktrees
+            .values()
+            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == cwd));
         self.probe.reconnects.fetch_add(1, Ordering::SeqCst);
         apply_fault(&self.probe.session_faults).await?;
         self.backend
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.backend.exchange_mutation(handle, request).await
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -346,12 +371,16 @@ async fn coherent_prepared_health_session_failure_is_not_hidden_by_process_statu
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
     let (adapter, probe) = coherent(&harness, pools, Observation::Exact);
-    harness.backend.fail_next(
-        WireOperation::OpenAgent,
-        "session_unavailable",
-        "session health fixture",
+    let failure = AdapterError::Rejected("session_unavailable: session health fixture".into());
+    probe
+        .session_faults
+        .lock()
+        .unwrap()
+        .push_back(ProbeFault::Fail(failure.clone()));
+    assert_eq!(
+        check(adapter.as_ref(), &prepared).await.unwrap_err(),
+        failure
     );
-    assert!(check(adapter.as_ref(), &prepared).await.is_err());
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
     assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);

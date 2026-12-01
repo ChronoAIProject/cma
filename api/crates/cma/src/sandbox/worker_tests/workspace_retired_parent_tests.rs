@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::checkpoint_maintenance::SandboxCheckpointMaintenance;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
@@ -10,7 +9,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     CreateInlineWorkspace, InlineWorkspaceSource, ProvisioningExecution, TypedFailure, Workspace,
-    WorkspaceService, WorkspaceStatus, WorkspaceWorkStep, SANDBOX_CHECKPOINT_INTERVAL_SECONDS,
+    WorkspaceService, WorkspaceStatus, WorkspaceWorkStep,
 };
 use layer2_core::WorkspaceId;
 use layer3_adapter::hosted::HostedBackend as _;
@@ -286,9 +285,7 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
         Paused,
         Failed,
         Provisioning,
-        InstallingWithoutCredential,
-        ActiveCheckpointCapture,
-        RetiringCheckpointCapture,
+        ProvisioningWithoutCredential,
         RetiringArchivePending,
     }
 
@@ -296,54 +293,12 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
         ParentState::Paused,
         ParentState::Failed,
         ParentState::Provisioning,
-        ParentState::InstallingWithoutCredential,
-        ParentState::ActiveCheckpointCapture,
-        ParentState::RetiringCheckpointCapture,
+        ParentState::ProvisioningWithoutCredential,
         ParentState::RetiringArchivePending,
     ] {
         let f = Fixture::new().await;
-        let expected_claim = !matches!(
-            state,
-            ParentState::ActiveCheckpointCapture
-                | ParentState::RetiringCheckpointCapture
-                | ParentState::RetiringArchivePending
-        );
+        let expected_claim = !matches!(state, ParentState::RetiringArchivePending);
         let workspace = match state {
-            ParentState::ActiveCheckpointCapture | ParentState::RetiringCheckpointCapture => {
-                let capture_at =
-                    f.now + Duration::from_secs(SANDBOX_CHECKPOINT_INTERVAL_SECONDS + 1);
-                let maintenance = SandboxCheckpointMaintenance::new(
-                    f.harness.store.clone(),
-                    f.harness.adapter.clone(),
-                    "test".into(),
-                    "capture".into(),
-                );
-                maintenance.run_once(capture_at).await.unwrap();
-                let mut parent = f.harness.stored(&f.parent_id).await;
-                assert!(parent.lifecycle.checkpoint_capture.is_some());
-                if matches!(state, ParentState::RetiringCheckpointCapture) {
-                    let rev = parent.revision;
-                    parent.begin_retirement(rfc3339_at(capture_at)).unwrap();
-                    f.harness
-                        .store
-                        .save_sandbox(rev, parent.clone())
-                        .await
-                        .unwrap();
-                }
-                let mut ws = crate::store::agent_access_fixtures::workspace(&parent, "held");
-                ws.status = WorkspaceStatus::Preparing;
-                ws.resolved_commit = None;
-                ws.ready_at = None;
-                ws.work = layer2_core::sandbox::WorkspaceWorkState::new(
-                    WorkspaceWorkStep::Prepare,
-                    rfc3339_at(f.now),
-                );
-                ws.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
-                ws.work.execution = Some(ProvisioningExecution::default());
-                ws.revision = 1;
-                f.harness.store.create_workspace(ws.clone()).await.unwrap();
-                ws
-            }
             ParentState::RetiringArchivePending => {
                 let mut workspace = f.create_preparing("retry-child", true).await;
                 let mut held_parent = f.harness.stored(&f.parent_id).await;
@@ -380,8 +335,8 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
                     ParentState::Paused => parent.status = SandboxStatus::Paused,
                     ParentState::Failed => parent.status = SandboxStatus::Failed,
                     ParentState::Provisioning => parent.status = SandboxStatus::Provisioning,
-                    ParentState::InstallingWithoutCredential => {
-                        parent.status = SandboxStatus::Installing;
+                    ParentState::ProvisioningWithoutCredential => {
+                        parent.status = SandboxStatus::Provisioning;
                         parent.credential.delivered = false;
                     }
                     _ => unreachable!(),

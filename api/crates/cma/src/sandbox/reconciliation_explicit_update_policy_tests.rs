@@ -4,7 +4,7 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-    RUNTIME_CONTRACT_LABEL,
+    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 
 fn retained(index: usize, paused: bool) -> Sandbox {
@@ -41,7 +41,6 @@ async fn update_sweep(grace: bool) -> (Arc<fixtures::Store>, SandboxReconciler) 
     }
     let (store, mut reconciler) = setup(0, Duration::ZERO).await;
     reconciler.policy = policy.policy;
-    reconciler = reconciler.with_runtime_version("image-v2".into());
     // Exercise the real policy/candidate/update admissions. Native provider
     // adoption is covered separately; these valid retained records have no I/O.
     let mut progress = Progress::default();
@@ -149,7 +148,10 @@ fn home(id: &layer2_core::SandboxId) -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.into(),
+                        ),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -200,4 +202,281 @@ fn home(id: &layer2_core::SandboxId) -> SandboxHome {
     })
     .unwrap();
     home
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_owner() {
+    use super::fixtures::mongo::{reconciler, traced_mongo};
+    use crate::agent_manager::shard_router::DispatchRouting;
+
+    let (db, store, _) = traced_mongo().await;
+    let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    let mut row = retained(0, false);
+    row.work.schedule(
+        SandboxWorkStep::WaitForCredentialRotation,
+        rfc3339_at(now()),
+    );
+    row.work
+        .claim(
+            "existing-worker".into(),
+            &rfc3339_at(now()),
+            rfc3339_at(now() + Duration::from_secs(60)),
+        )
+        .unwrap();
+    store.create_sandbox(row.clone()).await.unwrap();
+    let revision = row.revision;
+    row.request_runtime_update("image-v2".into(), false, rfc3339_at(now()))
+        .unwrap();
+    store.save_sandbox(revision, row.clone()).await.unwrap();
+    let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
+    candidate
+        .reconcile_runtime_update(&row.id, now())
+        .await
+        .unwrap();
+    assert_eq!(store.get_sandbox(&row.id).await.unwrap(), Some(row));
+    assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
+    db.drop().await.unwrap();
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn mongo_release_drift() {
+    use super::fixtures::mongo::{reconciler, traced_mongo};
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::warm_pools::tests::runtime_pointer::released_source::ControlledSource;
+    use layer3_adapter::ReleasedRuntime;
+
+    let (db, store, _) = traced_mongo().await;
+    let release = |revision| ReleasedRuntime {
+        lane_revisions: None,
+        revision,
+        agent: format!("fixture-release-{revision}"),
+        machine: None,
+    };
+    let source = Arc::new(ControlledSource::new(release(1)));
+    let store = Arc::new(store.with_released_runtime(source.clone()));
+    let active = retained(0, false);
+    let paused = retained(1, true);
+    for row in [&active, &paused] {
+        store.create_sandbox(row.clone()).await.unwrap();
+    }
+    let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
+    let second = layer2_core::seconds_from_rfc3339("2026-09-06T18:00:00Z").unwrap();
+    for (revision, seconds) in [(2, second), (3, second + 86_400)] {
+        source.refresh_to(release(revision));
+        let boundary = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        for row in [&active, &paused] {
+            assert!(!candidate
+                .reconcile_runtime_update(&row.id, boundary)
+                .await
+                .unwrap());
+            assert_eq!(
+                store.get_sandbox(&row.id).await.unwrap().as_ref(),
+                Some(row)
+            );
+        }
+    }
+    assert!(source.take_calls().is_empty());
+    assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
+    db.drop().await.unwrap();
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
+    use super::fixtures::mongo::{reconciler, traced_mongo};
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Spend(AtomicBool);
+    #[async_trait::async_trait]
+    impl crate::sandbox::reconciliation::platform::PlatformSpendSweep for Spend {
+        async fn evaluate_platform_spend(
+            &self,
+            _: u64,
+        ) -> Result<Option<bool>, layer2_core::budget::BudgetError> {
+            Ok(Some(self.0.load(Ordering::Relaxed)))
+        }
+    }
+
+    let (db, store, _) = traced_mongo().await;
+    let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    let unrelated = retained(0, true);
+    let mut manual = retained(1, false);
+    for row in [&unrelated, &manual] {
+        store.create_sandbox(row.clone()).await.unwrap();
+    }
+    let revision = manual.revision;
+    manual
+        .request_runtime_update("image-v2".into(), false, rfc3339_at(now()))
+        .unwrap();
+    store.save_sandbox(revision, manual.clone()).await.unwrap();
+    let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
+    let spend = Arc::new(Spend(AtomicBool::new(true)));
+    let candidate = candidate.with_platform_spend(spend.clone());
+    let run = |id| Sweep {
+        phase: Phase::ManualUpdate,
+        candidates: VecDeque::from([id]),
+        ..Sweep::default()
+    };
+    for row in [&manual, &unrelated] {
+        let mut sweep = run(row.id.clone());
+        sweep
+            .step_maintenance(&candidate, now(), None)
+            .await
+            .unwrap();
+        assert_eq!(sweep.phase, Phase::IdlePause);
+        assert_eq!(
+            store.get_sandbox(&row.id).await.unwrap().as_ref(),
+            Some(row)
+        );
+    }
+
+    spend.0.store(false, Ordering::Relaxed);
+    let later = now() + Duration::from_secs(16);
+    for row in [&manual, &unrelated] {
+        let mut sweep = run(row.id.clone());
+        sweep
+            .step_maintenance(&candidate, later, None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.get_sandbox(&unrelated.id).await.unwrap(),
+        Some(unrelated)
+    );
+    let resumed = store.get_sandbox(&manual.id).await.unwrap().unwrap();
+    assert_eq!(resumed.admitted_runtime_update_target(), Some("image-v2"));
+    assert_eq!(resumed.lifecycle.home, manual.lifecycle.home);
+    assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
+    db.drop().await.unwrap();
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn rollback_takeover() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, FencedTimeoutGuard, Outcome, RollbackCause, TimeoutPersistence,
+    };
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{
+        allocation_proof, Fixture, LeaseTiming,
+    };
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::store::SandboxReconciliationStore;
+    use mongodb::bson::doc;
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ElapsedBudget).await;
+    let phases = fixture.store.sandbox_phases("reviving");
+    let cause = RollbackCause::Deadline;
+    assert_eq!(
+        phases
+            .mark_fencing_rollback(&fixture.ctx, Some(cause))
+            .await
+            .unwrap(),
+        Confirmed::Applied(cause)
+    );
+    let image = "fixture-original-image";
+    let expiry = fixture.now_ms - 1;
+    let id = &fixture.ctx.sandbox_id;
+    let select = doc! {"_id": id.as_str()};
+    let staged = fixture
+        .rows
+        .update_one(
+            select.clone(),
+            doc! {"$set": {
+                "op_lease.lease_until_ms": expiry,
+                "runtime_version": image,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(staged.modified_count, 1);
+    let incumbent = fixture
+        .store
+        .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(incumbent.lease.phase, OpExecPhase::FencingRollback);
+    let old = WorkScope {
+        member_instance_id: &incumbent.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        placement_revision: 1,
+        buckets: &[],
+    };
+    let buckets = [layer2_core::sandbox_shard_id(id.as_str())];
+    let next = WorkScope {
+        member_instance_id: "fixture-successor",
+        placement_revision: 2,
+        buckets: &buckets,
+        ..old
+    };
+    assert!(!fixture
+        .store
+        .has_due_sandbox_operation(&old, id)
+        .await
+        .unwrap());
+    assert!(fixture
+        .store
+        .has_due_sandbox_operation(&next, id)
+        .await
+        .unwrap());
+    let Confirmed::Applied(successor) = phases
+        .claim_expired_operation(
+            &incumbent,
+            next.member_instance_id,
+            incumbent.owner_epoch + 1,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expired rollback did not transfer");
+    };
+    assert_eq!(successor.lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(
+        successor.lease.deadline_at_ms,
+        incumbent.lease.deadline_at_ms
+    );
+    assert_eq!(successor.quiescence_key(), incumbent.quiescence_key());
+    let old_proof = allocation_proof(&incumbent, 0).unwrap();
+    assert_eq!(
+        phases
+            .commit_rollback_phase(
+                &incumbent,
+                old_proof,
+                cause,
+                doc! {"$set": {"status": "paused"}},
+            )
+            .await
+            .unwrap(),
+        Confirmed::StaleFence,
+    );
+    let now = || fixture.now_ms;
+    let outcome = FencedTimeoutGuard::new(&phases, &now)
+        .run(
+            &successor,
+            async { panic!("takeover must resume rollback") },
+            async |ctx| {
+                let row = fixture
+                    .rows
+                    .find_one(select.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.get_str("runtime_version").unwrap(), image);
+                Ok(allocation_proof(ctx, 0))
+            },
+            async |()| panic!("a rollback cannot publish Phase C"),
+            async |proof, cause| {
+                phases
+                    .commit_rollback_phase(
+                        &successor,
+                        proof,
+                        cause,
+                        doc! {"$set": {"status": "paused"}},
+                    )
+                    .await
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, Outcome::RolledBack);
+    let saved = fixture.rows.find_one(select).await.unwrap().unwrap();
+    assert_eq!(saved.get_str("status").unwrap(), "paused");
+    assert_eq!(saved.get_str("runtime_version").unwrap(), image);
+    fixture.drop_database().await;
 }

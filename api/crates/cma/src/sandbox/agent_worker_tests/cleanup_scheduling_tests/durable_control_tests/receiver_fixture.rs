@@ -12,7 +12,7 @@ pub(super) async fn receiver(
     use axum::response::IntoResponse;
     use layer3_adapter::hosted::{HostedControlTransport, ProviderHostedControlTransport};
     use layer3_adapter::provider::SandboxClient;
-    use layer3_adapter::wire::{AgentRef, RequestFrame};
+    use layer3_adapter::wire::RequestFrame;
     let ack = Arc::new(AtomicBool::new(false));
     let flag = ack.clone();
     let wrong_ack = Arc::new(AtomicBool::new(false));
@@ -75,8 +75,13 @@ pub(super) async fn receiver(
         ))
         .unwrap(),
     );
-    let request = RequestFrame::CaptureAgent(AgentRef {
-        agent_id: AgentSlot::new(authority.token.agent_id.to_string()),
+    let request = RequestFrame::ListAgentFiles(layer3_adapter::AgentFileListRequest {
+        owner_access: true,
+        protected_paths: Vec::new(),
+        sandbox_id: "local-sandbox".into(),
+        runtime_generation: 1,
+        boot_id: "local-boot".into(),
+        path: String::new(),
     });
     let result = authority
         .run(transport.exchange(&RuntimeHandle("local-runtime".into()), request))

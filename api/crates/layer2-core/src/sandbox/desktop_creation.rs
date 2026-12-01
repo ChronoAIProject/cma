@@ -32,7 +32,7 @@ impl DesktopCapability {
         Self {
             state: DesktopAvailability::Unsupported,
             reason: reason.into(),
-            runtime_contract: 3,
+            runtime_contract: 4,
             min_memory_mib: 2048,
             min_cpu_millis: 1000,
             runtime_image: None,

@@ -34,31 +34,25 @@ fn inspection_control_defaults_off_and_requires_staging() {
 }
 
 #[test]
-fn inspection_control_selects_one_sandbox_and_one_work_step() {
-    for (name, step, other_step) in [
-        (
-            "CloseProcess",
-            AgentWorkStep::CloseProcess,
-            AgentWorkStep::PublishConnection,
-        ),
-        (
-            "PublishConnection",
-            AgentWorkStep::PublishConnection,
-            AgentWorkStep::CloseProcess,
-        ),
+fn inspection_control_selects_one_sandbox_and_one_observation() {
+    type Expiry = fn(&InspectionRefusalControl, &SandboxId) -> Option<SystemTime>;
+    let close: Expiry = InspectionRefusalControl::process_close_expiry;
+    let publish: Expiry = InspectionRefusalControl::connection_publication_expiry;
+    let target = SandboxId(TARGET.into());
+    let foreign = SandboxId(OTHER.into());
+    for (name, expiry, other_expiry) in [
+        ("CloseProcess", close, publish),
+        ("PublishConnection", publish, close),
     ] {
         let control = load(Some("staging"), Some(&format!("{TARGET}:{name}:200")))
             .unwrap()
             .unwrap();
         assert_eq!(
-            control.expiry_for(&SandboxId(TARGET.into()), step),
+            expiry(&control, &target),
             Some(UNIX_EPOCH + Duration::from_secs(200)),
         );
-        assert_eq!(control.expiry_for(&SandboxId(OTHER.into()), step), None);
-        assert_eq!(
-            control.expiry_for(&SandboxId(TARGET.into()), other_step),
-            None
-        );
+        assert_eq!(expiry(&control, &foreign), None);
+        assert_eq!(other_expiry(&control, &target), None);
     }
 }
 

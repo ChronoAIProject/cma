@@ -47,7 +47,7 @@ fn digest(rows: &[SourceRow]) -> Vec<u8> {
 #[tokio::test]
 async fn retirement_source_comparison_preserves_all_five_tables_and_exact_bytes() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     ledger.storage.call(|db| {
         db.execute("UPDATE operations SET identity=CAST(CAST(identity AS TEXT)||' ' AS BLOB),record=CAST(CAST(record AS TEXT)||' ' AS BLOB)", []).unwrap();
@@ -86,7 +86,7 @@ async fn retirement_source_comparison_refuses_raw_column_drift_without_revision_
         "UPDATE logical_processes SET cwd=cwd||'x'",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         let config = fixture.config.clone();
@@ -129,7 +129,7 @@ async fn retirement_source_comparison_refuses_missing_rows_and_changed_context()
         "UPDATE metadata SET store_id=randomblob(16)",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         ledger
@@ -154,7 +154,7 @@ async fn retirement_source_comparison_refuses_missing_rows_and_changed_context()
 #[tokio::test]
 async fn retirement_source_comparison_refuses_empty_duplicate_unordered_and_oversized_pages() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     let (context, rows) = capture(&ledger).await;
     let mut reversed = rows.clone();
@@ -191,7 +191,7 @@ async fn retirement_source_comparison_refuses_empty_duplicate_unordered_and_over
 #[tokio::test]
 async fn retirement_source_comparison_rechecks_after_an_unrelated_admitted_effect() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     let (context, rows) = capture(&ledger).await;
     ledger
@@ -216,7 +216,7 @@ async fn retirement_source_comparison_rechecks_after_an_unrelated_admitted_effec
 async fn retirement_source_query_failure_preserves_database_and_emergency_reserve() {
     for table in ["metadata", "operations"] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         ledger
@@ -261,6 +261,104 @@ async fn retirement_source_query_failure_preserves_database_and_emergency_reserv
             .await
             .unwrap();
         ledger.close().await.unwrap();
-        fixture.open(false).await.close().await.unwrap();
+        fixture.open_historical(false).await.close().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn bounded_retirement_evidence_binds_archive_bytes_after_receipt_eviction() {
+    use crate::mutation_ledger::{
+        ring_tests::mutation, MutationLifetime, MutationOutcome, MutationScope,
+    };
+    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    // The ring and filesystem remain real. Separate fault tests exercise the
+    // connection's production synchronization policy.
+    ledger
+        .storage
+        .call(|db| {
+            db.pragma_update(None, "synchronous", "OFF").unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let scope = MutationScope::AgentSlot {
+        workspace: "workspace".into(),
+        slot: "sample".into(),
+    };
+    let request = |fence| crate::mutation_ledger::Mutation {
+        lifetime: MutationLifetime::Home,
+        ..mutation(scope.clone(), fence, "purge_agent_slot")
+    };
+    let complete = |n| PurgeAgentSlotReceipt {
+        rt_op_id: request(n).rt_op_id,
+        slot: AgentSlot::new("sample"),
+    };
+    let store = ledger.store_id().await.unwrap();
+    let original = request(1);
+    assert!(ledger
+        .read_bounded_retirement_evidence(store.clone(), original.clone())
+        .await
+        .is_err());
+    let mut archived = None;
+    for n in 1..=257 {
+        let permit = ledger.admit_mutation(n, request(n)).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: serde_json::to_value(complete(n)).unwrap(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        if n == 1 {
+            let before = ledger.snapshot().await.unwrap();
+            let proof = ledger
+                .read_bounded_retirement_evidence(store.clone(), original.clone())
+                .await
+                .unwrap();
+            assert_eq!(proof.receipt(), &complete(1));
+            assert_eq!(
+                proof.active_revision(),
+                u64::try_from(before.revision).unwrap()
+            );
+            assert_eq!(ledger.snapshot().await.unwrap(), before);
+            archived = Some((proof.active_revision(), proof.encode().unwrap()));
+        }
+    }
+    assert!(ledger
+        .read_bounded_retirement_evidence(store.clone(), original.clone())
+        .await
+        .is_err());
+    let (revision, bytes) = archived.unwrap();
+    assert!(u64::try_from(ledger.snapshot().await.unwrap().revision).unwrap() > revision);
+    ledger.close().await.unwrap();
+
+    let fingerprint = format!("{:x}", Sha256::digest(&bytes));
+    let proof = BoundedRetirementEvidence::decode_verified(&bytes, &fingerprint, &store, &original)
+        .unwrap();
+    assert_eq!(proof.receipt(), &complete(1));
+    assert_eq!(proof.active_revision(), revision);
+    assert!(BoundedRetirementEvidence::decode_verified(
+        &bytes,
+        &fingerprint,
+        "wrong-store",
+        &original
+    )
+    .is_err());
+    assert!(
+        BoundedRetirementEvidence::decode_verified(&bytes, &fingerprint, &store, &request(2))
+            .is_err()
+    );
+    let mut changed = bytes;
+    changed.push(b' ');
+    assert!(
+        BoundedRetirementEvidence::decode_verified(&changed, &fingerprint, &store, &original)
+            .is_err()
+    );
 }

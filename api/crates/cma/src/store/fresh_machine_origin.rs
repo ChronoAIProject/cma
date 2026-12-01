@@ -1,15 +1,18 @@
 //! Record the provenance of a newly admitted Machine at its first activation.
 
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxOrigin, SandboxRuntimeImageOrigin, SandboxStatus,
-    SandboxStoreError, SandboxWorkStep,
+    Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin, SandboxStatus, SandboxStoreError,
 };
 use mongodb::{bson::doc, ClientSession, Database};
 use serde::{Deserialize, Serialize};
 
 use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
 use super::sandbox_events::TransactionEventError::{self, Domain, Driver};
-use super::sandbox_mongo::MongoSandboxStore;
+use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -44,25 +47,16 @@ pub(super) async fn bind(
     Ok(())
 }
 
-pub(super) async fn activate(
+/// Attach original Machine evidence after the same transaction stages the
+/// numbered create's Active successor. The caller owns commit reconciliation.
+pub(in crate::store) async fn activate(
     store: &MongoSandboxStore,
     current: &Sandbox,
-    next: &Sandbox,
-    event: &SandboxEventKind,
-    at: &str,
+    activated: &Sandbox,
+    lease: &ActiveOpLease,
     session: &mut ClientSession,
 ) -> Result<Option<Sandbox>, TransactionEventError> {
-    if !store.fresh_machine_image_origin_enabled
-        || !matches!(
-            event,
-            SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Installing,
-                to: SandboxStatus::Active,
-            }
-        )
-        || current.status != SandboxStatus::Installing
-        || current.work.step != SandboxWorkStep::Activate
-    {
+    if !store.fresh_machine_image_origin_enabled {
         return Ok(None);
     }
     let SandboxOrigin::Lifecycle { operation_id } = &current.origin else {
@@ -86,12 +80,41 @@ pub(super) async fn activate(
     else {
         return Ok(None);
     };
-    if !first_activation(current, next, at) {
+    if current.status != SandboxStatus::Provisioning
+        || activated.status != SandboxStatus::Active
+        || current.operation_lease() != Some(lease)
+        || current.revision.checked_add(1) != Some(activated.revision)
+        || current.id != activated.id
+        || current.owner != activated.owner
+        || current.origin != activated.origin
+        || current.profile != activated.profile
+        || current.lifecycle.runtime_image_origin.is_some()
+        || activated.lifecycle.runtime_image_origin.is_some()
+        || !activated.credential.delivered
+        || !matches!(
+            lease.op_kind,
+            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+        )
+        || lease.phase != OpExecPhase::Executing
+    {
         return Err(Domain(SandboxStoreError::Conflict));
     }
-    super::managed_machine_origin::verify_creation(next, &row).map_err(Domain)?;
-    super::native_prepared::verify_machine_origin(store, next, operation_id, session).await?;
-    let mut qualified = next.clone();
+    super::managed_machine_origin::verify_creation(activated, &row).map_err(Domain)?;
+    if lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+        && store
+            .native_prepared
+            .find_one(doc! { "_id": activated.id.as_str() })
+            .projection(doc! { "_id": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(Driver)?
+            .is_none()
+    {
+        return Err(Domain(SandboxStoreError::Conflict));
+    }
+    super::native_prepared::verify_machine_origin(store, activated, operation_id, session).await?;
+    let mut qualified = activated.clone();
+    qualified.hydrate_operation_lease(Some(lease.clone()));
     qualified.lifecycle.runtime_image_origin = Some(SandboxRuntimeImageOrigin::ManagedMachine);
     qualified
         .validate()
@@ -102,6 +125,43 @@ pub(super) async fn activate(
         return Err(Domain(SandboxStoreError::InvalidTransaction(
             "first Machine activation lacks retained runtime evidence",
         )));
+    }
+    let generation = activated
+        .runtime
+        .as_ref()
+        .and_then(|binding| binding.provision_generation)
+        .filter(|generation| *generation > 0)
+        .ok_or(Domain(SandboxStoreError::Conflict))?;
+    let revision = signed(activated.revision, "Machine activation revision").map_err(corrupt)?;
+    let lease = record_bson(lease).map_err(corrupt)?;
+    let origin = record_bson(&SandboxRuntimeImageOrigin::ManagedMachine).map_err(corrupt)?;
+    let outcome = side_write_with_generation_where(
+        &store.sandboxes,
+        session,
+        activated.id.as_str(),
+        RuntimeGenerationField::SandboxProvision,
+        generation,
+        doc! {
+            "status": "active", "record.status": "active",
+            "owner": activated.owner.as_str(), "record.owner": activated.owner.as_str(),
+            "revision": revision, "record.revision": revision,
+            "op_lease": lease,
+            "record.lifecycle.runtime_image_origin": mongodb::bson::Bson::Null,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "$expr": {"$and": [
+                {"$lt":[{"$toLong":"$$NOW"},"$op_lease.lease_until_ms"]},
+                {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
+            ]},
+        },
+        doc! {"$set":{"record.lifecycle.runtime_image_origin": origin}},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => Driver(error),
+        GuardedWriteError::Invalid(reason) => corrupt(reason),
+    })?;
+    if outcome != TransitionOutcome::Applied {
+        return Err(Domain(SandboxStoreError::Conflict));
     }
     super::work_schema::floor::retain_managed_machine_origin(store, session)
         .await
@@ -117,37 +177,6 @@ pub(super) async fn activate(
     Ok(Some(qualified))
 }
 
-fn first_activation(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
-    if current.lifecycle.operation.is_some()
-        || current.lifecycle.runtime_image_origin.is_some()
-        || !current.credential.delivered
-        || next.work.step
-            != if current.credential.source.is_managed() {
-                SandboxWorkStep::WaitForCredentialRotation
-            } else {
-                SandboxWorkStep::None
-            }
-    {
-        return false;
-    }
-    let Some(lease) = current.work.lease.as_ref() else {
-        return false;
-    };
-    if at >= lease.expires_at.as_str() {
-        return false;
-    }
-    let mut expected = current.clone();
-    expected
-        .work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            next.work.step,
-            next.work.ready_at.clone(),
-        )
-        .is_ok()
-        && expected
-            .transition(SandboxStatus::Active, at.into(), None)
-            .is_ok()
-        && expected == *next
+fn corrupt(reason: String) -> TransactionEventError {
+    Domain(SandboxStoreError::Corrupt(reason))
 }

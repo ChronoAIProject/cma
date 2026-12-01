@@ -9,11 +9,17 @@ use std::sync::{
 use tokio::time::Instant;
 
 use super::*;
+use crate::SandboxId;
+
+pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
+    SandboxId(id.as_str().into())
+}
 
 #[derive(Default)]
 struct State {
     members: BTreeMap<String, Member>,
     owners: BTreeMap<AgentId, (u64, Option<OwnershipLease>)>,
+    parents: BTreeMap<AgentId, SandboxId>,
     failures: BTreeMap<AgentId, (OwnershipToken, OwnershipFailure)>,
 }
 
@@ -38,6 +44,10 @@ impl Default for MemoryOwnershipStore {
 }
 
 impl MemoryOwnershipStore {
+    pub fn set_parent(&self, id: AgentId, parent: SandboxId) {
+        self.state.lock().unwrap().parents.insert(id, parent);
+    }
+
     pub fn at_fixed_time(now_ms: i64) -> Self {
         Self {
             fixed_time_ms: Some(now_ms),
@@ -106,6 +116,29 @@ impl MemoryOwnershipStore {
                 })
             })
             .ok_or(OwnershipError::Stale)
+    }
+}
+
+impl ParentPlacement for MemoryOwnershipStore {
+    fn preferred_member<'a>(
+        &self,
+        parent: &SandboxId,
+        membership: &'a Membership,
+    ) -> Result<Option<&'a Member>, OwnershipError> {
+        membership.require_compatible()?;
+        let mut serving: Vec<_> = membership
+            .members
+            .iter()
+            .filter(|member| member.is_live(membership.now_ms) && !member.draining)
+            .collect();
+        serving.sort_unstable_by_key(|member| member.instance_id.as_str());
+        if serving.is_empty() {
+            return Ok(None);
+        }
+        // Assign fixture buckets deterministically so tests can exercise the
+        // coordinator's placement contract without implementing the router.
+        let bucket = usize::from(crate::sandbox_shard_id(parent.as_str()));
+        Ok(Some(serving[bucket % serving.len()]))
     }
 }
 
@@ -189,13 +222,54 @@ impl OwnershipStore for MemoryOwnershipStore {
         Ok(self.state.lock().unwrap().owners.contains_key(id))
     }
 
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.accessible()?;
+        let state = self.state.lock().unwrap();
+        Ok(Some(AgentPlacementTarget {
+            sandbox_id: state
+                .parents
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| fixture_parent(id)),
+            agent_id: id.clone(),
+        }))
+    }
+
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        Some(self)
+    }
+
     async fn acquire(
         &self,
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        let target = self
+            .placement_target(id)
+            .await?
+            .ok_or(OwnershipError::Stale)?;
+        self.acquire_target(&target, instance).await
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.accessible()?;
         let mut state = self.state.lock().unwrap();
+        let id = &target.agent_id;
+        let parent = state
+            .parents
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| fixture_parent(id));
+        if target.sandbox_id != parent {
+            return Err(OwnershipError::Stale);
+        }
         if let Some(lease) = state
             .owners
             .get(id)
@@ -210,10 +284,15 @@ impl OwnershipStore for MemoryOwnershipStore {
             .get(id)
             .and_then(|(_, lease)| lease.as_ref())
             .map(|lease| lease.token.instance_id.as_str());
-        if candidates(id, &membership, previous_member)?
-            .first()
-            .is_none_or(|member| member.instance_id != instance)
-        {
+        let Some(member) = self.preferred_member(&parent, &membership)? else {
+            return Ok(None);
+        };
+        let has_capacity = if previous_member == Some(instance) {
+            member.owned_agents <= member.max_owned_agents
+        } else {
+            member.owned_agents < member.max_owned_agents
+        };
+        if member.instance_id != instance || !has_capacity {
             return Ok(None);
         }
         let (epoch, previous) = state.owners.get(id).cloned().unwrap_or((0, None));

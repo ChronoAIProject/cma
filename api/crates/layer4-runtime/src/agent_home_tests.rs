@@ -9,6 +9,48 @@ fn config(name: &str) -> RuntimeConfig {
     RuntimeConfig::for_test(root)
 }
 
+#[test]
+fn equal_file_write_skips_abandoned_stage_and_preserves_mode_on_replay() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let config = config("write-stage-recovery");
+    let target = config.home.join("profile");
+    std::fs::write(&target, b"old").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let bytes = b"new profile";
+    let new_digest = format!("{:x}", Sha256::digest(bytes));
+    let previous = Some(format!("{:x}", Sha256::digest(b"old")));
+    let boot = "a".repeat(32);
+    let identity = serde_json::to_vec(&(&boot, "profile", &previous, &new_digest)).unwrap();
+    let stale = config
+        .home
+        .join(format!(".cma-write-{:x}", Sha256::digest(identity)));
+    std::fs::write(&stale, b"unclaimed partial").unwrap();
+    let request = layer3_adapter::AgentFileWriteRequest {
+        owner_access: true,
+        protected_paths: Vec::new(),
+        sandbox_id: config.sandbox_id.clone(),
+        runtime_generation: config.generation,
+        boot_id: boot,
+        path: "profile".into(),
+        expected_sha256: previous,
+        content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        directory: false,
+    };
+    let first = crate::agent_filesystem::write(&config, request.clone()).unwrap();
+    let replay = crate::agent_filesystem::write(&config, request).unwrap();
+    assert_eq!(first.sha256, new_digest);
+    assert_eq!(replay, first);
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert_eq!(
+        std::fs::metadata(target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(std::fs::read(stale).unwrap(), b"unclaimed partial");
+    std::fs::remove_dir_all(config.home).unwrap();
+}
+
 #[tokio::test]
 async fn files_and_safe_links_publish_as_one_agent_home() {
     let config = config("materialize");

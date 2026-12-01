@@ -107,6 +107,31 @@ async fn exercise_inner(
         assert_eq!(hits, 1);
         assert_eq!(attempts, 2);
         assert_eq!(after[2].len(), before[2].len() + request.added_commands());
+        if matches!(kind, Kind::Pair | Kind::Targeted) {
+            let admitted = after[2]
+                .iter()
+                .find(|row| row.contains_key("turn_cancel"))
+                .expect("a confirmed targeted interrupt keeps its fenced receipt");
+            let receipt = admitted.get_document("turn_cancel").unwrap();
+            let fence = receipt.get_i64("fence").unwrap();
+            assert_eq!(fence, 1);
+            assert_eq!(receipt.get_i64("runtime_generation").unwrap(), 1);
+            assert_eq!(
+                receipt.get_i64("turn_sequence").unwrap() as u64,
+                old_agent.conversation.active_turn.unwrap(),
+            );
+            let key = layer2_core::operation_keys::DeterministicKeyTree::new(
+                id.as_str(),
+                admitted.get_str("_id").unwrap(),
+                fence as u64,
+            )
+            .supervisor_operation_key("cancel_turn");
+            assert_eq!(receipt.get_str("op_key").unwrap(), key.as_str());
+            assert_eq!(
+                receipt.get_str("deadline").unwrap(),
+                admitted.get_str("queue_deadline").unwrap()
+            );
+        }
     } else {
         if stale && matches!(kind, Kind::Edit) {
             assert!(
@@ -177,6 +202,18 @@ async fn exercise_inner(
 async fn ordinary_admission_retries_leaf_abort_after_successful_root_fence() {
     exercise(Kind::Ordinary, 1, &["TransientTransactionError"], false).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
+    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn pause_turn_settlement_preserves_the_other_command() {
+    scenarios::pause_turn_settlement_preserves_the_other_command().await;
+}
+
 async fn composed_pair_targeted_and_queue_admissions_retry_leaf_abort_case(kind: Kind) {
     exercise(kind, 1, &["TransientTransactionError"], false).await;
 }

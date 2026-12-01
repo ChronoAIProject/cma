@@ -27,14 +27,23 @@ pub(super) async fn seeded() -> Fixture {
 async fn seeded_step(step: AgentWorkStep) -> Fixture {
     let mut f = Fixture::new(1_000).await;
     position(&mut f, step).await;
-    // The first failure still appends. Separate bounded-close activation is
-    // switched off here so this measurement includes its original full audit.
     f.store = f.store.with_bounded_close_retries(false);
-    let mut first = retry(&f.agent);
-    if let AgentLogKind::WorkStepFailed { step: logged, .. } = &mut first.agent_logs[0] {
-        *logged = step;
+    if step != AgentWorkStep::CloseProcess {
+        f.store
+            .append_agent_log(
+                &f.agent.id,
+                MINUTE.into(),
+                fixture::retained_failure(step.operation_name(), "runtime_unavailable"),
+            )
+            .await
+            .unwrap();
+        f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
     }
-    f.store.commit_agent_work(first).await.unwrap();
+    let first = repeated_retry(&f.store, retry(&f.agent)).await;
+    f.store
+        .commit_agent_work_repeated_failure(first, None)
+        .await
+        .unwrap();
     f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
     f.store = f.store.with_bounded_close_retries(true);
     f
@@ -43,12 +52,7 @@ async fn seeded_step(step: AgentWorkStep) -> Fixture {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+    for (step, operation) in CLEANUP_CASES {
         for conflict in [false, true] {
             let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
             let metrics = recorder.handle();
@@ -57,7 +61,7 @@ async fn repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot(
             let baseline_metrics = baseline_recorder.handle();
             let mut f = seeded_step(step).await;
             let initial_head = f.agent.conversation.last_seq;
-            let caller = ScanCaller::WorkerPublication(step);
+            let caller = ScanCaller::WorkerPublication(operation);
             let marker = f
                 .store
                 .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
@@ -225,12 +229,12 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
     }
     let at = "2026-09-05T00:07:00Z";
     f.agent = claim(&f.store, &f.agent.id, at).await;
-    // Rolling back to an ordinary writer resumes appends with no data repair.
-    let mut old = retry(&f.agent);
-    old.appended_at = at.into();
-    old.agent.updated_at = at.into();
-    old.agent.work.ready_at = "2026-09-05T00:08:00Z".into();
-    f.store.commit_agent_work(old.clone()).await.unwrap();
+    // A full-audit writer can resume the metadata-only retry after a restart.
+    let old = proposal(&f.agent, &marker, at, "2026-09-05T00:08:00Z");
+    f.store
+        .commit_agent_work_repeated_failure(old, None)
+        .await
+        .unwrap();
     f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:08:00Z").await;
     let tail = f
         .store
@@ -249,28 +253,23 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
     )
     .unwrap()
     .is_none());
-    let mut changed = retry(&f.agent);
-    changed.appended_at = "2026-09-05T00:08:00Z".into();
-    changed.agent.updated_at = changed.appended_at.clone();
-    changed.agent.work.ready_at = "2026-09-05T00:09:00Z".into();
-    if let AgentLogKind::WorkStepFailed { failure, .. } = &mut changed.agent_logs[0] {
-        failure.class = "different_class".into();
-    }
-    f.store.commit_agent_work(changed).await.unwrap();
-    f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:09:00Z").await;
     let tail = f
         .store
-        .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
+        .append_agent_log(
+            &f.agent.id,
+            "2026-09-05T00:08:00Z".into(),
+            fixture::retained_failure("close_process", "different_class"),
+        )
         .await
-        .unwrap()
         .unwrap();
+    f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
     let reenabled = plan_agent_repeated_failure(
         &f.agent,
         Some(&tail),
         "different_class",
         "worker",
         f.agent.work.lease.as_ref().unwrap().fence,
-        "2026-09-05T00:09:00Z",
+        "2026-09-05T00:08:00Z",
         "2026-09-05T00:09:30Z",
     )
     .unwrap()

@@ -31,11 +31,19 @@ async fn prepare(harness: &Harness, candidate: &Sandbox) -> WarmSandbox {
 #[tokio::test]
 async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() {
     let harness = Harness::new(vec!["install test-tool".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let mut candidate = harness.create().await;
     candidate.name.push_str("-warm");
     let mut ready = prepare(&harness, &candidate).await;
     let id = ready.id.clone();
-    let handle = RuntimeHandle::new(&ready.runtime.as_ref().unwrap().runtime_id);
+    let owner = candidate.owner.clone();
+    let prepared_runtime = ready.runtime.clone().expect("prepared runtime");
+    let handle = RuntimeHandle::new(&prepared_runtime.runtime_id);
+    let installed_digest = ready
+        .installed_request_sha256
+        .clone()
+        .expect("prepared installation proof");
+    let bootstraps_before_claim = harness.backend.bootstrap_requests().len();
     assert!(
         !harness
             .backend
@@ -52,12 +60,24 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
             &layer2_core::now_rfc3339(),
         )
         .unwrap();
+    assert_eq!(
+        ready.installed_request_sha256.as_ref(),
+        Some(&installed_digest)
+    );
     assert!(candidate.work.prepared_installation_digest.is_none());
     harness.store.create_sandbox(candidate).await.unwrap();
     let active = harness
         .drive_active(&id, SystemTime::now() + Duration::from_secs(1))
         .await;
-    assert_eq!(active.runtime.as_ref().unwrap().runtime_id, handle.as_str());
+    assert_eq!(active.id, id);
+    assert_eq!(active.owner, owner);
+    let runtime = active.runtime.as_ref().expect("transferred runtime");
+    assert_eq!(runtime.runtime_id, prepared_runtime.runtime_id);
+    assert_eq!(runtime.runtime_version, prepared_runtime.runtime_version);
+    assert_eq!(
+        runtime.provision_generation,
+        prepared_runtime.provision_generation
+    );
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
     assert!(
         harness
@@ -67,22 +87,10 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
             .unwrap()
             .credential_delivered
     );
-    let requests = harness.backend.requests().await;
-    let installs: Vec<_> = requests
-        .iter()
-        .filter_map(|(_, request)| match request {
-            RequestFrame::Install(request) => Some(request),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        installs.len(),
-        2,
-        "the owned worker checks the original install receipt"
-    );
-    assert_eq!(
-        installs[0], installs[1],
-        "installation replay has exactly the same identity"
+        harness.backend.bootstrap_requests().len(),
+        bootstraps_before_claim,
+        "prepared adoption retains the original installation without another bootstrap"
     );
     assert!(active.work.prepared_installation_digest.is_none());
 }
@@ -90,9 +98,11 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
 #[tokio::test]
 async fn lost_warm_runtime_is_replaced_before_any_user_credential_is_delivered() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let mut candidate = harness.create().await;
     candidate.name.push_str("-warm");
     let mut ready = prepare(&harness, &candidate).await;
+    let bootstraps_before_claim = harness.backend.bootstrap_requests().len();
     let id = ready.id.clone();
     ready
         .claim(
@@ -129,8 +139,24 @@ async fn lost_warm_runtime_is_replaced_before_any_user_credential_is_delivered()
     assert_eq!(active.id, id);
     let binding = active.runtime.as_ref().unwrap();
     assert_ne!(binding.runtime_id, old.handle.as_str());
+    assert_eq!(
+        binding.runtime_version,
+        ready.runtime.as_ref().unwrap().runtime_version
+    );
     assert_eq!(binding.provision_generation, Some(2));
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(handle, request)] = &bootstraps[bootstraps_before_claim..] else {
+        panic!("expected one bootstrap for the replacement runtime");
+    };
+    assert_eq!(handle.as_str(), binding.runtime_id);
+    let provenance = request.provenance.as_ref().expect("bootstrap provenance");
+    assert_eq!(provenance.runtime.sandbox_id, id.as_str());
+    assert_eq!(provenance.runtime.generation, 2);
+    assert_eq!(
+        request.request.install.commands,
+        ready.plan.profile.content.software_install_commands
+    );
     assert!(active.work.prepared_installation_digest.is_none());
     assert!(
         harness

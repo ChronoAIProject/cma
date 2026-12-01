@@ -1,5 +1,7 @@
-use crate::sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep};
-use layer3_adapter::AgentRestartRuntime;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+
+use super::agent_restart::AgentRuntimeLineage;
 
 /// Eligibility for a provider absence check. The retained receipt identifies the
 /// last generation, but only the provider can confirm that it has disappeared.
@@ -7,11 +9,11 @@ pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> boo
     let Some(generation) = missing_runtime_parent_generation(sandbox) else {
         return false;
     };
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.requested_stop_reason.is_some()
-        && agent.work.step == AgentWorkStep::CloseProcess
+    agent.status == AgentStatus::Stopping
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StopAgent && lease.phase == OpExecPhase::Executing
+        })
+        && agent.requested_stop_reason.is_some()
         && agent.work.cleanup_debt.is_empty()
         && agent.conversation.conversation_id.is_some()
         && agent.conversation.runtime_generation == Some(generation)
@@ -25,7 +27,7 @@ pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> boo
 pub fn missing_runtime_restart_teardown_is_eligible(
     agent: &Agent,
     sandbox: &Sandbox,
-    source_runtime: &AgentRestartRuntime,
+    source_runtime: &AgentRuntimeLineage,
 ) -> bool {
     let Some(generation) = missing_runtime_parent_generation(sandbox) else {
         return false;
@@ -36,14 +38,14 @@ pub fn missing_runtime_restart_teardown_is_eligible(
         .as_ref()
         .and_then(|home| home.attachment())
         .and_then(|home| home.identity().ok());
-    agent.status == AgentStatus::Starting
+    agent.status == AgentStatus::Restarting
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::RestartAgent
+                && lease.phase == OpExecPhase::FencingRollback
+        })
         && agent.ready_at.is_some()
         && agent.requested_stop_reason.is_some()
-        && agent.work.step == AgentWorkStep::RestartTeardown
-        && matches!(
-            agent.work.cleanup_debt.as_slice(),
-            [debt] if debt.step == AgentWorkStep::OpenConversation
-        )
+        && agent.work.cleanup_debt.is_empty()
         && agent.conversation.conversation_id.is_some()
         && agent
             .conversation
@@ -51,21 +53,21 @@ pub fn missing_runtime_restart_teardown_is_eligible(
             .is_some_and(|agent_generation| agent_generation > 0)
         && agent.sandbox_id == sandbox.id
         && agent.owner == sandbox.owner
-        && source_runtime.runtime.validate().is_ok()
-        && source_runtime.runtime.sandbox_id == sandbox.id.as_str()
-        && source_runtime.runtime.generation == generation
-        && home_identity.as_ref() == Some(&source_runtime.runtime.home_identity)
+        && source_runtime.sandbox_id == sandbox.id
+        && source_runtime.generation == generation
+        && home_identity.as_ref() == Some(&source_runtime.home_identity)
+        && !source_runtime.boot_id.trim().is_empty()
 }
 
 fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
     let lifecycle = &sandbox.lifecycle;
     let eligible = sandbox.status == SandboxStatus::Retiring
-        && sandbox.work.step == SandboxWorkStep::StopAgents
+        && sandbox.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::RetireSandbox && lease.phase == OpExecPhase::Executing
+        })
         && sandbox.runtime.is_none()
         && lifecycle.suspended_runtime.is_none()
         && lifecycle.runtime_provision.is_none()
-        && lifecycle.operation.is_none()
-        && lifecycle.checkpoint_capture.is_none()
         && lifecycle.failed_provision.is_none()
         && lifecycle.home_recovery.is_none()
         && lifecycle.home_restore.is_none()
@@ -93,12 +95,13 @@ fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
-    use crate::sandbox::{AgentCleanupDebt, AgentStopReason, SandboxHome, SandboxNativePool};
+    use crate::sandbox::lifecycle::ActiveOpLease;
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
+    use crate::sandbox::{AgentStopReason, SandboxHome, SandboxNativePool};
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-        RuntimeStatusRequest, RUNTIME_CONTRACT_LABEL,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
     };
 
     fn native_vct_home(id: &crate::SandboxId, generation: u64) -> SandboxHome {
@@ -121,7 +124,10 @@ mod tests {
                     image: RuntimeImage {
                         uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                         labels: std::collections::BTreeMap::from([
-                            (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                            (
+                                RUNTIME_CONTRACT_LABEL.into(),
+                                RUNTIME_CONTRACT_VERSION.into(),
+                            ),
                             ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                             ("dev.chrono.cma.home-layout".into(), "2".into()),
                         ]),
@@ -160,43 +166,52 @@ mod tests {
             cleaned: false,
         }));
         home.bind(HomeVolumeReceipt {
-            native_authority: Some(Box::new(NativePoolHomeOrigin {
+            native_authority: Some(Box::new(NativePoolHomeOrigin::new(
                 claim,
-                sandbox_uid: "sandbox-uid".into(),
-                pvc_uid: "pvc-uid".into(),
-            })),
+                "sandbox-uid".into(),
+                "storage-uid".into(),
+            ))),
             volume_id: home.request.volume_id.clone(),
             request_sha256: home.request.computed_sha256(),
             storage_reference: "home-member".into(),
-            storage_generation: "pvc-uid".into(),
+            storage_generation: "storage-uid".into(),
         })
         .unwrap();
         home
     }
 
-    fn restart_teardown_fixture() -> (Agent, Sandbox, AgentRestartRuntime) {
+    fn restart_teardown_fixture() -> (Agent, Sandbox, AgentRuntimeLineage) {
         let mut parent = sandbox();
         let home = native_vct_home(&parent.id, 1);
         let home_identity = home.attachment().unwrap().identity().unwrap();
         parent.runtime = None;
         parent.lifecycle.home = Some(Box::new(home));
         parent.lifecycle.runtime_generation_high_water = 1;
-        parent.begin_retirement(NOW.into()).unwrap();
+        parent.status = SandboxStatus::Retiring;
+        parent.hydrate_operation_lease(ActiveOpLease::successor(
+            None,
+            "retire-fixture".into(),
+            MajorOpKind::RetireSandbox,
+            "fixture-member".into(),
+            1,
+        ));
         let mut child = agent("agt_restart", "conversation", 2);
-        child.status = AgentStatus::Starting;
+        child.status = AgentStatus::Restarting;
         child.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-        child.work.step = AgentWorkStep::RestartTeardown;
-        child.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: "open-2".into(),
-            request_sha256: "b".repeat(64),
-        });
-        let source = AgentRestartRuntime {
-            runtime: RuntimeStatusRequest {
-                sandbox_id: parent.id.to_string(),
-                generation: 1,
-                home_identity,
-            },
+        let mut restart = ActiveOpLease::successor(
+            None,
+            "restart-fixture".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-member".into(),
+            1,
+        )
+        .unwrap();
+        restart.phase = OpExecPhase::FencingRollback;
+        child.hydrate_operation_lease(Some(restart));
+        let source = AgentRuntimeLineage {
+            sandbox_id: parent.id.clone(),
+            generation: 1,
+            home_identity,
             boot_id: "a".repeat(32),
         };
         (child, parent, source)
@@ -253,7 +268,7 @@ mod tests {
             })
             .unwrap();
         let mut legacy_source = source.clone();
-        legacy_source.runtime.home_identity = legacy.attachment().unwrap().identity().unwrap();
+        legacy_source.home_identity = legacy.attachment().unwrap().identity().unwrap();
         legacy_home.lifecycle.home = Some(Box::new(legacy));
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
@@ -262,7 +277,7 @@ mod tests {
         ));
 
         let mut wrong_generation = source.clone();
-        wrong_generation.runtime.generation = 2;
+        wrong_generation.generation = 2;
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
             &parent,
@@ -270,7 +285,7 @@ mod tests {
         ));
 
         let mut wrong_home = source.clone();
-        wrong_home.runtime.home_identity = "wrong-home-identity".into();
+        wrong_home.home_identity = "wrong-home-identity".into();
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
             &parent,
@@ -278,21 +293,24 @@ mod tests {
         ));
 
         let mut external_debt = child.clone();
-        external_debt.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::DispatchFirstMessage,
-            operation_id: "first".into(),
-            request_sha256: "c".repeat(64),
-        });
+        external_debt.work.cleanup_debt.push(
+            serde_json::from_value(serde_json::json!({
+                "step": "dispatch_first_message",
+                "operation_id": "first",
+                "request_sha256": "c".repeat(64),
+            }))
+            .unwrap(),
+        );
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &external_debt,
             &parent,
             &source
         ));
 
-        let mut no_debt = child.clone();
-        no_debt.work.cleanup_debt.clear();
+        let mut no_lease = child.clone();
+        no_lease.hydrate_operation_lease(None);
         assert!(!missing_runtime_restart_teardown_is_eligible(
-            &no_debt, &parent, &source
+            &no_lease, &parent, &source
         ));
     }
 }

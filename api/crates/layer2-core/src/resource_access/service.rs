@@ -3,6 +3,8 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
+use futures_util::future::BoxFuture;
+
 use crate::{Authorization, SubjectId};
 
 use super::{agent_projection::AgentProjectionOwner, *};
@@ -130,6 +132,34 @@ impl ResourceAccessService {
                 .await
                 .map_err(execution::access_error)?;
         }
+        self.authorize_after_account_check(
+            context, credential, target, capability, purpose, runtime,
+        )
+        .await
+    }
+
+    // Construct the heavier future after the account check, outside its polling frame.
+    fn authorize_after_account_check<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        target: &'a ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        runtime: Option<crate::RuntimeCapability>,
+    ) -> BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>> {
+        Box::pin(self.authorize_resource(context, credential, target, capability, purpose, runtime))
+    }
+
+    async fn authorize_resource(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        runtime: Option<crate::RuntimeCapability>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         if context.credential_source == CredentialSource::Binding {
             return self.authorize_binding(context, target, capability).await;
         }

@@ -1,8 +1,368 @@
 use super::*;
+use crate::{
+    agent_manager::shard_router::DispatchRouting,
+    sandbox::reconciliation::{
+        authority::active_member,
+        startup::{bound_store_step, scope_is_current, ScopedBindingStore, STORE_STEP},
+    },
+    store::{
+        commit_transaction, start_transaction, transaction_terminal::GuardedTerminal, CommitOutcome,
+    },
+};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
+};
 use layer2_core::binding_diagnostics::{
     AdapterFailureClass, BindingHold, BindingHoldSample, HoldPhase, HoldReason,
     MAX_HOLDS_PER_REPORTER,
 };
+use layer2_core::{
+    agent_ownership::WorkScope,
+    sandbox::{
+        lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStatus, SandboxStoreError,
+    },
+    sandbox_shard_id,
+};
+use layer3_adapter::RuntimeStatus;
+use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::options::ReadConcern;
+use mongodb::{Client, ClientSession, Collection};
+use tokio::sync::{watch, Notify};
+
+/// Facts carried across the provider call. The caller fences current membership
+/// in the same transaction and dispatches recovery only after confirmed commit.
+#[derive(Clone, Copy)]
+pub(in crate::sandbox::reconciliation) struct BindingObservation<'a> {
+    pub sandbox: &'a Sandbox,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub generation: u64,
+    pub status: &'a RuntimeStatus,
+    pub observed_at: SystemTime,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::sandbox::reconciliation) enum Publication {
+    Published,
+    AlreadyObserved,
+    Superseded,
+    StaleFence,
+}
+
+pub(in crate::sandbox::reconciliation) struct MongoBindingPublisher<'a> {
+    pub client: &'a Client,
+    pub sandboxes: &'a Collection<Document>,
+    pub members: Option<&'a Collection<Document>>,
+    pub routing: &'a DispatchRouting,
+    pub shutdown: &'a watch::Receiver<bool>,
+    pub sandbox_admitted: &'a Notify,
+}
+
+#[async_trait::async_trait]
+impl ScopedBindingStore for MongoBindingPublisher<'_> {
+    async fn observed_lease(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        if !scope_is_current(self.routing, scope, self.shutdown) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let row = self
+            .sandboxes
+            .find_one(sandbox_identity(sandbox)?)
+            .projection(doc! { "op_lease": 1 })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(mongo_error)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        match row.get("op_lease") {
+            None | Some(Bson::Null) => Ok(None),
+            Some(lease) => bson::deserialize_from_bson(lease.clone())
+                .map(Some)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
+        }
+    }
+
+    async fn publish_binding(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: BindingObservation<'_>,
+    ) -> Result<Publication, SandboxStoreError> {
+        if !scope_is_current(self.routing, scope, self.shutdown) {
+            return Ok(Publication::Superseded);
+        }
+        let mut session = bound_store_step(STORE_STEP, "binding transaction start", async {
+            let mut session = self.client.start_session().await.map_err(mongo_error)?;
+            start_transaction(&mut session).await.map_err(mongo_error)?;
+            Ok(session)
+        })
+        .await?;
+        let result = bound_store_step(STORE_STEP, "binding transaction write", async {
+            if let Some(members) = self.members {
+                let identity = doc! { "_id": scope.member_instance_id };
+                // Opening with a read avoids leaving a member write locked when
+                // the first command is cancelled by shutdown.
+                members
+                    .find_one(identity)
+                    .projection(doc! { "_id": 1 })
+                    .session(&mut session)
+                    .await
+                    .map_err(mongo_error)?;
+                let confirmed = members
+                    .update_one(
+                        active_member(scope),
+                        doc! { "$inc": { "effect_revision": 1_i64 } },
+                    )
+                    .session(&mut session)
+                    .await
+                    .map_err(mongo_error)?
+                    .matched_count
+                    == 1;
+                if !confirmed {
+                    return Ok(Publication::Superseded);
+                }
+            }
+            if !scope_is_current(self.routing, scope, self.shutdown) {
+                return Ok(Publication::Superseded);
+            }
+            let result = observation.publish_in(self.sandboxes, &mut session).await?;
+            Ok(if scope_is_current(self.routing, scope, self.shutdown) {
+                result
+            } else {
+                Publication::Superseded
+            })
+        })
+        .await;
+        if !matches!(result, Ok(Publication::Published)) {
+            bound_store_step(STORE_STEP, "binding transaction abort", async {
+                session.abort_guarded().await.map_err(mongo_error)
+            })
+            .await?;
+            return result;
+        }
+        observation
+            .resolve_commit(self.sandboxes, STORE_STEP, commit_transaction(&mut session))
+            .await
+    }
+
+    fn wake_sandbox(&self, _: &SandboxId) {
+        self.sandbox_admitted.notify_one();
+    }
+}
+
+fn sandbox_identity(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+    Ok(doc! {
+        "_id": sandbox.id.as_str(),
+        "owner": sandbox.owner.as_str(),
+        "shard_id": i32::from(sandbox_shard_id(sandbox.id.as_str())),
+        "revision": signed(sandbox.revision, "sandbox revision")?,
+    })
+}
+
+impl BindingObservation<'_> {
+    pub(in crate::sandbox::reconciliation) async fn resolve_commit(
+        &self,
+        sandboxes: &Collection<Document>,
+        budget: std::time::Duration,
+        commit: impl std::future::Future<Output = CommitOutcome>,
+    ) -> Result<Publication, SandboxStoreError> {
+        // An interrupted terminal reply can still have committed the write.
+        let uncertain = match tokio::time::timeout(budget, commit).await {
+            Ok(CommitOutcome::Committed) => return Ok(Publication::Published),
+            Ok(CommitOutcome::Unknown(error)) => mongo_error(error),
+            Ok(CommitOutcome::Retry(error) | CommitOutcome::Failed(error)) => {
+                return Err(mongo_error(error));
+            }
+            Err(_) => SandboxStoreError::Unavailable("binding commit deadline exceeded".into()),
+        };
+        if bound_store_step(
+            STORE_STEP,
+            "binding publication readback",
+            self.committed(sandboxes),
+        )
+        .await?
+        {
+            Ok(Publication::Published)
+        } else {
+            Err(uncertain)
+        }
+    }
+
+    async fn committed(&self, sandboxes: &Collection<Document>) -> Result<bool, SandboxStoreError> {
+        let mut next = self.sandbox.clone();
+        let runtime = next.runtime.clone().ok_or(SandboxStoreError::Conflict)?;
+        next.record_runtime_boot(
+            &runtime,
+            self.status,
+            layer2_core::rfc3339_at(self.observed_at),
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let row = sandboxes
+            .find_one(self.row_filter(&next)?)
+            .projection(binding_projection())
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(mongo_error)?;
+        matches_binding(row, &next)
+    }
+
+    fn row_filter(&self, sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+        let lease = match self.lease {
+            Some(lease) => doc! {
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": signed(lease.op_fence, "operation fence")?,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+                "op_lease.phase": value(&lease.phase)?,
+            },
+            None => doc! { "op_lease": Bson::Null },
+        };
+        Ok(doc! {
+            "$and": [
+                sandbox_identity(sandbox)?,
+                doc! { "runtime_generation": signed(self.generation, "runtime generation")? },
+                lease,
+                doc! { "status": value(&sandbox.status)? },
+                doc! { "status": { "$nin": ["failed", "retiring", "retired"] } },
+            ],
+        })
+    }
+
+    pub(in crate::sandbox::reconciliation) async fn publish_in(
+        &self,
+        sandboxes: &Collection<Document>,
+        session: &mut ClientSession,
+    ) -> Result<Publication, SandboxStoreError> {
+        let sandbox = self.sandbox;
+        let id = sandbox.id.as_str();
+        if let Some(lease) = self.lease {
+            match check_fence(sandboxes, session, id, lease.op_fence)
+                .await
+                .map_err(guard_error)?
+            {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Ok(Publication::StaleFence),
+                FenceCheck::Superseded => return Ok(Publication::Superseded),
+            }
+        }
+        let Some(runtime) = sandbox
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.provision_generation == Some(self.generation))
+        else {
+            return Ok(Publication::Superseded);
+        };
+        let row = sandboxes
+            .find_one(self.row_filter(sandbox)?)
+            .projection(binding_projection())
+            .session(&mut *session)
+            .await
+            .map_err(|error| guard_error(error.into()))?;
+        if !matches_binding(row, sandbox)? {
+            return Ok(Publication::Superseded);
+        }
+
+        if matches!(
+            sandbox.status,
+            SandboxStatus::Active | SandboxStatus::Pausing
+        ) && (!self.status.installation_ready || !self.status.credential_ready)
+        {
+            return Ok(Publication::Superseded);
+        }
+        if !sandbox
+            .runtime_process_matches(self.status)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+        {
+            return Ok(Publication::Superseded);
+        }
+        let mut next = sandbox.clone();
+        next.record_runtime_boot(
+            runtime,
+            self.status,
+            layer2_core::rfc3339_at(self.observed_at),
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if next == *sandbox {
+            return Ok(Publication::AlreadyObserved);
+        }
+        let revision = signed(next.revision, "sandbox revision")?;
+        // The transaction writes the same row it read. A concurrent mutation
+        // conflicts even if it kept the operation fence or generation.
+        side_write_with_generation(
+            sandboxes,
+            session,
+            id,
+            self.generation,
+            doc! { "$set": {
+                "record.runtime.boot_id": &self.status.boot_id,
+                "record.updated_at": &next.updated_at,
+                "record.revision": revision,
+                "updated_at": &next.updated_at,
+                "revision": revision,
+            } },
+        )
+        .await
+        .map(|outcome| match outcome {
+            TransitionOutcome::Applied => Publication::Published,
+            TransitionOutcome::Superseded => Publication::Superseded,
+            TransitionOutcome::StaleFence => Publication::StaleFence,
+        })
+        .map_err(guard_error)
+    }
+}
+
+fn binding_projection() -> Document {
+    doc! { "record.runtime": 1, "record.lifecycle.home": 1 }
+}
+
+fn matches_binding(row: Option<Document>, expected: &Sandbox) -> Result<bool, SandboxStoreError> {
+    #[derive(serde::Deserialize)]
+    struct Binding {
+        runtime: Option<RuntimeBinding>,
+        lifecycle: Option<Lifecycle>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Lifecycle {
+        home: Option<SandboxHome>,
+    }
+
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let Some(record) = row.get("record") else {
+        return Ok(false);
+    };
+    // Decode under the same revision and fence so BSON key order and omitted
+    // compatibility defaults do not affect the comparison.
+    let observed: Binding = bson::deserialize_from_bson(record.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(observed.runtime == expected.runtime
+        && observed
+            .lifecycle
+            .as_ref()
+            .and_then(|lifecycle| lifecycle.home.as_ref())
+            == expected.lifecycle.home.as_deref())
+}
+
+fn value<T: serde::Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {
+    bson::serialize_to_bson(value).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn signed(value: u64, field: &str) -> Result<i64, SandboxStoreError> {
+    cma_am_mongo_primitives::signed(value, field).map_err(SandboxStoreError::Corrupt)
+}
+
+fn guard_error(error: GuardedWriteError) -> SandboxStoreError {
+    match error {
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
+        GuardedWriteError::Mongo(error) => mongo_error(error),
+    }
+}
+
+fn mongo_error(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
 
 impl crate::binding_diagnostics::LocalSource for BindingHolds {
     fn sample(&self) -> BindingHoldSample {

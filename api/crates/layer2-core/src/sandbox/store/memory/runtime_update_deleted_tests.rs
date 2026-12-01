@@ -5,8 +5,8 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     AgentMessageAssembly, AgentOperationIntent, AgentOperationRecord, AgentStopReason,
-    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxModelError,
-    SandboxPausePhase, Worktree, WorktreeStatus,
+    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxLifecycleOperation,
+    SandboxModelError, SandboxPausePhase, Worktree, WorktreeStatus,
 };
 
 const HOLDER: &str = "deleted-history-update";
@@ -264,9 +264,7 @@ async fn progress(
             to: next.status,
         }]
     } else {
-        vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }]
+        Vec::new()
     };
     store
         .commit_sandbox_lifecycle(SandboxLifecycleMutation {

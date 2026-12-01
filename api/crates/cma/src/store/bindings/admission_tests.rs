@@ -33,7 +33,7 @@ pub(super) fn sandbox(value: &ProviderBinding) -> Sandbox {
             source: value.credential_source(),
             service_grants: vec![],
             service_scope: None,
-            reaches: content.nyxid_services,
+            reaches: content.service_scopes,
             key_generation: 0,
             delivered: false,
             current: None,

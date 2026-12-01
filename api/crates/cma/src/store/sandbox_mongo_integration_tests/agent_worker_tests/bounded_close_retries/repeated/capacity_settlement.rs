@@ -12,13 +12,7 @@ async fn seeded(step: AgentWorkStep) -> Fixture {
     position(&mut f, step).await;
     // Keep the observed 10,001-row shape without duplicating 40 MiB of test
     // messages. Historical failures are legitimate retained, immutable rows.
-    let kind = retry(&f.agent).agent_logs.remove(0);
-    let kind = match kind {
-        AgentLogKind::WorkStepFailed { failure, .. } => {
-            AgentLogKind::WorkStepFailed { step, failure }
-        }
-        _ => unreachable!(),
-    };
+    let kind = fixture::retained_failure(step.operation_name(), "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
@@ -39,10 +33,10 @@ async fn seeded(step: AgentWorkStep) -> Fixture {
     fields.insert("last_seq", 10_000_i64);
     f.change(doc! {"$set": fields, "$unset": {INTEGRITY_FIELD: ""}})
         .await;
-    let mut rejected = retry(&f.agent);
-    rejected.agent_logs = vec![kind];
     assert_eq!(
-        f.store.commit_agent_work(rejected).await,
+        f.store
+            .append_agent_log(&f.agent.id, MINUTE.into(), kind)
+            .await,
         Err(SandboxStoreError::AgentLogCapacityExceeded)
     );
     let marker = proposal(&f, MINUTE, TWO_MINUTES).await;
@@ -100,12 +94,7 @@ async fn warm(f: &mut Fixture) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+    for (step, operation) in CLEANUP_CASES {
         for conflict in [false, true] {
             let mut f = seeded(step).await;
             let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
@@ -144,7 +133,7 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                 let (scan, bounded) = scans::isolated_test(reads::isolated_test(async {
                     f.store.commit_agent_work(mutation).await.unwrap();
                     (
-                        scans::snapshot(ScanCaller::CapacitySettlement(step), true),
+                        scans::snapshot(ScanCaller::CapacitySettlement(operation), true),
                         reads::snapshot(AGENT_LOG),
                     )
                 }))
@@ -244,7 +233,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation.clone()).await.unwrap();
             assert_eq!(
-                scans::snapshot(ScanCaller::CapacitySettlement(f.agent.work.step), true)[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
                 1,
                 "{mode}"
             );

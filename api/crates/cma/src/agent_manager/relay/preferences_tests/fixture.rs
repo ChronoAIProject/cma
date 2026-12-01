@@ -273,7 +273,7 @@ pub(super) async fn seed(store: &MongoSandboxStore) {
         bound_at: sandbox.created_at.clone(),
     });
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.lifecycle.home = Some(Box::new(super::super::file_handoff::home::native_home(
+    sandbox.lifecycle.home = Some(Box::new(super::super::file_read_retry::native_home(
         &sandbox.id,
     )));
     store.create_sandbox(sandbox).await.unwrap();

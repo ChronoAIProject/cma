@@ -30,6 +30,19 @@ fn assert_receipt<T: DeserializeOwned + Serialize>(receipt: Value) {
     assert_shape::<T>(json!({"authority_fence": FENCE, "receipt": receipt}));
 }
 
+#[test]
+fn stale_turn_stop_requires_its_admitted_operation_key() {
+    let target = json!({
+        "sandbox_id": "sandbox", "slot": "agent", "runtime": "runtime",
+        "runtime_boot": "b".repeat(32), "runtime_generation": 1,
+        "conversation_id": "conversation", "conversation_generation": 1,
+        "command_id": "accepted-command", "operation_sequence": 2, "turn_sequence": 3,
+        "writer_epoch": 4, "stream_id": null
+    });
+    assert_shape::<StaleTurnStopRequest>(json!({"rt_op_id": OP, "target": target}));
+    assert!(serde_json::from_value::<StaleTurnStopRequest>(json!({"target": target})).is_err());
+}
+
 fn credential() -> Value {
     json!({"value": "fixture-only", "custody_generation": 4})
 }
@@ -127,12 +140,44 @@ fn bootstrap_preserves_credential_install_and_default_workspace() {
 }
 
 #[test]
+fn prepared_bootstrap_carries_only_installation_and_its_durable_receipt() {
+    assert_eq!(
+        BOOTSTRAP_PREPARED_RUNTIME_PATH,
+        "/runtime/bootstrap/prepared"
+    );
+    let request = json!({"rt_op_id": OP, "install": commands()});
+    assert_request::<BootstrapPreparedRuntimeRequest>(request.clone());
+    assert_receipt::<BootstrapPreparedRuntimeResponse>(json!({
+        "rt_op_id": OP, "install_request_sha256": "a".repeat(64), "install_commands": []
+    }));
+
+    for (field, value) in [
+        ("credential", credential()),
+        ("default_workspace", workspace()),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert!(
+            serde_json::from_value::<BootstrapPreparedRuntimeRequest>(json!({
+                "authority_fence": FENCE, "request": invalid
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn workspace_posts_preserve_setup_publication_and_removal_scope() {
     assert_request::<InitializeWorkspaceRequest>(json!({
         "rt_op_id": OP, "workspace": workspace(), "setup": commands()
     }));
     assert_receipt::<InitializeWorkspaceResponse>(json!({
         "rt_op_id": OP, "workspace": published_workspace(), "setup_commands": []
+    }));
+    assert_shape::<InitializeWorkspaceFailureResponse>(json!({
+        "code": "workspace_initialize_discarded",
+        "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "authority_fence": FENCE,
+        "reason": "workspace setup failed"
     }));
     assert_request::<RemoveWorkspaceRequest>(json!({
         "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "agent_slots": ["agent-1"]
@@ -179,11 +224,24 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
     let mut broken = reopen();
     broken["agent_id"] = json!("agent-2");
     broken["conversation_id"] = json!("conversation-2");
+    let tombstone = json!({
+        "home_identity": "retained-home-1",
+        "incarnation_id": "retired-workspace-1",
+        "path": "/fixture/old-repo"
+    });
     assert_request::<RestoreAndReopenBatchRequest>(json!({
         "rt_op_id": OP, "credential": credential(),
-        "pending_dir_tombstones": ["/fixture/old-repo", "/fixture/agent-3"],
+        "pending_dir_tombstones": [tombstone],
         "agents": [reopen(), broken]
     }));
+    for field in ["home_identity", "incarnation_id", "path"] {
+        let mut incomplete = tombstone.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<RetainedDirectoryTombstone>(incomplete).is_err());
+    }
+    assert!(
+        serde_json::from_value::<RetainedDirectoryTombstone>(json!("/fixture/old-repo")).is_err()
+    );
     assert_receipt::<RestoreAndReopenBatchResponse>(json!({
         "rt_op_id": OP,
         "agents": [
@@ -203,14 +261,46 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
 }
 
 #[test]
+fn retired_workspace_and_agent_resource_tags_are_unknown_to_legacy_wire() {
+    use crate::wire::{RequestFrame, ResponseFrame, WireOperation};
+
+    for tag in [
+        "workspace_removal_support",
+        "reconcile_workspace_removal",
+        "prepare_agent_resources",
+    ] {
+        let frame = json!({"t": tag});
+        let expected = format!("unknown variant `{tag}`");
+        let request = serde_json::from_value::<RequestFrame>(frame.clone()).unwrap_err();
+        let response = serde_json::from_value::<ResponseFrame>(frame).unwrap_err();
+        let operation = serde_json::from_value::<WireOperation>(json!(tag)).unwrap_err();
+        for error in [request, response, operation] {
+            assert!(error.to_string().starts_with(&expected), "{error}");
+        }
+    }
+}
+
+#[test]
 fn fast_prepare_and_restart_use_the_same_envelope() {
-    assert_request::<PrepareAgentResourcesRequest>(json!({
+    let prepared = json!({
         "rt_op_id": OP, "credential": credential(), "resources": resources(),
         "conversation_id": "conversation-1", "launch": launch()
+    });
+    assert_request::<PrepareAgentResourcesRequest>(prepared.clone());
+    assert_shape::<ControlRequest>(json!({
+        "t": "prepare_agent_resources_v4",
+        "d": {"authority_fence": FENCE, "request": prepared}
     }));
-    assert_receipt::<PrepareAgentResourcesResponse>(json!({
-        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
-    }));
+    let mut prepare_receipt = json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1",
+        "output_stream_id": "12345678-1234-4234-8234-123456789abc"
+    });
+    assert_receipt::<PrepareAgentResourcesResponse>(prepare_receipt.clone());
+    prepare_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("output_stream_id");
+    assert!(serde_json::from_value::<PrepareAgentResourcesReceipt>(prepare_receipt).is_err());
     assert_request::<RestartAgentRequest>(json!({"rt_op_id": OP, "agent": reopen()}));
     assert_receipt::<RestartAgentResponse>(json!({
         "rt_op_id": OP, "reopened": {"agent_id": "agent-1", "conversation_id": "conversation-1"}
@@ -314,6 +404,9 @@ fn stop_names_the_exact_receiver_and_preserves_its_origin_on_takeover() {
         }
     });
     assert_eq!(serde_json::to_value(request).unwrap(), encoded);
+    let mut legacy = encoded.clone();
+    legacy["d"]["restart_runtime"] = Value::Null;
+    assert!(serde_json::from_value::<ControlRequest>(legacy).is_err());
     assert_shape::<ControlRequest>(encoded);
     assert_shape::<ControlResponse>(json!({
         "t": "stop_agent",

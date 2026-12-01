@@ -49,11 +49,17 @@ impl AgentManager {
                 self.handoff_receiver(&authority).await
             })
             .await?;
-        for id in completed {
-            self.handoffs.lock().unwrap().remove(&id);
-            self.retired_since.lock().unwrap().remove(&id);
+        for token in completed {
+            self.containment_times.lock().unwrap().remove(&token);
         }
         self.recover_unconfirmed_retirements().await?;
+        self.maintain_handoffs(candidates).await
+    }
+
+    async fn maintain_handoffs(
+        &self,
+        candidates: Vec<Arc<Authority>>,
+    ) -> Result<(), OwnershipError> {
         let cancelled = self.coordinator.cancelled_receivers().await;
         for authority in cancelled.into_iter().chain(candidates) {
             if authority.receiver_cancelled() {
@@ -65,38 +71,25 @@ impl AgentManager {
                     .await
                     .map_err(BackgroundHandoffError::into_ownership_error)?
                 {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                 }
                 continue;
             }
             if !authority.is_current() {
                 continue;
             }
-            let started = *self
-                .handoffs
-                .lock()
-                .unwrap()
-                .entry(authority.token.agent_id.clone())
-                .or_insert_with(Instant::now);
-            let busy = tokio::time::timeout(
+            let observed = tokio::time::timeout(
                 Duration::from_secs(2),
                 self.store.get_agent(&authority.token.agent_id),
             )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .is_none_or(|agent| {
-                agent.conversation.active_turn.is_some() || agent.work.lease.is_some()
-            });
-            if busy && started.elapsed() < Duration::from_secs(60) {
+            .await;
+            let Ok(Ok(agent)) = observed else {
+                continue;
+            };
+            if !self.cooperative_retirement_eligible(&authority, agent.as_ref()) {
                 continue;
             }
             self.registry.detach_owner(&authority.token);
@@ -109,10 +102,10 @@ impl AgentManager {
                     continue;
                 }
             }
-            self.handoffs
+            self.containment_times
                 .lock()
                 .unwrap()
-                .remove(&authority.token.agent_id);
+                .remove(&authority.token);
         }
         Ok(())
     }
@@ -143,14 +136,10 @@ impl AgentManager {
                 .await
             {
                 Ok(true) => {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                     continue;
                 }
                 Ok(false) | Err(OwnershipError::Unavailable(_)) => {}
@@ -159,14 +148,10 @@ impl AgentManager {
             self.registry.detach_owner(&authority.token);
             match self.handoff_receiver(authority).await {
                 Ok(true) => {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                 }
                 Ok(false) => {}
                 Err(error) => {

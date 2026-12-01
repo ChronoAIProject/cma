@@ -56,15 +56,12 @@ impl HostedBackend for RecoveryBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         unreachable!("inspection cannot use the supervisor control API")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!("inspection cannot open an agent")
+        _: &super::super::HostedMutation,
+    ) -> Result<super::super::HostedMutationReceipt> {
+        unreachable!("inspection cannot dispatch a runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         unreachable!("inspection cannot delete a runtime")
@@ -323,6 +320,7 @@ fn runtime_request(id: &str, generation: u64) -> RuntimeProvisionRequest {
     RuntimeProvisionRequest {
         funded_until: None,
         native_canary_image: None,
+        native_allocation_key: None,
         released: None,
         generation,
         spec: SandboxSpec {

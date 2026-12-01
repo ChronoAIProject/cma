@@ -31,7 +31,7 @@ async fn ready_agent(f: &Fixture, owner_kind: &str) -> (ProviderBinding, Binding
     agent.ready_at = Some(crate::now_rfc3339());
     agent.conversation.conversation_id = Some("existing-runtime-conversation".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, crate::now_rfc3339());
+    agent.work = AgentWorkState::settled(crate::now_rfc3339());
     agent.revision += 1;
     f.store.save_agent(revision, agent).await.unwrap();
     (binding, conversation)
@@ -46,6 +46,7 @@ async fn queue_policy_updates_preserve_existing_agent_configuration_and_identity
     let f = fixture();
     let (_, conversation) = ready_agent(&f, "human").await;
     let before = f.store.get_agent(&conversation.agent_id).await.unwrap();
+    let custody = f.custody.keys.lock().unwrap().clone();
     let credential = key();
     let mut value = profile("This must never replace the existing Agent instruction");
     for seconds in [None, Some(86400), Some(3600), None] {
@@ -78,9 +79,26 @@ async fn queue_policy_updates_preserve_existing_agent_configuration_and_identity
             binding.honoured.contains(&"queue_lifetime_seconds".into()),
             seconds.is_some()
         );
+        let target = binding.existing_agent.as_ref().unwrap();
+        assert_eq!(target.agent_id, conversation.agent_id);
+        assert_eq!(target.worktree_id, conversation.worktree_id);
+        assert_eq!(binding.owner, conversation.owner);
+        assert_eq!(binding.manager, f.caller.subject);
+        assert_eq!(binding.sandbox_id, conversation.sandbox_id);
+        assert_eq!(binding.generation, 1);
         assert_eq!(
-            binding.existing_agent.as_ref().unwrap().agent_id,
-            conversation.agent_id
+            f.service
+                .put_existing_agent(
+                    &f.caller,
+                    "queue-policy",
+                    value.clone(),
+                    &digest,
+                    &credential,
+                    conversation.agent_id.clone(),
+                )
+                .await
+                .unwrap(),
+            binding
         );
         assert_eq!(
             f.store.get_agent(&conversation.agent_id).await.unwrap(),
@@ -105,6 +123,7 @@ async fn queue_policy_updates_preserve_existing_agent_configuration_and_identity
         Err(BindingError::Conflict)
     ));
     assert_eq!(f.store.binding("queue-policy").await.unwrap(), retained);
+    assert_eq!(*f.custody.keys.lock().unwrap(), custody);
 }
 
 async fn attach(

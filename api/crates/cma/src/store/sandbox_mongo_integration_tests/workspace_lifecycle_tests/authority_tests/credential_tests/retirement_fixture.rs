@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::worker::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker,
-    SandboxWorkerConfig, SandboxWorkerDependencies,
+    ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
+    SandboxWorkerDependencies,
 };
 use crate::sandbox::LiveAgentRegistry;
 use layer2_core::profiles::store::InMemoryProfileStore;
@@ -15,17 +15,6 @@ use layer3_adapter::{
 };
 
 struct EmptyChildren;
-#[async_trait::async_trait]
-impl LiveAgentStopper for EmptyChildren {
-    async fn stop_live_agents(
-        &self,
-        _: &Sandbox,
-        _: Option<&RuntimeHandle>,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        Ok(())
-    }
-}
 #[async_trait::async_trait]
 impl ProfileWorkspaceProvisioner for EmptyChildren {
     async fn create_profile_workspace(
@@ -126,7 +115,6 @@ pub(super) async fn begin_with_policy(
             adapter: Arc::new(adapter),
             credentials: credentials.clone(),
             workspaces: Arc::new(EmptyChildren),
-            agents: Arc::new(EmptyChildren),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
             operations: AgentOperationService::new(store.clone(), registry),

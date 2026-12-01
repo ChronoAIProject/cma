@@ -1,16 +1,30 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::AgentPreparationStage;
 
 #[test]
 fn agent_log_terminal_capacity_requires_a_terminal_publication() {
-    let starting = agent_for_worker("agt_log_capacity", NOW);
+    let mut starting = agent_for_worker("agt_log_capacity", NOW);
+    let started_at =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        "start-log-capacity-agent".into(),
+        MajorOpKind::StartAgent,
+        "worker".into(),
+        started_at,
+    )
+    .unwrap();
+    let fence = lease.op_fence;
+    starting.hydrate_operation_lease(Some(lease));
     let publication =
         |agent: Agent,
          appended_at: &str,
          agent_logs: Vec<AgentLogKind>,
          sandbox_event: Option<SandboxEventKind>| AgentWorkMutation {
-            expected_agent_revision: 1,
+            expected_agent_revision: starting.revision,
             holder: "worker".into(),
-            fence: 1,
+            fence,
             agent,
             worktree: None,
             appended_at: appended_at.into(),
@@ -32,13 +46,14 @@ fn agent_log_terminal_capacity_requires_a_terminal_publication() {
     };
     let mut failed = starting.clone();
     failed.status = AgentStatus::Failed;
+    failed.work.settle(MINUTE.into());
     failed.updated_at = MINUTE.into();
     failed.failure = Some(failure.clone());
     let failed = publication(
         failed,
         MINUTE,
-        vec![AgentLogKind::WorkStepFailed {
-            step: starting.work.step,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::AddWorktree,
             failure: failure.clone(),
         }],
         Some(SandboxEventKind::AgentStatusChanged {

@@ -409,7 +409,7 @@ fn profile(
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: vec![ServiceId::new("profile-service")],
+            service_scopes: vec![ServiceId::new("profile-service")],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -869,7 +869,7 @@ async fn trigger_replay_precedes_zero_quota_and_changed_security_input_conflicts
         ProfileVisibility::Private,
         false,
     );
-    second_profile.draft.nyxid_services = vec![ServiceId::new("changed-security-reach")];
+    second_profile.draft.service_scopes = vec![ServiceId::new("changed-security-reach")];
     let second_reference = publish(&profiles, second_profile).await;
     let store = Arc::new(InMemorySandboxStore::default());
     let source = Arc::new(MutablePolicy(Mutex::new(policy(3, 1))));
@@ -1514,7 +1514,7 @@ async fn own_account_profiles_store_only_the_required_sign_in_state() {
     own_account.draft.model_access = ModelAccess::OwnCredentials;
     own_account
         .draft
-        .nyxid_services
+        .service_scopes
         .push(ServiceId::new("chrono-llm"));
     let reference = publish(&profiles, own_account).await;
     let mut subscription_policy = policy(3, 1);
@@ -1601,17 +1601,23 @@ async fn reads_require_capability_and_hide_another_owner() {
 #[tokio::test]
 async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
     let statuses = [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Active,
-        SandboxStatus::Pausing,
-        SandboxStatus::Paused,
-        SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
-        SandboxStatus::Rotating,
-        SandboxStatus::Failed,
+        (SandboxStatus::Provisioning, None),
+        (
+            SandboxStatus::Provisioning,
+            Some(SandboxWorkStep::MintInitialCredential),
+        ),
+        (SandboxStatus::Active, None),
+        (SandboxStatus::Pausing, None),
+        (SandboxStatus::Paused, None),
+        (SandboxStatus::Reviving, None),
+        (
+            SandboxStatus::Active,
+            Some(SandboxWorkStep::MintRotatedCredential),
+        ),
+        (SandboxStatus::Rotating, None),
+        (SandboxStatus::Failed, None),
     ];
-    for (index, status) in statuses.into_iter().enumerate() {
+    for (index, (status, step)) in statuses.into_iter().enumerate() {
         let profiles = Arc::new(InMemoryProfileStore::default());
         let store = Arc::new(InMemorySandboxStore::default());
         let reference = publish(
@@ -1633,9 +1639,12 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
         );
         let creator = caller("owner", [Capability::CreateSandbox]);
         let mut sandbox = service.create(&creator, request(reference)).await.unwrap();
-        if status != SandboxStatus::Provisioning {
+        if status != SandboxStatus::Provisioning || step.is_some() {
             let expected = sandbox.revision;
             sandbox.status = status;
+            if let Some(step) = step {
+                sandbox.work.schedule(step, NOW.into());
+            }
             sandbox.failure = (status == SandboxStatus::Failed).then(|| TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "fixture".into(),

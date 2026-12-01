@@ -50,8 +50,6 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
                 .unwrap()
                 .is_some());
             if combined {
-                assert!(manager.handoffs.lock().unwrap().is_empty());
-                assert!(manager.retired_since.lock().unwrap().is_empty());
                 assert!(!manager
                     .coordinator
                     .forget_unconfirmed_retirement(&old)
@@ -95,11 +93,10 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .unwrap()
         .unwrap();
     let receiver = ClassifiedReceiver::install(&old, Some(ReceiverSettlementFailure::Unavailable));
-    manager
-        .retired_since
-        .lock()
-        .unwrap()
-        .insert(inactive.clone(), Instant::now() - Duration::from_secs(61));
+    manager.containment_times.lock().unwrap().seed_elapsed(
+        &old.token,
+        layer2_core::agent_ownership::RetirementIntent::Inactive,
+    );
 
     tokio::time::timeout(Duration::from_secs(8), async {
         while manager.contained.pending() == 0 {
@@ -281,7 +278,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
                 newer_epoch: next.token.epoch
             })
         );
-        manager.containment_times.lock().unwrap().remove(&old);
+        manager.containment_times.lock().unwrap().remove(&old.token);
         let target = layer2_core::sandbox::AgentRuntimeTarget {
             agent_id: id.clone(),
             conversation_id: "successor-conversation".into(),

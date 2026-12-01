@@ -248,8 +248,9 @@ impl AgentLogCheckpoint {
             }
             AgentLogKind::SkillInstallationChanged { .. }
             | AgentLogKind::AgentMessageDelta { .. }
-            | AgentLogKind::WorkStepCompleted { .. }
-            | AgentLogKind::WorkStepFailed { .. }
+            | AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }

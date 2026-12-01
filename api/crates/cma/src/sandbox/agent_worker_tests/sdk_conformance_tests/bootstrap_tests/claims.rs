@@ -2,52 +2,60 @@ use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_stop_preempts_the_workspace_readiness_lease() {
+    use super::super::super::startup_scheduling_tests::try_claim_memory_startup;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+
     for reason in [AgentStopReason::Owner, AgentStopReason::SandboxRetired] {
         let fixture = BootstrapHarness::new().await;
         let h = &fixture.harness;
+        h.backend.record_receiver_observations();
         let agent = fixture.admit(None).await;
-        let lease_end = h.now + Duration::from_secs(18 * 60);
-        let claimed = h
-            .store
-            .claim_agent_work(
-                &agent.id,
-                "workspace-waiter",
-                rfc3339_at(h.now),
-                rfc3339_at(lease_end),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let stop_at = h.now + Duration::from_secs(1);
+        assert!(try_claim_memory_startup(h, &agent).await.is_none());
+        assert_eq!(h.stored(&agent.id).await, agent);
+        fixture.ready().await;
+        let claim = try_claim_memory_startup(h, &agent).await.unwrap();
+        assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+        assert_eq!(
+            h.store.startup_custody(&claim, None).await.unwrap(),
+            Some(claim.lease.clone())
+        );
+        let stop_at = SystemTime::now();
+        let requests_before = h.backend.requests().await.len();
         h.store
             .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&claimed),
+                target: AgentControlTarget::from(&claim.agent),
                 reason: reason.clone(),
                 requested_at: rfc3339_at(stop_at),
             })
             .await
             .unwrap();
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
         let closing = h.stored(&agent.id).await;
-        assert_eq!(closing.work.step, AgentWorkStep::CloseProcess);
-        assert_eq!(closing.work.ready_at, rfc3339_at(stop_at));
+        assert_eq!(closing.status, AgentStatus::Stopping);
+        assert_eq!(closing.requested_stop_reason, Some(reason.clone()));
 
-        // A waiter that resumes after fencing cannot advance startup, even if
-        // the parents become ready within its original lease.
-        fixture.ready().await;
-        let requests_before = h.backend.requests().await.len();
-        h.worker
-            .execute_claimed_for_test(claimed, stop_at)
+        // Even a live StartAgent lease loses custody when Stop wins the row.
+        assert!(h
+            .store
+            .startup_custody(&claim, None)
             .await
-            .unwrap();
+            .unwrap()
+            .is_none());
+        assert!(try_claim_memory_startup(h, &agent).await.is_none());
         assert_eq!(h.stored(&agent.id).await, closing);
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
+        assert!(closing.has_no_runtime_effects());
+
+        for _ in 0..3 {
+            if h.stored(&agent.id).await.status == AgentStatus::Stopped {
+                break;
+            }
+            assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
+        }
         let stopped = h.stored(&agent.id).await;
         assert_eq!(stopped.status, AgentStatus::Stopped);
         assert_eq!(stopped.stop_reason, Some(reason));
         assert_eq!(stopped.stopped_at, Some(rfc3339_at(stop_at)));
         assert_eq!(h.backend.requests().await.len(), requests_before);
+        assert!(h.backend.open_agent_complete_observations().is_empty());
     }
 }
 
@@ -102,14 +110,16 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         store.get_workspace(&h.workspace.id).await.unwrap().unwrap(),
         h.workspace
     );
-    let mut installing = parent.clone();
-    installing.status = SandboxStatus::Installing;
-    installing.runtime = fixture.ready_parent.runtime.clone();
-    installing.lifecycle.runtime_generation_high_water =
+    let mut booted = parent.clone();
+    booted.runtime = fixture.ready_parent.runtime.clone();
+    booted.lifecycle.runtime_generation_high_water =
         fixture.ready_parent.lifecycle.runtime_generation_high_water;
-    installing.revision += 1;
+    assert_eq!(booted.status, SandboxStatus::Provisioning);
+    assert!(booted.runtime.is_some());
+    assert!(!booted.credential.delivered);
+    booted.revision += 1;
     store
-        .save_sandbox(parent.revision, installing.clone())
+        .save_sandbox(parent.revision, booted.clone())
         .await
         .unwrap();
     assert!(store
@@ -126,16 +136,17 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         store.get_workspace(&h.workspace.id).await.unwrap().unwrap(),
         h.workspace
     );
-    let revision = installing.revision;
-    installing.credential = fixture.ready_parent.credential.clone();
-    installing.revision += 1;
-    store.save_sandbox(revision, installing).await.unwrap();
+    let revision = booted.revision;
+    booted.credential = fixture.ready_parent.credential.clone();
+    assert!(booted.credential.delivered);
+    booted.revision += 1;
+    store.save_sandbox(revision, booted).await.unwrap();
     let claimed = store
         .claim_workspace_work(&h.workspace.id, "workspace-worker", now, expires)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert!(!claimed.work.is_settled());
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, h.workspace.revision + 1);
     assert!(claimed.failed.is_none());
@@ -152,7 +163,7 @@ async fn bootstrap_profile_waits_for_same_claimed_workspace_without_duplicate_ef
         let fixture = BootstrapHarness::new().await;
         let h = &fixture.harness;
         let mut parent = fixture.ready_parent.clone();
-        parent.status = SandboxStatus::Installing;
+        parent.status = SandboxStatus::Provisioning;
         parent.revision += 1;
         h.store.save_sandbox(1, parent.clone()).await.unwrap();
         let claimed = h
@@ -219,7 +230,7 @@ async fn bootstrap_profile_observation_is_bounded_and_keeps_the_other_workers_le
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let mut parent = fixture.ready_parent.clone();
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     parent.revision += 1;
     h.store.save_sandbox(1, parent.clone()).await.unwrap();
     let claimed = h

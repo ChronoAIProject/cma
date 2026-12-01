@@ -311,6 +311,7 @@ pub(super) async fn seed_named(
     };
     workspace.name = "stream".into();
     workspace.path = "/home/cma/stream".into();
+    workspace.resolved_commit = None;
     workspace.next_worktree_number = 2;
     workspace.created_at = now.clone();
     workspace.ready_at = Some(now.clone());

@@ -1,10 +1,12 @@
 //! Bounded image-transition evidence on the original native Sandbox only.
 use super::{rejected, NativePoolHomeOrigin, Result};
-use crate::{provider::ProviderSandboxRequest, provider_request_digest};
+use crate::{provider::ProviderSandboxRequest, provider_request_digest, HomeVolumeAttachment};
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const UPGRADE_ANNOTATION: &str = "cma/native-runtime-upgrade";
+const HISTORICAL_POLICY_VERSION: u8 = 2;
+const RETAINED_CONTRACT_VERSION: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,7 +41,11 @@ impl RuntimeUpgradeProof {
         retained_policy: Option<RetainedStartupPolicyProof>,
     ) -> Result<Self> {
         let proof = Self {
-            version: if retained_policy.is_some() { 2 } else { 1 },
+            version: if retained_policy.is_some() {
+                RETAINED_CONTRACT_VERSION
+            } else {
+                1
+            },
             origin_sha256: provider_request_digest(origin)?,
             previous_image: previous.image.uri.clone(),
             previous_generation: crate::hosted::provider_request_identity(previous)?.generation,
@@ -98,7 +104,11 @@ impl RuntimeUpgradeProof {
         crate::hosted::validate_runtime_image(&self.previous_image)?;
         if !matches!(
             (self.version, &self.retained_policy),
-            (1, None) | (2, Some(_))
+            (1, None)
+                | (
+                    HISTORICAL_POLICY_VERSION | RETAINED_CONTRACT_VERSION,
+                    Some(_)
+                )
         ) || self.retained_policy.as_ref().is_some_and(|policy| {
             policy.operation_id.is_empty()
                 || policy.operation_id.len() > 128
@@ -126,19 +136,31 @@ impl RuntimeUpgradeProof {
     }
 
     pub(crate) fn validate_request(&self, request: &ProviderSandboxRequest) -> Result<()> {
-        let generation = crate::hosted::provider_request_identity(request)?.generation;
+        let identity = crate::hosted::provider_request_identity(request)?;
+        let generation = identity.generation;
         if request.image.uri != self.image
             || generation < self.generation
             || self.retained_policy.as_ref().is_some_and(|policy| {
-                request
+                let journal_setting = request
                     .env
                     .get(crate::hosted::JOURNAL_RECOVERY)
-                    .map(String::as_str)
-                    != Some(if policy.journal_recovery {
-                        "true"
-                    } else {
-                        "false"
-                    })
+                    .map(String::as_str);
+                match self.version {
+                    HISTORICAL_POLICY_VERSION => {
+                        identity.runtime_contract != "3"
+                            || journal_setting
+                                != Some(if policy.journal_recovery {
+                                    "true"
+                                } else {
+                                    "false"
+                                })
+                    }
+                    RETAINED_CONTRACT_VERSION => {
+                        identity.runtime_contract != crate::RUNTIME_CONTRACT_VERSION
+                            || journal_setting.is_some()
+                    }
+                    _ => true,
+                }
             })
             || generation == self.generation
                 && provider_request_digest(request)? != self.request_sha256
@@ -193,6 +215,84 @@ pub(crate) fn replace_image(spec: &mut serde_json::Value, image: &str) -> Result
 }
 
 impl super::AgentSandboxPools {
+    pub(crate) fn runtime_desired_for_stopped_member(
+        &self,
+        origin: &NativePoolHomeOrigin,
+        home: &HomeVolumeAttachment,
+        request: &ProviderSandboxRequest,
+        name: &str,
+        member: &DynamicObject,
+    ) -> Result<DynamicObject> {
+        let identity = crate::hosted::provider_request_identity(request)?;
+        if identity.runtime_contract == crate::RUNTIME_CONTRACT_VERSION {
+            return self.runtime_desired_for_member(origin, home, request, name, member);
+        }
+
+        // The caller has proved the original Claim, member and PVC. Check the
+        // recorded historical request before allowing that member to be replaced.
+        let digest = provider_request_digest(request)?;
+        let mut unfingerprinted = request.clone();
+        unfingerprinted.metadata.remove("cma/spec-sha256");
+        if identity.runtime_contract != "3"
+            || identity.sandbox_id != home.request.sandbox_id
+            || identity.generation < origin.claim.request.runtime_generation
+            || request.metadata.get("cma/home-identity") != Some(&home.identity()?)
+            || crate::hosted::provider_request_fingerprint(&unfingerprinted)?
+                != identity.spec_fingerprint
+            || member.annotations().get(super::RUNTIME_REQUEST_ANNOTATION) != Some(&digest)
+        {
+            return Err(rejected("stopped Sandbox historical request changed"));
+        }
+        let proof = RuntimeUpgradeProof::from_member(member, origin)?;
+        let pool = &origin.claim.request.pool;
+        let mut spec = super::model::sandbox_spec(
+            &super::model::template(
+                &super::model::binding_config(&self.config, pool),
+                &pool.spec,
+            )?,
+            pool,
+        );
+        let image = if let Some(proof) = &proof {
+            proof.validate_request(request)?;
+            replace_image(&mut spec, proof.image())?;
+            proof.image()
+        } else {
+            &pool.spec.image.uri
+        };
+        if request.image.uri != image {
+            return Err(rejected("stopped Sandbox historical image changed"));
+        }
+        spec["operatingMode"] = serde_json::json!("Running");
+        let mut desired = member.clone();
+        desired.data["spec"] = spec;
+        desired.metadata.annotations = Some(request.metadata.clone());
+        let annotations = desired
+            .metadata
+            .annotations
+            .as_mut()
+            .expect("request annotations");
+        annotations.insert(super::RUNTIME_REQUEST_ANNOTATION.into(), digest);
+        annotations.insert(
+            super::NATIVE_HOME_ANNOTATION.into(),
+            serde_json::to_string(origin).map_err(|_| rejected("invalid native home origin"))?,
+        );
+        annotations.insert(
+            super::super::SPEC_ANNOTATION.into(),
+            provider_request_digest(&desired.data["spec"])?,
+        );
+        if let Some(proof) = proof {
+            annotations.insert(UPGRADE_ANNOTATION.into(), proof.encode()?);
+        }
+        if let Some(placement) =
+            super::super::resume_placement::Placement::from_member(member, origin)?
+        {
+            if let Some(placement) = placement.for_request(request)? {
+                placement.apply(&mut desired)?;
+            }
+        }
+        Ok(desired)
+    }
+
     /// An upgraded, still-owned native member carries its complete immutable Pod
     /// policy in the original home authority. Template-managed networking remains
     /// an external dependency and must never use this retirement exemption.

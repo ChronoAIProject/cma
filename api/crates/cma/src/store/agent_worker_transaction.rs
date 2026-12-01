@@ -32,7 +32,7 @@ pub(crate) use pending_adoption::test_hooks as adoption_probe;
 mod persistence;
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
-mod prepared_replay;
+pub(super) mod prepared_replay;
 #[cfg(test)]
 mod prepared_replay_tests;
 mod publication_history;
@@ -41,8 +41,11 @@ mod publication_transaction;
 pub(in crate::store) mod retry_audit;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
 use publication_transaction::PublicationGuards;
-mod prepared_open_ready;
-mod segmented;
+pub(super) mod prepared_open_ready;
+pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
+pub(super) use publication_transaction::publish_startup_ready;
+pub(super) use rebuild_parents::{fence_startup_receiver, startup_custody};
+pub(super) mod segmented;
 mod sign_in;
 mod skill_result;
 #[cfg(test)]
@@ -263,6 +266,7 @@ async fn apply_publication_observed(
                 publication_history::Selection {
                     ordinary: observed.is_none(),
                     repeated_marker,
+                    reconciles_connection: guards.observed_connection.is_some(),
                 },
                 history_cache,
                 session,
@@ -364,7 +368,7 @@ async fn apply_publication_observed(
                 .await?
             }
         };
-        history.audited(&current);
+        history.audited();
         let next_semantic = prior_semantic
             .after_append(&logs, &final_agent)
             .map_err(ApplyError::Domain)?;
@@ -460,10 +464,10 @@ async fn apply_publication_observed(
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
         adoption.bind_sandbox_event(store, event, session).await?;
     }
-    let retirement_woken = match &event {
-        Some(event) => super::retirement_stop_wake::after_agent_stop(store, session, event).await?,
-        None => false,
-    };
+    // The retired StopAgents wake registration was removed from the assembly.
+    // Keep the receipt field for the publication transaction's compatibility
+    // path while no longer calling the deleted module.
+    let retirement_woken = false;
     Ok(PublicationReceipt {
         segmented,
         agent: final_agent,

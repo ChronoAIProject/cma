@@ -216,15 +216,12 @@ impl NativeStartup {
             .into_iter()
             .map(|row| (row.id.clone(), row))
             .collect();
-        let mut reconciler = SandboxReconciler::new(
+        let reconciler = SandboxReconciler::new(
             store.clone(),
             adapter,
             Arc::new(original.harness.policy.clone()),
             "test".into(),
         );
-        if let Some(image) = released_image {
-            reconciler = reconciler.with_runtime_version(image);
-        }
         assert_eq!(
             reconciler.startup_binding_schedule(&authority, &inventory, true),
             (8, "none")

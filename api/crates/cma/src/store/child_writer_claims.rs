@@ -1,15 +1,4 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
-
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::store::{
-    AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
-};
-use layer2_core::sandbox::{Agent, Workspace};
-use layer2_core::{SandboxId, SubjectId};
-use mongodb::bson::{doc, Document, Timestamp};
-use mongodb::options::ReadConcern;
-use mongodb::{ClientSession, Collection};
-
 use super::agent_capacity_recovery::source::envelope_filter;
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agent_title_state::record_title_value;
@@ -20,6 +9,14 @@ use super::sandbox_mongo::{
 use super::sandboxes::read_sandbox;
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::{agents::read_agent, initial_worktree_claim};
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::store::{
+    AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
+};
+use layer2_core::sandbox::{Agent, Workspace};
+use layer2_core::{SandboxId, SubjectId};
+use mongodb::bson::{doc, Document, Timestamp};
+use mongodb::{options::ReadConcern, ClientSession, Collection};
 
 mod diagnostics;
 
@@ -286,8 +283,6 @@ async fn apply(
     } else {
         None
     };
-    use super::agent_inspection_park::{self, ClaimPark};
-    let mut consumed_park = None;
     let mut filter = if let (ChildWriterClaim::Agent(agent), Some(current_row)) =
         (claim, current_agent_row.as_ref())
     {
@@ -328,20 +323,10 @@ async fn apply(
         {
             return Err(ClaimError::domain(SandboxStoreError::Conflict));
         }
-        match agent_inspection_park::for_claim(
-            store,
-            current_row,
-            &current,
-            &parent,
-            agent,
-            session,
-        )
-        .await
-        .map_err(ClaimError::domain)?
-        {
-            ClaimPark::Hold => return Ok(false),
-            ClaimPark::Proceed => {}
-            ClaimPark::Retry(marker) => consumed_park = Some(marker),
+        // The numbered claim advances the lease and consumes the inspection
+        // marker together. This writer cannot establish that successor.
+        if store.agent_inspection_parking && has_numbered_inspection_hold(current_row) {
+            return Ok(false);
         }
         diagnostics.phase = "child_validation";
         let source =
@@ -418,30 +403,11 @@ async fn apply(
         ChildWriterClaim::Workspace(workspace) => workspace_replacement_fields(workspace),
     }
     .map_err(ClaimError::domain)?;
-    if store.agent_inspection_parking && matches!(claim, ChildWriterClaim::Agent(_)) {
-        let proof = if let Some(marker) = consumed_park {
-            let get = |field| {
-                marker.get(field).cloned().ok_or_else(|| {
-                    ClaimError::domain(SandboxStoreError::Corrupt(
-                        "inspection claim proof missing".into(),
-                    ))
-                })
-            };
-            let proof = doc! {"id": get("id")?, "binding": get("binding")?};
-            fields.insert(agent_inspection_park::FIELD, marker);
-            mongodb::bson::Bson::Document(proof)
-        } else {
-            mongodb::bson::Bson::Null
-        };
-        fields.insert(agent_inspection_park::CLAIM_PROOF, proof);
-    }
-    if let ChildWriterClaim::Agent(agent) = claim {
+    if let (ChildWriterClaim::Agent(agent), Some(current_row)) = (claim, current_agent_row.as_ref())
+    {
         store
             .agent_work_owner_fields(&agent.id, &mut fields)
             .map_err(ClaimError::domain)?;
-    }
-    if let (ChildWriterClaim::Agent(agent), Some(current_row)) = (claim, current_agent_row.as_ref())
-    {
         carry_integrity_for_revision(
             current_row,
             &read_agent(current_row).map_err(ClaimError::domain)?,
@@ -466,11 +432,26 @@ async fn apply(
         .session(session)
         .await
         .map_err(ClaimError::driver)?;
-    if advanced.matched_count == 1 {
-        Ok(true)
-    } else {
-        Err(ClaimError::domain(SandboxStoreError::Conflict))
+    match advanced.matched_count {
+        1 => Ok(true),
+        _ => Err(ClaimError::domain(SandboxStoreError::Conflict)),
     }
+}
+
+fn has_numbered_inspection_hold(row: &Document) -> bool {
+    let (Ok(lease), Ok(marker)) = (
+        row.get_document("op_lease"),
+        row.get_document(super::agent_inspection_park::FIELD),
+    ) else {
+        return false;
+    };
+    lease
+        .get_str("op_id")
+        .is_ok_and(|operation| marker.get_str("operation").ok() == Some(operation))
+        && lease
+            .get_i64("op_fence")
+            .is_ok_and(|fence| marker.get_i64("fence").ok() == Some(fence))
+        && !marker.get_bool("inspection_confirmed").unwrap_or(false)
 }
 
 async fn reconcile(

@@ -1,155 +1,271 @@
-use super::{composed, *};
-use crate::store::native_retirement_action::{is_receiver_close_failure, RetirementRecords};
-use layer2_core::sandbox::store::AgentLogStore;
-use layer2_core::sandbox::AgentLogKind;
+use super::SealedFixture;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
+use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::support::{
+    open_manager, seed_accepted_mint,
+};
+use crate::sandbox::worker_tests::native_suspension_tests::Fixture;
+use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
+use crate::store::{MongoRegistrationCapacityStore, MongoSandboxStore};
+use layer2_core::sandbox::store::{
+    SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
+    SandboxStore, SandboxStoreError,
+};
+use layer2_core::sandbox::SandboxStatus;
+use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+use mongodb::bson::{doc, DateTime, Document};
+use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn reachable_receiver_advances_persisted_close_without_releasing_quota() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let client = Client::with_uri_str(&uri).await.unwrap();
-    let name = format!("retirement_reachable_{}", Uuid::new_v4().simple());
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let (fixture, mut sandbox, agents, _) = active_siblings().await;
-    let mut agent = agents.into_iter().next().unwrap();
-    composed::seed(
-        &fixture,
-        &store,
-        &mut sandbox,
-        &mut agent,
-        SystemTime::now(),
-    )
-    .await;
-    let receiver = Receiver::new(&fixture, &sandbox).await;
-    receiver.recover_after.store(0, Ordering::SeqCst);
-    let status_transport = fixture.backend.close_transport.lock().unwrap().take();
-    assert!(status_transport.is_some());
-
-    let parent = composed::parent_worker_with_probe(&fixture, store.clone(), "parent", None, true);
-    let mut config = AgentWorkerConfig::new("child", "test");
-    config.retry_delay = Duration::from_secs(90);
-    let child = composed::configured_child_worker(&fixture, store.clone(), None, config);
-    let read_agent = async || store.get_agent(&agent.id).await.unwrap().unwrap();
-    let rows = client.database(&name).collection::<Document>("agents");
-    let read_row = async || {
-        rows.find_one(doc! { "_id": agent.id.as_str() })
-            .read_concern(ReadConcern::majority())
-            .await
-            .unwrap()
-            .unwrap()
-    };
-    let assert_charged = async || {
-        let quota = store.owner_capacity(&sandbox.owner).await.unwrap();
-        assert_eq!(quota.counts, vec![(SandboxStatus::Retiring, 1)]);
-        assert_eq!(quota.retiring_released, 0);
-    };
-
-    composed::run_due(&parent, &sandbox.id).await;
-    assert!(child.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    assert_eq!(read_agent().await.work.step, AgentWorkStep::CloseProcess);
-    *fixture.backend.inspection_transport.lock().unwrap() = status_transport;
-    assert!(child.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    *fixture.backend.inspection_transport.lock().unwrap() = None;
-
-    let before = read_agent().await;
-    assert_eq!(before.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(before.work.attempts, 1);
-    assert!(before.work.lease.is_none());
-    let failure = store
-        .agent_log_entry(&before.id, before.conversation.last_seq)
+    let fixture = SealedFixture::open("immediate_release").await;
+    let before = fixture.snapshot().await;
+    let receipt = fixture.seal().await;
+    let committed = fixture.snapshot().await;
+    assert_eq!(
+        committed.quota.as_ref().unwrap().get_i64("fence").unwrap(),
+        before
+            .quota
+            .as_ref()
+            .map_or(0, |row| row.get_i64("fence").unwrap())
+            + 1,
+    );
+    assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+    let child = &committed.hierarchy["agents"][0];
+    assert_eq!(child.get_str("status").unwrap(), "deleted");
+    assert_eq!(
+        child.get_i64("revision").unwrap(),
+        i64::try_from(fixture.child.revision + 1).unwrap()
+    );
+    assert!(!child.get_bool("work_pending").unwrap());
+    let retained = fixture
+        .store
+        .get_sandbox(&fixture.parent.id)
         .await
         .unwrap()
         .unwrap();
-    assert!(is_receiver_close_failure(&before, &failure), "{failure:?}");
-    assert_due_times(&read_row().await, &before.work.ready_at);
-    assert!(!child.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    assert_charged().await;
-
-    let challenges_before = receiver.calls.load(Ordering::SeqCst);
-    // The retiring parent gives the ordinary close three opportunities before probing.
-    for attempts in 2..=3 {
-        composed::run_due(&parent, &sandbox.id).await;
-        let pending = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-        assert_eq!(pending.work.attempts, attempts);
-        assert_eq!(read_agent().await, before);
-        assert_eq!(receiver.calls.load(Ordering::SeqCst), challenges_before);
-    }
-    composed::run_due(&parent, &sandbox.id).await;
-    assert_eq!(receiver.calls.load(Ordering::SeqCst), challenges_before + 1);
-    let after = read_agent().await;
-    assert!(after.work.ready_at < before.work.ready_at);
-    let mut expected = before.clone();
-    expected.revision += 1;
-    expected.work.ready_at = after.work.ready_at.clone();
-    assert_eq!(after, expected);
-    assert_due_times(&read_row().await, &after.work.ready_at);
-    assert!(store.action(&sandbox.id).await.unwrap().is_none());
-    assert!(!fixture
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    assert_charged().await;
-
-    assert!(rfc3339_at(SystemTime::now()) < before.work.ready_at);
-    assert!(child.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    let closed = read_agent().await;
-    assert_eq!(closed.work.step, AgentWorkStep::PublishStopped);
-    let completed = store
-        .agent_log_entry(&closed.id, closed.conversation.last_seq)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        completed.kind,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::CloseProcess
-        }
-    ));
-    assert!(rfc3339_at(SystemTime::now()) < before.work.ready_at);
-    assert!(closed
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
-    assert_charged().await;
-    assert!(child.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    assert_eq!(read_agent().await.status, AgentStatus::Stopped);
-    assert_charged().await;
-
-    for _ in 0..8 {
-        if store
-            .get_sandbox(&sandbox.id)
+    assert_eq!(retained.status, SandboxStatus::Retiring);
+    assert_eq!(retained.runtime, fixture.parent.runtime);
+    let target = RetireTarget {
+        sandbox_id: &receipt.sandbox_id,
+        owner: &receipt.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        fixture
+            .store
+            .publish_retirement(
+                &target,
+                DateTime::now().timestamp_millis(),
+                Duration::from_secs(60)
+            )
             .await
-            .unwrap()
-            .unwrap()
-            .status
-            == SandboxStatus::Retired
-        {
-            break;
-        }
-        composed::run_due(&parent, &sandbox.id).await;
-    }
-    let retired = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert!(retired.runtime.is_none());
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    assert!(store
-        .owner_capacity(&sandbox.owner)
-        .await
-        .unwrap()
-        .counts
-        .is_empty());
-    receiver.server.abort();
-    client.database(&name).drop().await.unwrap();
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        fixture
+            .store
+            .seal_retirement(&fixture.request("fixture-peer"))
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    assert_eq!(fixture.snapshot().await, committed);
+    fixture.database.drop().await.unwrap();
 }
 
-fn assert_due_times(row: &Document, expected: &str) {
-    assert_eq!(row.get_str("work_ready_at").unwrap(), expected);
-    let work = row
-        .get_document("record")
-        .unwrap()
-        .get_document("work")
+pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_two_managers_at_disk_ceiling(
+) {
+    let (database, seed) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    MongoRegistrationCapacityStore::open(database.client(), database.name(), true)
+        .await
         .unwrap();
-    assert_eq!(work.get_str("ready_at").unwrap(), expected);
+    let relay = "http://127.0.0.1:1";
+    let (left, first) = open_manager(&database, "fixture-first-manager", relay.into()).await;
+    let (right, second) = open_manager(&database, "fixture-second-manager", relay.into()).await;
+    let left = left.as_ref().clone().with_global_sandbox_limit(1);
+    let right = right.as_ref().clone().with_global_sandbox_limit(1);
+    let member = seed
+        .seed_native_retirement_fixture("sbx_b5b_at_capacity")
+        .await;
+    let parent = seed.get_sandbox(&member.sandbox_id).await.unwrap().unwrap();
+    seed.seed_b5_owned_route(&database, &parent, "capacity", "e")
+        .await;
+    seed_accepted_mint(&database, &parent, "fixture-capacity-mint").await;
+    let fixture = Fixture::new().await;
+    let build_admission = async |name: &str| {
+        let mut sandbox = fixture.harness.create().await;
+        sandbox.owner.clone_from(&parent.owner);
+        sandbox.name = name.into();
+        let at = sandbox.created_at.clone();
+        SandboxAdmission::new(sandbox, SandboxAdmissionName::Allocate(name.into()), 1, at).unwrap()
+    };
+    let first_admission = build_admission("first replacement").await;
+    let second_admission = build_admission("second replacement").await;
+    let now_ms = DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retire-at-capacity",
+        member: "fixture-first-manager",
+        now_ms,
+    };
+    let (retired, a, b) = tokio::join!(
+        left.seal_retirement(&request),
+        left.admit_sandbox(first_admission.clone()),
+        right.admit_sandbox(second_admission.clone())
+    );
+    let RetirementOutcome::Sealed(receipt) = retired.unwrap() else {
+        panic!("the capped owner must be able to retire");
+    };
+    for result in [a, b] {
+        assert!(
+            matches!(
+                result,
+                Err(SandboxStoreError::GlobalCapacityReached
+                    | SandboxStoreError::LimitReached { .. })
+            ),
+            "admission while the only home is held: {result:?}"
+        );
+    }
+    let sealed = retirement_snapshot(&database, &parent).await;
+    assert_eq!(
+        right.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt.clone()),
+    );
+    assert_eq!(retirement_snapshot(&database, &parent).await, sealed);
+    assert!(sealed.parent.get_bool("owner_slot_released").unwrap());
+    assert_eq!(sealed.quota.as_ref().unwrap().get_i64("fence").unwrap(), 1);
+    assert_eq!(
+        left.owner_capacity(&parent.owner)
+            .await
+            .unwrap()
+            .retiring_released,
+        1
+    );
+    assert_eq!(
+        right
+            .admit_sandbox(second_admission.clone())
+            .await
+            .unwrap_err(),
+        SandboxStoreError::GlobalCapacityReached
+    );
+    let target = RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        left.publish_retirement(&target, now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    let outbox = right.outbox_debts();
+    let key_tree = DeterministicKeyTree::new(parent.id.as_str(), &receipt.op_id, receipt.op_fence);
+    let kinds = [
+        CompensationDebtKind::CredentialRevoke,
+        CompensationDebtKind::ChannelUnbind,
+        CompensationDebtKind::HomeStorageRelease,
+    ];
+    let debts = outbox
+        .due_in(&[sandbox_shard_id(parent.id.as_str())], now_ms, 4)
+        .await
+        .unwrap();
+    assert_eq!(debts.len(), kinds.len());
+    for kind in kinds {
+        let candidate = debts.iter().find(|debt| debt.kind == kind).unwrap();
+        assert_eq!(candidate.debt_key, key_tree.compensation_debt_key(kind));
+        assert_eq!(candidate.origin_fence, Some(receipt.op_fence));
+        assert_eq!(
+            right
+                .publish_retirement(&target, now_ms, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::Pending,
+        );
+        let ClaimOutcome::Claimed(claim) = outbox
+            .claim_in(
+                candidate,
+                "fixture-capacity-settlement",
+                now_ms,
+                now_ms + 60_000,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("the original {kind:?} debt must be claimable");
+        };
+        assert_eq!(
+            outbox
+                .finish_claim(
+                    &claim,
+                    AttemptResult::Settled {
+                        evidence_id: format!("fixture-capacity-{}", kind.as_str())
+                    },
+                    now_ms,
+                )
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled),
+        );
+    }
+    assert!(matches!(
+        right
+            .publish_retirement(
+                &target,
+                DateTime::now().timestamp_millis(),
+                Duration::from_secs(60)
+            )
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    let (a, b) = tokio::join!(
+        left.admit_sandbox(first_admission.clone()),
+        right.admit_sandbox(second_admission.clone())
+    );
+    let mut accepted = None;
+    for (request, result) in [(first_admission, a), (second_admission, b)] {
+        match result {
+            Ok(SandboxAdmissionResult::Created(sandbox)) => {
+                assert!(accepted.replace((request, sandbox)).is_none())
+            }
+            Err(
+                SandboxStoreError::GlobalCapacityReached | SandboxStoreError::LimitReached { .. },
+            ) => {}
+            other => panic!("unexpected replacement admission {other:?}"),
+        }
+    }
+    let (accepted, sandbox) = accepted.expect("physical finality opens one replacement slot");
+    assert_eq!(
+        right.admit_sandbox(accepted).await.unwrap(),
+        SandboxAdmissionResult::Existing(sandbox)
+    );
+    let rows = database.collection::<Document>("sandboxes");
+    assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
+    assert_eq!(
+        rows.count_documents(doc! { "retired_at": mongodb::bson::Bson::Null })
+            .await
+            .unwrap(),
+        1
+    );
+    let final_state = retirement_snapshot(&database, &parent).await;
+    assert_eq!(sealed.debts.len(), 3);
+    assert_eq!(final_state.debts.len(), sealed.debts.len());
+    for (original, paid) in sealed.debts.iter().zip(&final_state.debts) {
+        for field in ["_id", "op_id", "op_fence", "payload"] {
+            assert_eq!(paid.get(field), original.get(field));
+        }
+        assert_eq!(paid.get_str("status").unwrap(), "settled");
+    }
+    first.drain().await.unwrap();
+    second.drain().await.unwrap();
+    database.drop().await.unwrap();
 }

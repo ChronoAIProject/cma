@@ -5,7 +5,7 @@ import { observedActivity } from '../agent/activityStatus';
 import { currentAgentStatus } from '../agent/status';
 import { observedTaskStatus, type TaskStatus } from '../shell/taskStatus';
 import { AGENT_DETAIL } from '../test/agent';
-import { parkedRuntimeUpdateFixture, workspaceFixture } from '../test/hierarchy';
+import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from '../agent/conversation';
 import { agentVisual, type AgentVisualAction } from './agentVisual';
 
@@ -15,7 +15,10 @@ it.each([
   ['working', 'working', 'Working', true],
   ['waiting_approval', 'question', 'Waiting for approval', true],
   ['paused', 'rest', 'Paused', false],
+  ['stopping', 'rest', 'Stopping', false],
   ['stopped', 'rest', 'Agent stopped', false],
+  ['restarting', 'preparing', 'Restarting', true],
+  ['deleting', 'rest', 'Deleting', false],
   ['deleted', 'rest', 'Agent deleted', false],
   ['failed', 'failed', 'Agent failed', true],
 ] satisfies [AgentStatus, AgentVisualAction, string, boolean][])(
@@ -114,7 +117,6 @@ it('uses the current observations when a newer turn follows an earlier accepted 
 
 it.each([
   ['provisioning', 'preparing', 'Provisioning', true],
-  ['installing', 'preparing', 'Installing', true],
   ['pausing', 'rest', 'Pausing', false],
   ['paused', 'rest', 'Paused', false],
   ['reviving', 'preparing', 'Resuming', true],
@@ -141,20 +143,34 @@ it.each([
 );
 
 it('uses the observed parent operation and preserves a terminal child', () => {
-  const sandbox = { status: 'active', lifecycle: { operation: { purpose: 'pause' } } } as const;
+  const sandbox = {
+    status: 'active',
+    lifecycle: { operation: { opId: 'pause-operation', opKind: 'pause_sandbox' } },
+  } as const;
   expect(agentVisual({ status: 'working', sandbox })).toEqual({
     action: 'rest',
     label: 'Pausing',
     canAnimate: false,
   });
   expect(agentVisual({ status: 'stopped', sandbox, task: 'working' }).label).toBe('Agent stopped');
-  expect(
-    agentVisual({ status: 'working', sandbox: { status: 'credential_rotating' } }).action,
-  ).toBe('working');
+  expect(agentVisual({ status: 'working', sandbox: { status: 'active' } }).action).toBe('working');
 });
 
 it('shows a parked parent update as static attention', () => {
-  expect(agentVisual({ status: 'working', sandbox: parkedRuntimeUpdateFixture() })).toEqual({
+  const sandbox = {
+    status: 'rotating',
+    lifecycle: {
+      operation: { opId: 'update-operation', opKind: 'update_sandbox_image' },
+      result: {
+        operationId: 'update-operation',
+        state: 'failed',
+        code: 'runtime_update_parked',
+        continuing: false,
+        actions: ['observe'],
+      },
+    },
+  } as const;
+  expect(agentVisual({ status: 'working', sandbox })).toEqual({
     action: 'failed',
     label: 'Runtime update needs attention',
     canAnimate: false,

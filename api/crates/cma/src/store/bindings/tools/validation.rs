@@ -3,7 +3,7 @@ use crate::store::agent_tool_open;
 use layer2_core::sandbox::binding::{BindingConversationState, BindingState, BindingWork};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{Agent, AgentCreationOrigin, RuntimeBinding};
-use layer3_adapter::ToolProxyRequest;
+use layer3_adapter::{AgentProcessAction, ToolProxyRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,11 +30,26 @@ impl Scope {
 
     pub(super) fn matches_open(&self, request: &AgentOpenRequest) -> bool {
         self.request_sha256 == request.request_sha256
-            && self.numbered_open.as_deref()
-                == request
-                    .restart_runtime
-                    .as_ref()
-                    .map(|_| request.operation_id.as_str())
+            && self.numbered_open.as_deref() == numbered_open(&self.agent_id, request)
+    }
+}
+
+fn numbered_open<'a>(
+    agent_id: &layer2_core::AgentId,
+    request: &'a AgentOpenRequest,
+) -> Option<&'a str> {
+    let operation_id = request.operation_id.as_str();
+    request.resume_conversation.as_ref()?;
+    match AgentProcessAction::Open.incarnation(agent_id.as_str(), operation_id) {
+        Some(number) if number > 1 => Some(operation_id),
+        None if operation_id.len() == 64
+            && operation_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            Some(operation_id)
+        }
+        _ => None,
     }
 }
 
@@ -49,16 +64,20 @@ pub(super) fn validate(
     let (mut scope, proxy) = identity(snapshot, binding, conversation, runtime)?;
     let lineage = &snapshot.resource.lineage;
     let agent = lineage.agent.as_ref().ok_or_else(refused)?;
-    if !agent_tool_open::matches(lineage, request)
-        || !agent_tool_open::valid_fence(agent, request, fence)
+    let numbered = numbered_open(&scope.agent_id, request);
+    if numbered.is_none()
+        && (!agent_tool_open::matches(lineage, request)
+            || !agent_tool_open::valid_fence(agent, request, fence))
+        || numbered.is_some()
+            && (fence == 0
+                || !request.has_valid_sha256()
+                || request.options.slot.as_str() != scope.agent_id.as_str()
+                || request.resume_conversation != agent.conversation.conversation_id)
     {
         return Err(refused());
     }
     scope.request_sha256 = request.request_sha256.clone();
-    scope.numbered_open = request
-        .restart_runtime
-        .as_ref()
-        .map(|_| request.operation_id.clone());
+    scope.numbered_open = numbered.map(str::to_owned);
     Ok((scope, proxy))
 }
 

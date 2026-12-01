@@ -266,7 +266,7 @@ impl Fixture {
             .unwrap();
         let revision = sandbox.revision;
         sandbox.status = SandboxStatus::Active;
-        sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, crate::now_rfc3339());
+        sandbox.work = SandboxWorkState::settled(crate::now_rfc3339());
         sandbox.credential.key_generation = 1;
         sandbox.credential.delivered = true;
         sandbox.credential.current = Some(SandboxCredentialAuthority {
@@ -291,8 +291,9 @@ impl Fixture {
         let revision = workspace.revision;
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
-        workspace.ready_at = Some(crate::now_rfc3339());
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, crate::now_rfc3339());
+        let ready_at = crate::now_rfc3339();
+        workspace.ready_at = Some(ready_at.clone());
+        workspace.work = WorkspaceWorkState::new(ready_at);
         workspace.revision += 1;
         self.store
             .save_workspace(revision, workspace)
@@ -421,30 +422,6 @@ async fn binding_service_pins_profiles_without_catalogue_writes_and_replays_conv
             .await,
         Err(BindingError::Conflict)
     ));
-}
-
-#[tokio::test]
-async fn binding_preserves_selected_model_route_when_reserving_baseline_services() {
-    let f = fixture();
-    let mut value = profile("Use selected route");
-    let routes = AgentProvider::default().connection_services();
-    value["model"]["service"] = json!(routes.legacy_managed);
-    let digest = format!("sha256:{}", content_digest(&value).unwrap());
-    let binding = f
-        .service
-        .put(&f.caller, "legacy-route", value, &digest, &f.key)
-        .await
-        .unwrap();
-    let services = &binding
-        .profile
-        .environment
-        .as_ref()
-        .unwrap()
-        .sandbox
-        .nyxid_services;
-    assert!(services.contains(&ServiceId::new("baseline")));
-    assert!(services.contains(&ServiceId::new(routes.legacy_managed)));
-    assert!(!services.contains(&ServiceId::new(routes.managed)));
 }
 
 #[tokio::test]

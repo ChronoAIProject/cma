@@ -1,6 +1,6 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -55,7 +55,7 @@ impl ChannelConnections {
         Ok(self)
     }
 
-    async fn request(
+    async fn send(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -63,7 +63,7 @@ impl ChannelConnections {
         target: Target<'_>,
         body: Option<Value>,
         agent_credential: Option<&str>,
-    ) -> Result<Value, BotError> {
+    ) -> Result<Response, BotError> {
         let mut url = self.base.clone();
         let mut path = url.path_segments_mut().map_err(|_| BotError::Unavailable)?;
         path.pop_if_empty().extend(["v1", "channel-connections"]);
@@ -89,7 +89,21 @@ impl ChannelConnections {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|_| BotError::Unavailable)?;
+        request.send().await.map_err(|_| BotError::Unavailable)
+    }
+
+    async fn request(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+        method: Method,
+        target: Target<'_>,
+        body: Option<Value>,
+        agent_credential: Option<&str>,
+    ) -> Result<Value, BotError> {
+        let response = self
+            .send(token, owner, method, target, body, agent_credential)
+            .await?;
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err(BotError::Forbidden);
         }
@@ -220,13 +234,18 @@ impl ChannelConnections {
         owner: &ResourceOwner,
         id: &str,
     ) -> Result<(), BotError> {
-        match self
-            .request(token, owner, Method::DELETE, Target::Record(id), None, None)
+        let response = self.delete_connection(token, owner, id).await?;
+        super::unbind::interactive_delete(&response)
+    }
+
+    pub(super) async fn delete_connection(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+        id: &str,
+    ) -> Result<Response, BotError> {
+        self.send(token, owner, Method::DELETE, Target::Record(id), None, None)
             .await
-        {
-            Ok(_) | Err(BotError::NotFound) => Ok(()),
-            Err(error) => Err(error),
-        }
     }
 
     fn validate(&self, connection: &Connection) -> Result<(), BotError> {
@@ -274,7 +293,7 @@ impl ChannelConnections {
     }
 }
 
-fn reference(value: &str) -> Result<(), BotError> {
+pub(super) fn reference(value: &str) -> Result<(), BotError> {
     if value.is_empty()
         || value.len() > 4096
         || matches!(value, "." | "..")
