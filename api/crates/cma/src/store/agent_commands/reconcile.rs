@@ -293,6 +293,12 @@ pub(super) async fn apply_observed(
         }
         result => result?,
     };
+    // A fenced Stop Response completes when its cutoff is published atomically.
+    if document.contains_key("turn_cancel")
+        && command.status == layer2_core::sandbox::agent_io::AgentResponseStatus::Completed
+    {
+        return Ok((records::read(&document)?, Outcome::Unchanged));
+    }
     if source_deferred {
         if !worker_apply::write_parent_fence(store, &agent, session).await? {
             return Err(CommandLedgerError::Conflict.into());

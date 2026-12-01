@@ -124,12 +124,29 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
     let f = Fixture::new().await;
-    let (agent_id, Request::Targeted(intent)) = Request::prepare(&f.store, Kind::Targeted).await
+    let (agent_id, Request::Targeted(mut intent)) =
+        Request::prepare(&f.store, Kind::Targeted).await
     else {
         unreachable!();
     };
+    let current = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    let current = super::pair::confirm_operation_write(&f.store, current).await;
+    intent.command.expected_agent_revision = current.revision;
+    intent.observed_agent_revision = current.revision;
     let control = f.store.reserve_targeted_control(*intent).await.unwrap();
-    let prior = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    let dispatched = super::pair::dispatch_interrupt(&f.store, current, &control).await;
+    let prior = super::pair::confirm_operation_write(&f.store, dispatched).await;
+    let control_id = &control.binding.command_id;
+    let pending = f.store.get_command(control_id).await.unwrap().unwrap();
+    assert_eq!(pending.status, AgentResponseStatus::InProgress);
+    assert_eq!(
+        f.store.reconcile_command(control_id).await.unwrap(),
+        pending
+    );
+    assert_eq!(
+        f.store.get_command(control_id).await.unwrap(),
+        Some(pending)
+    );
     let entry = layer2_core::sandbox::AgentLogEntry {
         agent_id: agent_id.clone(),
         seq: prior.conversation.last_seq + 1,
