@@ -72,16 +72,23 @@ fn custom_runtime_paused_migration_returns_to_pause_and_resumes_new_pin() {
     step(&mut value, |v, f| {
         v.publish_lifecycle_paused(HOLDER, f, NOW.into())
     });
+    let revive = lease(
+        value.operation_lease(),
+        "revive-custom-runtime",
+        MajorOpKind::ReviveSandbox,
+        NOW,
+    );
     value
-        .begin_revive_with_managed_runtime(
-            SandboxReviveCause::ExplicitRequest,
-            Some(&image('f')),
-            NOW.into(),
-        )
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), revive)
         .unwrap();
     assert_eq!(value.admitted_runtime_update_target(), None);
-    provision(&mut value, 'b');
-    finish(&mut value);
+    assert!(value.pending_followup_update().is_none());
+    crate::sandbox::runtime_update_lifecycle_tests::provision(&mut value);
+    value.lifecycle.cancel_operation();
+    value
+        .transition(SandboxStatus::Active, NOW.into(), None)
+        .unwrap();
+    value.validate().unwrap();
     assert_eq!(
         value.effective_custom_runtime_image(),
         Some(image('b').as_str())
