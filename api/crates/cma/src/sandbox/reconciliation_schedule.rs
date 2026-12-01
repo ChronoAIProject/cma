@@ -1,5 +1,6 @@
 //! Binding refresh and retained maintenance share one serialized work budget.
 use super::*;
+use std::sync::Arc;
 
 tokio::task_local! {
     static PLACEMENT: Arc<ShardView>;

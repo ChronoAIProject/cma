@@ -1,6 +1,8 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+#[cfg(test)]
+use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{
     validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationHomeReservation,
@@ -8,10 +10,11 @@ use layer2_core::sandbox::store::{
     SandboxRuntimeLossRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::Sandbox;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::doc;
 use mongodb::error::{ErrorKind, WriteFailure};
 use sha2::{Digest, Sha256};
 
+use self::reconciliation::{authority_page, shard_filter};
 use super::native_retirement_action::RetirementAction;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, wait_for_reconciliation, CommitOutcome,
