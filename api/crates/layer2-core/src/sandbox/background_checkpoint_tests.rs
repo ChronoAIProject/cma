@@ -3,10 +3,11 @@ use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
-    validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
-    SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
+    validate_checkpoint_mutation, validate_lifecycle_mutation, AgentStore, InMemorySandboxStore,
+    SandboxCheckpointMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
 };
-use crate::sandbox::SandboxHome;
+use crate::sandbox::{AgentStatus, SandboxHome};
 use layer3_adapter::{
     CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportJobReceipt,
     HomeSnapshotReceipt, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt, WriterState,
@@ -206,17 +207,23 @@ fn background_checkpoint_keeps_admission_and_pause_available_and_freezes_plan() 
         .is_err());
 }
 
-#[test]
-fn background_checkpoint_publishes_frozen_evidence_after_live_agent_advances() {
+#[tokio::test]
+async fn background_checkpoint_publishes_frozen_evidence_after_live_agent_advances() {
+    let store = InMemorySandboxStore::default();
     let mut value = uploaded();
     let fence = claim(&mut value);
     let checkpoint = sealed(&value);
+    value.revision = 1;
     let current = value.clone();
+    store.create_sandbox(current.clone()).await.unwrap();
     value
         .publish_background_checkpoint(checkpoint.clone(), HOLDER, fence, NOW.into())
         .unwrap();
     let mut live = agent("agt_a", "conversation-a", 1000);
+    live.status = AgentStatus::Working;
+    live.revision = 1;
     live.conversation.active_turn = Some(999);
+    store.create_agent(live.clone()).await.unwrap();
     let mutation = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&current),
         agents: vec![],
@@ -225,7 +232,15 @@ fn background_checkpoint_publishes_frozen_evidence_after_live_agent_advances() {
         sandbox: value.clone(),
         appended_at: NOW.into(),
     };
-    validate_checkpoint_mutation(&current, &[(live, 1000)], &mutation).unwrap();
+    store
+        .publish_sandbox_checkpoint(mutation.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_sandbox(&value.id).await.unwrap(),
+        Some(value.clone())
+    );
+    assert_eq!(store.get_agent(&live.id).await.unwrap(), Some(live));
     assert!(value.accepts_agent_and_workspace_admission());
     assert!(value.lifecycle.checkpoints.previous.is_none());
     let mut forged = mutation.clone();

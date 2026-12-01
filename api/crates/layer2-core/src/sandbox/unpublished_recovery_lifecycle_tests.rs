@@ -38,6 +38,10 @@ fn reach_reopen(value: &mut Sandbox) {
             .unwrap();
         assert_readback(value);
     }
+    publish_reopen_binding(value);
+}
+
+pub(super) fn publish_reopen_binding(value: &mut Sandbox) {
     value.require_unpublished_runtime_quiescence().unwrap();
     value
         .retained_home_recovery()

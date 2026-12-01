@@ -378,12 +378,12 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
     resumed.require_unpublished_runtime_quiescence().unwrap();
     assert_eq!(resumed.retained_home_recovery(), Some(&source));
     source.validate_for(&resumed).unwrap();
+    lifecycle::publish_reopen_binding(&mut resumed);
     assert_eq!(
-        resumed
-            .reserve_lifecycle_runtime_generation(3, HOLDER, fence, NOW.into())
-            .unwrap(),
-        3
+        resumed.runtime.as_ref().unwrap().provision_generation,
+        Some(3)
     );
+    assert_eq!(resumed.lifecycle.runtime_generation_high_water, 3);
 }
 
 #[test]
