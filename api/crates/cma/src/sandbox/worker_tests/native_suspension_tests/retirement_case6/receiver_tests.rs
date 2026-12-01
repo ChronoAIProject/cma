@@ -2,9 +2,10 @@ use super::preclose::mongo::SealedFixture;
 use super::support::open_manager;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::worker_tests::{base_retirement::retirement_snapshot, lifecycle_queue_tests};
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::AgentStatus;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 pub(super) async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
     let fixture = SealedFixture::open("isolated_child").await;
@@ -33,11 +34,15 @@ pub(super) async fn reachable_retirement_receiver_brings_only_its_failed_close_d
     assert_eq!(deleted.status, AgentStatus::Deleted);
     assert_eq!(deleted.revision, fixture.child.revision + 1);
     assert_eq!(deleted.ready_at, fixture.child.ready_at);
+    let accepted_at =
+        SystemTime::UNIX_EPOCH + Duration::from_millis(receipt.accepted_at_ms.try_into().unwrap());
+    assert_eq!(deleted.work.ready_at, rfc3339_at(accepted_at));
     assert!(deleted.work.lease.is_none());
     assert!(!deleted.work.step.is_pending());
     let still_active = fixture.store.get_agent(&sibling.id).await.unwrap().unwrap();
     assert_eq!(still_active.revision, sibling.revision);
     assert_eq!(still_active.ready_at, sibling.ready_at);
+    assert_eq!(still_active.work.ready_at, sibling.work.ready_at);
     let neighbor = retirement_snapshot(&fixture.database, &sibling_parent).await;
     assert_eq!(neighbor.quota, committed.quota);
     assert_eq!(neighbor.parent, untouched.parent);
