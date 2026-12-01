@@ -170,6 +170,7 @@ export function operatorClient() {
     retireProfile: vi
       .fn<OperatorClient['admin']['retireProfile']>()
       .mockResolvedValue({ ...profileRow, retired_at: now }),
+    readEffectiveConfig: vi.fn<OperatorClient['admin']['readEffectiveConfig']>(),
     readSettings: vi.fn<OperatorClient['admin']['readSettings']>().mockResolvedValue(stored),
     readSpend: vi
       .fn<OperatorClient['admin']['readSpend']>()

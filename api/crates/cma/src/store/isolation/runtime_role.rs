@@ -3,7 +3,10 @@ use super::*;
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 
 pub(super) fn actions_for(collection: &str) -> &'static [&'static str] {
-    if collection == COLD_POOL_RETIREMENTS {
+    if collection == super::super::legacy_answer::COLLECTION {
+        // Serving only reads evidence. Account erasure removes it with its Agent.
+        &["find", "remove", "listIndexes"]
+    } else if collection == COLD_POOL_RETIREMENTS {
         // The worker reads and upserts lease and receipt rows using the default _id index.
         &["find", "insert", "update"]
     } else {

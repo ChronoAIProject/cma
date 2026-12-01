@@ -85,12 +85,14 @@ it('describes Model, announces whitespace errors and saves a cleared Model as th
   expect(screen.getByRole('alert')).toHaveTextContent(error);
   expect(model).toHaveAccessibleDescription(error);
   expect(model).toHaveAttribute('aria-invalid', 'true');
+  expect(model).toHaveProperty('validationMessage', error);
   expect(model).toHaveFocus();
   expect(screen.getByRole('heading', { name: 'What it opens' })).toBeVisible();
   expect(fixture.triggers.save).not.toHaveBeenCalled();
 
   await user.clear(model);
   expect(model).not.toHaveAttribute('aria-invalid', 'true');
+  expect(model).toHaveProperty('validationMessage', '');
   expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
   await user.click(next);
   expect(screen.getByRole('heading', { name: 'When someone clicks again' })).toHaveFocus();

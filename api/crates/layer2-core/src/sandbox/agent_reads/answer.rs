@@ -1,7 +1,8 @@
 use super::*;
 use crate::resource_access::CallerContext;
 use crate::sandbox::{
-    store::AgentLogFinalAnswer, AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole,
+    store::{breaks_answer_turn, AgentLogFinalAnswer},
+    AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole,
 };
 
 const LEGACY_ANSWER_FORWARD_ROWS: u64 = 128;
@@ -96,7 +97,15 @@ impl AgentReadService {
                     .map_err(store_error)?
                 {
                     Some(evidence) => evidence,
-                    None => self.legacy_final_answer(&agent, sequence).await?,
+                    None => match self
+                        .store
+                        .agent_log_prepared_answer(&agent, sequence)
+                        .await
+                        .map_err(store_error)?
+                    {
+                        Some(evidence) => evidence,
+                        None => self.legacy_final_answer(&agent, sequence).await?,
+                    },
                 };
                 let answer = AgentFinalAnswer {
                     turn_sequence: evidence.turn_sequence,
@@ -156,9 +165,7 @@ impl AgentReadService {
         let span = end - turn_sequence;
         if span > LEGACY_ANSWER_TURN_SPAN {
             tracing::debug!(span, "legacy final answer exceeds the turn read bound");
-            return Err(AgentReadError::Unavailable(
-                "answer exceeds the turn read bound".into(),
-            ));
+            return Err(AgentReadError::AnswerPreparationRequired);
         }
         let start = self.answer_entry(agent, turn_sequence, &mut budget).await?;
         if !matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence: declared, .. }
@@ -223,9 +230,7 @@ impl AgentReadService {
             }
         }
         if agent.conversation.last_seq > forward {
-            return Err(AgentReadError::Unavailable(
-                "answer exceeds the forward read bound".into(),
-            ));
+            return Err(AgentReadError::AnswerPreparationRequired);
         }
         Err(AgentReadError::NotFound)
     }
@@ -270,19 +275,5 @@ fn validate_answer_entry(
 }
 
 fn answer_byte_bound() -> AgentReadError {
-    AgentReadError::Unavailable("answer exceeds the read byte bound".into())
-}
-
-fn breaks_answer_turn(kind: &AgentLogKind) -> bool {
-    matches!(
-        kind,
-        AgentLogKind::TurnStarted { .. }
-            | AgentLogKind::ConversationGap { .. }
-            | AgentLogKind::TurnCompleted { .. }
-            | AgentLogKind::TurnFailed { .. }
-            | AgentLogKind::TurnInterrupted { .. }
-            | AgentLogKind::ConversationOpened { .. }
-            | AgentLogKind::RuntimeGenerationRetired { .. }
-            | AgentLogKind::Created { .. }
-    )
+    AgentReadError::AnswerPreparationRequired
 }

@@ -49,6 +49,7 @@ export function Tree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   showDeletionProgress = true,
   active = true,
@@ -182,6 +183,7 @@ export function Tree({
           currentTask={currentTask}
           selectedRetired={selectedRetired}
           onShowAll={onShowAll}
+          showAllRef={showAllRef}
           attention={attention}
           active={active}
           items={visibleItems}

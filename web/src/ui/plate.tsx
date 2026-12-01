@@ -10,19 +10,23 @@ import type { ReactNode, RefObject } from 'react';
  * the command bar both call this; neither carries its own copy.
  */
 
+/** A connected element in an interactive, visible part of the document. */
+export function isFocusAvailable(element: HTMLElement): boolean {
+  return (
+    element.isConnected &&
+    !element.matches(':disabled') &&
+    element.closest('[hidden], [inert]') === null &&
+    element.checkVisibility?.({ visibilityProperty: true }) !== false
+  );
+}
+
 /** Everything inside `root` that a Tab can reach. */
 export function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter(
-    (element) =>
-      element.tabIndex >= 0 &&
-      !element.matches(':disabled') &&
-      element.closest('[hidden], [inert]') === null &&
-      element.checkVisibility?.({ visibilityProperty: true }) !== false,
-  );
+  ).filter((element) => element.tabIndex >= 0 && isFocusAvailable(element));
 }
 
 const activePlates: { panel: HTMLElement; layer: 'drawer' | 'modal' }[] = [];
@@ -37,6 +41,11 @@ const activeEscapeDismisses: EscapeDismissEntry[] = [];
 function topPlate() {
   // Portalled modals sit above the frame's drawers even when a drawer mounts later.
   return activePlates.filter((plate) => plate.layer === 'modal').at(-1) ?? activePlates.at(-1);
+}
+
+export function canRecoverFocusWithin(root: HTMLElement): boolean {
+  const plate = topPlate();
+  return isFocusAvailable(root) && (plate === undefined || plate.panel.contains(root));
 }
 
 function topEscapeDismiss(platePanel?: HTMLElement): EscapeDismissEntry | undefined {

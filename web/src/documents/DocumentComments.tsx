@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
 
@@ -16,6 +17,7 @@ export function DocumentComments({
   shareToken,
   onUpdated,
   onClose,
+  panelRef,
 }: {
   readonly client: DocumentsClient;
   readonly open: boolean;
@@ -24,6 +26,7 @@ export function DocumentComments({
   readonly shareToken?: string;
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
+  readonly panelRef?: Ref<HTMLElement>;
 }) {
   const { present, exiting } = usePresence(open);
   const [wasOpen, setWasOpen] = useState(open);
@@ -32,7 +35,8 @@ export function DocumentComments({
   const lengthErrorId = useId();
   const body = text.trim();
   const exceedsLimit = new TextEncoder().encode(body).length > MAX_COMMENT_BYTES;
-  const [error, setError] = useState<string>();
+  const [readError, setReadError] = useState<string>();
+  const [postError, setPostError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -47,9 +51,17 @@ export function DocumentComments({
       setCursor(undefined);
       setNext(null);
       setLoading(true);
-      setError(undefined);
+      setReadError(undefined);
     }
   }
+  const composer = useRef<HTMLFormElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: composer,
+    keys: ['post'],
+    fallbackRef: input,
+    active: open && document.access !== 'read',
+  });
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -69,11 +81,11 @@ export function DocumentComments({
               : page.items,
           );
           setNext(page.next);
-          setError(undefined);
+          setReadError(undefined);
         },
         (cause) => {
           if (!read.signal.aborted)
-            setError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
+            setReadError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
         },
       )
       .finally(() => {
@@ -92,7 +104,7 @@ export function DocumentComments({
     request.current = mutation;
     setBusy(true);
     setIntent(retained);
-    setError(undefined);
+    if (intent === undefined) setPostError(undefined);
     try {
       const value = await client.comment(
         document.id,
@@ -101,6 +113,7 @@ export function DocumentComments({
       );
       if (mutation.signal.aborted) return;
       onUpdated(value.document);
+      setPostError(undefined);
       setIntent(undefined);
       setText('');
       setCursor(undefined);
@@ -109,7 +122,7 @@ export function DocumentComments({
       if (!mutation.signal.aborted) {
         if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
           setIntent(undefined);
-        setError(
+        setPostError(
           cause instanceof Error
             ? cause.message
             : 'Comment could not be confirmed. Retry the same request.',
@@ -123,6 +136,7 @@ export function DocumentComments({
   if (!present) return null;
   return (
     <section
+      ref={panelRef}
       className="document-comments"
       aria-label="Document comments"
       {...presenceAttributes(exiting)}
@@ -160,7 +174,7 @@ export function DocumentComments({
             More comments
           </Button>
         ) : null}
-        {error ? (
+        {readError ? (
           <Alert
             tone="error"
             actions={
@@ -169,7 +183,7 @@ export function DocumentComments({
               </Button>
             }
           >
-            {error}
+            {readError}
           </Alert>
         ) : null}
       </div>
@@ -177,6 +191,8 @@ export function DocumentComments({
         <p className="document-comments__notice">You have view access to this document.</p>
       ) : (
         <form
+          ref={composer}
+          tabIndex={-1}
           className="document-comments__form"
           onSubmit={(event) => {
             event.preventDefault();
@@ -184,6 +200,7 @@ export function DocumentComments({
           }}
         >
           <textarea
+            ref={input}
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
@@ -197,11 +214,14 @@ export function DocumentComments({
               Shorten your comment to 8 KiB or less.
             </p>
           ) : null}
+          {postError ? <Alert tone="error">{postError}</Alert> : null}
           <Button
+            ref={itemRef('post')}
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !body || exceedsLimit}
+            aria-disabled={busy || undefined}
+            disabled={!body || exceedsLimit}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>

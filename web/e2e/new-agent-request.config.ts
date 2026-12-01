@@ -32,6 +32,7 @@ export default defineConfig({
     'preparation-route-transition.check.ts',
     'preparation-timeline.check.ts',
     'workspace-agent-creation.check.ts',
+    'repository-ref-guidance.check.ts',
   ],
   workers: 1,
   retries: 0,
