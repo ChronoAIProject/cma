@@ -291,7 +291,9 @@ pub(in crate::store) async fn verify_startup_source(
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
         ]},
     };
-    if current != claim.agent
+    // The claim hydrates custody from the guarded envelope. Compare the Agent
+    // record here and validate the persisted custody below.
+    if record_bson(&current).map_err(invalid)? != record_bson(&claim.agent).map_err(invalid)?
         || current.requested_stop_reason.is_some()
         || store
             .agents
