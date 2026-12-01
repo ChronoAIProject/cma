@@ -403,11 +403,6 @@ pub(super) async fn apply(
     let seq = previous
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let activation = crate::store::fresh_machine_origin::activate(
-        store, &current, sandbox, event, event_at, session,
-    )
-    .await?;
-    let sandbox = activation.as_ref().unwrap_or(sandbox);
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -490,9 +485,5 @@ pub(super) async fn apply(
         .map_err(classify_sequence_write)?;
     crate::store::sandbox_usage::lifecycle_event(store, session, &event, Some(expected_revision))
         .await?;
-    Ok(Receipt::SaveSandbox(
-        event,
-        revival_receipt,
-        activation.is_some(),
-    ))
+    Ok(Receipt::SaveSandbox(event, revival_receipt))
 }
