@@ -42,7 +42,7 @@ pub(in crate::store) async fn open_ready_proof_revision(
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
         || sandbox.lifecycle.checkpoint_capture.is_some()
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.in_flight_operation().is_some()
         || sandbox
             .runtime
             .as_ref()
