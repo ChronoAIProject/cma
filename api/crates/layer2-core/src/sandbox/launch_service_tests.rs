@@ -54,7 +54,9 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
 async fn launch_repair_refuses_legacy_unknown_runtime_generation() {
     let (service, store) = fixture();
     let failed = admit_failed(&store, "legacy", "launch-legacy", |value| {
-        value.runtime.as_mut().unwrap().provision_generation = None;
+        let runtime = value.runtime.as_mut().unwrap();
+        runtime.provision_generation = None;
+        runtime.boot_id = None;
         value.lifecycle.runtime_generation_high_water = 0;
     })
     .await;
@@ -403,8 +405,10 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     let mut paused = fresh;
     paused.status = SandboxStatus::Paused;
     let reaches = paused.credential.reaches.clone();
-    paused.credential = sandbox().credential;
+    let ready = sandbox();
+    paused.credential = ready.credential;
     paused.credential.reaches = reaches;
+    retain_paused_home(&mut paused, ready.runtime.unwrap());
     paused.work = SandboxWorkState::settled(FAILED_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
     paused.updated_at = FAILED_AT.into();
@@ -461,9 +465,19 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.id = SandboxId(format!("sbx_launch_{suffix}"));
     value.name = format!("launch-{suffix}");
     value.status = SandboxStatus::Paused;
-    value.runtime = None;
+    let binding = value.runtime.take().unwrap();
+    retain_paused_home(&mut value, binding);
     value.work = SandboxWorkState::settled(FAILED_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;
     value
+}
+
+fn retain_paused_home(value: &mut Sandbox, mut binding: RuntimeBinding) {
+    binding.runtime_id = format!("runtime-{}", value.id);
+    binding.provision_generation = Some(1);
+    binding.bound_at = BOUND_AT.into();
+    value.lifecycle.runtime_generation_high_water = 1;
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.suspended_runtime = Some(Box::new(binding));
 }
