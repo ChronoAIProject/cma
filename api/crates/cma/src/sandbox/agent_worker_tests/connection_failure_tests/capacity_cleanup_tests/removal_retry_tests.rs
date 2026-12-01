@@ -90,7 +90,7 @@ async fn removal_retry_case(full: bool) {
     assert!(!scope
         .row(&initial.id)
         .await
-        .contains_key("agent_settled_operation"));
+        .contains_key("agent_delete_finality"));
     make_retry_due(&scope, &initial.id).await;
 
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);

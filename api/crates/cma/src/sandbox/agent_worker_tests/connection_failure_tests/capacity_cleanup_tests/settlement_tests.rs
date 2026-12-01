@@ -9,7 +9,7 @@ use crate::sandbox::agent_worker_tests::{
 };
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
-use layer2_core::sandbox::store::AgentWorkerStore as _;
+use layer2_core::sandbox::store::{AgentWorkerStore as _, SandboxStoreError};
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
@@ -79,7 +79,15 @@ async fn full_history_startup_settles_without_discarding_effect_intent_or_sendin
         // The receiver establishes the native Open and the full log refuses
         // Ready publication. Neither receipt loss nor capacity may send input.
         h.backend.record_receiver_observations();
-        assert!(scope.try_run(&candidate).await.is_err());
+        let error = scope
+            .try_run(&candidate)
+            .await
+            .unwrap_err()
+            .into_compatibility();
+        assert_eq!(
+            error,
+            SandboxStoreError::Corrupt(SandboxStoreError::AgentLogCapacityExceeded.to_string(),)
+        );
         assert_eq!(receiver.count(ReceiverEffect::Open), 1);
         let pending = h.stored(&full.id).await;
         assert_eq!(pending.status, AgentStatus::Starting);

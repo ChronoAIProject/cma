@@ -56,7 +56,11 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
             last_fence = lease.op_fence;
             if operation == MajorOpKind::StartAgent {
                 // StartAgent uses the numbered foreground retry scheduler.
-                assert!(hold::due(&held) <= SystemTime::now() + Duration::from_secs(1));
+                let due = mongodb::bson::DateTime::parse_rfc3339_str(&held.work.ready_at)
+                    .unwrap()
+                    .timestamp_millis();
+                assert!(lease.lease_until_ms <= due);
+                assert!(due <= mongodb::bson::DateTime::now().timestamp_millis() + 250);
             } else {
                 assert_eq!(
                     layer2_core::seconds_from_rfc3339(&held.work.ready_at).unwrap()
