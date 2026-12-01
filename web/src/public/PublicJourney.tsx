@@ -60,9 +60,11 @@ export function PublicJourney({
   return (
     <div className="public-frame">
       <div className="public-axis">
-        <a className="public-brand" href="/" aria-label="CMA">
-          <img src={lockup} alt="CMA" />
-        </a>
+        <header>
+          <a className="public-brand" href="/" aria-label="CMA">
+            <img src={lockup} alt="CMA" />
+          </a>
+        </header>
         <main>
           {route.kind === 'public_trigger' ? (
             <Entry key={routePath(route)} client={client} route={route} onNavigate={onNavigate} />

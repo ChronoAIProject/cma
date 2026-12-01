@@ -53,11 +53,13 @@ for (const width of [390, 1600]) {
         );
         expect(reads).toBe(1);
 
+        const home = page.getByRole('banner').getByRole('link', { name: 'CMA', exact: true });
+        await expect(home).toHaveAttribute('href', '/');
         const retry = page.getByRole('button', { name: 'Try again', exact: true });
         if (missing) {
           await expect(retry).toHaveCount(0);
         } else {
-          await page.getByRole('link', { name: 'CMA', exact: true }).focus();
+          await home.focus();
           await page.keyboard.press('Tab');
           await expect(retry).toBeFocused();
         }
@@ -213,6 +215,12 @@ for (const width of [390, 1600] as const) {
       }, info) => {
         const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
         await page.goto('/triggers/manage');
+
+        if (width === 390) {
+          const banner = page.getByRole('banner');
+          await expect(banner).toContainText('Agent Manager');
+          await expect(banner.getByRole('button', { name: 'Show navigation' })).toBeVisible();
+        }
 
         const nav = page.getByRole('complementary', { name: 'Application navigation' });
         const mode = nav.getByRole('group', { name: 'Navigation view' });

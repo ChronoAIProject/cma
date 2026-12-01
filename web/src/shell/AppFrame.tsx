@@ -391,7 +391,7 @@ export function AppFrame({
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
-          <div className="frame__topbar">
+          <header className="frame__topbar">
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
@@ -405,7 +405,7 @@ export function AppFrame({
               </button>
             )}
             <span className="frame__title">{phoneTitle}</span>
-          </div>
+          </header>
         ) : null}
         {center}
       </div>
