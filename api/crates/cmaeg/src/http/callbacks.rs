@@ -227,18 +227,6 @@ async fn admit_callback(
     let refuse = |reason| {
         media_refusals::refuse(state, &record, channel_id, media_event_id.as_ref(), reason)
     };
-    let refuse_media = async |reason| {
-        if let Some(receipt) = &receipt {
-            if receipt.persist(state, &record, reason).await.is_err() {
-                return problem(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    ProblemCode::ProviderUnavailable,
-                    "source refusal persistence unavailable",
-                );
-            }
-        }
-        refuse(reason)
-    };
     let reject = |error| authenticated_invalid(state, &record, SOURCE, error);
     let observation = if state.relay_telegram_member_joins_enabled {
         crate::ingress::relay::telegram_member_joins::observe(source, &verified.payload)
@@ -249,40 +237,16 @@ async fn admit_callback(
     let mut facts = match observation {
         Ok(Observation::Message(facts)) => facts,
         Ok(Observation::Refused(reason)) => {
-            let response = refuse_media(reason).await;
-            if response.status() == StatusCode::ACCEPTED
-                && receipt.is_some()
-                && !state.media_enabled
-                && reason == Refusal::AttachmentUnsupported
-                && verified.callback_deadline > time::OffsetDateTime::now_utc().unix_timestamp()
-                && media_refusals::eligible_disabled_photo(
-                    source,
-                    channel.definition.partition.key,
-                    &verified,
-                )
-            {
-                if let Some(event) = &media_event_id {
-                    let address = cmaeg_core::seal::ReplyAddress::NyxidRelay {
-                        platform,
-                        message_id: verified.payload.message_id.clone(),
-                        route_id: verified.payload.conversation.id.clone(),
-                        reply_token: verified.reply_token.clone(),
-                        reply_token_expires_at: verified.reply_expires_at,
-                        thread_reply: false,
-                    };
-                    super::telegram_refusal_notice::send(
-                        state,
-                        permit,
-                        &channel,
-                        event,
-                        &verified.payload.timestamp,
-                        &address,
-                        "Attachments are unavailable. Please send your message as text.",
-                    )
-                    .await;
-                }
-            }
-            return Err(response);
+            return Err(media_refusals::finish(
+                state,
+                &channel,
+                source,
+                &verified,
+                receipt.as_ref(),
+                permit,
+                reason,
+            )
+            .await);
         }
         Err(error) => return Err(reject(error)),
     };
@@ -390,6 +354,20 @@ async fn admit_callback(
     if verified.reply_expires_at <= now || verified.callback_deadline <= now {
         return Err(reject(VerificationError("token_time")));
     }
+    if platform == cmaeg_core::channel::Platform::Telegram
+        && media_refusals::captioned_photo_without_attachment(&verified.payload, &facts)
+    {
+        return Err(media_refusals::finish(
+            state,
+            &channel,
+            source,
+            &verified,
+            receipt.as_ref(),
+            permit,
+            Refusal::AttachmentUnsupported,
+        )
+        .await);
+    }
     let callback = facts.callback.clone();
     let route = verified.payload.conversation.id.clone();
     let request = match launch_request(
@@ -403,7 +381,14 @@ async fn admit_callback(
     ) {
         Ok(Built::Launch(request)) => *request,
         // A 202 refusal, because NyxID never retries a rejected callback.
-        Ok(Built::Refused(reason)) => return Err(refuse_media(reason).await),
+        Ok(Built::Refused(reason)) => {
+            if let Some(receipt) = &receipt {
+                if receipt.persist(state, &record, reason).await.is_err() {
+                    return Err(media_refusals::persistence_unavailable());
+                }
+            }
+            return Err(refuse(reason));
+        }
         Err(reason) => {
             state.activity.refused(&record, SOURCE, None, reason);
             return Err(problem(

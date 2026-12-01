@@ -163,6 +163,47 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
 }
 
 #[tokio::test]
+async fn captioned_photo_without_relay_attachment_gets_activity_and_feedback() {
+    for media_enabled in [false, true] {
+        let replies = Arc::new(ReplyRecorder::default());
+        let relay = RelayClient::new("https://nyx.example", Duration::from_secs(1))
+            .unwrap()
+            .with_transport(replies.clone());
+        let fixture = Fixture::with_ingress(
+            |_| {},
+            |state| {
+                state
+                    .with_media_enabled(media_enabled)
+                    .with_routing_notice_relay(Some(relay))
+            },
+        )
+        .await;
+        let mut photo = super::nyxid_shapes::telegram_photo();
+        photo.payload["content"]["attachments"] = json!([]);
+        for _ in 0..2 {
+            let response = fixture.send(&photo).await;
+            assert_eq!(response.status(), 202);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"status": "refused", "reason": "attachment_unsupported"})
+            );
+        }
+        let page = owner_activity(&fixture).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["source_refusal"], "attachment_unsupported");
+        assert_eq!(page["items"][0]["consumers"], json!([]));
+        assert!(!page.to_string().contains("look at this"));
+        assert!(fixture.recorder.requests.lock().unwrap().is_empty());
+        let replies = replies.0.lock().unwrap();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(
+            replies[0].2["reply"]["text"],
+            "Attachments are unavailable. Please send your message as text."
+        );
+    }
+}
+
+#[tokio::test]
 async fn captioned_photo_refusal_sends_notice_with_one_ingress_slot() {
     for uncertain in [false, true] {
         assert_media_notice(uncertain).await;
