@@ -363,17 +363,19 @@ impl AgentWorker {
             Ok(Ok(reply)) => reply,
             Ok(Err(AdapterError::StaleFence { .. })) => return Ok(Outcome::StaleFence),
             Ok(Err(error)) => {
-                tracing::debug!(agent_id = %agent.id, operation_id = %lease.op_id, class = super::support::adapter_failure(error).class(), "Restart rollback Stop remains pending");
+                let failure = super::support::adapter_failure(error);
+                tracing::debug!(
+                    agent_id = %agent.id,
+                    operation_id = %lease.op_id,
+                    retryable = failure.is_retryable(),
+                    "Restart rollback Stop remains pending"
+                );
                 return Ok(Outcome::AwaitingQuiescence);
             }
             Err(_) => return Ok(Outcome::AwaitingQuiescence),
         };
-        let acknowledgement =
-            DurableAgentControlReceipt::stop(&request, reply).map_err(|error| {
-                SandboxStoreError::Unavailable(
-                    super::support::adapter_failure(error).class().into(),
-                )
-            })?;
+        let acknowledgement = DurableAgentControlReceipt::stop(&request, reply)
+            .map_err(|_| SandboxStoreError::Unavailable("agent_runtime_rejected".into()))?;
         let result = store
             .finish_scoped_restart_rollback(
                 agent,
