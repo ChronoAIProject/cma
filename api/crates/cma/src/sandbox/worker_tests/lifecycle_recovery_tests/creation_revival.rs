@@ -246,12 +246,19 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
 
 #[tokio::test]
 async fn paused_workspace_create_restores_before_prepare_and_setup() {
+    Box::pin(paused_workspace_create_scenario()).await;
+}
+
+async fn paused_workspace_create_scenario() {
+    use layer3_adapter::hosted::HostedMutation;
+
     use crate::sandbox::workspace_worker::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };
 
     let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
     harness.backend.record_credential_requests();
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -269,6 +276,9 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
     for _ in 0..4 {
         harness.run(&active.id, pause_at).await;
     }
+    let paused = harness.stored(&active.id).await;
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert!(harness.backend.workspace_recovery_requests().is_empty());
     let revive_at = pause_at + Duration::from_secs(1);
     let template = lifecycle_queue_tests::ready_agent(&active, now);
     let mut workspace = workspace_for(&template, revive_at);
@@ -291,19 +301,15 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
         .unwrap();
     let mut config = WorkspaceWorkerConfig::new("new-workspace-worker", "test");
     config.retry_delay = Duration::from_secs(1);
-    let adapter = Arc::new(WorkspaceInitializationRecorder {
-        inner: harness.adapter.clone(),
-        requests: Mutex::new(Vec::new()),
-    });
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
-            adapter: adapter.clone(),
+            adapter: harness.adapter.clone(),
         },
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
-    assert!(adapter.requests.lock().unwrap().is_empty());
+    assert!(harness.backend.workspace_recovery_requests().is_empty());
     for _ in 0..8 {
         restarted_worker(&harness, revive_at)
             .await
@@ -313,7 +319,11 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
     }
     let revived = harness.stored(&active.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(adapter.requests.lock().unwrap().is_empty());
+    let requests = harness.backend.workspace_recovery_requests();
+    assert!(matches!(
+        requests.as_slice(),
+        [(_, HostedMutation::RestoreAndReopen(_))]
+    ));
     let prepare_at = revive_at + Duration::from_secs(2);
     for _ in 0..2 {
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
@@ -328,12 +338,18 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
             .status,
         WorkspaceStatus::Ready
     );
-    let requests = adapter.requests.lock().unwrap();
-    let [initialized] = requests.as_slice() else {
-        panic!("expected one typed Workspace initialization");
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(restore_handle, HostedMutation::RestoreAndReopen(restored)), (prepare_handle, HostedMutation::InitializeWorkspace(initialized))] =
+        requests.as_slice()
+    else {
+        panic!("expected retained restore followed by one Workspace initialization");
     };
     let receiver = &initialized.provenance.as_ref().unwrap().runtime;
     let runtime = revived.runtime.as_ref().unwrap();
+    assert_eq!(restore_handle, prepare_handle);
+    assert_eq!(prepare_handle.0, runtime.runtime_id);
+    assert_eq!(&restored.provenance.as_ref().unwrap().runtime, receiver);
+    assert_eq!(receiver.sandbox_id, active.id.as_str());
     assert_eq!(Some(receiver.generation), runtime.provision_generation);
     assert_eq!(Some(&receiver.boot_id), runtime.boot_id.as_ref());
     assert_eq!(
@@ -344,50 +360,4 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
     let bootstraps = harness.backend.bootstrap_requests();
     assert_eq!(bootstraps.len(), 1);
     assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
-}
-
-struct WorkspaceInitializationRecorder {
-    inner: Arc<dyn SandboxAdapter>,
-    requests: Mutex<Vec<layer3_adapter::wire::v4::InitializeWorkspaceRequest>>,
-}
-
-#[async_trait::async_trait]
-impl SandboxAdapter for WorkspaceInitializationRecorder {
-    fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
-        self.inner.capabilities()
-    }
-
-    async fn provision(
-        &self,
-        _: &layer3_adapter::SandboxSpec,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        panic!("Workspace initialization must reuse the revived runtime")
-    }
-
-    async fn resources(
-        &self,
-        _: &RuntimeHandle,
-    ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
-        panic!("Workspace initialization does not need resource usage")
-    }
-
-    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        panic!("Workspace initialization must keep the revived runtime")
-    }
-
-    async fn inspect_runtime(
-        &self,
-        request: &layer3_adapter::RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
-        self.inner.inspect_runtime(request).await
-    }
-
-    async fn initialize_workspace(
-        &self,
-        runtime: &RuntimeHandle,
-        request: &layer3_adapter::wire::v4::InitializeWorkspaceRequest,
-    ) -> layer3_adapter::Result<layer3_adapter::wire::v4::InitializeWorkspaceResponse> {
-        self.requests.lock().unwrap().push(request.clone());
-        self.inner.initialize_workspace(runtime, request).await
-    }
 }
