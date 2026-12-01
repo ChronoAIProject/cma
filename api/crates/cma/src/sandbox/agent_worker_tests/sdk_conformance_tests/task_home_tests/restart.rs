@@ -18,7 +18,6 @@ struct RuntimeBoundary {
     stop_receipts: Arc<Mutex<Vec<ObservedStop>>>,
     restart_attempts: AtomicUsize,
     restart_supported: Arc<AtomicBool>,
-    close_refusal: Arc<Mutex<Option<&'static str>>>,
     replay_restart_history: bool,
     touch_sandbox_on_restart: Option<(Arc<MongoSandboxStore>, layer2_core::SandboxId)>,
     restarted_sessions: Arc<Mutex<Vec<RestartedSession>>>,
@@ -151,9 +150,6 @@ impl HostedBackend for RuntimeBoundary {
                 return Err(AdapterError::Unsupported(
                     "fixture Restart unavailable".into(),
                 ));
-            }
-            if let Some(code) = *self.close_refusal.lock().unwrap() {
-                return Err(AdapterError::Rejected(code.into()));
             }
         }
         let response = self.backend.exchange_mutation(handle, request).await?;
@@ -316,7 +312,6 @@ async fn exercise_restart(phase: &str) {
             stop_receipts: Arc::default(),
             restart_attempts: AtomicUsize::default(),
             restart_supported: Arc::new(AtomicBool::new(false)),
-            close_refusal: Arc::new(Mutex::new(None)),
             replay_restart_history: false,
             touch_sandbox_on_restart: None,
             restarted_sessions: Arc::default(),

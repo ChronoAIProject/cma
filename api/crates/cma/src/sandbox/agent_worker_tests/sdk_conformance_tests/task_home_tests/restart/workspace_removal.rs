@@ -60,7 +60,6 @@ async fn exercise_workspace_removal(segmented: bool) {
         stop_receipts: Arc::default(),
         restart_attempts: AtomicUsize::default(),
         restart_supported: Arc::new(AtomicBool::new(true)),
-        close_refusal: Arc::default(),
         replay_restart_history: false,
         touch_sandbox_on_restart: None,
         restarted_sessions: Arc::default(),
