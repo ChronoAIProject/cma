@@ -230,6 +230,7 @@ async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_
         authority
             .run(harness.store.save_agent(agent_revision, failed.clone()))
             .await
+            .unwrap()
             .unwrap();
         let workspace = harness
             .store
