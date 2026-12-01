@@ -22,6 +22,10 @@ const BASELINE_SKILLS: [(&str, &str); 2] = [
     ),
 ];
 
+pub(crate) fn reserved_skill_ids() -> impl Iterator<Item = &'static str> {
+    BASELINE_SKILLS.iter().map(|(id, _)| *id)
+}
+
 pub(crate) fn expected_home(slot: &crate::AgentSlot) -> String {
     format!("{AGENT_HOME_ROOT}/{}/home", slot.0)
 }
