@@ -1,12 +1,12 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, QuiescenceProof, RollbackCause,
+    Confirmed, OperationContext, QuiescenceEvidence, QuiescenceProof, RollbackCause,
 };
 use crate::store::transaction_terminal::GuardedTerminal;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
@@ -46,6 +46,20 @@ impl MongoSandboxPhases<'_> {
         if !proof.matches(ctx) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "rollback proof does not match current authority",
+            ));
+        }
+        if ctx.lease.op_kind == MajorOpKind::PauseSandbox
+            && mutation
+                .get_document("$set")
+                .and_then(|fields| fields.get_str("status"))
+                .is_ok_and(|status| status == "active")
+            && !matches!(
+                proof.observation(),
+                QuiescenceEvidence::RetainedRuntime { .. }
+            )
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Pause cancellation requires the original live runtime",
             ));
         }
         self.prepare_terminal(ctx, Some((cause, proof)), mutation, companion_result)
