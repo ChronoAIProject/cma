@@ -18,102 +18,7 @@ use mongodb::bson::doc;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn personal_account_authority_is_not_persisted_in_lifecycle_capabilities() {
-    use axum::{body::Body, http::Request, routing::post, Extension, Json, Router};
-    use layer1_public::AuthenticatedCaller;
-    use tower::ServiceExt;
-
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-    let db = client.database(&format!(
-        "cma_lifecycle_authority_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
-    let store = Arc::new(InMemorySandboxStore::default());
-    let profiles = Arc::new(
-        crate::store::MongoProfileStore::open(&client, db.name())
-            .await
-            .unwrap(),
-    );
-    let workspace = fixture::seed(&store).await;
-    let service = fixture::facade(store, profiles, operations.clone());
-    let _slots = service
-        .worker_slots
-        .clone()
-        .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
-        .await
-        .unwrap();
-    let auth = crate::auth::AuthState::in_memory(
-        crate::auth::AuthMode::Trusted {
-            subject: "owner".into(),
-        },
-        None,
-    )
-    .with_account_deletion_enabled(true);
-    let app = Router::new()
-        .route(
-            "/api/v1/agent-lifecycle-fixture",
-            post({
-                let service = service.clone();
-                move |AuthenticatedCaller(caller): AuthenticatedCaller,
-                      Extension(context): Extension<CallerContext>| {
-                    let service = service.clone();
-                    let workspace = workspace.id.to_string();
-                    async move {
-                        let request =
-                            request(json!({"name":"Captured authority", "workspace_id":workspace}));
-                        let result = service
-                            .create(&caller, Some(&context), None, request, "personal-lifecycle")
-                            .await;
-                        match result {
-                            Ok(receipt) => (
-                                axum::http::StatusCode::ACCEPTED,
-                                Json(json!({"id":receipt.id})),
-                            ),
-                            Err(error) => (
-                                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                                Json(json!({"error":format!("{error:?}")})),
-                            ),
-                        }
-                    }
-                }
-            }),
-        )
-        .layer(axum::middleware::from_fn_with_state(
-            auth,
-            crate::auth::attach_subject,
-        ));
-    let response = app
-        .oneshot(
-            Request::post("/api/v1/agent-lifecycle-fixture")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = response.status();
-    let body = axum::body::to_bytes(response.into_body(), 16384)
-        .await
-        .unwrap();
-    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&body));
-    let receipt: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let record = operations
-        .read_for_owner(&SubjectId::new("owner"), receipt["id"].as_str().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    let captured = serde_json::to_value(record.input.capabilities).unwrap();
-    assert!(!captured
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|value| value == "delete_own_account"));
-    assert!(captured
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|value| value == "use_own_sandboxes"));
-    db.drop().await.unwrap();
+    fixture::personal_account_authority_is_not_persisted_in_lifecycle_capabilities().await;
 }
 
 fn work(record: &crate::store::LifecycleRecord, existing: bool) -> ProvisionInput {
@@ -139,76 +44,81 @@ fn work(record: &crate::store::LifecycleRecord, existing: bool) -> ProvisionInpu
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn admitted_session_guidance_survives_retry_after_selection_is_disabled() {
+    fixture::admitted_session_guidance_survives_retry_after_selection_is_disabled().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c1b_ordinary_create_replays_composed_failure() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-    let db = client.database(&format!("cma_guidance_{}", uuid::Uuid::new_v4().simple()));
-    let store = Arc::new(InMemorySandboxStore::default());
-    let workspace = fixture::seed(&store).await;
-    let owner = fixture::context("owner");
-    let request = request(json!({
-        "name": "Guidance",
-        "workspace_id": workspace.id.as_str(),
-        "profile": {"system_prompt": "  exact owner prompt\n"},
-    }));
-    let mut first_id = None;
-    for enabled in [true, false] {
-        let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
-        let profiles = Arc::new(
-            crate::store::MongoProfileStore::open(&client, db.name())
-                .await
-                .unwrap(),
-        );
-        let service = fixture::facade(store.clone(), profiles, operations.clone())
-            .with_session_guidance(false, enabled);
-        let _slots = service
-            .worker_slots
-            .clone()
-            .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
-            .await
-            .unwrap();
-        let receipt = service
-            .create(
-                &owner.caller,
-                Some(&owner),
-                None,
-                request.clone(),
-                "guidance",
-            )
-            .await
-            .unwrap();
-        let id = first_id.get_or_insert(receipt.id.clone());
-        assert_eq!(&receipt.id, id);
-        let saved = operations
-            .read_for_owner(&owner.caller.subject, id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            saved.input.managed_agent_instructions.as_deref(),
-            Some(guidance::admission_instructions(false, true))
-        );
-        assert_eq!(
-            serde_json::to_vec(&saved.input.request).unwrap(),
-            serde_json::to_vec(&request).unwrap()
-        );
-        if !enabled {
-            let fresh = service
-                .create(&owner.caller, Some(&owner), None, request.clone(), "fresh")
+    let database = client.database(&format!(
+        "cma_c1b_plain_replay_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let operations = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
+    let (app, _slots) = fixture::creation_test_router(&database, operations.clone()).await;
+    let submit = || {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::post("/api/v1/agents")
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "plain-failure")
+                        .body(Body::from(r#"{"name":"Recorded outcome"}"#))
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
-            assert_ne!(&fresh.id, id);
-            let saved = operations
-                .read_for_owner(&owner.caller.subject, &fresh.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                saved.input.managed_agent_instructions.as_deref(),
-                Some(guidance::managed_v3())
-            );
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            (status, body)
         }
+    };
+
+    let admitted = submit().await;
+    assert_eq!(admitted.0, StatusCode::ACCEPTED);
+    let body: serde_json::Value = serde_json::from_slice(&admitted.1).unwrap();
+    let id = body["id"].as_str().unwrap();
+    let operation = operations.claim(id).await.unwrap().unwrap();
+    let lease = operation.lease().unwrap();
+    operations
+        .fail(&lease, "Synthetic provisioning failure")
+        .await
+        .unwrap();
+
+    let row = database
+        .collection::<mongodb::bson::Document>("agent_lifecycle_operations")
+        .find_one(doc! { "_id": id, "owner": "owner" })
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = row.get_document("terminal_receipt").unwrap();
+    assert_eq!(
+        receipt.get_i32("status").unwrap(),
+        i32::from(StatusCode::CONFLICT.as_u16())
+    );
+    let expected = receipt.get_binary_generic("body").unwrap();
+    for _ in 0..2 {
+        let (status, body) = submit().await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.as_ref(), expected.as_slice());
     }
-    db.drop().await.unwrap();
+    assert!(operations.claim(id).await.unwrap().is_none());
+    let stored = operations
+        .read_for_owner(&SubjectId::new("owner"), id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.status, "failed");
+    database.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -370,7 +280,7 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
     );
     let restarted = fixture::facade(
         store.clone(),
-        reopened_profiles,
+        reopened_profiles.clone(),
         reopened_operations.clone(),
     );
     let _slots = restarted
@@ -496,6 +406,9 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
         .save_workspace(revision, foreign_workspace.clone())
         .await
         .unwrap();
+    let app =
+        fixture::creation_routes(&db, store.clone(), reopened_profiles, restarted.clone()).await;
+    fixture::assert_forbidden_creation_replay(app, &request, "original").await;
     assert!(matches!(
         restarted
             .provision(&owner.caller, work(&recorded, true))
