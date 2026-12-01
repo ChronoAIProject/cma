@@ -80,6 +80,7 @@ impl ControlPlaneComposition {
             ownership.as_ref(),
             &stores.sandbox_model,
         )?;
+        workspace_service.attach_prepare_recovery_wake(workspace_admitted.clone());
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         stores
             .sandbox_model
