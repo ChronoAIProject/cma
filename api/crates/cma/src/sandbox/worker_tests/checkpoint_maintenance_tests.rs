@@ -86,7 +86,7 @@ async fn first_offline_export_waits_for_the_policy_interval_across_restart() {
             .epoch,
         1
     );
-    assert_eq!(current.work, original.work);
+    assert_eq!(current.operation_lease(), original.operation_lease());
 
     worker
         .run_once(runtime_bound + Duration::from_secs(601))

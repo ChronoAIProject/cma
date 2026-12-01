@@ -328,7 +328,7 @@ async fn background_export_records_each_receipt_while_busy_and_schedules_consume
         let current = harness.stored(&active.id).await;
         assert!(current.accepts_agent_and_workspace_admission());
         assert!(current.lifecycle.checkpoint_capture.is_none());
-        assert_eq!(current.work, active.work);
+        assert_eq!(current.operation_lease(), active.operation_lease());
     }
     let current = harness.stored(&active.id).await;
     let capture = current.lifecycle.background_checkpoint.as_ref().unwrap();
