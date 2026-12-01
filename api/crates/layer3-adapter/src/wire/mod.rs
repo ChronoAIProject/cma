@@ -203,11 +203,6 @@ pub enum RequestFrame {
     CloseAgent(FencedRequest<AgentCloseRequest>),
     CaptureAgent(AgentRef),
     Credential(CredentialFrame),
-    CredentialForReceiver {
-        receiver: crate::RuntimeStatusRequest,
-        boot_id: String,
-        credential: CredentialFrame,
-    },
     Resources,
 }
 
@@ -236,7 +231,7 @@ impl RequestFrame {
             Self::OpenAgent(_) => WireOperation::OpenAgent,
             Self::CloseAgent(_) => WireOperation::CloseAgent,
             Self::CaptureAgent(_) => WireOperation::CaptureAgent,
-            Self::Credential(_) | Self::CredentialForReceiver { .. } => WireOperation::Credential,
+            Self::Credential(_) => WireOperation::Credential,
             Self::Resources => WireOperation::Resources,
         }
     }
