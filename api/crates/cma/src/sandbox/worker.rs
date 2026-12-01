@@ -39,14 +39,11 @@ mod installing_publication;
 pub(super) mod lifecycle;
 mod provision_timing;
 mod provisioning;
-mod retirement;
-mod retirement_credentials;
+pub(crate) mod retirement;
 mod retry;
 mod scheduling;
 mod startup_hold;
 mod support;
-mod teardown;
-mod teardown_timing;
 
 pub(crate) const CREDENTIAL_ROTATION_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
@@ -121,8 +118,6 @@ pub(crate) struct SandboxWorkerDependencies {
 
 #[derive(Clone)]
 pub(crate) struct SandboxWorkerConfig {
-    pub retirement_finalizer:
-        Option<Arc<super::native_retirement_finalizer::NativeRetirementFinalizer>>,
     pub renewable_work: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
@@ -162,7 +157,6 @@ impl SandboxWorkerConfig {
         policy: Arc<dyn SandboxPolicySource>,
     ) -> Self {
         Self {
-            retirement_finalizer: None,
             renewable_work: false,
             home_policy: None,
             work_retry_policy_enabled: false,
