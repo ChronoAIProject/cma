@@ -159,7 +159,6 @@ impl StaleTurnSettlement {
             || parent.id != agent.sandbox_id
             || parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
-            || parent.in_flight_operation().is_some()
             || command.status != AgentResponseStatus::InProgress
             || command_envelope.agent_id != agent.id
             || command_envelope.command.kind() != AgentOperationKind::SendMessage

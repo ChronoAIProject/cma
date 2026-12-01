@@ -2,9 +2,10 @@
 //! The caller must still commit through the ordinary fenced publication store.
 
 use super::{AgentWorkMutation, SandboxStoreError, VersionedWorktree};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentSkillInstallStatus, AgentStatus, AgentWorkStep, SandboxEventKind,
-    TypedFailure, Worktree, WorktreeStatus,
+    Agent, AgentLogKind, AgentPreparationStage, AgentSkillInstallStatus, AgentStatus,
+    SandboxEventKind, TypedFailure, Worktree, WorktreeStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -19,10 +20,15 @@ pub fn plan_agent_log_capacity_failure(
     worktree: &Worktree,
     holder: &str,
     fence: u64,
+    stage: Option<AgentPreparationStage>,
     at: &str,
 ) -> Result<AgentWorkMutation, SandboxStoreError> {
     let stamp = seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
-    if !normal_work(current)
+    let stamp_ms = i64::try_from(stamp)
+        .ok()
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .ok_or(SandboxStoreError::Conflict)?;
+    if !normal_work(current, stage)
         || current.failure.is_some()
         || current.requested_stop_reason.is_some()
         || current.stopped_at.is_some()
@@ -31,9 +37,11 @@ pub fn plan_agent_log_capacity_failure(
         || current.work.cleanup_not_before.is_some()
         || holder.trim().is_empty()
         || fence == 0
-        || !current.work.owns(holder, fence)
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| stamp >= expires)
+        || current.operation_lease().is_none_or(|lease| {
+            lease.owner_member != holder
+                || lease.op_fence != fence
+                || lease.phase != OpExecPhase::Executing
+                || stamp_ms >= lease.lease_until_ms
         })
         || seconds_from_rfc3339(&current.updated_at).is_none_or(|updated| updated > stamp)
         || seconds_from_rfc3339(&current.work.ready_at).is_none_or(|ready| ready > stamp)
@@ -63,9 +71,7 @@ pub fn plan_agent_log_capacity_failure(
             *first = settled;
         }
     }
-    next.work
-        .advance(holder, fence, AgentWorkStep::None, at.into())
-        .map_err(|_| SandboxStoreError::Conflict)?;
+    next.work.settle(at.into());
     if let Some(skill) = next
         .work
         .live_skills
@@ -115,9 +121,12 @@ pub fn plan_agent_log_capacity_failure(
             from: current.status,
             to: AgentStatus::Failed,
         }),
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: current.work.step,
-            failure,
+        agent_logs: vec![match stage {
+            Some(stage) => AgentLogKind::InitialPreparationFailed { stage, failure },
+            None => AgentLogKind::StatusChanged {
+                from: current.status,
+                to: AgentStatus::Failed,
+            },
         }],
     })
 }
@@ -138,34 +147,33 @@ pub(super) fn validate_failure(
         return None;
     }
     Some((|| {
-        if current.work.step == AgentWorkStep::InstallSkill {
+        if current
+            .work
+            .live_skills
+            .last()
+            .is_some_and(|skill| skill.status == AgentSkillInstallStatus::Pending)
+        {
             if worktree.status != WorktreeStatus::Ready
                 || current
                     .ready_at
                     .as_deref()
                     .and_then(seconds_from_rfc3339)
                     .is_none()
-                || current
-                    .work
-                    .live_skills
-                    .last()
-                    .is_none_or(|skill| skill.status != AgentSkillInstallStatus::Pending)
             {
                 return Err(SandboxStoreError::Conflict);
             }
-        } else {
-            super::agent_work_transition_validation::validate_position(current, worktree, false)?;
         }
-        super::agent_work_evidence_validation::validate_histories(
-            current,
-            &mutation.agent,
-            &mutation.appended_at,
-        )?;
+        let stage = match mutation.agent_logs.as_slice() {
+            [AgentLogKind::InitialPreparationFailed { stage, .. }] => Some(*stage),
+            [AgentLogKind::StatusChanged { .. }] => None,
+            _ => return Err(SandboxStoreError::Conflict),
+        };
         let expected = plan_agent_log_capacity_failure(
             current,
             worktree,
             &mutation.holder,
             mutation.fence,
+            stage,
             &mutation.appended_at,
         )?;
         if mutation.agent != expected.agent
@@ -186,21 +194,10 @@ pub(super) fn validate_failure(
     })())
 }
 
-fn normal_work(agent: &Agent) -> bool {
-    match agent.work.step {
-        AgentWorkStep::WaitForWorkspace
-        | AgentWorkStep::AddWorktree
-        | AgentWorkStep::MaterializeHome
-        | AgentWorkStep::OpenConversation
-        | AgentWorkStep::PublishReady => agent.status == AgentStatus::Starting,
-        AgentWorkStep::InstallSkill => {
-            agent.status == AgentStatus::Ready && agent.conversation.active_turn.is_none()
-        }
-        AgentWorkStep::PublishConnection => matches!(
-            agent.status,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-        ),
-        AgentWorkStep::DispatchFirstMessage => matches!(
+fn normal_work(agent: &Agent, stage: Option<AgentPreparationStage>) -> bool {
+    match (agent.operation_lease().map(|lease| lease.op_kind), stage) {
+        (Some(MajorOpKind::StartAgent), Some(_)) => agent.status == AgentStatus::Starting,
+        (Some(MajorOpKind::Turn), None) => matches!(
             agent.status,
             AgentStatus::Ready
                 | AgentStatus::Working
