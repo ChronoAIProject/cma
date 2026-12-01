@@ -191,6 +191,14 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
     assert_eq!(revive.op_fence, pause.op_fence + 1);
     assert_ne!(revive.op_id, pause.op_id);
     assert_eq!(
+        value.lifecycle.interruption,
+        Some(SandboxInterruption {
+            cause: SandboxInterruptionCause::RuntimeUnavailable,
+            detected_at: NOW.into(),
+            memory_limit_mib: value.profile.content.memory_mib,
+        })
+    );
+    assert_eq!(
         value.lifecycle.suspended_runtime.as_deref(),
         Some(&source_binding)
     );

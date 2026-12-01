@@ -2,8 +2,9 @@
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
-    Agent, Sandbox, SandboxModelError, SandboxRecoveryPause, SandboxReviveFailureClass,
-    SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
+    Agent, Sandbox, SandboxInterruption, SandboxInterruptionCause, SandboxModelError,
+    SandboxRecoveryPause, SandboxReviveFailureClass, SandboxRotationIdentity, SandboxStatus,
+    SandboxWorkState,
 };
 
 impl Sandbox {
@@ -79,6 +80,11 @@ impl Sandbox {
             *self = next;
             return Ok(());
         }
+        next.lifecycle.interruption = Some(SandboxInterruption {
+            cause: SandboxInterruptionCause::RuntimeUnavailable,
+            detected_at: at.clone(),
+            memory_limit_mib: self.profile.content.memory_mib,
+        });
         if self.runtime_loss_retains_home() {
             if retain_runtime {
                 // Preserve storage-owning authority until the old incarnation is quiescent.
