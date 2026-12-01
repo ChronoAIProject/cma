@@ -400,29 +400,38 @@ mod outbox_mongo_tests {
         let workers = Workers::new();
         let activity = workers.get("outbox");
         let mut shutdown = ShutdownCoordinator::new();
-        let mut registrations = 0;
-        ControlPlaneComposition::register_outbox_worker(&mut shutdown, |signal| {
-            registrations += 1;
-            OutboxWorker::spawn_with_delayed_patrol(
-                OutboxDependencies {
-                    store: OutboxDebtStore::new(&db),
-                    routing,
-                    wake: outbox_wake,
-                    retirement_wake: Arc::new(Notify::new()),
-                    activity: activity.clone(),
-                    credentials: None,
-                    channels: None,
-                    home_release: HomeRelease::new(
-                        Arc::new(NoProviderEffects),
-                        Arc::new(NoProviderEffects),
-                    ),
-                },
-                signal,
-                Instant::now() + Duration::from_secs(60),
-            )
+        let mut outbox = Some(OutboxDependencies {
+            store: OutboxDebtStore::new(&db),
+            routing,
+            wake: outbox_wake,
+            retirement_wake: Arc::new(Notify::new()),
+            activity: activity.clone(),
+            credentials: None,
+            channels: None,
+            home_release: HomeRelease::new(
+                Arc::new(NoProviderEffects),
+                Arc::new(NoProviderEffects),
+            ),
+        });
+        let first_patrol = Instant::now() + Duration::from_secs(60);
+        ControlPlaneComposition::register_outbox_worker(
+            &mut outbox,
+            &mut shutdown,
+            |dependencies, signal| {
+                OutboxWorker::spawn_with_delayed_patrol(dependencies, signal, first_patrol)
+            },
+        );
+        assert!(outbox.is_none());
+        ControlPlaneComposition::register_outbox_worker(&mut outbox, &mut shutdown, |_, _| {
+            panic!("the generation already registered its outbox worker")
         });
         assert!(rows.find_one(doc! {"_id": &debt}).await.unwrap().is_none());
         session.commit_transaction().await.unwrap();
+        assert!(rows
+            .find_one(doc! {"_id": &debt, "status": "pending"})
+            .await
+            .unwrap()
+            .is_some());
         wake.committed(&sandbox, WorkKind::Outbox);
         let observed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -440,7 +449,6 @@ mod outbox_mongo_tests {
         let incomplete = shutdown.drain().await;
         db.drop().await.unwrap();
 
-        assert_eq!(registrations, 1);
         assert_eq!(incomplete, 0);
         assert_eq!(activity.snapshot().state, "stopped");
         let row = observed.expect("post-commit wake processed the debt before patrol");
