@@ -183,6 +183,33 @@ pub(super) async fn open(
 }
 
 #[tokio::test]
+async fn v4_hosted_open_reply_can_pause_after_the_effect_settles() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+        .await
+        .unwrap();
+    let rt_op_id = state::digest(b"fixture-open-paused");
+    let (committed, release) = backend.pause_open_agent_complete_reply(&handle, &rt_op_id);
+    let runtime = handle.clone();
+    let opening = tokio::spawn(async move { open(&adapter, &runtime, &receiver, "paused").await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), committed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(backend
+        .snapshot(&handle)
+        .await
+        .unwrap()
+        .agents
+        .contains_key(&AgentSlot::new("paused")));
+    assert!(!opening.is_finished());
+    release.send(()).unwrap();
+    let (opened, _) = opening.await.unwrap();
+    assert_eq!(opened.agent_id, AgentSlot::new("paused"));
+}
+
+#[tokio::test]
 async fn v4_hosted_reopen_keeps_per_agent_results() {
     let (adapter, backend, handle, receiver) = fixture().await;
     let bootstrap = adapter
