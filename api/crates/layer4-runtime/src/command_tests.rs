@@ -358,42 +358,6 @@ async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_check
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn recovered_setup_accepts_proven_exit_in_the_runtime_namespace() {
-    let root = root("private-writer-namespace");
-    let config = crate::config::RuntimeConfig::for_test(root.clone());
-    let operation = "c".repeat(64);
-    let checkout = root
-        .join(".cma/staging")
-        .join(&operation)
-        .join("checkout/project");
-    std::fs::create_dir_all(&checkout).unwrap();
-    let writer = tokio::process::Command::new("/bin/sh")
-        .args(["-c", "printf done > held"])
-        .current_dir(&checkout)
-        .status()
-        .await
-        .unwrap();
-    assert!(writer.success());
-    let (mut sibling, identity) = setup_sibling();
-    let result = crate::install::join_workspace_setup_with_writers(
-        &config,
-        &operation,
-        &checkout,
-        std::future::ready(vec![identity]),
-    )
-    .await;
-    if std::process::id() == 1 {
-        result.unwrap();
-    } else {
-        assert_eq!(result.unwrap_err().code, "command_writer_unconfirmed");
-    }
-    assert!(sibling.try_wait().unwrap().is_none());
-    sibling.kill().await.unwrap();
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn workspace_setup_accepts_a_verified_sibling_started_during_setup() {
     let root = root("late-setup-sibling");
     let config = crate::config::RuntimeConfig::for_test(root.clone());
     let operation = "9".repeat(64);
@@ -429,10 +393,25 @@ async fn workspace_setup_accepts_a_verified_sibling_started_during_setup() {
         let (sibling, identity) = setup_sibling();
         publish_sibling.send(identity).unwrap();
         std::fs::write(checkout.join("setup-release"), []).unwrap();
-        sibling
+        (sibling, identity)
     };
-    let (result, mut sibling) = tokio::join!(task, launch);
+    let (result, (mut sibling, identity)) = tokio::join!(task, launch);
     assert_eq!(result.unwrap().len(), 1);
+
+    // The completed setup has left the live registry. Recover from namespace
+    // evidence while the independently admitted sibling remains alive.
+    let result = crate::install::join_workspace_setup_with_writers(
+        &config,
+        &operation,
+        &checkout,
+        std::future::ready(vec![identity]),
+    )
+    .await;
+    if std::process::id() == 1 {
+        result.unwrap();
+    } else {
+        assert_eq!(result.unwrap_err().code, "command_writer_unconfirmed");
+    }
     assert!(sibling.try_wait().unwrap().is_none());
     sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
