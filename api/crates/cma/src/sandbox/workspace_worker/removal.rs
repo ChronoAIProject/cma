@@ -120,8 +120,8 @@ mod removal_fixture {
     use layer3_adapter::wire::v4::{InitializeWorkspaceRequest, InitializeWorkspaceResponse};
     use layer3_adapter::{
         AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
-        ResourceReading, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, SandboxAdapter,
-        SandboxSpec,
+        InspectionAdmission, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
+        RuntimeInspection, RuntimeObservation, SandboxAdapter, SandboxSpec,
     };
     use std::sync::{Arc, Mutex};
 
@@ -142,11 +142,16 @@ mod removal_fixture {
             panic!("Workspace worker provisioned a runtime")
         }
 
-        async fn inspect_runtime(
+        async fn runtime_inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+            self.adapter.runtime_inventory().await
+        }
+
+        async fn inspect_runtime_after(
             &self,
             request: &RuntimeAdoptionRequest,
+            admission: &InspectionAdmission,
         ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
-            self.adapter.inspect_runtime(request).await
+            self.adapter.inspect_runtime_after(request, admission).await
         }
 
         async fn initialize_workspace(
