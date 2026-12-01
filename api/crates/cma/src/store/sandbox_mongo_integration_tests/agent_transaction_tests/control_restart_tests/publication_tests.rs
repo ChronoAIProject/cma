@@ -8,7 +8,8 @@ use layer2_core::agent_ownership::{
     Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, AgentCommandWorker, AgentResponseStatus, CommandFailureCode,
+    AgentCommandStore, AgentCommandWorker, AgentCommandWorkerStore, AgentResponseStatus,
+    CommandFailureCode,
 };
 use layer2_core::sandbox::store::owner_restart_ready;
 use layer2_core::sandbox::{
