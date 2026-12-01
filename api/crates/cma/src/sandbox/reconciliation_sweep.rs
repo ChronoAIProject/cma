@@ -287,7 +287,17 @@ impl Sweep {
             }
             Phase::Runtimes => {
                 if let Some(observed) = self.inventory.get(self.runtime_index) {
-                    let held = reconciler.binding_holds.protects_runtime(observed);
+                    let durably_held = if view.is_some() {
+                        self.orphan_custody
+                            .as_ref()
+                            .ok_or_else(|| {
+                                corrupt("orphan runtime scan requires complete durable custody")
+                            })?
+                            .protects_runtime(observed)
+                    } else {
+                        false
+                    };
+                    let held = durably_held || reconciler.binding_holds.protects_runtime(observed);
                     if !held {
                         reconciler.reconcile_runtime(observed).await?;
                     }
@@ -375,6 +385,12 @@ mod b6_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn nonleader_never_reclaims_orphan_after_partial_scan() {
         super::tests::policy_tests::nonleader_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn rank_zero_preserves_runtime_alias_custodied_by_another_replica() {
+        super::tests::cadence_tests::mongo_foreign_runtime_alias().await;
     }
 
     #[tokio::test]

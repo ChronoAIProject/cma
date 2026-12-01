@@ -309,3 +309,126 @@ fn successor_discards_incomplete_global_custody() {
     sweep.reset_orphan_inventory(false);
     assert_eq!(sweep.phase, Phase::PlatformSpend);
 }
+
+pub(in crate::sandbox::reconciliation::sweep) async fn two_replicas(
+    db: &mongodb::Database,
+) -> (
+    crate::agent_manager::shard_router::DispatchRouting,
+    crate::agent_manager::shard_router::DispatchRouting,
+) {
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+    use tokio::time::Instant;
+
+    let persisted = Arc::new(
+        MongoAgentOwnership::open(db.client(), db.name())
+            .await
+            .unwrap(),
+    );
+    let member = |instance_id: &str| Member {
+        instance_id: instance_id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "https://example.invalid".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 8,
+    };
+    let follower = OwnershipCoordinator::register(persisted.clone(), member("fixture-b"))
+        .await
+        .unwrap();
+    let leader = OwnershipCoordinator::register(persisted, member("fixture-a"))
+        .await
+        .unwrap();
+    follower.maintain().await.unwrap();
+    let route = |coordinator: Arc<OwnershipCoordinator>| {
+        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+        let confirmed = coordinator.subscribe_membership().borrow().clone();
+        router
+            .replace_membership(&confirmed, Instant::now())
+            .unwrap();
+        DispatchRouting::new(coordinator, router)
+    };
+    (route(leader), route(follower))
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_alias() {
+    use super::fixtures::mongo::{contains_runtime, finish, reconciler, traced_mongo};
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox_shard_id;
+    use mongodb::bson::{doc, Document};
+
+    let (db, store, _) = traced_mongo().await;
+    let (leader_routing, follower_routing) = two_replicas(&db).await;
+    let leader_view = leader_routing.snapshot(Instant::now()).unwrap();
+    let follower_view = follower_routing.snapshot(Instant::now()).unwrap();
+    assert!(leader_view.is_rank_zero());
+    assert!(!follower_view.is_rank_zero());
+    let index = (0..128)
+        .find(|index| {
+            let id = sandbox(*index).id;
+            follower_view
+                .my_assigned_buckets()
+                .binary_search(&sandbox_shard_id(id.as_str()))
+                .is_ok()
+        })
+        .expect("fixture needs a foreign Sandbox shard");
+    let mut owner = super::policy_tests::active(index, false);
+    let shard = sandbox_shard_id(owner.id.as_str());
+    assert!(leader_view
+        .my_assigned_buckets()
+        .binary_search(&shard)
+        .is_err());
+
+    let store = Arc::new(store);
+    let (leader, alias) = reconciler(store.clone(), leader_routing, true).await;
+    let control = leader
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "sbx_true_orphan".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    owner.runtime.as_mut().unwrap().runtime_id = alias.as_str().into();
+    store.create_sandbox(owner.clone()).await.unwrap();
+    db.collection::<Document>("sandboxes")
+        .update_one(
+            doc! {"_id": owner.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(shard)}},
+        )
+        .await
+        .unwrap();
+
+    let follower = SandboxReconciler::new(
+        store.clone(),
+        leader.adapter.clone(),
+        leader.policy.clone(),
+        "test".into(),
+    )
+    .with_dispatch_routing(follower_routing, store.clone(), true);
+    let advertised = leader
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.handle == alias)
+        .unwrap();
+    assert_ne!(advertised.sandbox_id, owner.id.as_str());
+    drop(
+        follower
+            .binding_holds
+            .begin(&owner, std::slice::from_ref(&advertised))
+            .unwrap(),
+    );
+    assert!(follower.binding_holds.protects_runtime(&advertised));
+    assert!(!leader.binding_holds.protects_runtime(&advertised));
+
+    finish(&leader).await;
+    assert!(contains_runtime(&leader, &alias).await);
+    assert!(!contains_runtime(&leader, &control).await);
+    assert_eq!(store.get_sandbox(&owner.id).await.unwrap(), Some(owner));
+    db.drop().await.unwrap();
+}

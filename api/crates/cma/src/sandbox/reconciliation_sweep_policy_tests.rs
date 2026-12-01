@@ -236,7 +236,10 @@ async fn platform_spend_is_evaluated_even_when_an_earlier_sweep_phase_keeps_fail
 }
 
 /// An Active, bound copy of a fixture candidate, valid for the pause store.
-fn active(index: usize, always_on: bool) -> layer2_core::sandbox::Sandbox {
+pub(in crate::sandbox::reconciliation::sweep) fn active(
+    index: usize,
+    always_on: bool,
+) -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{
         RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
         SandboxWorkStep,
@@ -328,42 +331,11 @@ async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_
 
 pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
     use super::fixtures::mongo::*;
-    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
-    use crate::store::agent_ownership::MongoAgentOwnership;
-    use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
     use mongodb::bson::{doc, Document};
     use tokio::time::Instant;
 
     let (db, store, queries) = traced_mongo().await;
-    let persisted = Arc::new(
-        MongoAgentOwnership::open(db.client(), db.name())
-            .await
-            .unwrap(),
-    );
-    let member = |instance_id: &str| Member {
-        instance_id: instance_id.into(),
-        protocol: PROTOCOL_VERSION,
-        relay_address: "https://example.invalid".into(),
-        expires_at_ms: 0,
-        draining: false,
-        owned_agents: 0,
-        max_owned_agents: 8,
-    };
-    let leader = OwnershipCoordinator::register(persisted.clone(), member("fixture-a"))
-        .await
-        .unwrap();
-    let follower = OwnershipCoordinator::register(persisted, member("fixture-b"))
-        .await
-        .unwrap();
-    let route = |coordinator: Arc<OwnershipCoordinator>| {
-        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
-        let confirmed = coordinator.subscribe_membership().borrow().clone();
-        router
-            .replace_membership(&confirmed, Instant::now())
-            .unwrap();
-        DispatchRouting::new(coordinator, router)
-    };
-    let routing = route(follower);
+    let (leader_routing, routing) = super::cadence_tests::two_replicas(&db).await;
     let view = routing.snapshot(Instant::now()).unwrap();
     assert!(!view.is_rank_zero());
     let owned = view.my_assigned_buckets();
@@ -413,7 +385,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
         0
     );
 
-    let routing = route(leader);
+    let routing = leader_routing;
     assert!(routing.snapshot(Instant::now()).unwrap().is_rank_zero());
     let control = SandboxReconciler::new(
         store.clone(),
