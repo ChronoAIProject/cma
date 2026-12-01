@@ -14,6 +14,15 @@ use crate::sandbox::worker::fenced_timeout::PhaseBError;
 use layer3_adapter::AdapterError;
 
 impl SandboxWorker {
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn quiesce_unpublished_runtime_for_test(
+        &self,
+        claim: Sandbox,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.quiesce_unpublished_runtime(claim, now).await
+    }
+
     pub(super) async fn lifecycle_agents(
         &self,
         sandbox: &Sandbox,
