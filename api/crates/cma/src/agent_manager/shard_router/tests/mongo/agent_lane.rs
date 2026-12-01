@@ -44,7 +44,7 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
             let mut workspace =
                 pending_workspace(&sandbox, &format!("workspace-{parent_id}"), due_at);
             workspace.status = WorkspaceStatus::Ready;
-            workspace.work = WorkspaceWorkState::settled(due_at.into());
+            workspace.work = WorkspaceWorkState::new(due_at.into());
             workspace.ready_at = Some(due_at.into());
             workspace.resolved_commit = Some("a".repeat(40));
             test.store
