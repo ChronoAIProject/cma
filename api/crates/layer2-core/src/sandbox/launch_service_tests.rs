@@ -23,16 +23,6 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
         ("create", Capability::CreateSandbox),
     ] {
         let failed = admit_failed(&store, suffix, &format!("launch-{suffix}"), |_| {}).await;
-        let runtime = failed.runtime.clone();
-        let identity = (
-            failed.id.clone(),
-            failed.owner.clone(),
-            failed.name.clone(),
-            failed.origin.clone(),
-            failed.profile.clone(),
-            failed.credential.clone(),
-            failed.lifecycle.clone(),
-        );
         let outcome = service
             .repair_service_grant_for_launch(
                 &caller("owner", [capability]),
@@ -46,32 +36,19 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
             outcome.disposition,
             SandboxLaunchCommandDisposition::Scheduled
         );
-        assert_eq!(outcome.sandbox.status, SandboxStatus::Provisioning);
-        assert_eq!(outcome.sandbox.failure, None);
-        assert_eq!(outcome.sandbox.runtime, runtime);
         let lease = outcome.sandbox.operation_lease().unwrap();
         failed
             .validate_operation_successor(lease, MajorOpKind::ProvisionSandbox)
             .unwrap();
         assert_eq!(lease.phase, OpExecPhase::Executing);
-        assert_eq!(outcome.sandbox.work.execution, failed.work.execution);
-        assert_eq!(outcome.sandbox.work.attempts, 0);
-        assert_eq!(outcome.sandbox.work.lease, None);
-        assert_eq!(outcome.sandbox.revision, failed.revision + 1);
-        let mut lifecycle = outcome.sandbox.lifecycle.clone();
-        lifecycle.op_lease = failed.operation_lease().cloned();
-        assert_eq!(
-            (
-                outcome.sandbox.id.clone(),
-                outcome.sandbox.owner.clone(),
-                outcome.sandbox.name.clone(),
-                outcome.sandbox.origin.clone(),
-                outcome.sandbox.profile.clone(),
-                outcome.sandbox.credential.clone(),
-                lifecycle,
-            ),
-            identity
-        );
+        let mut expected = failed;
+        expected.status = SandboxStatus::Provisioning;
+        expected.failure = None;
+        expected.revision += 1;
+        expected.updated_at.clone_from(&outcome.sandbox.updated_at);
+        expected.work.ready_at.clone_from(&expected.updated_at);
+        expected.hydrate_operation_lease(Some(lease.clone()));
+        assert_eq!(outcome.sandbox, expected);
     }
 }
 
