@@ -56,7 +56,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
         options.app_name = Some(database.clone());
         let client = Client::with_options(options).unwrap();
         let db = client.database(&database);
-        let mut profiles = MongoProfileStore::open(&client, &database).await.unwrap();
+        let profiles = MongoProfileStore::open(&client, &database).await.unwrap();
         profiles
             .seed_default_profiles(
                 &DefaultProfileSpec {
