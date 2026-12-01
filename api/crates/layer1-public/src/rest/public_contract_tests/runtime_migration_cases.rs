@@ -1,11 +1,12 @@
 //! Operator contracts use a real retained-home admission and its exact HTTP replay.
 use super::{Corpus, Scenario};
 use crate::rest::admin::{runtime_migration::CustomRuntimeMigrationRequest, tests};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{
     RuntimeActivityVerifier, RuntimeMigrationIdentity, Sandbox,
     SandboxCustomRuntimeMigrationService, SandboxCustomRuntimeOrigin, SandboxHome,
-    SandboxModelError, SandboxNativePool,
+    SandboxNativePool, SandboxStatus,
 };
 use layer2_core::{Authorization, Capability, SandboxId};
 use std::sync::Arc;
@@ -107,15 +108,25 @@ fn paused(command: &CustomRuntimeMigrationRequest) -> Sandbox {
     binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     binding.boot_id = Some("b".repeat(32));
     sandbox.validate().unwrap();
-    sandbox.begin_pause(NOW.into(), None).unwrap();
-    for transition in [
-        Sandbox::complete_lifecycle_persistent_pause,
-        Sandbox::complete_lifecycle_agent_pause,
-        Sandbox::complete_lifecycle_runtime_suspension,
-        Sandbox::publish_lifecycle_paused,
-    ] {
-        pause_step(&mut sandbox, transition);
-    }
+    let admitted_at_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let pause = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "contract-runtime-migration-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "contract".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
+    sandbox
+        .begin_pause(NOW.into(), None, pause.clone())
+        .unwrap();
+    sandbox
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, NOW.into())
+        .unwrap();
+    assert_eq!(sandbox.status, SandboxStatus::Paused);
+    assert_eq!(sandbox.operation_lease(), Some(&pause));
+    assert!(sandbox.in_flight_operation().is_none());
     sandbox.revision = 1;
     sandbox.validate().unwrap();
     assert_eq!(
@@ -124,17 +135,6 @@ fn paused(command: &CustomRuntimeMigrationRequest) -> Sandbox {
     );
     assert_eq!(sandbox.revision, command.expected_current_revision);
     sandbox
-}
-
-fn pause_step(
-    sandbox: &mut Sandbox,
-    transition: fn(&mut Sandbox, &str, u64, String) -> Result<(), SandboxModelError>,
-) {
-    let fence = sandbox
-        .work
-        .claim("contract".into(), NOW, "2026-09-05T01:00:00Z".into())
-        .unwrap();
-    transition(sandbox, "contract", fence, NOW.into()).unwrap();
 }
 
 struct UnavailableObservation;

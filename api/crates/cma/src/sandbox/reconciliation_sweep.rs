@@ -383,7 +383,7 @@ fn terminal_retired_without_binding(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Retired
         && sandbox.runtime.is_none()
         && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none()
         && !sandbox.requires_runtime_loss_recovery()
         && sandbox.lifecycle.home.as_ref().is_none_or(|home| {
             home.released

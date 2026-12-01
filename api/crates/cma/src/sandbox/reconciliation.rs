@@ -213,7 +213,7 @@ impl SandboxReconciler {
                     SandboxStatus::Paused | SandboxStatus::Retiring | SandboxStatus::Retired
                 )
                 && current.lifecycle.runtime_provision.is_none()
-                && current.lifecycle.operation.is_none()
+                && current.in_flight_operation().is_none()
                 && current.lifecycle.checkpoint_capture.is_none();
             if current
                 .lifecycle

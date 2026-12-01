@@ -1,8 +1,5 @@
 use std::sync::Arc;
 
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentWorkMutation, AgentWorkerStore,
-};
 use layer2_core::sandbox::{
     AgentUpdateRecorder, DurableAgentUpdateRecorder, Worktree, WorktreeStatus,
 };
@@ -29,14 +26,31 @@ fn chunk(content: &str) -> ConversationUpdate {
 pub(super) async fn publish_legacy_connection(store: &MongoSandboxStore, id: &AgentId) {
     let previous = store.agent_message_checkpoint(id).await.unwrap().unwrap();
     let current = store.get_agent(id).await.unwrap().unwrap();
-    publish_connection(store, id).await;
+    // Seed the legacy publication that predates retained connection attachment.
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let entry = crate::store::agent_log::append_in_transaction(
+        store,
+        &mut session,
+        id,
+        NOW.into(),
+        retained_connection_publication(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
     let published = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(entry.seq, current.conversation.last_seq + 1);
+    assert_eq!(published.conversation.last_seq, entry.seq);
     assert_eq!(
         store.agent_message_checkpoint(id).await.unwrap(),
         previous.advance(&current, &published)
     );
     // Preserve the exact old v1 sidecar to reproduce an already-stranded fixture.
-    store
+    let restored = store
         .agents
         .update_one(
             doc! { "_id": id.as_str() },
@@ -46,42 +60,7 @@ pub(super) async fn publish_legacy_connection(store: &MongoSandboxStore, id: &Ag
         )
         .await
         .unwrap();
-}
-
-pub(super) async fn publish_connection(store: &MongoSandboxStore, id: &AgentId) {
-    let current = store.get_agent(id).await.unwrap().unwrap();
-    store
-        .schedule_agent_connection_recovery(
-            AgentConnectionRecoveryCandidate::from_agent(&current)
-                .unwrap()
-                .restart_request(NOW.into()),
-        )
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_agent_work(id, "reconnector", NOW.into(), "2999-01-01T00:00:00Z".into())
-        .await
-        .unwrap()
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut next = claimed.clone();
-    next.work.settle(NOW.into());
-    next.revision += 1;
-    next.conversation.last_seq += 1;
-    next.updated_at = NOW.into();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "reconnector".into(),
-            fence,
-            agent: next,
-            worktree: None,
-            appended_at: NOW.into(),
-            sandbox_event: None,
-            agent_logs: vec![retained_connection_publication()],
-        })
-        .await
-        .unwrap();
+    assert_eq!(restored.matched_count, 1);
 }
 
 pub(super) async fn working_with_worktree(store: &MongoSandboxStore, id: &str) -> Agent {

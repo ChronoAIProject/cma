@@ -4,7 +4,7 @@ use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_match
 use super::{records, ApplyError, Change};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -272,69 +272,82 @@ impl MongoSandboxStore {
         &self,
         session: &mut ClientSession,
         previous: &Sandbox,
+        row: &Document,
         next: &Sandbox,
         lease: &ActiveOpLease,
-        fields: Document,
+        mut fields: Document,
     ) -> Result<(), RetainedApplyError> {
         let lease_document =
             bson::serialize_to_document(lease).map_err(|error| corrupt(error.to_string()))?;
-        match preempt_with_fence(
-            &self.sandboxes,
-            session,
-            next.id.as_str(),
-            lease_document,
+        fields.insert("op_lease", lease_document);
+        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let predicate = lifecycle_admission_filter(
+            previous.id.as_str(),
+            previous.operation_lease().map(|lease| lease.op_fence),
+            previous.status.as_str(),
             doc! {
-                "$set": fields,
-                "$unset": {
-                    "op_retry_at_ms": "",
-                    "op_rollback_cause": "",
-                    "op_committed_phase": "",
-                    "op_revive_dispatch": "",
-                    "op_revive_receipt_sha256": "",
-                    "op_revive_rollback_sha256": "",
-                    "op_revive_rollback_suspend_permit": "",
-                    "op_runtime_transition_permit": "",
-                    "op_pause_receipt_sha256": "",
-                },
+                "owner": previous.owner.as_str(),
+                "revision": signed(previous.revision, "predecessor revision").map_err(corrupt)?,
+                "op_lease": row.get("op_lease").cloned().unwrap_or(Bson::Null),
+                "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+                "channel_reuse_cleanup_execution": { "$exists": false },
+                "$expr": { "$and": [
+                    { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
+                    { "$lte": [lease.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, lease_ms] }] },
+                ] },
             },
         )
-        .await
-        .map_err(guarded_error)?
-        {
-            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
-                crate::store::sandbox_usage::save::record_saved(
-                    self,
-                    session,
-                    next,
-                    previous.revision,
-                )
-                .await?;
-                crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    session,
-                    &next.id,
-                    next.updated_at.clone(),
-                    SandboxEventKind::StatusChanged {
-                        from: previous.status,
-                        to: next.status,
+        .map_err(guarded_error)?;
+        let predicate = crate::store::work_publication::sandbox(predicate, previous.id.as_str())
+            .map_err(RetainedApplyError::Domain)?;
+        let advanced = self
+            .sandboxes
+            .update_one(
+                crate::store::work_schema::query(predicate),
+                doc! {
+                    "$set": fields,
+                    "$unset": {
+                        "op_retry_at_ms": "",
+                        "op_rollback_cause": "",
+                        "op_committed_phase": "",
+                        "op_revive_dispatch": "",
+                        "op_revive_receipt_sha256": "",
+                        "op_revive_rollback_sha256": "",
+                        "op_revive_rollback_suspend_permit": "",
+                        "op_runtime_transition_permit": "",
+                        "op_pause_receipt_sha256": "",
                     },
-                )
-                .await?;
-                tracing::debug!(
-                    sandbox_id = %next.id,
-                    operation_id = %lease.op_id,
-                    operation = ?lease.op_kind,
-                    fence,
-                    generation = next.lifecycle.runtime_generation_high_water,
-                    "staged retained Sandbox operation"
-                );
-                Ok(())
-            }
-            PreemptionOutcome::Applied { .. } => Err(corrupt(
-                "retained operation fence disagrees with admission".into(),
-            )),
-            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
+                },
+            )
+            .session(&mut *session)
+            .await
+            .map_err(RetainedApplyError::Driver)?;
+        if advanced.matched_count != 1 {
+            return Err(conflict());
         }
+        crate::store::sandbox_usage::save::record_saved(self, session, next, previous.revision)
+            .await?;
+        sandbox_events::append_in_transaction(
+            self,
+            session,
+            &next.id,
+            next.updated_at.clone(),
+            SandboxEventKind::StatusChanged {
+                from: previous.status,
+                to: next.status,
+            },
+        )
+        .await?;
+        tracing::debug!(
+            sandbox_id = %next.id,
+            operation_id = %lease.op_id,
+            operation = ?lease.op_kind,
+            fence = lease.op_fence,
+            generation = next.lifecycle.runtime_generation_high_water,
+            "staged retained Sandbox operation"
+        );
+        Ok(())
     }
 }
 
@@ -387,6 +400,12 @@ pub(super) fn retained_operation_fields(
     if epoch == 0
         || row
             .get("owner_epoch")
+            .filter(|value| {
+                **value != Bson::Null
+                    || row
+                        .get("op_lease")
+                        .is_some_and(|lease| lease != &Bson::Null)
+            })
             .is_some_and(|value| !numeric_matches(value, epoch))
     {
         return Err(conflict());

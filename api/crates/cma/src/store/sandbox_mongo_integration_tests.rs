@@ -15,8 +15,7 @@ use layer2_core::profiles::{
     WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
 use layer2_core::sandbox::store::{
-    AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentConnectionRecoveryCause,
-    AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest, AgentControlResult,
+    AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentControlResult,
     AgentControlStore, AgentControlStoreError, AgentControlTarget, AgentConversationMutation,
     AgentConversationStore, AgentDeleteRequest, AgentLogStore, AgentStopRequest, AgentStore,
     AgentWorkMutation, AgentWorkerStore, PageRequest, SandboxAdmission, SandboxAdmissionName,

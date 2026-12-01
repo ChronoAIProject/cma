@@ -335,31 +335,12 @@ impl MongoSandboxStore {
         at: &str,
         segmented: bool,
     ) -> Result<u64, ApplyError> {
-        let prior = row
-            .get("op_lease")
-            .filter(|value| **value != Bson::Null)
-            .map(|value| bson::deserialize_from_bson::<ActiveOpLease>(value.clone()))
-            .transpose()
-            .map_err(|error| corrupt(error.to_string()))?;
         let publication = match pause.op_kind {
             MajorOpKind::PauseSandbox => RetainedAgentPublication::PauseAdmission,
             MajorOpKind::UpdateSandboxImage => RetainedAgentPublication::UpdateAdmission,
             _ => return Err(conflict()),
         };
-        let duration =
-            i64::try_from(pause.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
-        let admitted_at = pause
-            .deadline_at_ms
-            .checked_sub(duration)
-            .ok_or_else(conflict)?;
-        let op = ActiveOpLease::successor(
-            prior.as_ref(),
-            pause.op_id.clone(),
-            pause.op_kind,
-            pause.owner_member.clone(),
-            admitted_at,
-        )
-        .ok_or_else(conflict)?;
+        let op = paused_agent_successor(row, pause)?;
         let child = previous.id.as_str();
         let lease = bson::serialize_to_document(&op).map_err(|error| corrupt(error.to_string()))?;
         let write = preempt_with_fence(&self.agents, session, child, lease, doc! {"$set": {}})
@@ -374,10 +355,12 @@ impl MongoSandboxStore {
                     current_lease
                         .insert("op_fence", signed(fence, "Agent fence").map_err(corrupt)?);
                     fenced.insert("op_lease", current_lease);
+                    let mut current = previous.clone();
+                    current.hydrate_operation_lease(Some(op.clone()));
                     self.publish_legacy_retained_agent(
                         session,
                         &fenced,
-                        previous,
+                        &current,
                         change,
                         at,
                         publication,
@@ -461,4 +444,45 @@ impl MongoSandboxStore {
         }
         Ok(())
     }
+}
+
+pub(super) fn paused_agent_successor(
+    row: &Document,
+    pause: &ActiveOpLease,
+) -> Result<ActiveOpLease, ApplyError> {
+    let invalid = || corrupt("invalid Agent operation envelope".into());
+    let (fence, prior) = match row.get("op_lease") {
+        None | Some(Bson::Null) => (0, None),
+        Some(Bson::Document(envelope)) => {
+            let fence = envelope
+                .get_i64("op_fence")
+                .or_else(|_| envelope.get_i32("op_fence").map(i64::from))
+                .ok()
+                .filter(|fence| *fence > 0)
+                .ok_or_else(invalid)?;
+            let prior = (envelope.len() != 1)
+                .then(|| bson::deserialize_from_document::<ActiveOpLease>(envelope.clone()))
+                .transpose()
+                .map_err(|_| invalid())?;
+            (fence, prior)
+        }
+        Some(_) => return Err(invalid()),
+    };
+    let next = fence.checked_add(1).ok_or_else(conflict)?;
+    let duration =
+        i64::try_from(pause.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
+    let admitted_at = pause
+        .deadline_at_ms
+        .checked_sub(duration)
+        .ok_or_else(conflict)?;
+    let mut lease = ActiveOpLease::successor(
+        prior.as_ref(),
+        pause.op_id.clone(),
+        pause.op_kind,
+        pause.owner_member.clone(),
+        admitted_at,
+    )
+    .ok_or_else(conflict)?;
+    lease.op_fence = u64::try_from(next).map_err(|_| conflict())?;
+    Ok(lease)
 }

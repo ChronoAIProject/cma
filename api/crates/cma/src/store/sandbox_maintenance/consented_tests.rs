@@ -1,5 +1,6 @@
 //! Real replica-set transactions prove consent/quietness and lifecycle receipt atomicity.
 use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentStore, SandboxEventStore,
     SandboxMutationGuard, SandboxStore,
@@ -43,18 +44,12 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     assert_eq!(paused.revision, before.revision + 1);
     let saved = record(&store, &approved.id).await;
     assert_eq!(saved.phase, AgentAccessPhase::Pausing);
+    let pause = paused.in_flight_operation().unwrap().clone();
+    assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(pause.phase, OpExecPhase::Executing);
     assert_eq!(
         saved.progress.pause_operation_id.as_deref(),
-        Some(
-            paused
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id
-                .as_str()
-        )
+        Some(pause.op_id.as_str())
     );
     assert_eq!(saved.decision, approved.decision);
     assert_eq!(saved.requester, approved.requester);
@@ -81,8 +76,9 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     assert_eq!(record(&restarted, &approved.id).await, saved);
     let mut completed = paused;
     completed.status = SandboxStatus::Paused;
-    completed.runtime = None;
-    completed.lifecycle.operation = None;
+    completed.lifecycle.suspended_runtime = completed.runtime.take().map(Box::new);
+    assert_eq!(completed.operation_lease(), Some(&pause));
+    assert!(completed.in_flight_operation().is_none());
     completed.work = layer2_core::sandbox::SandboxWorkState::settled(layer2_core::now_rfc3339());
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
@@ -90,9 +86,26 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
         store.schedule_access_request_pause(lease).await.unwrap(),
         SandboxMaintenanceOutcome::AlreadyScheduled
     );
-    completed.lifecycle.next_authority += 2;
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    let later = ActiveOpLease::successor(
+        Some(&pause),
+        "later-fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "later-member".into(),
+        now,
+    )
+    .unwrap();
+    completed.hydrate_operation_lease(Some(later.clone()));
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": completed.id.as_str()},
+            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_bson(&later).unwrap()}},
+        )
+        .await
+        .unwrap();
     assert_eq!(
         store.schedule_access_request_pause(lease).await,
         Err(AgentAccessError::Conflict)

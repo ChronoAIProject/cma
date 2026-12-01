@@ -6,7 +6,7 @@ use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::bson::{self, Bson, Document};
 
-const LAUNCH_WORKSPACE_PIN: &str = "op_create_workspace";
+pub(super) const LAUNCH_WORKSPACE_PIN: &str = "op_create_workspace";
 
 pub(super) fn launch_repair_epoch(
     stored: Option<&Bson>,
@@ -25,8 +25,8 @@ pub(super) fn launch_repair_epoch(
     previous.checked_add(1).ok_or(SandboxStoreError::Conflict)
 }
 
-const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
-const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
+pub(super) const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
+pub(super) const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -412,18 +412,24 @@ pub(super) async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival),
+            Receipt::SaveSandbox(event, revival, repair),
         ) => {
-            let stored = store
+            let row = store
                 .sandboxes
                 .find_one(doc! { "_id": sandbox.id.as_str() })
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut session)
                 .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_sandbox)
-                .transpose()?;
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            if let Some(repair) = repair {
+                if !repair
+                    .matches(store, &mut session, row.as_ref(), sandbox)
+                    .await?
+                {
+                    return Ok(false);
+                }
+            }
+            let stored = row.as_ref().map(read_sandbox).transpose()?;
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
                     && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
