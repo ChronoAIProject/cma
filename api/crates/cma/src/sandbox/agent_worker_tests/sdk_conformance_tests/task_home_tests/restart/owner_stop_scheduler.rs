@@ -5,7 +5,7 @@ use crate::sandbox::agent_process_proof::RestartObservation;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::sdk_conformance_tests::cross_interface_tests::authenticated;
-use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+use crate::sandbox::lifecycle_failure::{CauseClass, LifecycleAttempt, Origin, Phase};
 use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
@@ -137,6 +137,9 @@ pub(super) async fn exercise(
     budget.assert_held(&harness.store).await;
     let routing = fixture_routing(&coordinator.instance_id);
     fail_first_publication(database, harness, &pending, admitted, fault, &routing).await;
+    if matches!(fault, Fault::OwnershipConflict) {
+        budget.assert_held(&harness.store).await;
+    }
 
     let maintenance_owner = coordinator.clone();
     let maintenance = tokio::spawn(async move {
@@ -280,8 +283,9 @@ async fn fail_first_publication(
         .find(|candidate| candidate.id == pending.id)
         .expect("the admitted owner Stop is discoverable");
     let (mode, mut data) = match fault {
+        // The claim fences the same member before settlement does.
         Fault::OwnershipConflict => (
-            mongodb::bson::Bson::from("alwaysOn"),
+            mongodb::bson::Bson::from(doc! {"skip": 1_i32}),
             doc! {
                 "failCommands": ["update"], "namespace": format!("{}.cma_agent_manager_members", database.name()),
                 "errorCode": 112_i32, "errorLabels": Vec::<String>::new(),
@@ -297,6 +301,7 @@ async fn fail_first_publication(
             },
         ),
     };
+    let admitted_history = harness.store.agent_log(&pending.id, 0, 100).await.unwrap();
     data.insert("appName", database.name());
     let admin = database.client().database("admin");
     let armed = admin
@@ -329,14 +334,31 @@ async fn fail_first_publication(
     let persisted = harness.stored(&pending.id).await;
     match fault {
         Fault::OwnershipConflict => {
-            assert!(!matches!(result, Ok(ScheduleOutcome::Completed)));
-            assert_eq!(persisted.status, AgentStatus::Stopping);
-            let incumbent = persisted.operation_lease().unwrap();
-            assert_eq!(incumbent.op_id, admitted.op_id);
-            assert_eq!(incumbent.originating_fence(), admitted.originating_fence());
+            let failure = result.expect_err("the Stop settlement ownership write must fail");
+            assert_eq!(failure.observation.phase, Phase::Execution);
+            assert_eq!(failure.observation.origin, Origin::Execute);
             assert_eq!(
-                persisted.conversation.active_turn,
-                pending.conversation.active_turn
+                failure.observation.cause_class,
+                CauseClass::StoreUnavailable
+            );
+            let incumbent = persisted
+                .operation_lease()
+                .expect("the claimed Stop lease survives");
+            assert_eq!(incumbent.op_id, admitted.op_id);
+            assert_eq!(incumbent.op_kind, admitted.op_kind);
+            assert_eq!(incumbent.op_fence, admitted.op_fence);
+            assert_eq!(incumbent.originating_fence(), admitted.originating_fence());
+            assert_eq!(incumbent.deadline_at_ms, admitted.deadline_at_ms);
+            assert_eq!(incumbent.phase, admitted.phase);
+            assert_eq!(incumbent.owner_member, scope.member_instance_id);
+            assert!(incumbent.lease_until_ms > admitted.lease_until_ms);
+            let mut claimed = pending.clone();
+            claimed.hydrate_operation_lease(Some(incumbent.clone()));
+            assert_eq!(persisted, claimed);
+            assert_eq!(
+                harness.store.agent_log(&pending.id, 0, 100).await.unwrap(),
+                admitted_history,
+                "the aborted settlement preserves the admitted turn history"
             );
         }
         Fault::LostCommitReply => {
