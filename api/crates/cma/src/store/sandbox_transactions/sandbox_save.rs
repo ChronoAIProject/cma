@@ -8,7 +8,7 @@ pub(in crate::store) mod operation_phase {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
     };
-    use crate::store::sandboxes::sandbox_phase_filter;
+    use crate::store::work_schema::sandbox_phase_filter;
     use crate::store::transaction_terminal::GuardedTerminal;
     use cma_am_mongo_primitives::guarded::{
         check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
