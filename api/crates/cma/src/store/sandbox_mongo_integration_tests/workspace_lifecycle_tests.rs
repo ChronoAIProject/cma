@@ -201,10 +201,15 @@ async fn claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence() {
     let sandbox = provisioning_sandbox("sbx_claims");
     store.create_sandbox(sandbox.clone()).await.unwrap();
 
-    let first =
-        store.claim_sandbox_work(&sandbox.id, "worker-a", NOW.into(), work_lease_deadline());
+    let claim_now = layer2_core::now_rfc3339();
+    let first = store.claim_sandbox_work(
+        &sandbox.id,
+        "worker-a",
+        claim_now.clone(),
+        work_lease_deadline(),
+    );
     let second =
-        store.claim_sandbox_work(&sandbox.id, "worker-b", NOW.into(), work_lease_deadline());
+        store.claim_sandbox_work(&sandbox.id, "worker-b", claim_now, work_lease_deadline());
     let (first, second) = tokio::join!(first, second);
     let claims = [first.unwrap(), second.unwrap()];
     assert_eq!(claims.iter().filter(|claim| claim.is_some()).count(), 1);
@@ -225,7 +230,7 @@ async fn claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence() {
         .claim_sandbox_work(
             &sandbox.id,
             "worker-c",
-            "2026-09-05T00:01:00Z".into(),
+            layer2_core::now_rfc3339(),
             work_lease_deadline(),
         )
         .await

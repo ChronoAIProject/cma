@@ -39,7 +39,12 @@ pub(super) async fn hierarchy_with_claims(
         parent = store
             .clone()
             .with_renewable_work(true)
-            .claim_sandbox_work(&parent.id, "prepared-parent", NOW.into(), lease_deadline())
+            .claim_sandbox_work(
+                &parent.id,
+                "prepared-parent",
+                layer2_core::now_rfc3339(),
+                lease_deadline(),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -83,7 +88,7 @@ pub(super) async fn hierarchy_with_claims(
             .claim_workspace_work(
                 &workspace.id,
                 "prepared-workspace",
-                NOW.into(),
+                layer2_core::now_rfc3339(),
                 lease_deadline(),
             )
             .await

@@ -249,10 +249,10 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
         0
     );
     assert_eq!(maintenance.0.load(Ordering::Relaxed), 1);
-    for agent in [&staged, &published] {
-        assert!(ownership.has_owner_history(&agent.id).await.unwrap());
-    }
-    for agent in [&detached, &stale] {
+    assert!(ownership.has_owner_history(&published.id).await.unwrap());
+    // Unpublished staged entries are not treated as attached after #4471, so an
+    // ineligible Paused candidate with only a staged entry skips ownership.
+    for agent in [&staged, &detached, &stale] {
         assert!(!ownership.has_owner_history(&agent.id).await.unwrap());
     }
 
@@ -264,7 +264,7 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
             .unwrap(),
         0
     );
-    for agent in [&detached, &stale] {
+    for agent in [&staged, &detached, &stale] {
         assert!(ownership.has_owner_history(&agent.id).await.unwrap());
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().as_ref(),

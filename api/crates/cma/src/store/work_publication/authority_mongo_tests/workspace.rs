@@ -390,12 +390,7 @@ async fn nested_child_claim_retries_aborted_original_parent_authority_case(scope
     f.independent.create_workspace(child.clone()).await.unwrap();
     let claimed = f
         .independent
-        .claim_sandbox_work(
-            &parent.id,
-            "parent-worker",
-            MINUTE.into(),
-            work_lease_deadline(),
-        )
+        .claim_sandbox_work(&parent.id, "parent-worker", now(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();
@@ -409,7 +404,7 @@ async fn nested_child_claim_retries_aborted_original_parent_authority_case(scope
             let work = f.store.claim_workspace_work(
                 &child.id,
                 "child-worker",
-                MINUTE.into(),
+                now(),
                 work_lease_deadline(),
             );
             if scoped {
