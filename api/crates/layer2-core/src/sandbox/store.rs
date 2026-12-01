@@ -394,6 +394,8 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
+    sandbox_numbered_cold_dispatch:
+        HashMap<(SandboxId, String, u64), (bool, Option<layer3_adapter::HomeVolumeRequest>)>,
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
