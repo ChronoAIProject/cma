@@ -123,7 +123,7 @@ async fn observed_generation_without_a_reservation_never_grants_recovery_authori
         class: "provisioning_failed".into(),
         detail: "original startup failed".into(),
     });
-    settle_fixture_sandbox_work(sandbox.updated_at.clone(), &mut sandbox);
+    settle_fixture_sandbox_work(sandbox.updated_at.clone(), sandbox);
     sandbox.validate().unwrap();
     snapshot.validate().unwrap();
     assert!(reserved_recovery_runtime_request(&snapshot, "test")
