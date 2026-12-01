@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::projections::UnavailableSandboxResources;
 use crate::sandbox::agent_process_proof::RestartObservation;
 use crate::sandbox::agent_scheduler::AgentScheduler;
@@ -140,9 +141,13 @@ pub(super) async fn exercise(
     });
 
     let (shutdown, signal) = watch::channel(false);
-    let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
-        .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
-        .spawn(signal);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        Arc::new(Notify::new()),
+        DispatchRouting::fixture(),
+    )
+    .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
+    .spawn(signal);
     let stopped = wait_for(harness, &working.id, AgentStatus::Stopped).await;
     assert_eq!(stopped.work.step, AgentWorkStep::None);
     assert!(stopped.work.lease.is_none());
