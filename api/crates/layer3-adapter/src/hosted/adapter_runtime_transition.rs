@@ -199,6 +199,11 @@ impl HostedAdapter {
             ));
         }
         let previous = self.retained_request(request, request.generation)?;
+        let previous = if let Some(admission) = retained {
+            previous.retained_predecessor_for_digest(None, &admission.predecessor.request_sha256)?
+        } else {
+            previous
+        };
         // Preserve the persisted image even when the deployment default changed.
         let mut resumed = request.clone();
         resumed.spec = successor.spec.clone();
