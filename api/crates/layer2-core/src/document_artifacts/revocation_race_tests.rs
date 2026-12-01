@@ -76,6 +76,7 @@ async fn concurrent_exact_revoke_retries_commit_once_at_capacity() {
         record.shares.push(DocumentShare {
             subject: "guest".into(),
             permission: DocumentPermission::Read,
+            display_name: None,
         });
         for n in 0..MAX_RECEIPTS {
             record.receipts.insert(

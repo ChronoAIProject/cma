@@ -32,7 +32,8 @@ export class LocalDocuments {
     document_revision: number;
     created_at: string;
   }[] = [];
-  shares: { subject: string; permission: string }[] = [];
+  shares: { subject: string; permission: string; display_name?: string }[] = [];
+  reviewer = { subject: 'Reviewer-A', display_name: 'Local Reviewer' };
   links: { id: string; permission: string; created_at: string }[] = [];
   exists = true;
   saveFailures = 0;
@@ -116,7 +117,7 @@ export class LocalDocuments {
         return reply({ items: this.comments, next: null });
       }
       if (url.pathname.endsWith('/share-recipients')) {
-        const recipient = { subject: 'Reviewer-A', display_name: 'Local Reviewer' };
+        const recipient = this.reviewer;
         const search = url.searchParams.get('q')?.trim().toLowerCase();
         return reply(
           search && recipient.display_name.toLowerCase().includes(search) ? [recipient] : [],
@@ -139,8 +140,12 @@ export class LocalDocuments {
           this.document.revision++;
           return reply(this.document);
         }
+        const subject = decodeURIComponent(url.pathname.split('/').pop()!);
         this.shares.push({
-          subject: decodeURIComponent(url.pathname.split('/').pop()!),
+          subject,
+          ...(subject === this.reviewer.subject
+            ? { display_name: this.reviewer.display_name }
+            : {}),
           permission: String(body.permission),
         });
         this.document.revision++;

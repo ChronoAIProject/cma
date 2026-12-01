@@ -154,6 +154,7 @@ async fn every_live_grant_and_link_can_be_revoked_after_receipts_fill() {
             record.shares.push(DocumentShare {
                 subject: format!("guest-{n}"),
                 permission: DocumentPermission::Read,
+                display_name: None,
             });
         }
         for n in 1..MAX_LINKS {

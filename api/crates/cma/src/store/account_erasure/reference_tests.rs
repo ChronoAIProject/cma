@@ -175,6 +175,7 @@ async fn redaction_uses_revision_cas() {
     concurrent.shares.push(DocumentShare {
         subject: "new-recipient".into(),
         permission: DocumentPermission::Read,
+        display_name: None,
     });
     assert!(store
         .compare_exchange(original.metadata.revision, &concurrent)

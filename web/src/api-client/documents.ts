@@ -73,7 +73,7 @@ const comment = object({
   document_revision: positiveInteger,
   created_at: text,
 });
-const share = object({ subject: text, permission });
+const share = object({ subject: text, permission, display_name: optional(nullable(text)) });
 const shareRecipient = object({
   subject: (value) => {
     const subject = text(value);

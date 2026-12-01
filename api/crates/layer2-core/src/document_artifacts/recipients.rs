@@ -73,7 +73,7 @@ impl DocumentService {
         &self,
         caller: &Caller,
         subject: &str,
-    ) -> Result<(), DocumentError> {
+    ) -> Result<Option<String>, DocumentError> {
         if !valid_recipient(caller, subject) {
             return Err(DocumentError::InvalidShareRecipient);
         }
@@ -83,16 +83,24 @@ impl DocumentService {
             .authoritative(&subject)
             .await
             .map_err(|_| DocumentError::Unavailable)?
-            || self
-                .recipient_directory()?
-                .exact_user(&subject)
-                .await
-                .map_err(directory_error)?
-                .is_none()
         {
             return Err(DocumentError::ShareRecipientUnavailable);
         }
-        Ok(())
+        let recipient = self
+            .recipient_directory()?
+            .exact_user(&subject)
+            .await
+            .map_err(directory_error)?
+            .ok_or(DocumentError::ShareRecipientUnavailable)?;
+        Ok(recipient.identity.display_name.and_then(|name| {
+            let name = name.trim();
+            // Keep optional presentation data bounded without refusing a valid grant.
+            (!name.is_empty()
+                && name != subject.as_str()
+                && name.len() <= 256
+                && !name.chars().any(char::is_control))
+            .then(|| name.to_owned())
+        }))
     }
 
     fn recipient_directory(&self) -> Result<&UserDirectory, DocumentError> {

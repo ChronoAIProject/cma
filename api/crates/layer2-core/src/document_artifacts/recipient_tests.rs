@@ -108,6 +108,31 @@ async fn owner_selects_an_exact_registered_recipient_and_replays_the_grant_durin
     assert_eq!(stored.shares.len(), 1);
     assert_eq!(stored.shares[0].subject, "Recipient-A");
     assert_eq!(
+        stored.shares[0].display_name.as_deref(),
+        Some("Name Recipient-A")
+    );
+    // A newly constructed service reads the saved grant even while the directory is down.
+    let reopened = DocumentService::new(
+        rows.clone(),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_directory(UserDirectory::new(directory));
+    assert_eq!(
+        reopened.shares(&owner, &document.id).await.unwrap(),
+        stored.shares
+    );
+    assert_eq!(
+        reopened.shares(&caller("Recipient-A"), &document.id).await,
+        Err(DocumentError::NotFound),
+    );
+    let legacy: DocumentShare = serde_json::from_value(serde_json::json!({
+        "subject": "legacy-person",
+        "permission": "read",
+    }))
+    .unwrap();
+    assert_eq!(legacy.display_name, None);
+
+    assert_eq!(
         service
             .list(&caller("Recipient-A"), &DocumentQuery::default())
             .await

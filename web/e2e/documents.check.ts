@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test';
 import './documents.autolink';
 import './documents.delete-revoke';
-import './documents.recipients';
 import { LocalDocuments, documentId } from './documents.fixture';
 for (const width of [1600, 390]) {
   for (const theme of ['light', 'dark']) {
@@ -104,7 +103,7 @@ for (const width of [1600, 390]) {
       await select.click();
       await add.click();
       await expect(page.getByRole('list', { name: 'People with access' })).toContainText(
-        'Reviewer-A',
+        'Local Reviewer',
       );
       await page.screenshot({
         animations: 'disabled',

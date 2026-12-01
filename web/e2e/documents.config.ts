@@ -9,6 +9,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'documents.check.ts',
+    'documents-recipients.check.ts',
     'documents-unsaved.check.ts',
     'documents-legacy-history.check.ts',
     'documents-creation.check.ts',

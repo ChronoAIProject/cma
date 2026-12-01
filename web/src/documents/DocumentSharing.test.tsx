@@ -1,7 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import {
+  DocumentError,
+  type DocumentsClient,
+  type DocumentShare,
+  type DocumentView,
+} from '../api/documents';
 import { DocumentSharing } from './DocumentSharing';
 
 const document: DocumentView = {
@@ -164,9 +169,9 @@ describe('Document share revocation', () => {
   const grant = { subject: 'Person-A', permission: 'read' as const };
   const next = { ...document, revision: 4 };
 
-  function mount() {
+  function mount(shares: readonly DocumentShare[] = [grant]) {
     const client = {
-      shares: vi.fn().mockResolvedValue([grant]),
+      shares: vi.fn().mockResolvedValue(shares),
       links: vi.fn().mockResolvedValue([link]),
       read: vi.fn().mockResolvedValue(next),
       revoke: vi.fn().mockResolvedValue(next),
@@ -192,7 +197,7 @@ describe('Document share revocation', () => {
     client.revoke.mockRejectedValueOnce(new DocumentError('Unavailable', 503));
     fireEvent.click(await within(people).findByRole('button', { name: 'Remove' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Revocation has not been confirmed');
-    expect(people).toHaveTextContent(grant.subject);
+    expect(people).toHaveTextContent(`Name unavailable (…${grant.subject.slice(-6)})`);
     expect(onUpdated).not.toHaveBeenCalled();
     client.shares.mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry change' }));
@@ -205,6 +210,15 @@ describe('Document share revocation', () => {
       client.revoke.mock.calls[0]?.[3].idempotencyKey,
     );
     expect(onUpdated).toHaveBeenCalledWith(next);
+  });
+
+  it('uses the saved display name and sends the original subject when removing the grant', async () => {
+    const { client } = mount([{ ...grant, display_name: 'Example Reader' }]);
+    const people = screen.getByRole('list', { name: 'People with access' });
+    expect(await within(people).findByText('Example Reader')).toBeVisible();
+    expect(people).not.toHaveTextContent(grant.subject);
+    fireEvent.click(within(people).getByRole('button', { name: 'Remove' }));
+    expect(client.revoke).toHaveBeenCalledWith(document.id, grant.subject, 3, expect.any(Object));
   });
 
   it('reconciles an already-revoked link through the server inventory', async () => {

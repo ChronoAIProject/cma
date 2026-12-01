@@ -98,7 +98,7 @@ for (const width of [390, 1600]) {
       await remove.focus();
       await page.keyboard.press('Enter');
       await expect(dialog.getByRole('alert')).toContainText('Revocation has not been confirmed');
-      await expect(people).toContainText('Reviewer-A');
+      await expect(people).toContainText('Name unavailable (…ewer-A)');
       expect(fixture.shares).toEqual([{ subject: 'Reviewer-A', permission: 'read' }]);
       await expect(remove).toBeDisabled();
       await page.screenshot({

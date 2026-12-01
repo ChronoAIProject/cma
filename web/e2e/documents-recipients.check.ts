@@ -3,13 +3,14 @@ import { LocalDocuments, documentId } from './documents.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark']) {
-    test(`LOCAL unresolved document recipients leave sharing unchanged at ${width}px ${theme}`, async ({
+    test(`LOCAL document recipient names persist after sharing and reopening at ${width}px ${theme}`, async ({
       page,
       baseURL,
     }) => {
       const fixture = new LocalDocuments();
       fixture.markdown = '# Product brief';
       await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await fixture.route(page, baseURL!);
       await page.goto(`/artifacts/${documentId}`);
@@ -57,7 +58,7 @@ for (const width of [390, 1600]) {
       await add.focus();
       await page.keyboard.press('Enter');
       await expect(grants).toHaveCount(1);
-      await expect(grants.first().getByText('Reviewer-A', { exact: true })).toBeVisible();
+      await expect(grants.first().getByText('Local Reviewer', { exact: true })).toBeVisible();
       await expect(grants.first().getByText('Can view', { exact: true })).toBeVisible();
       expect(fixture.writes).toEqual([
         expect.objectContaining({
@@ -65,12 +66,23 @@ for (const width of [390, 1600]) {
           path: `/api/v1/documents/${documentId}/shares/Reviewer-A`,
         }),
       ]);
+      await expect(dialog.locator(':focus')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(share).toBeFocused();
-      await page.reload();
-      await share.click();
-      await expect(grants).toHaveCount(1);
-      await expect(grants.first()).toContainText('Reviewer-A');
+      fixture.reviewer.display_name = 'Renamed directory profile';
+      fixture.shares.push({ subject: 'legacy-person-123456', permission: 'read' });
+      for (const reload of [false, true]) {
+        if (reload) await page.reload();
+        await share.press('Enter');
+        await expect(grants).toHaveCount(2);
+        await expect(grants.first().getByText('Local Reviewer', { exact: true })).toBeVisible();
+        await expect(grants.last()).toContainText('Name unavailable (…123456)');
+        await expect(grants.last()).not.toContainText('legacy-person-123456');
+        await expect(dialog.locator(':focus')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(share).toBeFocused();
+      }
+      expect(fixture.writes).toHaveLength(1);
       expect(fixture.boundary.errors).toEqual([]);
     });
   }
