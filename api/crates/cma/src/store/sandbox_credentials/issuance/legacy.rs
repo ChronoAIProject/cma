@@ -1,9 +1,6 @@
 //! Promotion cannot turn a legacy, possibly dispatched mint into fresh work.
 use super::*;
 use crate::store::sandbox_mongo::MongoSandboxStore;
-use layer2_core::sandbox::{
-    SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase, SandboxWorkStep,
-};
 use layer2_core::SandboxId;
 
 pub(in crate::store) async fn preserve(
@@ -15,7 +12,7 @@ pub(in crate::store) async fn preserve(
     if previous.work.authority_protocol.is_some()
         || next.work.authority_protocol.is_none()
         || (previous.work.lease.is_none() && previous.work.attempts == 0)
-        || !may_have_minted(previous)
+        || !may_have_minted(previous)?
     {
         return Ok(());
     }
@@ -94,27 +91,44 @@ fn unobserved_evidence_id(sandbox: &SandboxId, claim_fence: u64) -> String {
     format!("mint_{}", id.simple())
 }
 
-fn may_have_minted(sandbox: &Sandbox) -> bool {
-    sandbox.credential.source.is_managed()
-        && match sandbox.work.step {
-            SandboxWorkStep::MintInitialCredential | SandboxWorkStep::MintRotatedCredential => true,
-            SandboxWorkStep::RunLifecycleOperation => {
-                sandbox.needs_service_access_credential()
-                    && matches!(
-                        &sandbox.lifecycle.operation,
-                        Some(
-                            SandboxLifecycleOperation::Revive {
-                                phase: SandboxRevivePhase::CredentialDelivery,
-                                ..
-                            } | SandboxLifecycleOperation::ImageRotation {
-                                phase: SandboxImageRotationPhase::CredentialDelivery,
-                                ..
-                            }
-                        )
-                    )
-            }
-            _ => false,
+fn may_have_minted(sandbox: &Sandbox) -> Result<bool, mongodb::error::Error> {
+    if !sandbox.credential.source.is_managed() {
+        return Ok(false);
+    }
+    // The historical tags are local to the persistence adapter. No admitted
+    // operation ID can be reconstructed from this evidence.
+    let step = mongodb::bson::serialize_to_document(&sandbox.work.step)
+        .map_err(mongodb::error::Error::custom)?;
+    let operation = sandbox
+        .lifecycle
+        .operation
+        .as_ref()
+        .map(mongodb::bson::serialize_to_document)
+        .transpose()
+        .map_err(mongodb::error::Error::custom)?;
+    Ok(historical_mint_attempt(
+        &step,
+        operation.as_ref(),
+        sandbox.needs_service_access_credential(),
+    ))
+}
+
+fn historical_mint_attempt(
+    step: &Document,
+    operation: Option<&Document>,
+    needs_credential: bool,
+) -> bool {
+    match step.get_str("kind") {
+        Ok("mint_initial_credential" | "mint_rotated_credential") => true,
+        Ok("run_lifecycle_operation") => {
+            needs_credential
+                && operation.is_some_and(|value| {
+                    matches!(value.get_str("purpose"), Ok("revive" | "image_rotation"))
+                        && matches!(value.get_str("phase"), Ok("credential_delivery"))
+                })
         }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +146,23 @@ mod tests {
             unobserved_evidence_id(&SandboxId("sbx_other".into()), 1)
         );
         assert!(uuid::Uuid::parse_str(id.strip_prefix("mint_").unwrap()).is_ok());
+    }
+
+    #[test]
+    fn historical_bson_preserves_possible_mint_dispatch() {
+        for kind in ["mint_initial_credential", "mint_rotated_credential"] {
+            assert!(historical_mint_attempt(&doc! {"kind": kind}, None, false));
+        }
+        let work = doc! {"kind": "run_lifecycle_operation"};
+        for purpose in ["revive", "image_rotation"] {
+            let operation = doc! {"purpose": purpose, "phase": "credential_delivery"};
+            assert!(historical_mint_attempt(&work, Some(&operation), true));
+            assert!(!historical_mint_attempt(&work, Some(&operation), false));
+        }
+        assert!(!historical_mint_attempt(
+            &work,
+            Some(&doc! {"purpose": "revive", "phase": "publish_active"}),
+            true,
+        ));
     }
 }
