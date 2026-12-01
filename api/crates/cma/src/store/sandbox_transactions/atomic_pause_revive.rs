@@ -3,15 +3,20 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, preempt_with_fence, FenceCheck, GuardedWriteError, PreemptionOutcome,
+    TransitionOutcome,
+};
+use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
-    SandboxStatus,
+    OpExecPhase, SandboxStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
+use serde::{Deserialize, Serialize};
 
 /// A caller that admits a Paused image update supplies its authorized target,
 /// as well as the operation identity its request receipt will retain.
@@ -37,6 +42,16 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
     Manual,
     Inactivity { eligible_at: &'a str },
     SpendStop,
+}
+
+/// The boot and payload that are authorized to receive one retained reopen.
+/// A renewed lease can repeat this dispatch. A replacement boot cannot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::store) struct ReviveBatchDispatch {
+    pub runtime_id: String,
+    pub boot_id: String,
+    pub home_identity: String,
+    pub payload_sha256: String,
 }
 
 impl MongoSandboxStore {
@@ -105,6 +120,129 @@ impl MongoSandboxStore {
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
         Ok((next, lease))
+    }
+
+    /// Record the exact runtime and batch before network dispatch. A caller may
+    /// send the batch only after this transaction's write is confirmed and must
+    /// abort the transaction on error.
+    pub(in crate::store) async fn stage_revive_batch(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        lease: &ActiveOpLease,
+        owner_epoch: u64,
+        dispatch: &ReviveBatchDispatch,
+    ) -> Result<TransitionOutcome, ApplyError> {
+        let id = sandbox.id.as_str();
+        match check_fence(&self.sandboxes, session, id, lease.op_fence)
+            .await
+            .map_err(guarded_error)?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
+            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+        }
+        let generation = sandbox.lifecycle.runtime_generation_high_water;
+        let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
+            return Ok(TransitionOutcome::Superseded);
+        };
+        let valid_digest = |value: &str, length| {
+            value.len() == length
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        };
+        if lease.op_kind != MajorOpKind::ReviveSandbox
+            || lease.phase != OpExecPhase::Executing
+            || sandbox.status.name() != SandboxStatus::Reviving.as_str()
+            || owner_epoch == 0
+            || generation == 0
+            || !valid_digest(&dispatch.boot_id, 32)
+            || !valid_digest(&dispatch.payload_sha256, 64)
+            || source.runtime_id != dispatch.runtime_id
+            || source.boot_id.as_ref() == Some(&dispatch.boot_id)
+            || sandbox
+                .retained_home_recovery()
+                .is_none_or(|home| home.home_identity != dispatch.home_identity)
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
+        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
+        let predicate = doc! {
+                "_id": id,
+                "owner": sandbox.owner.as_str(),
+                "revision": signed(sandbox.revision, "Sandbox revision").map_err(corrupt)?,
+                "status": SandboxStatus::Reviving.as_str(),
+                "owner_epoch": epoch,
+                "runtime_generation": generation,
+                "runtime_image": &source.runtime_version,
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_kind": "revive_sandbox",
+                "op_lease.op_fence": signed(lease.op_fence, "operation fence").map_err(corrupt)?,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.phase": "executing",
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+                "$expr": { "$and": [
+                    { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+                    { "$in": [{ "$type": "$op_lease.deadline_at_ms" }, ["int", "long"]] },
+                    { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+                    { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
+                ] },
+        };
+        let Some(row) = self
+            .sandboxes
+            .find_one(predicate.clone())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+        else {
+            return Ok(TransitionOutcome::Superseded);
+        };
+        if read_sandbox(&row).map_err(ApplyError::Domain)? != *sandbox
+            || row
+                .get("owner_epoch")
+                .is_none_or(|value| !numeric_matches(value, epoch))
+            || row
+                .get("runtime_generation")
+                .is_none_or(|value| !numeric_matches(value, generation))
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        let serialized =
+            bson::serialize_to_bson(dispatch).map_err(|error| corrupt(error.to_string()))?;
+        if let Some(existing) = row.get("op_revive_dispatch") {
+            return if existing == &serialized {
+                Ok(TransitionOutcome::Applied)
+            } else {
+                Err(conflict())
+            };
+        }
+        let outcome = guarded_update!(
+            &self.sandboxes,
+            session,
+            id,
+            lease.op_fence,
+            SandboxStatus::Reviving.as_str(),
+            doc! { "$set": { "op_revive_dispatch": serialized } },
+        )
+        .await
+        .map_err(guarded_error)?;
+        if outcome == TransitionOutcome::Applied
+            && self
+                .sandboxes
+                .find_one(predicate)
+                .projection(doc! { "_id": 1 })
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_none()
+        {
+            // The guarded write may wait behind another operation until the
+            // lease or execution budget expires. Roll back its staged payload.
+            return Err(conflict());
+        }
+        Ok(outcome)
     }
 
     /// Admit Op 7 alongside the caller's receipt, after its authorization and
@@ -248,14 +386,17 @@ impl MongoSandboxStore {
             lease_document,
             doc! {
                 "$set": fields,
-                "$unset": { "op_retry_at_ms": "", "op_rollback_cause": "", "op_committed_phase": "" },
+                "$unset": {
+                    "op_retry_at_ms": "",
+                    "op_rollback_cause": "",
+                    "op_committed_phase": "",
+                    "op_revive_dispatch": "",
+                },
             },
         )
         .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-            GuardedWriteError::Invalid(message) => corrupt(message),
-        })? {
+        .map_err(guarded_error)?
+        {
             PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
                 crate::store::sandbox_usage::save::record_saved(
                     self,
@@ -285,9 +426,9 @@ impl MongoSandboxStore {
                 );
                 Ok(())
             }
-            PreemptionOutcome::Applied { .. } => {
-                Err(corrupt("retained operation fence disagrees with admission".into()))
-            }
+            PreemptionOutcome::Applied { .. } => Err(corrupt(
+                "retained operation fence disagrees with admission".into(),
+            )),
             PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
         }
     }
@@ -345,6 +486,13 @@ fn numeric_matches(value: &Bson, expected: i64) -> bool {
         Bson::Int32(value) => i64::from(*value) == expected,
         Bson::Int64(value) => *value == expected,
         _ => false,
+    }
+}
+
+fn guarded_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => corrupt(message),
     }
 }
 

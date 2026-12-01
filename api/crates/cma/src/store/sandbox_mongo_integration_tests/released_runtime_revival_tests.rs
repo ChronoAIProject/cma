@@ -35,14 +35,38 @@ impl MongoSandboxStore {
     pub(crate) async fn verify_op6_admission_keeps_the_running_generation_and_home() {
         verify_op6_admission_keeps_the_running_generation_and_home().await;
     }
+
+    pub(crate) async fn seed_retained_paused_sandbox(
+        &self,
+        id: &str,
+    ) -> layer2_core::sandbox::Sandbox {
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
+
+        let mut sandbox = retained_sandbox(id);
+        sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+        sandbox.status = SandboxStatus::Paused;
+        let attachment = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: attachment.identity().unwrap(),
+            source_generation: 1,
+            resume_pause: None,
+        }));
+        self.create_sandbox(sandbox.clone()).await.unwrap();
+        sandbox
+    }
 }
 
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
-    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
-    use crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
     use layer2_core::sandbox::SandboxStatus;
@@ -54,12 +78,8 @@ async fn verify_op6_admission_keeps_the_running_generation_and_home() {
     let store = MongoSandboxStore::open(&client, &database_name)
         .await
         .unwrap();
-    let mut active = active_sandbox("sandbox-retained-pause");
+    let mut active = retained_sandbox("sandbox-retained-pause");
     active.profile.always_on = Some(true);
-    active.lifecycle.home = Some(Box::new(home(&active.id)));
-    let binding = active.runtime.as_mut().unwrap();
-    binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
-    binding.runtime_version = release(1, 'a').agent;
     store.create_sandbox(active.clone()).await.unwrap();
     let at = layer2_core::now_rfc3339();
     let request = |cause| RetainedPause {
@@ -137,10 +157,12 @@ async fn verify_op6_admission_keeps_the_running_generation_and_home() {
 }
 
 async fn verify_op7_admission_pins_retained_image_and_followup() {
-    use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-    use crate::store::sandbox_maintenance::retained_transition::tests::retained_fixture;
+    use crate::store::sandbox_controls::atomic_pause_revive::{
+        ReviveBatchDispatch, SameImageRevive,
+    };
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
     use layer2_core::sandbox::{SandboxReviveCause, SandboxStatus};
@@ -152,7 +174,9 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     let store = MongoSandboxStore::open(&client, &database_name)
         .await
         .unwrap();
-    let (paused, _) = retained_fixture(&store, "sandbox-paused-update").await;
+    let paused = store
+        .seed_retained_paused_sandbox("sandbox-paused-update")
+        .await;
     let retained_image = &paused.retained_runtime_binding().unwrap().runtime_version;
     let target = release(1, 'b').agent;
     let at = layer2_core::now_rfc3339();
@@ -208,6 +232,69 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         Some(reviving.clone())
     );
 
+    let dispatch = ReviveBatchDispatch {
+        runtime_id: paused
+            .retained_runtime_binding()
+            .unwrap()
+            .runtime_id
+            .clone(),
+        boot_id: "b".repeat(32),
+        home_identity: reviving
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone(),
+        payload_sha256: "c".repeat(64),
+    };
+    for _ in 0..2 {
+        start_transaction(&mut session).await.unwrap();
+        assert!(matches!(
+            store
+                .stage_revive_batch(&mut session, &reviving, &lease, 1, &dispatch)
+                .await,
+            Ok(TransitionOutcome::Applied),
+        ));
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+    }
+    let changed = ReviveBatchDispatch {
+        payload_sha256: "d".repeat(64),
+        ..dispatch.clone()
+    };
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_revive_batch(&mut session, &reviving, &lease, 1, &changed)
+            .await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    ));
+    session.abort_transaction().await.unwrap();
+    let mut stale = lease.clone();
+    stale.op_fence += 1;
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_revive_batch(&mut session, &reviving, &stale, 1, &changed)
+            .await,
+        Ok(TransitionOutcome::StaleFence),
+    ));
+    session.abort_transaction().await.unwrap();
+    let saved = store
+        .sandboxes
+        .find_one(doc! { "_id": paused.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        mongodb::bson::deserialize_from_document::<ReviveBatchDispatch>(
+            saved.get_document("op_revive_dispatch").unwrap().clone()
+        )
+        .unwrap(),
+        dispatch,
+    );
+
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
@@ -238,4 +325,111 @@ fn snapshot_reads(source: &ControlledSource) -> Vec<Call> {
         .into_iter()
         .filter(|call| matches!(call, Call::Snapshot(_)))
         .collect()
+}
+
+fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxWorkState, SandboxWorkStep};
+    use layer3_adapter::agent_sandbox::{
+        NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin,
+        NativePoolPodPolicy, NativePoolSpec,
+    };
+    use layer3_adapter::runtime_bootstrap::{RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL};
+    use layer3_adapter::runtime_versions::{
+        RUNTIME_BOOTSTRAP_VERSION_LABEL, RUNTIME_HOME_LAYOUT_VERSION,
+    };
+    use layer3_adapter::{
+        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    };
+
+    let mut sandbox = active_sandbox(id);
+    let image = release(1, 'a').agent;
+    let binding = sandbox.runtime.as_mut().unwrap();
+    binding.runtime_id = "agent-sandbox:member:controller-fixture".into();
+    binding.runtime_version.clone_from(&image);
+    binding.boot_id = Some("a".repeat(32));
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, sandbox.updated_at.clone());
+    let policy = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "fixture-storage".into(),
+        capacity_gib: 64,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let mut home = SandboxHome::reserve(&sandbox.id, policy.clone()).unwrap();
+    home.request.scope = Some(
+        HomeVolumeScope::from_authority("native-vct-empty-v1", &["b3", "fixture", "runtime"])
+            .unwrap(),
+    );
+    let request = NativePoolClaimRequest {
+        pool: NativePoolBinding {
+            spec: NativePoolSpec {
+                cold_canary: false,
+                image: RuntimeImage {
+                    uri: image,
+                    labels: [
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.to_string(),
+                        ),
+                        (
+                            RUNTIME_BOOTSTRAP_LABEL.into(),
+                            RUNTIME_BOOTSTRAP_VERSION_LABEL.into(),
+                        ),
+                        (
+                            RUNTIME_HOME_LAYOUT_LABEL.into(),
+                            RUNTIME_HOME_LAYOUT_VERSION.into(),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                cpu_millis: 1000,
+                memory_mib: 2048,
+                home: policy,
+            },
+            pod_policy: NativePoolPodPolicy {
+                runtime_class: None,
+                service_account: "fixture-runtime".into(),
+                image_pull_secrets: vec![],
+                template_network_policy: None,
+                fs_group_change_policy: None,
+            },
+            name: "fixture-pool".into(),
+            uid: "fixture-pool-uid".into(),
+            template_name: "fixture-template".into(),
+            template_uid: "fixture-template-uid".into(),
+            config_sha256: "a".repeat(64),
+        },
+        home: home.request.clone(),
+        runtime_generation: 1,
+    };
+    let claim = NativePoolClaim {
+        request: request.clone(),
+        name: "fixture-claim".into(),
+        uid: "fixture-claim-uid".into(),
+        resource_version: "1".into(),
+        sandbox_name: Some("member".into()),
+    };
+    home.native_pool = Some(Box::new(SandboxNativePool {
+        request,
+        claim: Some(claim.clone()),
+        cleanup: None,
+        cleaned: false,
+    }));
+    home.bind(HomeVolumeReceipt {
+        native_authority: Some(Box::new(NativePoolHomeOrigin {
+            claim,
+            sandbox_uid: "controller-fixture".into(),
+            pvc_uid: "volume-fixture".into(),
+        })),
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "home-member".into(),
+        storage_generation: "volume-fixture".into(),
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox
 }
