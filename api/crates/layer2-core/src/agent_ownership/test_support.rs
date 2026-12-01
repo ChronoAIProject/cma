@@ -15,16 +15,6 @@ pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
     SandboxId(id.as_str().into())
 }
 
-pub(super) fn fixture_parent_candidates<'a>(
-    parent: &SandboxId,
-    membership: &'a Membership,
-    current_owner: Option<&str>,
-) -> Result<Vec<&'a Member>, OwnershipError> {
-    // Retain the synthetic fixture's stable assignment while callers migrate.
-    // Production supplies the shard router's ParentPlacement implementation.
-    candidates(&AgentId(parent.as_str().into()), membership, current_owner)
-}
-
 #[derive(Default)]
 struct State {
     members: BTreeMap<String, Member>,
@@ -135,9 +125,20 @@ impl ParentPlacement for MemoryOwnershipStore {
         parent: &SandboxId,
         membership: &'a Membership,
     ) -> Result<Option<&'a Member>, OwnershipError> {
-        Ok(fixture_parent_candidates(parent, membership, None)?
-            .into_iter()
-            .next())
+        membership.require_compatible()?;
+        let mut serving: Vec<_> = membership
+            .members
+            .iter()
+            .filter(|member| member.is_live(membership.now_ms) && !member.draining)
+            .collect();
+        serving.sort_unstable_by_key(|member| member.instance_id.as_str());
+        if serving.is_empty() {
+            return Ok(None);
+        }
+        // Assign fixture buckets deterministically so tests can exercise the
+        // coordinator's placement contract without implementing the router.
+        let bucket = usize::from(crate::sandbox_shard_id(parent.as_str()));
+        Ok(Some(serving[bucket % serving.len()]))
     }
 }
 
@@ -238,11 +239,7 @@ impl OwnershipStore for MemoryOwnershipStore {
     }
 
     fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
-        if self.state.lock().unwrap().parents.is_empty() {
-            None
-        } else {
-            Some(self)
-        }
+        Some(self)
     }
 
     async fn acquire(
@@ -287,10 +284,15 @@ impl OwnershipStore for MemoryOwnershipStore {
             .get(id)
             .and_then(|(_, lease)| lease.as_ref())
             .map(|lease| lease.token.instance_id.as_str());
-        if fixture_parent_candidates(&parent, &membership, previous_member)?
-            .first()
-            .is_none_or(|member| member.instance_id != instance)
-        {
+        let Some(member) = self.preferred_member(&parent, &membership)? else {
+            return Ok(None);
+        };
+        let has_capacity = if previous_member == Some(instance) {
+            member.owned_agents <= member.max_owned_agents
+        } else {
+            member.owned_agents < member.max_owned_agents
+        };
+        if member.instance_id != instance || !has_capacity {
             return Ok(None);
         }
         let (epoch, previous) = state.owners.get(id).cloned().unwrap_or((0, None));

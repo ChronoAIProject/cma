@@ -487,7 +487,10 @@ pub(super) fn lifecycle_set_filter<'a>(
             {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
             {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
             {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            {"$or": [
+                {"$eq": ["$op_lease.phase", "fencing_rollback"]},
+                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            ]},
         ]},
     };
     if filter.to_vec().map_err(invalid)?.len() > 12 * 1024 * 1024 {

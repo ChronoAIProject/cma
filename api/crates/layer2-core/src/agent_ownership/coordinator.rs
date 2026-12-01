@@ -10,8 +10,8 @@ use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
-    candidates, AgentPlacementTarget, Authority, MaintenancePolicy, Member, Membership,
-    OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
+    AgentPlacementTarget, Authority, MaintenancePolicy, Member, Membership, OwnershipError,
+    OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
 };
 use crate::AgentId;
 
@@ -345,18 +345,11 @@ impl OwnershipCoordinator {
         authority: &Authority,
         membership: &Membership,
     ) -> Result<bool, OwnershipError> {
-        let preferred = if let Some(placement) = self.store.parent_placement() {
-            let target = authority.placement_target().ok_or(OwnershipError::Stale)?;
-            placement.preferred_member(&target.sandbox_id, membership)?
-        } else {
-            candidates(
-                &authority.token.agent_id,
-                membership,
-                Some(&self.instance_id),
-            )?
-            .into_iter()
-            .next()
+        let Some(placement) = self.store.parent_placement() else {
+            return Ok(false);
         };
+        let target = authority.placement_target().ok_or(OwnershipError::Stale)?;
+        let preferred = placement.preferred_member(&target.sandbox_id, membership)?;
         Ok(preferred.is_some_and(|preferred| preferred.instance_id != self.instance_id))
     }
 
