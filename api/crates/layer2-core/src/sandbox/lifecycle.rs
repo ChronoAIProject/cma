@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "lifecycle/validation.rs"]
 mod validation;
 use sha2::{Digest, Sha256};
 
@@ -390,8 +391,7 @@ impl SandboxLifecycleState {
             return Err(invalid_lifecycle());
         }
         let authority = self.allocate_authority(sandbox_id, requested_at, true)?;
-        // A durable home is the pause/revive source. Native suspension retains
-        // its CRD and PVC; legacy replacement retains the same home authority.
+        // The retained home remains authoritative across runtime suspension or replacement.
         self.home_recovery = self.select_home_recovery()?;
         self.operation = Some(SandboxLifecycleOperation::Pause {
             authority,

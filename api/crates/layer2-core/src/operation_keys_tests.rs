@@ -70,6 +70,94 @@ fn effect_keys_are_stable_and_include_the_full_operation_identity() {
 }
 
 #[test]
+fn funding_and_provider_keys_preserve_admitted_effect_identity() {
+    let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let operation = tree.funding_operation_key(2);
+    let reservation = tree.funding_reservation_key(2, 5);
+    let mutation = tree.provider_mutation_key("apply", "target:1", 3);
+    assert_eq!(
+        operation.as_str(),
+        "db4893860ef2ed89e9544a3bb97a135f7863e11c14df973044e4c03709716c5c"
+    );
+    assert_eq!(
+        reservation.as_str(),
+        "d9d67826854e6a278c7b88bfa8b882df0326248795a2702cd4f0ca7f41e84b4c"
+    );
+    assert_eq!(
+        mutation.as_str(),
+        "1a0bbacc01ebd8eb3cf99df3fec09b52fb7f6198a0a1fe33a2540c5af714edf5"
+    );
+
+    let reclaimed = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    assert_eq!(operation, reclaimed.funding_operation_key(2));
+    assert_eq!(reservation, reclaimed.funding_reservation_key(2, 5));
+    assert_eq!(
+        mutation,
+        reclaimed.provider_mutation_key("apply", "target:1", 3)
+    );
+    assert_ne!(operation, reservation);
+    assert_ne!(operation, tree.funding_operation_key(3));
+    assert_ne!(reservation, tree.funding_reservation_key(3, 5));
+    assert_ne!(reservation, tree.funding_reservation_key(2, 6));
+    assert_ne!(
+        mutation,
+        tree.provider_mutation_key("remove", "target:1", 3)
+    );
+    assert_ne!(mutation, tree.provider_mutation_key("apply", "target:2", 3));
+    assert_ne!(mutation, tree.provider_mutation_key("apply", "target:1", 4));
+    assert_ne!(mutation, tree.supervisor_operation_key("apply"));
+
+    let next_operation = DeterministicKeyTree::new("sandbox-a", "operation-a", 8);
+    assert_ne!(operation, next_operation.funding_operation_key(2));
+    assert_ne!(reservation, next_operation.funding_reservation_key(2, 5));
+    assert_ne!(
+        mutation,
+        next_operation.provider_mutation_key("apply", "target:1", 3)
+    );
+}
+
+#[test]
+fn compensation_effect_key_is_stable_across_reclaim_and_distinct_per_target() {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke};
+
+    let first_claim = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let later_claim = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let effect = first_claim.compensation_effect_key(ChannelUnbind, "unbind", "channel-a:1");
+
+    assert_eq!(
+        effect.as_str(),
+        "5221c23df8cf3c513ff7815a1f69328192258541d25aecd26a05d681ecd38706"
+    );
+    assert_eq!(
+        effect,
+        later_claim.compensation_effect_key(ChannelUnbind, "unbind", "channel-a:1")
+    );
+    assert_ne!(
+        effect.as_str(),
+        first_claim.compensation_debt_key(ChannelUnbind)
+    );
+    for (kind, action, target) in [
+        (ChannelUnbind, "unbind", "channel-a:2"),
+        (ChannelUnbind, "unbind", "channel-b:1"),
+        (ChannelUnbind, "inspect", "channel-a:1"),
+        (CredentialRevoke, "unbind", "channel-a:1"),
+    ] {
+        assert_ne!(
+            effect,
+            first_claim.compensation_effect_key(kind, action, target)
+        );
+    }
+    assert_ne!(
+        effect,
+        DeterministicKeyTree::new("sandbox-a", "operation-a", 8).compensation_effect_key(
+            ChannelUnbind,
+            "unbind",
+            "channel-a:1"
+        )
+    );
+}
+
+#[test]
 fn allocation_name_follows_the_sandbox() {
     assert_eq!(
         DeterministicKeyTree::runtime_allocation_name("sandbox-a"),
