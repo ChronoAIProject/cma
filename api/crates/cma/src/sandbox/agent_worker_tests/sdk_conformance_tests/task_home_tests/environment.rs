@@ -1,7 +1,6 @@
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::sandbox::credential::ManagedSandboxCredentials;
-use crate::sandbox::live_agent_stopper::DurableLiveAgentStopper;
 use crate::sandbox::worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies};
 use crate::sandbox::workspace_worker::{
     DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
@@ -206,10 +205,6 @@ pub(super) async fn initial_task_environment(
                 workspaces: Arc::new(DurableProfileWorkspaceProvisioner::new(
                     WorkspaceService::new(harness.store.clone(), profiles.clone()),
                     workspace_worker.clone(),
-                )),
-                agents: Arc::new(DurableLiveAgentStopper::new(
-                    harness.store.clone(),
-                    harness.registry.clone(),
                 )),
                 registry: harness.registry.clone(),
                 updates: harness.updates.clone(),
