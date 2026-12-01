@@ -51,24 +51,6 @@ impl Ledger {
     }
 
     #[cfg(test)]
-    pub(crate) async fn find_operation(
-        &self,
-        operation_id: String,
-        scope_subject: Subject,
-    ) -> Result<Option<Record>> {
-        self.verify()?;
-        let config = Arc::clone(&self.config);
-        self.storage
-            .call(move |db| {
-                let scope = crate::mutation_scope::generation(&config, &scope_subject)
-                    .unwrap_or(0)
-                    .to_be_bytes();
-                journal::load_id(db, &config, &scope, &operation_id)
-            })
-            .await
-    }
-
-    #[cfg(test)]
     async fn read_status(&self, operation: Operation) -> Result<Option<Status>> {
         self.verify()?;
         crate::mutation_journal::validate_operation(&self.config, &operation)?;
@@ -117,18 +99,6 @@ impl Ledger {
                 Ok(v1::current(records.iter())
                     .filter(|r| r.operation() == operation)
                     .map(|r| r.authority_fence))
-            })
-            .await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn has_process_writer(&self, key: v1::ResourceKey) -> Result<bool> {
-        self.verify()?;
-        let config = Arc::clone(&self.config);
-        self.storage
-            .call(move |db| {
-                let scope = config.generation.to_be_bytes();
-                Ok(!authority::load(db, &config, &key, &scope)?.is_empty())
             })
             .await
     }
