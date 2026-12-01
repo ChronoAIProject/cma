@@ -81,8 +81,8 @@ pub(super) async fn assert_delete_route_debt(
 ) {
     use layer2_core::sandbox::binding::{BindingState, BindingStore as _};
 
-    assert_eq!(debt.get_str("resource_id"), Ok(agent.id.as_str()));
-    assert_eq!(debt.get_str("owner_id"), Ok(agent.owner.as_str()));
+    assert_eq!(debt.get_str("resource_id").ok(), Some(agent.id.as_str()));
+    assert_eq!(debt.get_str("owner_id").ok(), Some(agent.owner.as_str()));
     let targets = debt
         .get_document("payload")
         .unwrap()
@@ -90,13 +90,13 @@ pub(super) async fn assert_delete_route_debt(
         .unwrap();
     assert_eq!(targets.len(), 1);
     let target = targets[0].as_document().unwrap();
-    assert_eq!(target.get_str("binding_id"), Ok("target"));
-    assert_eq!(target.get_str("channel_id"), Ok("channel-target"));
+    assert_eq!(target.get_str("binding_id").ok(), Some("target"));
+    assert_eq!(target.get_str("channel_id").ok(), Some("channel-target"));
     assert_eq!(
-        target.get_str("connection_ref"),
-        Ok("fixture-shared-connection")
+        target.get_str("connection_ref").ok(),
+        Some("fixture-shared-connection")
     );
-    assert_eq!(target.get_i64("version"), Ok(7));
+    assert_eq!(target.get_i64("version").ok(), Some(7));
     assert_eq!(
         store.binding("target").await.unwrap().unwrap().state,
         BindingState::Retired
@@ -177,9 +177,9 @@ pub(super) async fn assert_paused_tombstones(
     ] {
         assert!(tombstones.iter().any(|row| {
             let row = row.as_document().unwrap();
-            row.get_str("home_identity") == Ok(home)
-                && row.get_str("incarnation_id") == Ok(incarnation)
-                && row.get_str("path") == Ok(path.as_str())
+            row.get_str("home_identity").ok() == Some(home)
+                && row.get_str("incarnation_id").ok() == Some(incarnation)
+                && row.get_str("path").ok() == Some(path.as_str())
         }));
     }
 }

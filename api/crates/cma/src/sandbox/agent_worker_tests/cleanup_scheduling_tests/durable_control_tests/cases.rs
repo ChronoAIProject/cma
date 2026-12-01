@@ -142,8 +142,8 @@ async fn c5b_delete_during_starting_fences_late_open() {
         assert_eq!(starting.status, AgentStatus::Starting);
         assert!(starting.conversation.conversation_id.is_none());
         assert_eq!(
-            commands.find_one(command_filter.clone()).await.unwrap().unwrap().get_str("status"),
-            Ok("pending_startup"),
+            commands.find_one(command_filter.clone()).await.unwrap().unwrap().get_str("status").ok(),
+            Some("pending_startup"),
         );
         assert_eq!(harness.backend.snapshot(&harness.runtime).await.unwrap().agents.len(), 1);
 
@@ -156,11 +156,11 @@ async fn c5b_delete_during_starting_fences_late_open() {
         let delete_lease = fixture.lease(&agent.id).await;
         assert!(delete_lease.op_fence > startup_lease.op_fence);
         let interrupted = commands.find_one(command_filter.clone()).await.unwrap().unwrap();
-        assert_eq!(interrupted.get_str("status"), Ok("interrupted"));
+        assert_eq!(interrupted.get_str("status").ok(), Some("interrupted"));
         let cutoff = interrupted.get_document("interruption").unwrap();
-        assert_eq!(cutoff.get_str("op_id"), Ok(delete_lease.op_id.as_str()));
-        assert_eq!(cutoff.get_i64("op_fence"), Ok(i64::try_from(delete_lease.op_fence).unwrap()));
-        assert_eq!(cutoff.get_i64("event_cursor"), Ok(i64::try_from(accepted.agent().conversation.last_seq).unwrap()));
+        assert_eq!(cutoff.get_str("op_id").ok(), Some(delete_lease.op_id.as_str()));
+        assert_eq!(cutoff.get_i64("op_fence").ok(), Some(i64::try_from(delete_lease.op_fence).unwrap()));
+        assert_eq!(cutoff.get_i64("event_cursor").ok(), Some(i64::try_from(accepted.agent().conversation.last_seq).unwrap()));
         let delete_candidate = fixture.candidate(&agent.id).await;
         assert_eq!(fixture.run(&delete_candidate).await, ScheduleOutcome::Completed);
         let deleted = harness.stored(&agent.id).await;
