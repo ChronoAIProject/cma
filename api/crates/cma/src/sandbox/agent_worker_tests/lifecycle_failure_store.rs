@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{Authority, DuePage, ScopedCandidate, ScopedCu
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
+use std::collections::BTreeSet;
 
 pub(in crate::sandbox::agent_worker_tests) struct Store {
     pub inner: Arc<InMemorySandboxStore>,
@@ -237,6 +238,19 @@ impl AgentWorkerStore for Store {
             self.cancel_after_claim().await;
         }
         Ok(claim)
+    }
+
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.observe_read("due_skills_in").await?;
+        self.inner
+            .due_skills_in(scope, now, limit, receiver_holds)
+            .await
     }
 
     async fn startup_custody(
