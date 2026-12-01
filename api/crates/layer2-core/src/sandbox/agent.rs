@@ -46,7 +46,8 @@ pub struct ConversationState {
 }
 
 impl ConversationState {
-    pub(super) fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
+    /// Settle the current turn and return the event for the caller's guarded publication.
+    pub fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
         let turn_sequence = self.active_turn.take()?;
         let terminal = super::AgentLogKind::TurnInterrupted { turn_sequence };
         if let Some(task) = self.observations.task_acceptance.as_mut() {
