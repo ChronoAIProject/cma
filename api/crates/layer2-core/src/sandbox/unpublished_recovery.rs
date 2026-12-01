@@ -149,8 +149,8 @@ impl Sandbox {
                     && request.completed_at.is_none()
                     && request.failure.is_some()
             });
-        (self.work.attempts > 0 || parked_update)
-            && (lease.phase == OpExecPhase::Executing || parked_update)
+        let executing_retry = lease.phase == OpExecPhase::Executing && self.work.attempts > 0;
+        (parked_update || executing_retry)
             && matches!(
                 lease.op_kind,
                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
