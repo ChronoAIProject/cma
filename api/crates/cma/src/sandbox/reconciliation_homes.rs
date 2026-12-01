@@ -31,6 +31,10 @@ pub(super) trait OrphanLeaseCheck: Send + Sync {
 
 type RuntimeScan = BoxFuture<'static, layer3_adapter::Result<Vec<RuntimeObservation>>>;
 
+#[cfg(test)]
+type ExactRuntimeRead =
+    Box<dyn FnOnce(String) -> BoxFuture<'static, layer3_adapter::Result<bool>> + Send + Sync>;
+
 struct PendingRuntimeScan {
     started_at: Option<Instant>,
     read: RuntimeScan,
@@ -45,6 +49,8 @@ pub(super) struct HomeInventory {
     runtime_scan: Option<PendingRuntimeScan>,
     runtime_proof: Option<RuntimeProof>,
     use_exact_proof: bool,
+    #[cfg(test)]
+    exact_runtime_read: Option<ExactRuntimeRead>,
 }
 
 enum HomeInventoryPhase {
@@ -120,6 +126,8 @@ impl HomeInventory {
             runtime_scan: None,
             runtime_proof: None,
             use_exact_proof: false,
+            #[cfg(test)]
+            exact_runtime_read: None,
         }
     }
 
@@ -134,6 +142,11 @@ impl HomeInventory {
             started_at: None,
             read: scan,
         });
+    }
+
+    #[cfg(test)]
+    pub(super) fn install_exact_runtime_read(&mut self, read: ExactRuntimeRead) {
+        self.exact_runtime_read = Some(read);
     }
 
     /// Each turn advances one provider page or one exact candidate. Until every
@@ -256,15 +269,18 @@ impl HomeInventory {
     ) -> Result<(), SandboxStoreError> {
         if self.use_exact_proof {
             let started_at = Instant::now();
-            let present = tokio::time::timeout(
-                RUNTIME_PROOF_AGE,
-                reconciler.adapter.runtime_exists_for_sandbox(&sandbox_id),
-            )
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable("exact runtime lookup deadline exceeded".into())
-            })?
-            .map_err(provider_error)?;
+            let read = reconciler.adapter.runtime_exists_for_sandbox(&sandbox_id);
+            #[cfg(test)]
+            let read = match self.exact_runtime_read.take() {
+                Some(fixture_read) => fixture_read(sandbox_id.clone()),
+                None => read,
+            };
+            let present = tokio::time::timeout(RUNTIME_PROOF_AGE, read)
+                .await
+                .map_err(|_| {
+                    SandboxStoreError::Unavailable("exact runtime lookup deadline exceeded".into())
+                })?
+                .map_err(provider_error)?;
             self.runtime_proof = Some(RuntimeProof::for_candidate(sandbox_id, present, started_at));
             return Ok(());
         }
@@ -281,8 +297,8 @@ impl HomeInventory {
         let runtime = scan.read.as_mut().await;
         self.runtime_scan = None;
         let runtime = runtime.map_err(provider_error)?;
+        self.custody.include_runtime_aliases(&runtime);
         if Instant::now() < started_at + RUNTIME_PROOF_AGE {
-            self.custody.include_runtime_aliases(&runtime);
             self.runtime_proof = Some(RuntimeProof::new(runtime, started_at));
         } else {
             self.runtime_proof = None;

@@ -319,6 +319,31 @@ async fn interrupted_inventory(provision_late: bool) {
     assert_eq!(inventory.has_runtime_proof(), !provision_late);
     assert_eq!(scans.load(Ordering::SeqCst), 1);
     assert!(local.removed.lock().unwrap().is_empty());
+    if provision_late {
+        inventory.install_exact_runtime_read(Box::new(|_| {
+            Box::pin(async {
+                Err(layer3_adapter::AdapterError::Unsupported(
+                    "exact read is unavailable".into(),
+                ))
+            })
+        }));
+        assert!(inventory.advance(&reconciler, &authority).await.is_err());
+        assert!(!inventory.has_runtime_proof());
+        assert!(local.removed.lock().unwrap().is_empty());
+
+        let adapter = Arc::clone(&reconciler.adapter);
+        let expected = local.rows[0].request.sandbox_id.clone();
+        inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+            Box::pin(async move {
+                assert_eq!(sandbox_id, expected);
+                Ok(adapter
+                    .runtime_inventory()
+                    .await?
+                    .iter()
+                    .any(|runtime| runtime.sandbox_id == sandbox_id))
+            })
+        }));
+    }
     assert_eq!(
         inventory.advance(&reconciler, &authority).await.unwrap(),
         HomeInventoryStep::Yielded
@@ -368,6 +393,13 @@ async fn repeated_slow_runtime_inventories_preserve_owned_home_and_reclaim_orpha
         inventory.install_runtime_scan(Box::pin(async {
             tokio::time::sleep(Duration::from_secs(6)).await;
             Ok(Vec::new())
+        }));
+        let expected = local.rows[1].request.sandbox_id.clone();
+        inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+            Box::pin(async move {
+                assert_eq!(sandbox_id, expected);
+                Ok(false)
+            })
         }));
         let mut complete = false;
         for _ in 0..20 {
