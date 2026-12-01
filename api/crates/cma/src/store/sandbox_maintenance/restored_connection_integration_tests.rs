@@ -4,6 +4,7 @@ use layer2_core::profiles::{SkillRef, SkillSource};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, WorktreeStore};
 use layer2_core::sandbox::{AgentSkillInstallation, Worktree, WorktreeStatus};
+use mongodb::bson::Bson;
 
 fn restored_rotation(sandbox: &mut Sandbox, publish: bool) {
     let admitted_ms =
