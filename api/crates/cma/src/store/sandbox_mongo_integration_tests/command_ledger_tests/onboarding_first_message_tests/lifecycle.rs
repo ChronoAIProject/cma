@@ -204,7 +204,20 @@ impl LifecycleHarness {
         sandbox.status = SandboxStatus::Active;
         sandbox.updated_at.clone_from(&now);
         sandbox.revision += 1;
-        self.store.save_sandbox(previous, sandbox).await.unwrap();
+        self.store
+            .commit(SandboxTransaction::SaveSandboxAndAppend {
+                command_revival: None,
+                released_runtime: None,
+                expected_revision: previous,
+                sandbox: Box::new(sandbox),
+                event_at: now.clone(),
+                event: SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Provisioning,
+                    to: SandboxStatus::Active,
+                },
+            })
+            .await
+            .unwrap();
         let mut workspace = self
             .store
             .get_workspace(&agent.workspace_id)
@@ -429,6 +442,10 @@ async fn bound_first_turn(
     assert_eq!(completed.status, "succeeded");
     assert_eq!(completed.attempts, 2);
     assert_eq!(completed.agent_id.as_deref(), Some(agent_id.as_str()));
+    assert_eq!(
+        serde_json::to_value(&completed.input).unwrap(),
+        serde_json::to_value(&admitted.input).unwrap()
+    );
     drop(slots);
     let mut assembly = AgentMessageAssembly::default();
     f.start(&mut assembly).await;
