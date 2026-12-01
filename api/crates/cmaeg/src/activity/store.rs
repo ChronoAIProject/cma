@@ -55,6 +55,12 @@ struct Bucket {
     has_more: bool,
     items: Vec<ChannelActivity>,
 }
+
+enum BucketWrite {
+    Normal,
+    PreserveItems,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Cursor {
     record: String,
@@ -335,13 +341,15 @@ impl ActivityStore {
         edit: impl Fn(&mut Bucket),
     ) -> Result<(), RecordError> {
         let _guard = self.writes[stripe(record)].lock().await;
-        self.modify_inner(owner, record, day, edit).await
+        self.modify_inner(owner, record, day, BucketWrite::Normal, edit)
+            .await
     }
     async fn modify_inner(
         &self,
         owner: &str,
         record: &str,
         day: i64,
+        write: BucketWrite,
         edit: impl Fn(&mut Bucket),
     ) -> Result<(), RecordError> {
         let id = identifier(owner, record, day);
@@ -361,20 +369,27 @@ impl ActivityStore {
             bucket
                 .items
                 .sort_by(|a, b| a.received_at.cmp(&b.received_at));
-            while bucket.items.len() > LIMIT {
-                bucket.items.remove(0);
-                bucket.has_more = true;
+            let trim = matches!(write, BucketWrite::Normal);
+            if trim {
+                while bucket.items.len() > LIMIT {
+                    bucket.items.remove(0);
+                    bucket.has_more = true;
+                }
             }
             let mut bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
-            while bytes.len() > MAX_PLAINTEXT && bucket.items.len() > 1 {
-                bucket.items.remove(0);
-                bucket.has_more = true;
-                bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
+            if trim {
+                while bytes.len() > MAX_PLAINTEXT && bucket.items.len() > 1 {
+                    bucket.items.remove(0);
+                    bucket.has_more = true;
+                    bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
+                }
             }
             if bytes == before {
                 return Ok(());
             }
-            if bytes.len() > MAX_PLAINTEXT {
+            // Repairing retained timestamps may use the sealing budget so it
+            // cannot evict unrelated Activity to fit the normal write budget.
+            if trim && bytes.len() > MAX_PLAINTEXT {
                 return Err(malformed());
             }
             let blob = seal_interaction(&self.keys, &id, &bytes).map_err(invalid)?;

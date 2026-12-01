@@ -42,7 +42,7 @@ impl ActivityStore {
             }
         }
         let event_id = row.event_id.clone();
-        self.modify_inner(owner, record, day, move |bucket| {
+        self.modify_inner(owner, record, day, BucketWrite::Normal, move |bucket| {
             if let Some(existing) = bucket.items.iter_mut().find(|r| r.event_id == row.event_id) {
                 for consumer in &row.consumers {
                     if !existing
@@ -77,29 +77,34 @@ impl ActivityStore {
             (0..RETENTION_DAYS).map(|offset| self.read(owner, record, today - offset)),
         )
         .await?;
-        // Preserve a retained receipt written under the old placement rule.
-        if let Some((day, first)) = buckets.into_iter().rev().flatten().find_map(|(bucket, _)| {
-            find_receipt(bucket.items, receipt).map(|first| (bucket.day, first))
-        }) {
-            return self
-                .capture_refusal(owner, record, receipt, first, day, original_day)
-                .await;
-        }
-        // If an earlier writer committed only to history, restore its first
-        // receipt when populating recent Activity.
+        let retained: Vec<_> = buckets
+            .into_iter()
+            .rev()
+            .flatten()
+            .filter_map(|(bucket, _)| {
+                find_receipt(bucket.items, receipt).map(|first| (bucket.day, first))
+            })
+            .collect();
+        // Older writers could commit history before recent Activity, leaving
+        // recent missing or reflecting a later delivery.
         let history = self
             .history
             .first_receipt(owner, record, &receipt.event_id)
             .await
             .map_err(history_error)?;
+        if !retained.is_empty() {
+            return self
+                .confirm_refusal(owner, record, receipt, original_day, retained, history)
+                .await;
+        }
         if original_day < today - RETENTION_DAYS + 1 {
             return validate_refusal(receipt, &history.ok_or_else(malformed)?);
         }
         if original_day > today {
             return Err(malformed());
         }
-        let row = history.unwrap_or_else(|| receipt.clone());
-        validate_refusal(receipt, &row)?;
+        let row = history.as_ref().unwrap_or(receipt);
+        validate_refusal(receipt, row)?;
         // The original UTC day sends all replicas to the same conditional write.
         let write = tokio::time::timeout(
             std::time::Duration::from_secs(3),
@@ -123,31 +128,94 @@ impl ActivityStore {
             write.map_err(|_| unavailable())??;
             return Err(unavailable());
         };
-        self.capture_refusal(owner, record, receipt, first, original_day, original_day)
-            .await
+        self.confirm_refusal(
+            owner,
+            record,
+            receipt,
+            original_day,
+            vec![(original_day, first)],
+            history,
+        )
+        .await
     }
 
-    async fn capture_refusal(
+    async fn confirm_refusal(
         &self,
         owner: &str,
         record: &str,
         receipt: &ChannelActivity,
-        first: ChannelActivity,
-        day: i64,
         original_day: i64,
+        retained: Vec<(i64, ChannelActivity)>,
+        mut history: Option<ChannelActivity>,
     ) -> Result<(), RecordError> {
-        validate_refusal(receipt, &first)?;
-        if self.history.capturing() && day != original_day {
-            return self
-                .history
-                .import_legacy(owner, record, first, (day + RETENTION_DAYS) * 86_400_000)
-                .await
-                .map_err(history_error);
+        for (_, row) in &retained {
+            validate_refusal(receipt, row)?;
         }
-        self.history
-            .received(owner, record, first)
-            .await
-            .map_err(history_error)
+        if history.is_none() && self.history.capturing() {
+            let (day, first) = retained.first().ok_or_else(malformed)?;
+            if *day == original_day {
+                self.history
+                    .received(owner, record, first.clone())
+                    .await
+                    .map_err(history_error)?;
+            } else {
+                self.history
+                    .import_legacy(
+                        owner,
+                        record,
+                        first.clone(),
+                        (day + RETENTION_DAYS) * 86_400_000,
+                    )
+                    .await
+                    .map_err(history_error)?;
+            }
+            // A concurrent capture or import may have installed an earlier receipt.
+            history = self
+                .history
+                .first_receipt(owner, record, &receipt.event_id)
+                .await
+                .map_err(history_error)?;
+        }
+        if let Some(history) = history {
+            validate_refusal(receipt, &history)?;
+            for (day, row) in retained {
+                if row.received_at != history.received_at {
+                    self.reconcile_refusal(owner, record, day, &history).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn reconcile_refusal(
+        &self,
+        owner: &str,
+        record: &str,
+        day: i64,
+        history: &ChannelActivity,
+    ) -> Result<(), RecordError> {
+        let _guard = self.writes[stripe(record)].lock().await;
+        let write = self
+            .modify_inner(owner, record, day, BucketWrite::PreserveItems, |bucket| {
+                if let Some(row) = bucket.items.iter_mut().find(|row| {
+                    row.event_id == history.event_id && validate_refusal(history, row).is_ok()
+                }) {
+                    row.received_at.clone_from(&history.received_at);
+                }
+            })
+            .await;
+        let confirmed = self
+            .read(owner, record, day)
+            .await?
+            .and_then(|(bucket, _)| find_receipt(bucket.items, history));
+        if let Some(row) = confirmed {
+            validate_refusal(history, &row)?;
+            if row.received_at == history.received_at {
+                return Ok(());
+            }
+        }
+        write?;
+        Err(unavailable())
     }
 }
 

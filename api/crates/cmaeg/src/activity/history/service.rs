@@ -33,7 +33,7 @@ impl ActivityHistory {
         record: &str,
         event: &str,
     ) -> Result<Option<ChannelActivity>, Error> {
-        if !self.config.capture {
+        if !self.config.enabled || self.repository.is_none() {
             return Ok(None);
         }
         let scope = super::scope(owner, record);
