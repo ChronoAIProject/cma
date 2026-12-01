@@ -206,7 +206,7 @@ impl RetainedRecoverySnapshot {
             if workspace.status == super::WorkspaceStatus::Failed {
                 return Err(D::TerminalFailure);
             }
-            if !workspace.work.is_settled() {
+            if !workspace.work_is_settled() {
                 return Err(D::ChildActivity);
             }
         }
