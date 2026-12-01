@@ -9,6 +9,7 @@ use layer3_adapter::wire::v4::{
     RestoreAndReopenBatchRequest, RetainedDirectoryTombstone, RuntimeIdentity,
 };
 use layer3_adapter::{AdapterError, Result};
+use serde::Serialize;
 
 use super::tombstones::bind_tombstones;
 
@@ -51,7 +52,7 @@ impl ReopenAttempt {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct RetainedAgentPosition {
     pub(crate) id: AgentId,
     pub(crate) owner: SubjectId,

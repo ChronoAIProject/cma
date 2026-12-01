@@ -374,6 +374,21 @@ impl AgentCommandStore for MongoSandboxStore {
 #[cfg(test)]
 mod mongo_contracts {
     use super::{lane_records, retry};
+    use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
+    use mongodb::bson::{doc, Document};
+
+    pub(super) fn stop_agent_mutation(agent: &Agent, at: &str) -> Document {
+        let mut stopped = agent.clone();
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.into(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let fields = super::super::agents::agent_replacement_fields(&stopped).unwrap();
+        doc! {"$set": fields}
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
