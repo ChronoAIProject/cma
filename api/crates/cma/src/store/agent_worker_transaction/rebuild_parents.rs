@@ -64,7 +64,7 @@ async fn read_or_renew_startup(
         return Ok(None);
     };
     let current = read_agent(&row).map_err(invalid_startup_custody)?;
-    if current != claim.agent {
+    if !super::prepared_open_ready::same_startup_agent(&current, claim) {
         return Ok(None);
     }
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(

@@ -248,29 +248,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
-    let operation = match document.get("op_lease") {
-        None | Some(mongodb::bson::Bson::Null) => None,
-        Some(value @ mongodb::bson::Bson::Document(_)) => Some(
-            mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-        ),
-        Some(_) => {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid Agent operation lease".into(),
-            ))
-        }
-    };
-    if let Some(lease) = &operation {
-        agent.hydrate_operation_lease(Some(lease.clone()));
-    }
-    if let Some(settled) = document.get_document("agent_settled_operation").ok() {
-        let fence = settled
-            .get_i64("op_fence")
-            .ok()
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid settled Agent fence".into()))?;
-        agent.hydrate_operation_fence(fence);
-    }
+    hydrate_operation(&mut agent, document)?;
     if let Some(timeout) = &agent.conversation.turn_timeout {
         timeout
             .validate()
@@ -338,6 +316,47 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
         ));
     }
     Ok(agent)
+}
+
+fn hydrate_operation(agent: &mut Agent, row: &Document) -> Result<(), SandboxStoreError> {
+    use layer2_core::sandbox::AgentStatus;
+
+    let invalid = || SandboxStoreError::Corrupt("invalid Agent operation custody".into());
+    let Some(value) = row.get("op_lease").filter(|value| **value != Bson::Null) else {
+        return Ok(());
+    };
+    let stored = value.as_document().ok_or_else(invalid)?;
+    let fence = match stored.get("op_fence") {
+        Some(Bson::Int64(fence)) => u64::try_from(*fence).ok(),
+        Some(Bson::Int32(fence)) => u64::try_from(*fence).ok(),
+        _ => None,
+    }
+    .filter(|fence| *fence > 0)
+    .ok_or_else(invalid)?;
+    agent.hydrate_operation_fence(fence);
+    if stored.len() == 1 {
+        return Ok(());
+    }
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(stored.clone()).map_err(|_| invalid())?;
+    if lease.op_id.is_empty()
+        || lease.owner_member.is_empty()
+        || !(1..=fence).contains(&lease.originating_fence())
+    {
+        return Err(invalid());
+    }
+    let outstanding = match lease.op_kind {
+        MajorOpKind::StartAgent => agent.status == AgentStatus::Starting,
+        MajorOpKind::StopAgent => agent.status == AgentStatus::Stopping,
+        MajorOpKind::RestartAgent => agent.status == AgentStatus::Restarting,
+        MajorOpKind::DeleteAgent => agent.status == AgentStatus::Deleting,
+        MajorOpKind::Turn => agent.status.is_live(),
+        _ => return Err(invalid()),
+    };
+    if outstanding {
+        agent.hydrate_operation_lease(Some(lease));
+    }
+    Ok(())
 }
 
 pub(super) fn agent_replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {

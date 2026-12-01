@@ -291,7 +291,7 @@ pub(in crate::store) async fn verify_startup_source(
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
         ]},
     };
-    if current != claim.agent
+    if !same_startup_agent(&current, claim)
         || current.requested_stop_reason.is_some()
         || store
             .agents
@@ -348,6 +348,19 @@ pub(in crate::store) async fn verify_startup_source(
         current,
         hierarchy,
     })))
+}
+
+// A lease renewal leaves the Agent aggregate and the originating operation unchanged.
+pub(super) fn same_startup_agent(current: &Agent, claim: &AgentStartupClaim) -> bool {
+    let Some(lease) = current.operation_lease() else {
+        return false;
+    };
+    if !same_startup_operation(lease, &claim.lease) {
+        return false;
+    }
+    let mut expected = claim.agent.clone();
+    expected.hydrate_operation_lease(Some(lease.clone()));
+    current == &expected
 }
 
 /// Renewal may extend the deadline of the lease, while the admitted effect

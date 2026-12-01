@@ -127,7 +127,7 @@ impl MongoSandboxStore {
             Some(row) => row,
             None => return Ok(None),
         };
-        let agent = agents::read_agent(&row).map_err(invalid)?;
+        let mut agent = agents::read_agent(&row).map_err(invalid)?;
         let now_ms = row
             .get_datetime("claim_time")
             .map_err(invalid)?
@@ -248,6 +248,7 @@ impl MongoSandboxStore {
             }
             lease
         };
+        agent.hydrate_operation_lease(Some(lease.clone()));
         Ok(Some(AgentStartupClaim {
             lease,
             receiver_epoch,
