@@ -147,12 +147,12 @@ fn deleted_delivery_history_requires_settled_deletion_and_older_publication() {
         match case {
             0 => deleted.deleted_at = None,
             1 => deleted.deleted_at = Some("invalid".into()),
-            2 => deleted.work.cleanup_debt.push(AgentCleanupDebt {
-                step: AgentWorkStep::RemoveWorktree,
-                operation_id: deleted.operation_id(AgentWorkStep::RemoveWorktree),
-                request_sha256: "a".repeat(64),
-            }),
-            3 => deleted.work.schedule(AgentWorkStep::RemoveHome, NOW.into()),
+            2 => deleted.work.cleanup_debt.push(AgentCleanupDebt::worktree(
+                "deleted-worktree-cleanup".into(),
+                "a".repeat(64),
+            )),
+            3 => deleted
+                .hydrate_operation_lease(Some(recovery_fixture_lease(MajorOpKind::DeleteAgent))),
             4 => {
                 deleted.work.lease = Some(AgentWorkLease {
                     holder: HOLDER.into(),

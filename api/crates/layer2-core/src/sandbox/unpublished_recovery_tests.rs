@@ -2,8 +2,9 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
     AgentOperationIntent, AgentOperationRecord, AgentWorkReceipt, AgentWorkStep,
-    SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, TypedFailure,
+    SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
@@ -24,6 +25,18 @@ mod failed;
 mod legacy;
 #[path = "runtime_update_scoped_tests.rs"]
 mod scoped_restart;
+
+fn recovery_fixture_lease(kind: MajorOpKind) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    ActiveOpLease::successor(
+        None,
+        "unpublished-recovery-fixture".into(),
+        kind,
+        HOLDER.into(),
+        now_ms,
+    )
+    .unwrap()
+}
 
 fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
@@ -65,7 +78,7 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     }
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let snapshot = SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![held],
@@ -180,9 +193,9 @@ fn no_current_generation_turn_or_publication_can_enter_recovery() {
             1 => agent.status = AgentStatus::Working,
             2 => agent.conversation.active_turn = Some(8),
             3 => agent.conversation.runtime_generation = Some(2),
-            4 => agent
-                .work
-                .schedule(AgentWorkStep::DispatchFirstMessage, NOW.into()),
+            4 => {
+                agent.hydrate_operation_lease(Some(recovery_fixture_lease(MajorOpKind::StartAgent)))
+            }
             5 => {
                 agent.work.lease = Some(crate::sandbox::AgentWorkLease {
                     holder: HOLDER.into(),
