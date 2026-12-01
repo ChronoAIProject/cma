@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
@@ -298,13 +299,11 @@ pub fn apply_sandbox_runtime_loss(
         SandboxRuntimeLossOutcome::RecoveryScheduled
     };
     let recovery_image = if sandbox.lifecycle.suspended_runtime.is_none()
-        && matches!(
-            sandbox.lifecycle.operation,
-            Some(crate::sandbox::SandboxLifecycleOperation::Revive {
-                cause: crate::sandbox::SandboxReviveCause::RuntimeLost,
-                ..
-            })
-        ) {
+        && sandbox
+            .in_flight_operation()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+        && current.runtime.is_some()
+    {
         current
             .runtime
             .as_ref()
@@ -346,8 +345,7 @@ pub fn precheck_sandbox_runtime_loss(
         return Ok(Some(SandboxRuntimeLossOutcome::Superseded));
     }
     if request.native_retirement_finality
-        && (current.status != SandboxStatus::Retiring
-            || current.work.step != super::super::SandboxWorkStep::StopAgents
+        && (!has_retirement_custody(current)
             || request.retain_runtime
             || current
                 .runtime
@@ -420,8 +418,7 @@ fn non_native_retirement_restart_eligible(
     sandbox: &Sandbox,
     request: &SandboxRuntimeLossRequest,
 ) -> bool {
-    sandbox.status == SandboxStatus::Retiring
-        && sandbox.work.step == super::super::SandboxWorkStep::StopAgents
+    has_retirement_custody(sandbox)
         && !request.native_retirement_finality
         && !request.retain_runtime
         && !is_native_retirement_sandbox(sandbox)
@@ -432,6 +429,12 @@ fn non_native_retirement_restart_eligible(
                     .provision_generation
                     .is_some_and(|generation| generation > 0)
         })
+}
+
+fn has_retirement_custody(sandbox: &Sandbox) -> bool {
+    sandbox
+        .in_flight_operation()
+        .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
 }
 
 fn precheck_agent_recovery(
