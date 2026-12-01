@@ -1,4 +1,7 @@
-use super::{validate_stamp, Error, Result};
+use super::{
+    source::{ObservationScope, Resolver},
+    validate_stamp, Error, Result,
+};
 use crate::alv2::types::*;
 use serde::Serialize;
 use serde_json::Value;
@@ -153,7 +156,12 @@ fn witness(witness: &Witness, clocks: &[Clock]) -> Result<()> {
 
 fn event(event: &Event, clocks: &[Clock]) -> Result<()> {
     validate_stamp(&event.at, clocks)?;
-    witness(&event.witness, clocks)
+    witness(&event.witness, clocks)?;
+    let elapsed = super::sample_latency(&event.at, &event.witness.at, clocks)?;
+    require(
+        elapsed.upper_ns >= 0,
+        "event follows its source observation",
+    )
 }
 
 fn facts(facts: &BTreeMap<String, Fact>, clocks: &[Clock]) -> Result<()> {
@@ -170,16 +178,20 @@ fn observations(
     measures: &BTreeMap<String, Measure>,
     fact_map: &BTreeMap<String, Fact>,
     clocks: &[Clock],
+    resolver: &mut Resolver<'_>,
+    scope: &ObservationScope,
 ) -> Result<()> {
     for (name, observation) in events {
         require(key(name), "event key")?;
         event(observation, clocks)?;
+        resolver.event(scope, Some(name), observation)?;
     }
     for (name, measure) in measures {
         require(key(name), "measurement key")?;
         event(&measure.start, clocks)?;
         event(&measure.end, clocks)?;
         witness(&measure.witness, clocks)?;
+        resolver.measure(scope, name, measure)?;
         let bounds = super::sample_latency(&measure.start.at, &measure.end.at, clocks)?;
         let value = measure.value.get() as i128;
         require(
@@ -187,7 +199,11 @@ fn observations(
             "measurement contradicts stamps",
         )?;
     }
-    facts(fact_map, clocks)
+    facts(fact_map, clocks)?;
+    for (name, fact) in fact_map {
+        resolver.fact(scope, name, fact)?;
+    }
+    Ok(())
 }
 
 pub(super) struct Index<'a> {
@@ -223,6 +239,7 @@ impl<'a> Index<'a> {
         sample: &Sample,
         faults: &[&Fault],
         records: &[&Reconcile],
+        resolver: &mut Resolver<'_>,
     ) -> Result<()> {
         let case = self
             .manifest
@@ -247,6 +264,7 @@ impl<'a> Index<'a> {
         )?;
         self.insert_id(&sample.sample_id)?;
         for clock in &sample.observed_clocks {
+            resolver.clock(self.manifest, clock)?;
             if let Some(prior) = self.clocks.get(&clock.id) {
                 require(prior == clock, "contradictory clock descriptor")?;
             } else {
@@ -295,12 +313,28 @@ impl<'a> Index<'a> {
                 require((100..=599).contains(&status), "HTTP status")?;
             }
             witness(&attempt.witness, &clocks)?;
+            let subject = sample
+                .subjects
+                .iter()
+                .find(|subject| subject.subject_ref == attempt.subject_ref)
+                .expect("checked subject");
+            let scope = ObservationScope::for_sample(self.manifest, sample, vec![subject.clone()]);
+            resolver.attempt(&scope, attempt)?;
         }
         require(
             unique(sample.attempts.iter().map(|a| (&a.subject_ref, a.ordinal))),
             "duplicate attempt ordinal",
         )?;
-        observations(&sample.events, &sample.measurements, &sample.facts, &clocks)?;
+        let sample_scope =
+            ObservationScope::for_sample(self.manifest, sample, sample.subjects.clone());
+        observations(
+            &sample.events,
+            &sample.measurements,
+            &sample.facts,
+            &clocks,
+            resolver,
+            &sample_scope,
+        )?;
         require(
             unique(sample.subject_observations.iter().map(|s| &s.subject_ref)),
             "duplicate subject observations",
@@ -310,11 +344,19 @@ impl<'a> Index<'a> {
                 subject_ids.contains(&observation.subject_ref),
                 "observation subject",
             )?;
+            let subject = sample
+                .subjects
+                .iter()
+                .find(|subject| subject.subject_ref == observation.subject_ref)
+                .expect("checked subject");
+            let scope = ObservationScope::for_sample(self.manifest, sample, vec![subject.clone()]);
             observations(
                 &observation.events,
                 &observation.measurements,
                 &observation.facts,
                 &clocks,
+                resolver,
+                &scope,
             )?;
         }
         require(
@@ -358,6 +400,14 @@ impl<'a> Index<'a> {
                     && !fault.evidence_refs.is_empty(),
                 "fault coverage",
             )?;
+            let subjects = sample
+                .subjects
+                .iter()
+                .filter(|subject| fault.subject_refs.contains(&subject.subject_ref))
+                .cloned()
+                .collect();
+            let scope = ObservationScope::for_sample(self.manifest, sample, subjects);
+            resolver.fault(&scope, fault)?;
             event(&fault.begin, &clocks)?;
             if let Some(observed) = &fault.observed {
                 event(observed, &clocks)?;
@@ -389,6 +439,13 @@ impl<'a> Index<'a> {
             )?;
             witness(&record.witness, &clocks)?;
             facts(&record.facts, &clocks)?;
+            let subject = sample
+                .subjects
+                .iter()
+                .find(|subject| subject.subject_ref == record.subject_ref)
+                .expect("checked subject");
+            let scope = ObservationScope::for_sample(self.manifest, sample, vec![subject.clone()]);
+            resolver.reconcile(&scope, record)?;
             for value in record.observed.values().chain(record.expected.values()) {
                 validate_fact(value)?;
             }

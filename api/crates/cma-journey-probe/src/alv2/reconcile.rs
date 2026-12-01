@@ -353,26 +353,77 @@ pub fn local_atomic_release(
     if coverage != Verdict::Pass {
         return coverage;
     }
+    let terminal_state = expected.iter().find(|(key, _)| *key == "sandbox_state");
+    let debt_ids = expected.iter().find(|(key, _)| *key == "expected_debt_ids");
+    if terminal_state.is_none() || debt_ids.is_none() {
+        return Verdict::Blocked;
+    }
+    if !matches!(terminal_state, Some((_, FactValue::Id(state))) if state.as_str().eq_ignore_ascii_case("failed") || state.as_str().eq_ignore_ascii_case("retiring"))
+        || !matches!(debt_ids, Some((_, FactValue::Array(items))) if items.iter().all(|item| matches!(item, FactItem::Id(_))))
+    {
+        return Verdict::Fail;
+    }
     let mut checks = vec![check_fact(
         terminal,
         "owner_slot_released",
         &FactValue::Bool(true),
     )];
-    for (key, value) in expected {
-        checks.push(check_fact(terminal, key, value));
-        if let Some(fact) = terminal.facts.get(*key) {
-            if &fact.witness.artifact != transaction {
-                checks.push(Verdict::Fail);
-            }
-        }
-    }
-    if terminal
-        .facts
-        .get("owner_slot_released")
-        .is_some_and(|fact| &fact.witness.artifact != transaction)
-    {
+    if &terminal.witness.artifact != transaction {
         checks.push(Verdict::Fail);
     }
+    let commit_fact = |key: &str| match terminal.facts.get(key) {
+        Some(fact)
+            if &fact.witness.artifact == transaction
+                && fact.witness.source == Source::MongoMajority =>
+        {
+            Verdict::Pass
+        }
+        Some(_) => Verdict::Fail,
+        None => Verdict::Blocked,
+    };
+    for key in [
+        "owner_slot_released",
+        "owner_slots",
+        "owner_limit",
+        "retiring_homes",
+        "transaction_duration_ns",
+        "transaction_external_io_count",
+    ] {
+        checks.push(commit_fact(key));
+    }
+    for (key, value) in expected {
+        checks.push(check_fact(terminal, key, value));
+        checks.push(commit_fact(key));
+    }
+    // If dependent state is present, callers must explicitly establish its
+    // expected disposition instead of passing an empty or partial expectation.
+    for key in [
+        "workspace_state",
+        "worktree_state",
+        "agent_state",
+        "command_state",
+    ] {
+        if terminal.facts.contains_key(key)
+            && !expected
+                .iter()
+                .any(|(expected_key, _)| *expected_key == key)
+        {
+            checks.push(Verdict::Blocked);
+        }
+    }
+    checks.push(check_fact(
+        terminal,
+        "transaction_external_io_count",
+        &FactValue::Int(Int::new(0).expect("zero")),
+    ));
+    checks.push(match fact(terminal, "transaction_duration_ns") {
+        Some(FactValue::Id(value)) => match Ns::try_from(value.as_str().to_owned()) {
+            Ok(duration) if duration.get() < 10_000_000 => Verdict::Pass,
+            _ => Verdict::Fail,
+        },
+        Some(_) => Verdict::Fail,
+        None => Verdict::Blocked,
+    });
     let integer = |record: &Reconcile, key| match fact(record, key) {
         Some(FactValue::Int(value)) => Some(value.get()),
         _ => None,
@@ -592,6 +643,14 @@ mod tests {
         insert(&mut terminal, "owner_limit", integer(3));
         insert(&mut terminal, "retiring_homes", integer(1));
         insert(&mut terminal, "owner_slot_released", FactValue::Bool(true));
+        insert(
+            &mut terminal,
+            "transaction_duration_ns",
+            FactValue::Id(id("9999999")),
+        );
+        insert(&mut terminal, "transaction_external_io_count", integer(0));
+        let debts = FactValue::Array(vec![FactItem::Id(id("debt"))]);
+        insert(&mut terminal, "expected_debt_ids", debts.clone());
         let state = FactValue::Id(id("Retiring"));
         insert(&mut terminal, "sandbox_state", state.clone());
         assert_eq!(
@@ -599,7 +658,10 @@ mod tests {
                 &before,
                 &terminal,
                 &terminal.witness.artifact,
-                &[("sandbox_state", state.clone())],
+                &[
+                    ("sandbox_state", state.clone()),
+                    ("expected_debt_ids", debts.clone())
+                ],
                 0
             ),
             Verdict::Pass
@@ -611,13 +673,54 @@ mod tests {
                 &before,
                 &terminal,
                 &terminal.witness.artifact,
-                &[("sandbox_state", state.clone())],
+                &[
+                    ("sandbox_state", state.clone()),
+                    ("expected_debt_ids", debts.clone())
+                ],
                 1
             ),
             Verdict::Pass
         );
         insert(&mut before, "owner_slots", integer(2));
         insert(&mut terminal, "owner_slots", integer(1));
+        terminal
+            .facts
+            .get_mut("owner_slots")
+            .unwrap()
+            .witness
+            .artifact = before.witness.artifact.clone();
+        let expected = [
+            ("sandbox_state", state.clone()),
+            ("expected_debt_ids", debts.clone()),
+        ];
+        assert_eq!(
+            local_atomic_release(&before, &terminal, &terminal.witness.artifact, &expected, 0),
+            Verdict::Fail
+        );
+        terminal
+            .facts
+            .get_mut("owner_slots")
+            .unwrap()
+            .witness
+            .artifact = terminal.witness.artifact.clone();
+        assert_eq!(
+            local_atomic_release(&before, &terminal, &terminal.witness.artifact, &[], 0),
+            Verdict::Blocked
+        );
+        insert(
+            &mut terminal,
+            "transaction_duration_ns",
+            FactValue::Id(id("10000000")),
+        );
+        assert_eq!(
+            local_atomic_release(&before, &terminal, &terminal.witness.artifact, &expected, 0),
+            Verdict::Fail
+        );
+        insert(
+            &mut terminal,
+            "transaction_duration_ns",
+            FactValue::Id(id("9999999")),
+        );
         terminal
             .facts
             .get_mut("sandbox_state")
@@ -629,7 +732,10 @@ mod tests {
                 &before,
                 &terminal,
                 &terminal.witness.artifact,
-                &[("sandbox_state", state)],
+                &[
+                    ("sandbox_state", state.clone()),
+                    ("expected_debt_ids", debts.clone())
+                ],
                 0
             ),
             Verdict::Fail

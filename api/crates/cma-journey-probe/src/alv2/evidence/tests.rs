@@ -173,7 +173,7 @@ fn manifest_schema_rejects_unknown_and_missing_fields() {
         .remove("deadline_interpretation_ref");
     assert!(decode::<Manifest>(&serde_json::to_vec(&value).unwrap()).is_err());
     assert!(decode::<serde_json::Value>(br#"{"nested":{"x":1,"x":2}}"#).is_err());
-    assert!(encoding::jsonl::<serde_json::Value>(b"{}\n\n").is_err());
+    assert!(encoding::jsonl::<serde_json::Value>("samples.jsonl", b"{}\n\n").is_err());
 }
 
 #[test]
@@ -233,14 +233,8 @@ fn frozen_bundle_preserves_failed_attempts_and_detects_duplicate_or_tampered_inp
     let source = scratch.path().join("source");
     let output = scratch.path().join("bundle");
     fs::create_dir(&source).unwrap();
-    let manifest = manifest();
-    let mut artifacts = BTreeMap::new();
-    validation::scan_artifacts(&manifest, &mut artifacts).unwrap();
-    for artifact in artifacts.values() {
-        let target = source.join(&artifact.path);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(&target, target.file_stem().unwrap().to_str().unwrap()).unwrap();
-    }
+    let mut manifest = manifest();
+    populate_manifest_artifacts(&source, &mut manifest);
     let sink = EvidenceSink::create(&output, &manifest).unwrap();
     sink.import_manifest_artifacts(&source).unwrap();
     let before = fs::read(output.join("manifest.json")).unwrap();
@@ -333,4 +327,299 @@ fn independent_causal_proof_resolves_only_its_matching_ambiguous_order() {
         causal_order(&after, &before, &clocks, &scope, Some(&proof)),
         Verdict::Fail
     );
+}
+
+pub(crate) fn migration(manifest: &Manifest) -> crate::alv2::config::preflight::MigrationEvidence {
+    use crate::alv2::config::preflight::{IndexObservation, MigrationEvidence};
+    let checksum = digest(b"migration-plan");
+    let index = |collection, keys: &[&str], unique, partial_turn_sequence| IndexObservation {
+        collection: id(collection),
+        keys: keys.iter().map(|key| id(key)).collect(),
+        directions: keys.iter().map(|_| Int::new(1).unwrap()).collect(),
+        unique,
+        partial_turn_sequence,
+    };
+    MigrationEvidence {
+        locator: id("migration"),
+        candidate_commit: manifest.candidate_commit.clone(),
+        lane: manifest.lane,
+        run_id: manifest.run_id.clone(),
+        mongo_db: manifest.mongo_db.clone(),
+        replica_set: true,
+        majority_confirmed: true,
+        migration_id: id("atomic-lifecycle-v2-convergence-safety"),
+        expected_checksum: checksum.clone(),
+        completion_checksum: checksum.clone(),
+        attempt_checksum: checksum,
+        attempt_ref: id("attempt"),
+        completion_attempt_ref: id("attempt"),
+        attempt_fence: uint(1),
+        completion_fence: uint(1),
+        attempt_completed: true,
+        indexes: vec![
+            index("outbox_debts", &["debt_key"], true, false),
+            index(
+                "outbox_debts",
+                &["status", "shard_id", "next_attempt_at_ms"],
+                false,
+                false,
+            ),
+            index("outbox_debts", &["status", "created_at_ms"], false, false),
+            index("agent_log", &["agent_id", "turn_id", "seq_no"], true, true),
+        ],
+    }
+}
+
+pub(crate) fn operator_status(
+    manifest: &Manifest,
+) -> crate::alv2::config::preflight::OperatorStatus {
+    use crate::alv2::config::preflight::OperatorStatus;
+    let image = |role| {
+        manifest
+            .images
+            .iter()
+            .find(|image| image.role == role)
+            .unwrap()
+            .digest
+            .clone()
+    };
+    OperatorStatus {
+        locator: id("status"),
+        operator_ref: manifest.operator_ref.clone(),
+        candidate_commit: manifest.candidate_commit.clone(),
+        lane: manifest.lane,
+        run_id: manifest.run_id.clone(),
+        phase: manifest.preflight.phase,
+        lane_scope_ref: manifest.preflight.lane_scope_ref.clone(),
+        ready: true,
+        batch_renewal_override: Unset::Unset,
+        runtime_contract: uint(4),
+        ready_replicas: manifest
+            .replicas
+            .iter()
+            .map(|replica| replica.r#ref.clone())
+            .collect(),
+        standard_digest: image(ImageRole::RuntimeStandard),
+        desktop_digest: image(ImageRole::RuntimeDesktop),
+    }
+}
+
+fn write_typed<T: Serialize>(root: &Path, reference: &mut Artifact, value: &T) {
+    let bytes = serde_json::to_vec(value).unwrap();
+    reference.sha256 = digest(&bytes);
+    let target = root.join(&reference.path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(target, bytes).unwrap();
+}
+
+fn populate_manifest_artifacts(root: &Path, manifest: &mut Manifest) {
+    let migration = migration(manifest);
+    write_typed(root, &mut manifest.preflight.migration_ref, &migration);
+    let status = operator_status(manifest);
+    write_typed(root, &mut manifest.preflight.operator_status_ref, &status);
+    for index in 0..manifest.replicas.len() {
+        let replica = &manifest.replicas[index];
+        let identity = crate::alv2::config::ReplicaIdentity {
+            locator: replica.build_ref.locator.clone().unwrap(),
+            operator_ref: manifest.operator_ref.clone(),
+            origin_sha256: digest(format!("https://replica-{index}.example.invalid/").as_bytes()),
+            observation_public_key: digest(b"synthetic public key"),
+            run_id: manifest.run_id.clone(),
+            candidate_commit: manifest.candidate_commit.clone(),
+            lane: manifest.lane,
+            replica_ref: replica.r#ref.clone(),
+            process_ref: replica.process_ref.clone(),
+            image_digest: replica.image_digest.clone(),
+            ready: true,
+        };
+        write_typed(root, &mut manifest.replicas[index].build_ref, &identity);
+    }
+    for index in 0..manifest.clocks.len() {
+        let clock = &manifest.clocks[index];
+        let calibration = source::ClockCalibration::for_clock(
+            manifest,
+            clock,
+            clock.calibration_ref.locator.clone().unwrap(),
+        );
+        write_typed(
+            root,
+            &mut manifest.clocks[index].calibration_ref,
+            &calibration,
+        );
+    }
+    let mut artifacts = BTreeMap::new();
+    validation::scan_artifacts(manifest, &mut artifacts).unwrap();
+    for artifact in artifacts.values() {
+        let target = root.join(&artifact.path);
+        if !target.exists() {
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(&target, target.file_stem().unwrap().to_str().unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn imported_observations_bind_locator_scope_value_and_event_stamp() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source_root = scratch.path().join("source");
+    let output = scratch.path().join("bundle");
+    fs::create_dir(&source_root).unwrap();
+    let mut manifest = manifest();
+    populate_manifest_artifacts(&source_root, &mut manifest);
+    let sink = EvidenceSink::create(&output, &manifest).unwrap();
+    sink.import_manifest_artifacts(&source_root).unwrap();
+    let mut sample = sample_for_case(
+        &manifest,
+        sink.manifest_sha256(),
+        &manifest.cases[0],
+        id("sample"),
+        &stamp("runner", "2026-01-01T00:00:00Z", Some(0), 1),
+        Execution::Completed,
+        id("complete"),
+    )
+    .unwrap();
+    sample.subjects.push(Subject {
+        subject_ref: id("subject"),
+        role: SubjectRole::Primary,
+        owner_ref: id("owner"),
+        resource_ref: id("resource"),
+        operation_ref: Some(id("operation")),
+        parent_ref: None,
+        original_request_sha256: Some(digest(b"request")),
+    });
+    let scope = source::ObservationScope::for_sample(&manifest, &sample, sample.subjects.clone());
+    let at = stamp("runner", "2026-01-01T00:00:00.000000100Z", Some(100), 1);
+    let start_at = stamp("runner", "2026-01-01T00:00:00Z", Some(0), 1);
+    let mut reference = artifact("observations");
+    reference.locator = Some(id("actual"));
+    let witness = Witness {
+        source: Source::Runner,
+        source_ref: id("runner"),
+        at: at.clone(),
+        artifact: reference.clone(),
+    };
+    let start = Event {
+        at: start_at,
+        witness: witness.clone(),
+    };
+    let end = Event {
+        at: at.clone(),
+        witness: witness.clone(),
+    };
+    let measure = Measure {
+        value: ns(100),
+        unit: MeasureUnit::Ns,
+        start: start.clone(),
+        end: end.clone(),
+        witness: witness.clone(),
+    };
+    let claims = BTreeMap::from([
+        ("event:dispatch".into(), json!({"event_at":start.at})),
+        ("event:terminal".into(), json!({"event_at":end.at})),
+        ("measure:e2e".into(), source::measurement_claim(&measure)),
+        ("fact:count".into(), json!(1)),
+    ]);
+    let actual = source::SourceRecord {
+        locator: id("actual"),
+        scope,
+        source: Source::Runner,
+        source_ref: id("runner"),
+        observed_at: at,
+        claims,
+    };
+    let mut wrong = actual.clone();
+    wrong.locator = id("wrong-case");
+    wrong.scope.case_id = id("other-case");
+    write_typed(&output, &mut reference, &vec![actual, wrong]);
+    let witness = Witness {
+        artifact: reference.clone(),
+        ..witness
+    };
+    let start = Event {
+        witness: witness.clone(),
+        ..start
+    };
+    let end = Event {
+        witness: witness.clone(),
+        ..end
+    };
+    let measure = Measure {
+        start: start.clone(),
+        end: end.clone(),
+        witness: witness.clone(),
+        ..measure
+    };
+    sample.events.insert("dispatch".into(), start);
+    sample.events.insert("terminal".into(), end);
+    sample.measurements.insert("e2e".into(), measure);
+    sample.facts.insert(
+        "count".into(),
+        Fact {
+            value: FactValue::Int(Int::new(1).unwrap()),
+            witness,
+        },
+    );
+    let result = OperationResult {
+        sample: sample.clone(),
+        faults: vec![],
+        reconciliation: vec![],
+    };
+    sink.append(&result).unwrap();
+    assert!(sink.finish().is_ok());
+    let path = output.join("samples.jsonl");
+    let write_sample = |sample: &Sample| fs::write(&path, serialized(sample).unwrap()).unwrap();
+    for locator in ["wrong-case", "unknown"] {
+        let mut changed = sample.clone();
+        changed
+            .facts
+            .get_mut("count")
+            .unwrap()
+            .witness
+            .artifact
+            .locator = Some(id(locator));
+        write_sample(&changed);
+        assert!(EvidenceBundle::read(&output).is_err());
+    }
+    let mut changed = sample.clone();
+    changed.facts.get_mut("count").unwrap().value = FactValue::Int(Int::new(0).unwrap());
+    write_sample(&changed);
+    assert!(EvidenceBundle::read(&output).is_err());
+    let altered = stamp("runner", "2026-01-01T00:00:00.000000050Z", Some(50), 1);
+    let mut changed = sample.clone();
+    changed.events.get_mut("terminal").unwrap().at = altered.clone();
+    let changed_measure = changed.measurements.get_mut("e2e").unwrap();
+    changed_measure.end.at = altered;
+    changed_measure.value = ns(50);
+    write_sample(&changed);
+    assert!(EvidenceBundle::read(&output).is_err());
+    let mut changed = sample.clone();
+    let mut dynamic = clock("replacement-clock", Source::Runner);
+    let calibration = source::ClockCalibration::for_clock(
+        &manifest,
+        &dynamic,
+        dynamic.calibration_ref.locator.clone().unwrap(),
+    );
+    write_typed(&output, &mut dynamic.calibration_ref, &calibration);
+    dynamic.incarnation_ref = id("wrong-process");
+    changed.observed_clocks.push(dynamic);
+    write_sample(&changed);
+    assert!(EvidenceBundle::read(&output).is_err());
+}
+
+#[test]
+fn jsonl_error_reports_input_name_and_one_based_line() {
+    for bytes in [
+        b"{}\n{\"x\":1,\"x\":2}\n".as_slice(),
+        b"{}\n{\"x\":1".as_slice(),
+    ] {
+        let error = encoding::jsonl::<serde_json::Value>("reconcile.jsonl", bytes).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::JsonLine {
+                file: "reconcile.jsonl",
+                line: 2,
+                ..
+            }
+        ));
+    }
 }

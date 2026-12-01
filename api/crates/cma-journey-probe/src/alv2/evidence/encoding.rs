@@ -86,15 +86,29 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_value(value).map_err(|_| Error::Invalid("JSON schema"))
 }
 
-pub(super) fn jsonl<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
+pub(super) fn jsonl<T: DeserializeOwned>(file: &'static str, bytes: &[u8]) -> Result<Vec<T>> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
     if !bytes.ends_with(b"\n") {
-        return Err(Error::Invalid("JSONL final newline"));
+        return Err(Error::JsonLine {
+            file,
+            line: bytes.iter().filter(|byte| **byte == b'\n').count() + 1,
+            reason: "missing final newline",
+        });
     }
     bytes[..bytes.len() - 1]
         .split(|b| *b == b'\n')
-        .map(decode)
+        .enumerate()
+        .map(|(index, bytes)| {
+            decode(bytes).map_err(|error| Error::JsonLine {
+                file,
+                line: index + 1,
+                reason: match error {
+                    Error::Invalid(reason) => reason,
+                    _ => "invalid JSON record",
+                },
+            })
+        })
         .collect()
 }

@@ -1,6 +1,7 @@
 //! Immutable finite-suite inputs and exact elapsed-time computation.
 mod clock;
 mod encoding;
+pub mod source;
 mod validation;
 
 pub use clock::{
@@ -26,6 +27,12 @@ use std::{
 pub enum Error {
     #[error("invalid evidence: {0}")]
     Invalid(&'static str),
+    #[error("invalid JSONL record in {file} at line {line}: {reason}")]
+    JsonLine {
+        file: &'static str,
+        line: usize,
+        reason: &'static str,
+    },
     #[error("evidence I/O failed: {0:?}")]
     Io(std::io::ErrorKind),
 }
@@ -176,9 +183,9 @@ impl EvidenceBundle {
         let mut bundle = Self {
             manifest,
             manifest_sha256: digest(&manifest_bytes),
-            samples: encoding::jsonl(&samples_bytes)?,
-            faults: encoding::jsonl(&faults_bytes)?,
-            reconciliation: encoding::jsonl(&reconcile_bytes)?,
+            samples: encoding::jsonl(FILES[1], &samples_bytes)?,
+            faults: encoding::jsonl(FILES[2], &faults_bytes)?,
+            reconciliation: encoding::jsonl(FILES[3], &reconcile_bytes)?,
             input_digests: Vec::new(),
         };
         for (name, bytes, count) in [
@@ -236,7 +243,14 @@ impl EvidenceBundle {
     }
 
     fn validate(&self, root: &Path) -> Result<()> {
+        if self.manifest.preflight.status == PreflightStatus::Ready {
+            super::config::verify_candidate_artifacts(root, &self.manifest)?;
+        }
         let mut index = validation::Index::new(&self.manifest, &self.manifest_sha256);
+        let mut resolver = source::Resolver::new(root);
+        for clock in &self.manifest.clocks {
+            resolver.clock(&self.manifest, clock)?;
+        }
         let mut artifacts = BTreeMap::new();
         validation::scan_artifacts(&self.manifest, &mut artifacts)?;
         let mut linked_faults = BTreeSet::new();
@@ -252,7 +266,7 @@ impl EvidenceBundle {
                 .iter()
                 .filter(|record| record.sample_id == sample.sample_id)
                 .collect();
-            index.insert(sample, &faults, &records)?;
+            index.insert(sample, &faults, &records, &mut resolver)?;
             linked_faults.extend(faults.iter().map(|fault| &fault.fault_id));
             linked_reconciliation.extend(records.iter().map(|record| &record.reconcile_id));
             validation::scan_artifacts(sample, &mut artifacts)?;
@@ -361,11 +375,16 @@ impl EvidenceSink {
             return Err(Error::Invalid("closed evidence sink"));
         }
         let mut index = validation::Index::new(&self.manifest, &self.manifest_sha256);
+        let mut resolver = source::Resolver::new(&self.directory);
+        for clock in &self.manifest.clocks {
+            resolver.clock(&self.manifest, clock)?;
+        }
         for record in state.records.iter().chain(std::iter::once(result)) {
             index.insert(
                 &record.sample,
                 &record.faults.iter().collect::<Vec<_>>(),
                 &record.reconciliation.iter().collect::<Vec<_>>(),
+                &mut resolver,
             )?;
         }
         let mut artifacts = BTreeMap::new();

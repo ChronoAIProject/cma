@@ -1,9 +1,11 @@
 //! Private configuration for a finite qualification run.
+mod preflight;
 use super::{
-    evidence::{decode, validate_manifest, verify_artifact, Error, Result},
+    evidence::{decode, digest, validate_manifest, Error, Result},
     types::*,
 };
-use serde::Deserialize;
+pub use preflight::{IndexObservation, MigrationEvidence, OperatorStatus};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -20,6 +22,8 @@ pub struct FiniteConfig {
     pub credentials: Vec<FixtureCredential>,
     pub request_timeout_ms: UInt,
     pub imported_bundle: Option<ImportedBundle>,
+    #[serde(default)]
+    pub original_submissions: Vec<Artifact>,
 }
 
 /// Immutable input file digests independently supplied by authorized intake.
@@ -66,9 +70,13 @@ pub struct FixtureCredential {
 
 /// A candidate's readiness and concrete per-replica binding must be supplied
 /// by the authorized observer in the digest-pinned preflight artifact.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaIdentity {
+    pub locator: Id,
+    pub operator_ref: Id,
+    pub origin_sha256: Sha,
+    pub observation_public_key: Sha,
     pub run_id: Id,
     pub candidate_commit: Commit,
     pub lane: Lane,
@@ -116,6 +124,56 @@ impl FiniteConfig {
         Ok(sink)
     }
 
+    pub(crate) fn replica_identity(&self, endpoint: &ReplicaEndpoint) -> Result<ReplicaIdentity> {
+        let replica = self
+            .manifest
+            .replicas
+            .iter()
+            .find(|replica| replica.r#ref == endpoint.replica_ref)
+            .ok_or(Error::Invalid("unknown replica"))?;
+        let identity =
+            preflight::read_replica(&self.preflight_artifact_directory, &endpoint.identity_ref)?;
+        preflight::validate_replica(&self.manifest, replica, &identity)?;
+        require(
+            identity.origin_sha256 == digest(endpoint.origin.as_str().as_bytes())
+                && identity.process_ref == endpoint.process_ref,
+            "replica origin and process attestation",
+        )?;
+        Ok(identity)
+    }
+
+    pub(crate) fn original_submission(
+        &self,
+        fixture: &Id,
+        operation: &Id,
+    ) -> Result<super::client::OriginalSubmission> {
+        let mut matches = Vec::new();
+        for artifact in &self.original_submissions {
+            let original: super::client::OriginalSubmission =
+                preflight::pinned(&self.preflight_artifact_directory, artifact)?;
+            if &original.fixture_id == fixture && &original.operation_ref == operation {
+                require(
+                    artifact.locator.as_ref() == Some(&original.locator)
+                        && original.candidate_commit == self.manifest.candidate_commit
+                        && original.lane == self.manifest.lane
+                        && original.run_id == self.manifest.run_id
+                        && original.operator_ref == self.manifest.operator_ref
+                        && self.manifest.replicas.iter().any(|replica| {
+                            replica.r#ref == original.replica_ref
+                                && replica.process_ref == original.process_ref
+                        }),
+                    "original submission provenance",
+                )?;
+                matches.push(original);
+            }
+        }
+        require(
+            matches.len() == 1,
+            "independently observed original submission",
+        )?;
+        Ok(matches.pop().expect("one original submission"))
+    }
+
     pub fn validate(&self) -> Result<()> {
         validate_candidate(&self.manifest)?;
         require(
@@ -128,6 +186,10 @@ impl FiniteConfig {
             "private evidence scope",
         )?;
         super::evidence::verify_manifest_artifacts(
+            &self.preflight_artifact_directory,
+            &self.manifest,
+        )?;
+        preflight::validate_preflight_artifacts(
             &self.preflight_artifact_directory,
             &self.manifest,
         )?;
@@ -159,24 +221,7 @@ impl FiniteConfig {
                     && valid_origin(&endpoint.origin),
                 "endpoint provenance",
             )?;
-            verify_artifact(&self.preflight_artifact_directory, &endpoint.identity_ref)?;
-            let identity: ReplicaIdentity = decode(&crate::config::bounded_read(
-                &super::evidence::artifact_path(
-                    &self.preflight_artifact_directory,
-                    &endpoint.identity_ref,
-                )?,
-                1024 * 1024,
-            )?)?;
-            require(
-                identity.run_id == self.manifest.run_id
-                    && identity.candidate_commit == self.manifest.candidate_commit
-                    && identity.lane == self.manifest.lane
-                    && identity.replica_ref == replica.r#ref
-                    && identity.process_ref == replica.process_ref
-                    && identity.image_digest == replica.image_digest
-                    && identity.ready,
-                "replica identity receipt",
-            )?;
+            self.replica_identity(endpoint)?;
         }
         let fixtures: BTreeSet<_> = self
             .credentials
@@ -211,6 +256,10 @@ impl FiniteConfig {
         }
         Ok(())
     }
+}
+
+pub fn verify_candidate_artifacts(root: &Path, manifest: &Manifest) -> Result<()> {
+    preflight::validate_preflight_artifacts(root, manifest)
 }
 
 pub fn validate_candidate(manifest: &Manifest) -> Result<()> {
