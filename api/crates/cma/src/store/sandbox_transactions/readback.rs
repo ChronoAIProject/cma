@@ -1,4 +1,49 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{ProviderObjectVersion, QuiescenceTarget};
+use layer2_core::sandbox::Sandbox;
+use layer2_core::DeterministicKeyTree;
+use mongodb::bson::{self, Bson, Document};
+
+pub(super) fn launch_repair_target(
+    row: &Document,
+    sandbox: &Sandbox,
+) -> Result<QuiescenceTarget, SandboxStoreError> {
+    let allocation_id = DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str());
+    let claim = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.native_pool.as_ref())
+        .and_then(|pool| pool.claim.as_ref())
+        .map(|claim| ProviderObjectVersion {
+            uid: claim.uid.clone(),
+            resource_version: claim.resource_version.clone(),
+        });
+    let controller = match row.get("op_quiescence_target") {
+        None | Some(Bson::Null) => None,
+        Some(stored) => match bson::deserialize_from_bson(stored.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+        {
+            QuiescenceTarget::Allocation {
+                allocation_id: previous_id,
+                claim: previous_claim,
+                controller,
+            } if previous_id == allocation_id
+                && previous_claim
+                    .as_ref()
+                    .is_none_or(|saved| Some(saved) == claim.as_ref()) =>
+            {
+                controller
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        },
+    };
+    Ok(QuiescenceTarget::Allocation {
+        allocation_id,
+        claim,
+        controller,
+    })
+}
 
 pub(super) async fn reconcile(
     store: &MongoSandboxStore,

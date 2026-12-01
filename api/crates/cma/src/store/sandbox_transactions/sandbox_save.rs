@@ -417,28 +417,42 @@ pub(super) async fn apply(
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
-    let update = crate::store::work_lease_update::replacement(fields);
+    let predicate = crate::store::work_publication::sandbox(
+        doc! {
+            "_id": sandbox.id.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+            "revision": signed(expected_revision, "expected sandbox revision")
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+            "last_seq": signed(previous, "sandbox event sequence")
+                .map_err(SandboxStoreError::Corrupt)
+                .map_err(ApplyError::Domain)?,
+            "origin_type": origin_type, "origin_launch_id": origin_launch_id,
+            "origin_operation_id": origin_operation_id,
+        },
+        sandbox.id.as_str(),
+    )
+    .map_err(ApplyError::Domain)?;
+    let repair = super::commit::launch_grant_repair::guard(
+        store,
+        &aggregate,
+        &current,
+        sandbox,
+        (event_at, event),
+        &mut fields,
+        predicate.clone(),
+    )
+    .map_err(ApplyError::Domain)?;
+    let mut update = crate::store::work_lease_update::replacement(fields);
+    if repair.is_some() {
+        update.push(doc! { "$unset": [
+            "op_retry_at_ms", "op_rollback_cause", "op_committed_phase", "op_terminal_result",
+        ] });
+    }
     let advanced = store
         .sandboxes
         .update_one(
-            crate::store::work_schema::query(
-                crate::store::work_publication::sandbox(
-                    doc! {
-                        "_id": sandbox.id.as_str(),
-                        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                        "channel_reuse_cleanup_execution": { "$exists": false },
-                        "revision": signed(expected_revision, "expected sandbox revision")
-                            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                        "last_seq": signed(previous, "sandbox event sequence")
-                            .map_err(SandboxStoreError::Corrupt)
-                            .map_err(ApplyError::Domain)?,
-                        "origin_type": origin_type, "origin_launch_id": origin_launch_id,
-                        "origin_operation_id": origin_operation_id,
-                    },
-                    sandbox.id.as_str(),
-                )
-                .map_err(ApplyError::Domain)?,
-            ),
+            crate::store::work_schema::query(repair.unwrap_or(predicate)),
             update,
         )
         .session(&mut *session)
