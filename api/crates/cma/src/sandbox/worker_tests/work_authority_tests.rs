@@ -1719,7 +1719,35 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
     async fn b1_recovery_resolves_ambiguous_r1_commit_and_refuses_late_c() {
-        let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+        use crate::store::MongoSandboxStore;
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        use std::sync::{Arc, Mutex};
+
+        const URI: &str = "CHRONO_TEST_MONGODB_FAILPOINT_URI";
+        let fixture = Fixture::open(URI, ActiveBudget).await;
+        let database = &fixture.rows.namespace().db;
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&commands);
+        let monitor = EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            let begins = event.command.get_bool("startTransaction").ok() == Some(true);
+            if begins || event.command_name == "commitTransaction" {
+                let identity = (
+                    event.command["lsid"].clone(),
+                    event.command["txnNumber"].clone(),
+                );
+                observed.lock().unwrap().push((begins, identity));
+            }
+        });
+        let mut options = mongodb::options::ClientOptions::parse(std::env::var(URI).unwrap())
+            .await
+            .unwrap();
+        options.app_name = Some(database.clone());
+        options.command_event_handler = Some(monitor);
+        let client = mongodb::Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, database).await.unwrap();
         let admin = fixture.client.database("admin");
         admin.run_command(doc! {
             "configureFailPoint": "failCommand", "mode": { "times": 15_i32 },
@@ -1730,7 +1758,11 @@ mod b1_mongo_contracts {
                 "errorLabels": ["UnknownTransactionCommitResult"],
             },
         }).await.unwrap();
-        let phases = fixture.store.sandbox_phases("reviving");
+        commands.lock().unwrap().clear();
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let metrics = recorder.handle();
+        let _recorder = metrics::set_default_local_recorder(&recorder);
+        let phases = store.sandbox_phases("reviving");
         let marker = phases
             .mark_fencing_rollback(&fixture.ctx, Some(RollbackCause::EffectRefused))
             .await;
@@ -1742,6 +1774,14 @@ mod b1_mongo_contracts {
             marker.unwrap(),
             Confirmed::Replayed(RollbackCause::EffectRefused)
         );
+        let commands = std::mem::take(&mut *commands.lock().unwrap());
+        let (attempts, commits): (Vec<_>, Vec<_>) =
+            commands.into_iter().partition(|(begins, _)| *begins);
+        assert_eq!(attempts.len(), 1);
+        assert!(commits.len() > 1);
+        assert!(commits
+            .iter()
+            .all(|(_, identity)| *identity == attempts[0].1));
         let lease = fixture.read_lease().await;
         assert_eq!(lease.op_fence, fixture.ctx.lease.op_fence);
         assert_eq!(lease.phase, OpExecPhase::FencingRollback);
@@ -1753,6 +1793,26 @@ mod b1_mongo_contracts {
             Confirmed::Superseded
         );
         assert_eq!(fixture.read_lease().await, lease);
+        let rendered = metrics.render();
+        for (phase, outcome) in [("r", "reconciled"), ("c", "refused")] {
+            assert!(
+                rendered.lines().any(|line| line
+                    .starts_with("cma_lifecycle_transaction_seconds_count{")
+                    && line.contains("operation=\"revive_sandbox\"")
+                    && line.contains(&format!("phase=\"{phase}\""))
+                    && line.contains(&format!("outcome=\"{outcome}\""))
+                    && line.ends_with("} 1")),
+                "{rendered}"
+            );
+        }
+        assert!(
+            rendered.lines().any(|line| line
+                .starts_with("cma_lifecycle_transaction_external_io_total{")
+                && line.contains("operation=\"revive_sandbox\"")
+                && line.contains("phase=\"r\"")
+                && line.ends_with("} 0")),
+            "{rendered}"
+        );
         fixture.drop_database().await;
     }
 

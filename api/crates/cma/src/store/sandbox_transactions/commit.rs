@@ -16,6 +16,42 @@ pub(super) mod launch_grant_repair {
         SandboxStoreError::Conflict
     }
 
+    pub(in crate::store::sandbox_transactions) async fn observe_parent_write(
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+        previous: &Sandbox,
+        result: &mongodb::error::Result<mongodb::results::UpdateResult>,
+    ) {
+        use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+        use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+        use mongodb::error::{ErrorKind, WriteFailure};
+
+        let outcome = match result {
+            Ok(write) if write.matched_count == 1 => CasOutcome::Applied,
+            Ok(_) => {
+                // A lease-less predecessor has no stored positive fence.
+                let expected = previous.operation_lease().map_or(0, |lease| lease.op_fence);
+                match check_fence(&store.sandboxes, session, previous.id.as_str(), expected).await {
+                    Ok(FenceCheck::StaleFence) => CasOutcome::StaleFence,
+                    Ok(FenceCheck::Current | FenceCheck::Superseded) => CasOutcome::Superseded,
+                    Err(_) => CasOutcome::Unknown,
+                }
+            }
+            Err(error) => match error.kind.as_ref() {
+                ErrorKind::ServerSelection { .. } => return,
+                ErrorKind::Command(failure) if failure.code == 112 => CasOutcome::WriteConflict,
+                ErrorKind::Write(WriteFailure::WriteError(failure)) if failure.code == 112 => {
+                    CasOutcome::WriteConflict
+                }
+                ErrorKind::Command(_) | ErrorKind::Write(WriteFailure::WriteError(_)) => {
+                    CasOutcome::Other
+                }
+                _ => CasOutcome::Unknown,
+            },
+        };
+        record_cas(CasWorker::Sandbox, outcome);
+    }
+
     fn routed_member(
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
@@ -152,7 +188,67 @@ pub(super) mod launch_grant_repair {
 mod operation_claims;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::telemetry::work::lifecycle::{
+    MajorOpKind, Transaction, TransactionOutcome, TransactionPhase,
+};
 use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOutcome};
+use mongodb::ClientSession;
+
+pub(super) async fn begin_phase_attempt(
+    session: &mut ClientSession,
+    kind: MajorOpKind,
+    phase: TransactionPhase,
+) -> Result<Transaction, SandboxStoreError> {
+    let transaction = Transaction::begin(kind, phase);
+    if let Err(error) = start_transaction(session).await {
+        transaction.finish(TransactionOutcome::Aborted);
+        return Err(SandboxStoreError::Unavailable(error.to_string()));
+    }
+    Ok(transaction)
+}
+
+pub(super) async fn finish_phase_attempt<T: Send, F>(
+    mut session: ClientSession,
+    transaction: Transaction,
+    staged: Result<Confirmed<T>, SandboxStoreError>,
+    readback: impl FnOnce(ClientSession, mongodb::error::Error, T) -> F + Send,
+) -> Result<Confirmed<T>, SandboxStoreError>
+where
+    F: std::future::Future<Output = Result<Confirmed<T>, SandboxStoreError>> + Send,
+{
+    let value = match staged {
+        Ok(Confirmed::Applied(value)) => value,
+        other => {
+            let aborted = session.abort_guarded().await;
+            transaction.finish(match (&aborted, &other) {
+                (Err(_), _) => TransactionOutcome::Unconfirmed,
+                (Ok(()), Ok(Confirmed::Replayed(_))) => TransactionOutcome::ConfirmedByReadback,
+                (Ok(()), Ok(_)) => TransactionOutcome::Refused,
+                (Ok(()), Err(_)) => TransactionOutcome::Aborted,
+            });
+            aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            return other;
+        }
+    };
+    let (result, outcome) = match commit_transaction(&mut session).await {
+        CommitOutcome::Committed => (Ok(Confirmed::Applied(value)), TransactionOutcome::Committed),
+        CommitOutcome::Unknown(error) => {
+            let result = readback(session, error, value).await;
+            let outcome = if matches!(result, Ok(Confirmed::Replayed(_))) {
+                TransactionOutcome::ConfirmedByReadback
+            } else {
+                TransactionOutcome::Unconfirmed
+            };
+            (result, outcome)
+        }
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => (
+            Err(SandboxStoreError::Unavailable(error.to_string())),
+            TransactionOutcome::Aborted,
+        ),
+    };
+    transaction.finish(outcome);
+    result
+}
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
@@ -249,6 +345,16 @@ impl MongoSandboxStore {
         transaction: SandboxTransaction,
     ) -> Result<Option<RetirementReceipt>, SandboxTransactionError> {
         validate_transaction(&transaction)?;
+        use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
+        let launch_repair = matches!(
+            &transaction,
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
+                if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
+                    && sandbox.status == SandboxStatus::Provisioning
+                    && matches!(event, SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Failed, to: SandboxStatus::Provisioning
+                    })
+        );
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
@@ -262,7 +368,11 @@ impl MongoSandboxStore {
                 }
                 Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string()).into()),
             };
+            let measure = launch_repair.then(|| {
+                Transaction::begin(MajorOpKind::ProvisionSandbox, TransactionPhase::Admission)
+            });
             if let Err(error) = start_transaction(&mut session).await {
+                finish_if_measured(measure, TransactionOutcome::Aborted);
                 if is_transient(&error) {
                     last_transient = Some(error.to_string());
                     continue;
@@ -272,23 +382,26 @@ impl MongoSandboxStore {
             let receipt = match apply_transaction(self, &mut session, &transaction).await {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
+                    abort_aggregate_attempt(&mut session, measure, TransactionOutcome::Refused)
+                        .await;
                     return Err(error.into());
                 }
                 Err(ApplyError::Driver(error))
                     if crate::store::native_retirement_action::retryable_body_error(&error) =>
                 {
-                    let _ = session.abort_guarded().await;
+                    abort_aggregate_attempt(&mut session, measure, TransactionOutcome::Aborted)
+                        .await;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
+                    abort_aggregate_attempt(&mut session, measure, TransactionOutcome::Aborted)
+                        .await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
             if let Err(error) = command_revival::require_current(&transaction) {
-                let _ = session.abort_guarded().await;
+                abort_aggregate_attempt(&mut session, measure, TransactionOutcome::Refused).await;
                 return Err(error.into());
             }
             let mut retirement = match &receipt {
@@ -298,18 +411,25 @@ impl MongoSandboxStore {
                 _ => None,
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(retirement),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
+                CommitOutcome::Committed => {
+                    finish_if_measured(measure, TransactionOutcome::Committed);
+                    return Ok(retirement);
+                }
+                CommitOutcome::Retry(error) => {
+                    finish_if_measured(measure, TransactionOutcome::Aborted);
+                    last_transient = Some(error.to_string());
+                }
                 CommitOutcome::Unknown(error) => {
-                    let snapshot_time = session.operation_time().ok_or_else(|| {
-                        SandboxTransactionError::Unresolved(format!(
+                    let Some(snapshot_time) = session.operation_time() else {
+                        finish_if_measured(measure, TransactionOutcome::Unconfirmed);
+                        return Err(SandboxTransactionError::Unresolved(format!(
                             "sandbox transaction commit remained unknown without an operation time: {error}"
-                        ))
-                    })?;
+                        )));
+                    };
                     let commit_error = error.to_string();
                     let unresolved = commit_error.clone();
                     let store = self.clone();
-                    return wait_for_reconciliation("sandbox transaction", async move {
+                    let result = wait_for_reconciliation("sandbox transaction", async move {
                         if reconcile(
                             &store,
                             &transaction,
@@ -332,9 +452,17 @@ impl MongoSandboxStore {
                         SandboxTransactionError::Unresolved(format!(
                             "{deadline}; ambiguous commit: {commit_error}"
                         ))
-                    })?;
+                    });
+                    let outcome = if matches!(result, Ok(Ok(_))) {
+                        TransactionOutcome::ConfirmedByReadback
+                    } else {
+                        TransactionOutcome::Unconfirmed
+                    };
+                    finish_if_measured(measure, outcome);
+                    return result?;
                 }
                 CommitOutcome::Failed(error) => {
+                    finish_if_measured(measure, TransactionOutcome::Aborted);
                     return Err(SandboxTransactionError::Unresolved(error.to_string()));
                 }
             }
@@ -343,5 +471,23 @@ impl MongoSandboxStore {
             "sandbox transaction exhausted its retry budget: {}",
             last_transient.unwrap_or_else(|| "no driver result".into())
         )))
+    }
+}
+
+async fn abort_aggregate_attempt(
+    session: &mut ClientSession,
+    measure: Option<Transaction>,
+    outcome: TransactionOutcome,
+) {
+    let outcome = match session.abort_guarded().await {
+        Ok(()) => outcome,
+        Err(_) => TransactionOutcome::Unconfirmed,
+    };
+    finish_if_measured(measure, outcome);
+}
+
+fn finish_if_measured(measure: Option<Transaction>, outcome: TransactionOutcome) {
+    if let Some(measure) = measure {
+        measure.finish(outcome);
     }
 }
