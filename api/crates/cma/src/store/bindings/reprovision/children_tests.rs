@@ -368,6 +368,29 @@ fn deleted_agent_accepts_only_its_parents_retirement_operation() {
     assert!(settled_agent(&agent, &document, Some(&lease.op_id)));
     assert!(!settled_agent(&agent, &document, Some("other-retirement")));
     assert!(!settled_agent(&agent, &document, None));
+
+    let mut operation = AgentOperationRecord::new(
+        1,
+        1,
+        1,
+        AgentOperationIntent::send_message("interrupted fixture message"),
+        AT.into(),
+    )
+    .unwrap();
+    agent.conversation.operation = Some(operation.clone());
+    assert!(!settled_agent(&agent, &document, Some(&lease.op_id)));
+    operation
+        .retire_lost_runtime(AgentOperationFailure::new("runtime_lost", "fixture", AT).unwrap())
+        .unwrap();
+    agent.conversation.operation = Some(operation);
+    assert!(settled_agent(&agent, &document, Some(&lease.op_id)));
+    assert!(!settled_agent(&agent, &document, Some("other-retirement")));
+    assert!(!settled_agent(
+        &agent,
+        &agent_document(&agent).unwrap(),
+        Some(&lease.op_id)
+    ));
+
     agent.status = AgentStatus::Stopped;
     assert!(!settled_agent(&agent, &document, Some(&lease.op_id)));
 }

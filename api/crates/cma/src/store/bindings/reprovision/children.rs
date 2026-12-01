@@ -229,28 +229,32 @@ fn has_cleanup(document: &Document) -> bool {
 }
 
 fn settled_agent(agent: &Agent, document: &Document, retirement_id: Option<&str>) -> bool {
-    // Owner Sandbox retirement stops Agents and retains their history; it does
-    // not delete Agents, Worktrees, or binding conversation aliases.
+    // Sandbox retirement seals the child and retains its independently
+    // advanced lease under the parent's operation ID.
+    let retired_with_parent = agent.status == AgentStatus::Deleted
+        && retirement_id.is_some_and(|id| {
+            document
+                .get("op_lease")
+                .and_then(retirement_lease)
+                .is_some_and(|lease| lease.op_id == id)
+        });
+    // Sandbox retirement retains the child records and binding aliases.
     matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
-        && agent_operation_settled(agent.status, document, retirement_id)
+        && (retired_with_parent || agent_operation_settled(document))
         && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
-        // Completed turns retain their successful delivery receipt after owner
-        // retirement. Validate the full record; unresolved or failed delivery
-        // must not authorize a replacement generation.
+        // Keep completed delivery evidence and the runtime-loss disposition
+        // written by the same Sandbox retirement that sealed this Agent.
         && agent.conversation.operation.as_ref().is_none_or(|operation| {
-            operation.state == AgentOperationDelivery::ExecutionObserved
-                && operation.validate().is_ok()
+            operation.validate().is_ok()
+                && (operation.state == AgentOperationDelivery::ExecutionObserved
+                    || retired_with_parent && operation.state == AgentOperationDelivery::RuntimeLost)
         })
         && agent.conversation.queued_messages.is_empty()
 }
 
-fn agent_operation_settled(
-    status: AgentStatus,
-    document: &Document,
-    retirement_id: Option<&str>,
-) -> bool {
+fn agent_operation_settled(document: &Document) -> bool {
     match document.get("op_lease") {
         None | Some(Bson::Null) => true,
         Some(Bson::Document(lease)) if lease.len() == 1 => {
@@ -260,11 +264,6 @@ fn agent_operation_settled(
                 Some(Bson::Int32(fence)) => *fence > 0,
                 _ => false,
             }
-        }
-        // Atomic Sandbox retirement marks the child Deleted and leaves its
-        // preempting lease. The child's fence advances independently.
-        Some(lease) if status == AgentStatus::Deleted && retirement_id.is_some() => {
-            retirement_lease(lease).is_some_and(|lease| retirement_id == Some(lease.op_id.as_str()))
         }
         Some(_) => false,
     }
