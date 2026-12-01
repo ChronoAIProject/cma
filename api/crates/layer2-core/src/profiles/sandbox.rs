@@ -74,7 +74,7 @@ pub struct SandboxProfileContent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image: Option<String>,
     #[serde(default, rename = "nyxid_services")]
-    pub service_scopes: Vec<ServiceId>,
+    pub nyxid_services: Vec<ServiceId>,
     pub agent_provider: AgentProvider,
     pub model_access: ModelAccess,
     pub max_workspaces: u8,
@@ -90,7 +90,7 @@ pub struct SandboxProfileContent {
 impl SandboxProfileContent {
     /// The exact service scopes configured in this revision.
     pub fn service_scopes(&self) -> &[ServiceId] {
-        &self.service_scopes
+        &self.nyxid_services
     }
 
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {

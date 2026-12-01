@@ -18,6 +18,10 @@ impl SandboxProfileContent {
             .collect()
     }
 
+    pub fn nyxid_connection_services(&self) -> Vec<ServiceId> {
+        self.integration_connection_services()
+    }
+
     /// A stable sequence lets the browser finish service integrations first,
     /// then connect the selected model provider before resource assignment.
     pub fn connection_services(&self) -> Vec<ServiceId> {
