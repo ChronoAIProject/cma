@@ -84,6 +84,16 @@ impl InMemoryHostedBackend {
                 .bootstrap_runtime(handle, request)
                 .await
                 .map(HostedMutationReceipt::Bootstrap),
+            HostedMutation::BootstrapPrepared(request) => self
+                .mutate(
+                    handle,
+                    super::MutationScope::Runtime,
+                    "bootstrap_prepared_runtime",
+                    request,
+                    super::prepared_bootstrap::bootstrap_prepared,
+                )
+                .await
+                .map(HostedMutationReceipt::BootstrapPrepared),
             HostedMutation::InitializeWorkspace(request) => self
                 .initialize_workspace(handle, request)
                 .await
@@ -332,6 +342,7 @@ macro_rules! mutation_payload {
     };
 }
 
+mutation_payload!(BootstrapPreparedRuntimePayload);
 mutation_payload!(InitializeWorkspacePayload);
 mutation_payload!(RemoveWorkspacePayload);
 impl MutationPayload for v4::OpenAgentCompletePayload {
