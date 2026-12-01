@@ -89,16 +89,13 @@ pub fn validate_prepared_agent_open_ready(
     expected.conversation.last_seq = current
         .conversation
         .last_seq
-        .checked_add(3)
+        .checked_add(2)
         .ok_or(SandboxStoreError::SequenceConflict)?;
     let mut ready_tree = tree.clone();
     ready_tree
         .transition(WorktreeStatus::Ready)
         .map_err(|_| SandboxStoreError::Conflict)?;
     let logs = vec![
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::OpenConversation,
-        },
         AgentLogKind::ConversationOpened {
             conversation_id: expected
                 .conversation
