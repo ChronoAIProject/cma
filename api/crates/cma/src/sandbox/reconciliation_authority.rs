@@ -215,34 +215,26 @@ pub(super) mod binding_fixture {
     }
 
     fn status(sandbox: &Sandbox, generation: u64, boot: char) -> RuntimeStatus {
-        RuntimeStatus {
-            agent_browser: false,
-            agent_filesystem: false,
-            agent_attachment_upload: false,
-            agent_skill_install: false,
-            agent_skill_upgrade: false,
-            agent_model_catalog: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
-            exact_github_credential_route: false,
-            github_repository_scope: false,
-            sandbox_id: sandbox.id.to_string(),
-            generation,
-            home_identity: sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .unwrap()
-                .attachment()
-                .unwrap()
-                .identity()
-                .unwrap(),
-            boot_id: boot.to_string().repeat(32),
-            installation_ready: true,
-            credential_ready: true,
-            restore_pending: false,
-            agent_processes: 0,
-        }
+        let home_identity = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap();
+        serde_json::from_value(serde_json::json!({
+            "sandbox_id": sandbox.id.to_string(),
+            "generation": generation,
+            "home_identity": home_identity,
+            "boot_id": boot.to_string().repeat(32),
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0,
+        }))
+        .unwrap()
     }
 
     pub(in crate::sandbox::reconciliation) async fn exercise_binding_publication(
