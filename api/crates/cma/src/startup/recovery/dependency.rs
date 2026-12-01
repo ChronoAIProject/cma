@@ -317,7 +317,6 @@ pub(super) mod profile {
     use super::*;
     use futures_util::TryStreamExt as _;
     use mongodb::bson::{Bson, DateTime};
-    use std::collections::HashMap;
 
     pub(in crate::startup::recovery) const APP: &str = "e1-startup";
     const HISTORY: &[&str] = &[
@@ -327,6 +326,7 @@ pub(super) mod profile {
         "agents",
         "agent_commands",
         "outbox_debts",
+        "runtime_backend_routes",
     ];
 
     pub(in crate::startup::recovery) async fn clock(db: &Database) -> DateTime {
@@ -384,28 +384,14 @@ pub(super) mod profile {
     }
 
     fn has_historical_scan(evidence: &[Document]) -> bool {
-        let mut examined_by_cursor = HashMap::<i64, i64>::new();
+        let mut examined = 0;
         evidence.iter().any(|entry| {
             let full_scan = entry
                 .get_str("planSummary")
                 .is_ok_and(|plan| plan.contains("COLLSCAN"));
-            let examined = number(entry.get("docsExamined")).max(number(entry.get("keysExamined")));
-            let cursor = entry
-                .get_document("command")
-                .ok()
-                .map_or(0, |command| number(command.get("getMore")));
-            let cursor = if cursor == 0 {
-                number(entry.get("cursorid"))
-            } else {
-                cursor
-            };
-            let examined = if cursor == 0 {
-                examined
-            } else {
-                let total = examined_by_cursor.entry(cursor).or_default();
-                *total += examined;
-                *total
-            };
+            examined += number(entry.get("docsExamined"))
+                .max(number(entry.get("keysExamined")))
+                .max(1);
             full_scan || examined >= 1_000
         })
     }
@@ -458,7 +444,7 @@ pub(super) mod profile {
         let mut evidence = vec![
             doc! {"command":{"aggregate":"sandboxes"}, "cursorid":7_i64, "docsExamined":400},
             doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":400},
-            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":200},
+            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":100},
         ];
         assert!(!has_historical_scan(&evidence));
         evidence
@@ -468,5 +454,16 @@ pub(super) mod profile {
             "command":{"aggregate":"sandboxes","pipeline":[{"$count":"quarantined"}]},
             "keysExamined":50_000,
         }]));
+    }
+
+    #[test]
+    fn historical_scan_accumulates_completed_pages_and_route_lookups() {
+        let mut evidence =
+            vec![doc! {"command":{"find":"sandboxes", "limit":50}, "docsExamined":50}; 18];
+        let route = doc! {"command":{"find":"runtime_backend_routes", "limit":1}, "keysExamined":1};
+        assert!(HISTORY.contains(&"runtime_backend_routes"));
+        assert!(!has_historical_scan(&evidence));
+        evidence.extend(std::iter::repeat_n(route, 100));
+        assert!(has_historical_scan(&evidence));
     }
 }
