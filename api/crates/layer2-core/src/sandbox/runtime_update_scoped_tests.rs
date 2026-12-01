@@ -8,7 +8,8 @@ use crate::sandbox::store::{
     SandboxMaintenanceApplication, SandboxStore,
 };
 use crate::sandbox::{
-    RuntimeMigrationIdentity, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
+    RuntimeMigrationIdentity, SandboxInterruption, SandboxInterruptionCause, SandboxRecoveryPause,
+    SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
 };
 use crate::{Authorization, Caller, Capability, SandboxId, SubjectId};
 use std::sync::Arc;
@@ -63,8 +64,7 @@ fn scoped() -> Sandbox {
     *sandbox
 }
 
-fn scoped_update() -> Sandbox {
-    let mut value = scoped();
+fn scoped_update(mut value: Sandbox) -> Sandbox {
     let revive = value.in_flight_operation().unwrap().clone();
     assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(value.pending_followup_update(), Some(image('b').as_str()));
@@ -88,7 +88,7 @@ fn scoped_update() -> Sandbox {
 }
 
 fn reopen() -> Sandbox {
-    let mut value = scoped_update();
+    let mut value = scoped_update(scoped());
     provision(&mut value, 'b');
     value
 }
@@ -116,7 +116,7 @@ fn held(value: Sandbox) -> SandboxUnpublishedRecoverySnapshot {
 
 #[test]
 fn scoped_failed_retry_preserves_original_request_and_phase() {
-    for mut value in [scoped_update(), reopen()] {
+    for mut value in [scoped_update(scoped()), reopen()] {
         park(&mut value);
         let before = value.clone();
         for target in [image('b'), image('c')] {
@@ -130,7 +130,7 @@ fn scoped_failed_retry_preserves_original_request_and_phase() {
 
 #[tokio::test]
 async fn scoped_explicit_service_retry_refuses_before_recovery_inspection() {
-    let mut early = scoped_update();
+    let mut early = scoped_update(scoped());
     park(&mut early);
     let mut failed = reopen();
     park(&mut failed);
@@ -245,7 +245,17 @@ async fn scoped_accepted_request_replay_does_not_schedule_work() {
 
 #[test]
 fn completed_scoped_operation_allows_new_normal_request() {
-    let mut value = scoped_update();
+    let mut value = scoped();
+    value.lifecycle.interruption = Some(SandboxInterruption {
+        cause: SandboxInterruptionCause::RuntimeUnavailable,
+        detected_at: NOW.into(),
+        memory_limit_mib: value.profile.content.memory_mib,
+    });
+    value.lifecycle.home_recovery.as_mut().unwrap().resume_pause = Some(SandboxRecoveryPause {
+        notice: value.lifecycle.paused_notice.clone(),
+    });
+    assert!(value.cancel_recovery_pause(NOW).unwrap());
+    let mut value = scoped_update(value);
     provision(&mut value, 'b');
     finish(&mut value);
     assert_eq!(value.status, SandboxStatus::Active);
@@ -268,7 +278,7 @@ fn completed_scoped_operation_allows_new_normal_request() {
 }
 
 #[test]
-fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
+fn ordinary_unscoped_failed_update_retains_rollback_and_recovery_authority() {
     let current = snapshot(true);
     assert!(current
         .sandbox

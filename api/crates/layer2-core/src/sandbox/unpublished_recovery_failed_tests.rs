@@ -94,11 +94,18 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
         .unwrap();
     after.require_unpublished_runtime_quiescence().unwrap();
     assert_eq!(after.in_flight_operation(), Some(&lease));
-    assert_eq!(
+    let generation =
         next_replacement_runtime_generation(after.lifecycle.runtime_generation_high_water, &[])
-            .unwrap(),
-        3
-    );
+            .unwrap();
+    assert_eq!(generation, 3);
+    assert!(generation > evidence.reservation.generation);
+    let mut replacement = after.retained_runtime_binding().unwrap().clone();
+    replacement.runtime_version = after.admitted_runtime_update_target().unwrap().into();
+    replacement.boot_id = Some(format!("{generation:032x}"));
+    replacement.bound_at = NOW.into();
+    assert!(after.validate_resumed_binding(&replacement).is_err());
+    replacement.provision_generation = Some(generation);
+    after.validate_resumed_binding(&replacement).unwrap();
 }
 
 #[test]
