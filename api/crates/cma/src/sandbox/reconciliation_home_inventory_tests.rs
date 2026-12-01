@@ -122,8 +122,8 @@ async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues(
     store.fail("get", held.id.as_str(), Failure::Unavailable);
     complete(&reconciler).await;
     assert_eq!(
-        *local.removed.lock().unwrap(),
-        [local.rows[1].request.volume_id.clone()]
+        local.removed.lock().unwrap().as_slice(),
+        std::slice::from_ref(&local.rows[1].request.volume_id)
     );
     assert_eq!(
         store
@@ -247,8 +247,8 @@ async fn rank_change_invalidates_late_provision_proof_before_home_release() {
     assert_eq!(*local.calls.lock().unwrap(), [0, 1, 0, 1]);
     assert_eq!(*native.calls.lock().unwrap(), [0, 0]);
     assert_eq!(
-        *local.removed.lock().unwrap(),
-        [local.rows[1].request.volume_id.clone()]
+        local.removed.lock().unwrap().as_slice(),
+        std::slice::from_ref(&local.rows[1].request.volume_id)
     );
     assert_eq!(native.removed.lock().unwrap().len(), 1);
 }
@@ -350,8 +350,8 @@ async fn interrupted_inventory(provision_late: bool) {
         return;
     }
     assert_eq!(
-        *local.removed.lock().unwrap(),
-        [local.rows[0].request.volume_id.clone()]
+        local.removed.lock().unwrap().as_slice(),
+        std::slice::from_ref(&local.rows[0].request.volume_id)
     );
 }
 
