@@ -91,7 +91,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: Some("a".repeat(40)),
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+            work: WorkspaceWorkState::settled(NOW.into()),
             next_worktree_number: 2,
             created_at: agent.created_at.clone(),
             ready_at: Some(NOW.into()),
@@ -425,15 +425,7 @@ fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
         assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
     }
     let mut f = Fixture::new();
-    let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
-        None,
-        "workspace-removal".into(),
-        crate::sandbox::lifecycle::MajorOpKind::RemoveWorkspace,
-        "worker".into(),
-        0,
-    )
-    .unwrap();
-    f.workspace.hydrate_operation_lease(Some(lease));
+    f.workspace.work = WorkspaceWorkState::pending(NOW.into());
     assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
 }
 

@@ -293,7 +293,7 @@ impl CapacityRecoveryContext<'_> {
             }
         }
         // A parent lease is settled by its owner, even when its time has passed.
-        if sandbox.operation_lease().is_some() || workspace.operation_lease().is_some() {
+        if sandbox.operation_lease().is_some() || !workspace.work.is_settled() {
             return D::ParentNotReady;
         }
         if agent.validate_prerequisites(worktree).is_err()
