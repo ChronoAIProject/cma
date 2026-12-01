@@ -10,10 +10,7 @@ fn advance(agent: &Agent, step: AgentWorkStep) -> AgentWorkMutation {
         .unwrap();
     result.agent.revision += 1;
     result.agent.updated_at = MINUTE.into();
-    result.agent.conversation.last_seq += 1;
-    result.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: agent.work.step,
-    }];
+    result.agent_logs.clear();
     result
 }
 
@@ -40,6 +37,7 @@ pub(super) async fn position(f: &mut Fixture, step: AgentWorkStep) {
             Some(AgentStopReason::Owner),
         )
         .unwrap();
+    stopped.agent.conversation.last_seq += 1;
     stopped.agent_logs = vec![AgentLogKind::Stopped {
         reason: "owner".into(),
     }];

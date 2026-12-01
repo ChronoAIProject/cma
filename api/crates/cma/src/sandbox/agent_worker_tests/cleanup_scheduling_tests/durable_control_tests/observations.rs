@@ -126,6 +126,80 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_restart_publishes_one_sandbox_ready_event() {
+    use super::ScopedDeleteFixture;
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::store::{AgentStopRequest, SandboxEventStore as _};
+    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, SandboxEventKind};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let agent = harness.admit("restart-ready-event", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&agent.id).await;
+    harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
+
+    let service = AgentRestartService::new(
+        harness.store.clone(),
+        Arc::new(RestartObservation {
+            store: harness.store.clone(),
+        }),
+    );
+    let caller = Caller {
+        subject: agent.owner.clone(),
+        authorization: Authorization::new([Capability::UseOwnSandboxes]),
+    };
+    let accepted = service
+        .restart(&caller, &agent.id, "ready-event")
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    assert_eq!(
+        service
+            .restart(&caller, &agent.id, "ready-event")
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    let events = harness
+        .store
+        .sandbox_events(&agent.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.kind,
+                SandboxEventKind::AgentStatusChanged {
+                    agent_id,
+                    from: AgentStatus::Restarting,
+                    to: AgentStatus::Ready,
+                } if agent_id == &agent.id
+            ))
+            .count(),
+        1
+    );
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
     crate::sandbox::agent_worker_tests::cleanup_cases::exercise_terminal_runtime_rejection_fails_agent_and_worktree_atomically().await;
 }
