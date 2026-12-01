@@ -217,11 +217,11 @@ fn apply_repair(
         })?;
     Ok(PendingApplication::Commit {
         expected_revision,
-        sandbox,
         event: SandboxEventKind::StatusChanged {
             from: SandboxStatus::Failed,
-            to: SandboxStatus::Installing,
+            to: sandbox.status,
         },
+        sandbox,
     })
 }
 
