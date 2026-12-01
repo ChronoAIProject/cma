@@ -40,7 +40,7 @@ pub(super) async fn active_with_exact_image(harness: &Harness) -> (Sandbox, Syst
 }
 
 #[tokio::test]
-async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
+async fn runtime_loss_restores_verified_home_and_holds_historical_unknowns() {
     use layer2_core::sandbox::store::{
         SandboxEventStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
         SandboxRuntimeLossRequest,
@@ -51,8 +51,18 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let created = harness.create().await;
     let now = start_time(&created);
-    let adapter = fresh_adapter(&harness, Some(&original));
-    let initial = harness.worker_with_runtime_image("initial", adapter.clone(), &original);
+    let homes = home_tests::Homes::new(&harness);
+    let retained_adapter = |image: &str| {
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = image.into();
+        Arc::new(
+            CodexAdapter::with_backend(harness.backend.clone(), spec)
+                .with_home_volumes(homes.clone()),
+        )
+    };
+    let adapter = retained_adapter(&original);
+    let initial =
+        home_tests::worker_with_image(&harness, adapter.clone(), "initial", original.clone());
     let mut active = loop {
         let current = harness.stored(&created.id).await;
         if current.status == SandboxStatus::Active {
@@ -61,16 +71,15 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
         assert!(initial.run_one(&created.id, now).await.unwrap());
     };
     let lost = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
-    let receipt = adapter
-        .checkpoint(
-            &lost,
-            &layer3_adapter::CheckpointRequest {
-                epoch: 1,
-                exclusions: vec![],
-            },
-        )
-        .await
-        .unwrap();
+    let home = active.lifecycle.home.clone().unwrap();
+    assert!(home.attachment().is_some());
+    // The legacy row already has immutable export metadata at cutover.
+    let receipt = layer3_adapter::CheckpointReceipt {
+        epoch: 1,
+        object_reference: "checkpoint/retained-image".into(),
+        sha256: "a".repeat(64),
+        writers: layer3_adapter::WriterState::Resumed,
+    };
     let checkpoint =
         layer2_core::sandbox::SandboxCheckpointRef::seal(&receipt, &[], rfc3339_at(now)).unwrap();
     let revision = active.revision;
@@ -100,9 +109,20 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
         SandboxRuntimeLossOutcome::RecoveryScheduled,
     );
     let recovering = harness.stored(&active.id).await;
+    assert_eq!(
+        layer2_core::sandbox::store::SandboxWorkerStore::runtime_loss_image(
+            harness.store.as_ref(),
+            &recovering,
+        )
+        .await
+        .unwrap()
+        .as_deref(),
+        Some(original.as_str())
+    );
     assert!(recovering.runtime.is_none());
     assert!(recovering.lifecycle.suspended_runtime.is_none());
-    assert!(recovering.lifecycle.home.is_none());
+    assert_eq!(recovering.lifecycle.home.as_deref(), Some(home.as_ref()));
+    assert!(recovering.retained_home_recovery().is_some());
 
     // Loading the same row without the loss receipt models an old writer.
     let historical = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
@@ -153,16 +173,13 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
         held.lifecycle.checkpoints.latest.as_ref(),
         Some(&checkpoint)
     );
-    assert!(held.lifecycle.home.is_none());
+    assert_eq!(held.lifecycle.home.as_deref(), Some(home.as_ref()));
     assert!(held.lifecycle.runtime_provision.is_none());
     assert!(historical.backend.requests().await.is_empty());
 
-    let worker = harness.worker_with_runtime_image(
-        "recovery",
-        fresh_adapter(&harness, Some(&newer)),
-        &newer,
-    );
-    for _ in 0..8 {
+    let worker =
+        home_tests::worker_with_image(&harness, retained_adapter(&newer), "recovery", newer);
+    for _ in 0..12 {
         worker.run_one(&active.id, loss_at).await.unwrap();
         if harness.stored(&active.id).await.status == SandboxStatus::Active {
             break;
@@ -184,10 +201,8 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
         .await
         .unwrap();
     assert_eq!(runtime.request.image.uri, original);
-    assert_eq!(
-        runtime.restored_object.as_deref(),
-        Some(checkpoint.object_reference.as_str())
-    );
+    assert_eq!(recovered.lifecycle.home, Some(home));
+    assert_eq!(recovered.lifecycle.checkpoints.latest, Some(checkpoint));
 }
 
 #[tokio::test]

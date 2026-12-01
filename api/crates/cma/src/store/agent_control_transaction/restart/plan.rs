@@ -94,7 +94,7 @@ impl MongoSandboxStore {
             signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
         let lease_record = record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
         let custody = doc! {
-            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
+            "_id": agent.id.as_str(), "revision": revision, "status": "starting",
             "owner": agent.owner.as_str(), "op_lease": &lease_record,
             "$expr": {"$and": [
                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
@@ -147,7 +147,7 @@ impl MongoSandboxStore {
             &mut tx,
             agent.id.as_str(),
             lease.op_fence,
-            "restarting",
+            "starting",
             predicate,
             doc! {"$set": {
                 (PINNED_RESTART_DISPATCH): &stored,
@@ -255,8 +255,6 @@ pub(super) fn plan(
         .plan_owner_restart(&current.worktree, request.requested_at.clone())
         .map_err(|_| AgentControlStoreError::Conflict)?;
     debug_assert!(interruption.is_none());
-    next.status = AgentStatus::Restarting;
-    next.work.step = layer2_core::sandbox::AgentWorkStep::None;
     next.conversation.runtime_generation = Some(next_incarnation);
     let acceptance = AgentRestartAcceptance {
         operation_id: receipts::operation_id(&request.claim),

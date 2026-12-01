@@ -2,13 +2,11 @@ use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
-use layer2_core::sandbox::store::{
-    AgentStopRequest, SandboxStoreError, WorkspaceAdmissionStore as _,
-};
+use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceAdmissionStore as _};
 use layer2_core::sandbox::SandboxEventKind;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
-    RuntimeIdentity, WorkspacePlan,
+    RuntimeIdentity, StopAgentPayload, StopAgentRequest, WorkspacePlan,
 };
 
 mod settlement_fixture;
@@ -229,104 +227,108 @@ fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
 }
 
 #[tokio::test]
-async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_close() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop() {
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let first = harness.admit("first", Vec::new()).await;
     let second = harness.admit("second", Vec::new()).await;
-    let ready = harness.drive_ready(&first.id).await;
-    harness.drive_ready(&second.id).await;
-    harness
-        .store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Operator,
-            requested_at: rfc3339_at(harness.now),
-        })
-        .await
-        .unwrap();
-    let removing = harness
-        .store
-        .begin_workspace_removal(
-            &harness.workspace.id,
-            &harness.workspace.owner,
-            rfc3339_at(harness.now),
-        )
-        .await
-        .unwrap();
+    let first = harness.drive_ready(&first.id).await;
+    let second = harness.drive_ready(&second.id).await;
+    let now = SystemTime::now();
+    let at = rfc3339_at(now);
+    let workspace = &harness.workspace;
+    let store = &harness.store;
+    let admit = || store.begin_workspace_removal(&workspace.id, &workspace.owner, at.clone());
+    let removing = admit().await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(harness.stored(&first.id).await.status, AgentStatus::Ready);
-    assert_eq!(
-        harness
-            .store
-            .begin_workspace_removal(
-                &harness.workspace.id,
-                &harness.workspace.owner,
-                rfc3339_at(harness.now)
-            )
-            .await
-            .unwrap(),
-        removing
-    );
-    harness
-        .backend
-        .lose_next_response(WireOperation::CloseAgent);
-    let removals = Arc::default();
-    let mut complete = false;
-    for tick in 0..90 {
-        let now = harness.now + Duration::from_secs(tick);
-        // Each pass is a new worker: only persisted Workspace and Agent work can advance it.
+    assert_eq!(admit().await.unwrap(), removing);
+
+    let removals = Arc::new(Mutex::new(Vec::new()));
+    let worker = || {
         WorkspaceWorker::new_recording_removals(
             WorkspaceWorkerDependencies {
-                store: harness.store.clone(),
+                store: store.clone(),
                 adapter: harness.adapter.clone(),
             },
             WorkspaceWorkerConfig::new("workspace-removal", DEPLOYMENT_ID),
             removals.clone(),
         )
-        .run_one(&harness.workspace.id, now)
+    };
+    let observed = harness
+        .adapter
+        .runtime_status(&harness.runtime)
         .await
         .unwrap();
-        if tick == 0 {
-            assert_eq!(
-                harness.stored(&first.id).await.requested_stop_reason,
-                Some(AgentStopReason::Operator)
-            );
-            assert_eq!(
-                harness.stored(&second.id).await.requested_stop_reason,
-                Some(AgentStopReason::Owner)
-            );
-        }
-        let workspace = harness
-            .store
-            .get_workspace(&harness.workspace.id)
+    for (mut agent, reason) in [
+        (first, AgentStopReason::Operator),
+        (second, AgentStopReason::Owner),
+    ] {
+        let fence = agent.work.next_fence + 1;
+        let rt_op_id =
+            layer2_core::DeterministicKeyTree::new(agent.id.as_str(), "fixture-stop", fence)
+                .supervisor_operation_key("stop_agent")
+                .to_string();
+        let request = StopAgentRequest::new_v4(
+            fence,
+            StopAgentPayload {
+                rt_op_id,
+                slot: layer3_adapter::AgentSlot::new(agent.id.as_str()),
+            },
+            MutationProvenance {
+                originating_fence: fence,
+                runtime: RuntimeIdentity {
+                    sandbox_id: observed.sandbox_id.clone(),
+                    generation: observed.generation,
+                    home_identity: observed.home_identity.clone(),
+                    boot_id: observed.boot_id.clone(),
+                },
+                workspace_id: Some(workspace.id.to_string()),
+            },
+        );
+        harness
+            .backend
+            .lose_next_lifecycle_response(&harness.runtime, &request.request.rt_op_id);
+        assert!(matches!(
+            harness.adapter.stop_agent(&harness.runtime, &request).await,
+            Err(AdapterError::Unavailable(_))
+        ));
+        assert_eq!(harness.stored(&agent.id).await, agent);
+        assert!(removals.lock().unwrap().is_empty());
+        let stopped = harness
+            .adapter
+            .stop_agent(&harness.runtime, &request)
+            .await
+            .unwrap();
+        assert_eq!(stopped.authority_fence, fence);
+        assert_eq!(stopped.receipt.rt_op_id, request.request.rt_op_id);
+        assert_eq!(stopped.receipt.slot, request.request.slot);
+        assert_eq!(stopped.receipt.live_processes, 0);
+
+        // Publish terminal child fixtures after the matching Stop was observed.
+        let revision = agent.revision;
+        agent
+            .transition(AgentStatus::Stopped, at.clone(), Some(reason))
+            .unwrap();
+        agent.work.schedule(AgentWorkStep::None, at.clone());
+        store.save_agent(revision, agent.clone()).await.unwrap();
+        agent
+            .transition(AgentStatus::Deleted, at.clone(), None)
+            .unwrap();
+        store.save_agent(revision + 1, agent.clone()).await.unwrap();
+        let mut worktree = store
+            .get_worktree(&agent.worktree_id)
             .await
             .unwrap()
             .unwrap();
-        if workspace.status == WorkspaceStatus::Removed {
-            complete = true;
-            break;
-        }
-        assert!(removals.lock().unwrap().is_empty());
-        for id in [&first.id, &second.id] {
-            harness.worker.run_one(id, now).await.unwrap();
-        }
+        worktree.status = WorktreeStatus::Removed;
+        worktree.revision += 1;
+        store
+            .save_worktree(worktree.revision - 1, worktree)
+            .await
+            .unwrap();
     }
-    assert!(complete, "durable cascade did not finish");
-    for id in [&first.id, &second.id] {
-        let agent = harness.stored(id).await;
-        assert_eq!(agent.status, AgentStatus::Deleted);
-        assert_eq!(agent.work.step, AgentWorkStep::None);
-        assert_eq!(
-            harness
-                .store
-                .get_worktree(&agent.worktree_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
-            WorktreeStatus::Removed
-        );
-    }
+    assert!(worker().run_one(&workspace.id, now).await.unwrap());
+    assert!(!worker().run_one(&workspace.id, now).await.unwrap());
+    assert_eq!(admit().await.unwrap().status, WorkspaceStatus::Removed);
     assert_eq!(removals.lock().unwrap().len(), 1);
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
 }

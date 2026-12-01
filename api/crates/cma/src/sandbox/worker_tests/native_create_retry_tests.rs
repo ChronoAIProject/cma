@@ -30,9 +30,6 @@ fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWork
             workspaces: Arc::new(WorkspaceRecorder {
                 actions: h.actions.clone(),
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: h.actions.clone(),
-            }),
             registry: h.registry.clone(),
             updates: DurableAgentUpdateRecorder::new(h.store.clone()),
             operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),

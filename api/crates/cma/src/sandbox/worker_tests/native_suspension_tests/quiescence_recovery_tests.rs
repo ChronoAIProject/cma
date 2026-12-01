@@ -40,7 +40,7 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
         .nonexecuting_inspection_pause
         .lock()
         .unwrap() = Some(pause.clone());
-    let settle = worker.run_claimed_for_test(first_claim.clone(), now);
+    let settle = worker.quiesce_unpublished_runtime_for_test(first_claim.clone(), now);
     tokio::pin!(settle);
     tokio::select! {
         () = pause.entered.notified() => {}
@@ -70,10 +70,10 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     assert_eq!(settle.await, Err(SandboxStoreError::Conflict));
     assert_eq!(fixture.harness.stored(&admitted.id).await, winning_claim);
 
-    assert!(successor
-        .run_claimed_for_test(winning_claim, takeover_at)
+    successor
+        .quiesce_unpublished_runtime_for_test(winning_claim, takeover_at)
         .await
-        .unwrap());
+        .unwrap();
     let parked = fixture.harness.stored(&admitted.id).await;
     assert_eq!(parked.work.step, SandboxWorkStep::None);
     assert_eq!(parked.lifecycle.operation, admitted.lifecycle.operation);

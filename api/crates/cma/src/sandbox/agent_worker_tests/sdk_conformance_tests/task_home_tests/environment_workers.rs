@@ -47,18 +47,11 @@ pub(super) async fn drive_environment(
             "Sandbox {:?}, due {}, lease {lease:?}",
             sandbox.work.step, sandbox.work.ready_at
         );
-        if let Some(refusal) = refusal.filter(|_| {
-            matches!(
-                sandbox.work.step,
-                SandboxWorkStep::CreateProfileWorkspace(_)
-            )
-        }) {
+        if let Some(refusal) = refusal {
             // Preserve the typed refusal if a protected commit needs replay.
-            harness.backend.fail_next(
-                WireOperation::PrepareWorkspace,
-                refusal.code,
-                "External failure detail must not leak",
-            );
+            harness
+                .backend
+                .refuse_next_workspace_initialization(agent.workspace_id.as_str(), refusal.code);
         }
         wait_for_due_work(&sandbox.work.ready_at, lease).await;
         let step = retry.sandbox(harness, worker, public_sandbox_id).await;
