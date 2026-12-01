@@ -197,6 +197,8 @@ export class LocalStartup {
       switch (url.pathname.replace(agent.id, 'agt_contract')) {
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
+        case '/api/v1/documents/quota':
+          return reply(recorded('document-quota.json', 'document-quota-ready'));
         case '/api/v1/agents/agt_contract/preferences':
           return reply({
             revision: 0,
