@@ -3,14 +3,23 @@ use layer2_core::sandbox::*;
 use std::sync::atomic::Ordering;
 
 fn pause(parent: &mut Sandbox) {
-    parent.status = SandboxStatus::Paused;
-    parent.runtime = None;
-    assert!(parent
+    let runtime = parent
+        .runtime
+        .take()
+        .expect("fixture has a running runtime");
+    let attachment = parent
         .lifecycle
         .home
         .as_ref()
         .and_then(|home| home.attachment())
-        .is_some());
+        .expect("fixture has a retained Home");
+    parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: attachment.identity().unwrap(),
+        source_generation: runtime.provision_generation.unwrap(),
+        resume_pause: None,
+    }));
+    parent.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    parent.status = SandboxStatus::Paused;
 }
 
 async fn queue_message(store: &MongoSandboxStore, agent: &Agent) {
