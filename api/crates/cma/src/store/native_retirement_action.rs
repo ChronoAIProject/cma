@@ -24,6 +24,7 @@ use super::sandbox_mongo::{
 
 pub(super) const FIELD: &str = "native_retirement_action_v1";
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
+mod binding_retirement;
 pub(crate) mod capture;
 mod child_write;
 mod parent_write;
@@ -470,11 +471,19 @@ impl MongoSandboxStore {
             now_ms,
         };
         let outcome = self.seal_retirement_with_wake(&request, wake).await?;
+        self.read_confirmed_retirement_parent(&outcome).await
+    }
+
+    async fn read_confirmed_retirement_parent(
+        &self,
+        outcome: &RetirementOutcome,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let receipt = outcome.receipt();
         let row = self
             .sandboxes
             .find_one(doc! {
-                "_id": sandbox.id.as_str(),
-                "owner": sandbox.owner.as_str(),
+                "_id": receipt.sandbox_id.as_str(),
+                "owner": receipt.owner.as_str(),
                 "status": { "$in": ["retiring", "retired"] },
             })
             .read_concern(ReadConcern::majority())
@@ -482,7 +491,7 @@ impl MongoSandboxStore {
             .map_err(unavailable)?
             .ok_or(SandboxStoreError::Conflict)?;
         let (parent, _, seal) = Seal::read_snapshot(&row)?;
-        if &seal.receipt != outcome.receipt() {
+        if &seal.receipt != receipt {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(parent)
