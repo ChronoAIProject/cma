@@ -296,16 +296,12 @@ mod b1_mongo_contracts {
                     .unwrap()
                     .unwrap();
                 assert_eq!(still_pending, sandbox);
-                // The receiver's positive epoch must already be durable before
-                // an independent grant can authorize delivery.
-                fixture
-                    .rows
-                    .update_one(
-                        doc! { "_id": sandbox.id.as_str(), "owner_epoch": { "$exists": false } },
-                        doc! { "$set": { "owner_epoch": 2_i64 } },
-                    )
-                    .await
-                    .unwrap();
+                super::super::base_credential_rotation::assert_historical_receiver_reservation(
+                    &fixture,
+                    &work_scope,
+                    &sandbox,
+                )
+                .await;
             } else {
                 fixture.rows.update_one(
                     id.clone(),
@@ -1606,7 +1602,7 @@ mod b1_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
-        fenced_rollback::assert_withdrawn_placement_cannot_take_over(&fixture).await;
+        fenced_rollback::assert_withdrawn_placement_blocks_receiver_effects(&fixture).await;
         fixture.drop_database().await;
 
         for (member, epoch) in [("fixture-owner-a", 1), ("fixture-owner-b", 2)] {

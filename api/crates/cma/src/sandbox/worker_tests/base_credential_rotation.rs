@@ -3,6 +3,86 @@ use super::*;
 use layer2_core::agent_ownership::WorkScope;
 use mongodb::bson::doc;
 
+pub(super) async fn assert_historical_receiver_reservation(
+    fixture: &Fixture,
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+) {
+    let store = &fixture.store;
+    let incumbent = WorkScope {
+        member_instance_id: "fixture-incumbent",
+        protocol: scope.protocol,
+        buckets: scope.buckets,
+        placement_revision: scope.placement_revision,
+    };
+    let initial = store
+        .reserve_active_credential_receiver(&incumbent, sandbox, 0)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.owner_epoch, 1);
+    assert_eq!(initial.write_fence, 1);
+    assert!(initial.expires_at_ms > initial.server_now_ms);
+    let replay = store
+        .reserve_active_credential_receiver(&incumbent, sandbox, 0)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.owner_epoch, initial.owner_epoch);
+    assert_eq!(replay.expires_at_ms, initial.expires_at_ms);
+    assert!(store
+        .reserve_active_credential_receiver(scope, sandbox, initial.owner_epoch)
+        .await
+        .unwrap()
+        .is_none());
+
+    let mut wrong_boot = sandbox.clone();
+    let wrong_boot_id = "c".repeat(32);
+    wrong_boot.runtime.as_mut().unwrap().boot_id = Some(wrong_boot_id.clone());
+    let id = doc! { "_id": sandbox.id.as_str() };
+    fixture
+        .rows
+        .update_one(
+            id.clone(),
+            doc! { "$set": { "record.runtime.boot_id": wrong_boot_id } },
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .read_active_credential_receiver(&incumbent, &wrong_boot, initial.owner_epoch)
+        .await
+        .unwrap()
+        .is_none());
+    let original = sandbox.runtime.as_ref().unwrap().boot_id.as_ref().unwrap();
+    fixture
+        .rows
+        .update_one(
+            id,
+            doc! { "$set": {
+                "record.runtime.boot_id": original,
+                "active_credential_receiver.expires_at_ms": 0_i64,
+            } },
+        )
+        .await
+        .unwrap();
+    let successor = store
+        .reserve_active_credential_receiver(scope, sandbox, initial.owner_epoch)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor.owner_epoch, 2);
+    assert!(store
+        .read_active_credential_receiver(&incumbent, sandbox, initial.owner_epoch)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .read_active_credential_receiver(scope, sandbox, successor.owner_epoch)
+        .await
+        .unwrap()
+        .is_some());
+}
+
 pub(super) async fn assert_rotation_due_uses_age_or_expiry(
     fixture: &Fixture,
     scope: &WorkScope<'_>,

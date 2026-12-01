@@ -99,12 +99,12 @@ pub(crate) trait LiveAgentStopper: Send + Sync {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxReceiverCustody: Send + Sync {
-    /// Confirm the current member at the recorded receiver. Transfer can
-    /// return a successor epoch only after durable confirmation.
+    /// Confirm the committed claim's member and epoch at the recorded receiver.
+    /// Receiver effects remain disabled until confirmation of that exact claim.
     async fn confirm_epoch(
         &self,
         scope: &WorkScope<'_>,
-        incumbent: &fenced_timeout::OperationContext,
+        claim: &fenced_timeout::OperationContext,
     ) -> Result<Option<u64>, SandboxStoreError>;
 
     /// An absent historical epoch is passed as zero. The implementation must
