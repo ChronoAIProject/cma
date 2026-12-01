@@ -46,13 +46,11 @@ fn retained_home(id: &SandboxId, storage_generation: &str) -> SandboxHome {
 fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(current),
+        appended_at: next.updated_at.clone(),
         sandbox: next,
-        appended_at: NOW.into(),
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     }
 }
 
@@ -276,13 +274,17 @@ async fn background_checkpoint_mongo_publishes_without_reading_or_fencing_live_a
     store.create_sandbox(parent.clone()).await.unwrap();
     let agent = ready_agent(&parent, "agt_background");
     insert_agent(&store, &agent, NOW).await;
+    let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
     let mut current = begin(&store, &parent, &agent).await;
     let checkpoint = upload_evidence(&store, &mut current).await;
     let fence = claim(&store, &mut current).await;
     let mut next = current.clone();
     next.publish_background_checkpoint(checkpoint.clone(), "export-worker", fence, NOW.into())
         .unwrap();
-    let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+        events_before
+    );
     let sealed = SandboxEventKind::CheckpointSealed {
         object_reference: checkpoint.object_reference.clone(),
     };
@@ -400,6 +402,77 @@ async fn background_checkpoint_mongo_exclusive_claim_and_stale_pause_publication
             .await
             .unwrap(),
         0
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn offline_export_takeover_keeps_the_plan_and_refuses_a_delayed_writer() {
+    let (client, name) = database("offline_export_takeover").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = parent();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let agent = ready_agent(&parent, "agt_export_takeover");
+    insert_agent(&store, &agent, NOW).await;
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let queued = begin(&store, &parent, &agent).await;
+
+    let mut first = queued.clone();
+    first
+        .claim_background_checkpoint("first".into(), NOW.into(), MINUTE.into())
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(mutation(&queued, first.clone()))
+        .await
+        .unwrap();
+    let held = first.lifecycle.background_checkpoint.as_ref().unwrap();
+    let original_fence = held.work.lease.as_ref().unwrap().fence;
+    let mut delayed = first.clone();
+    delayed
+        .advance_background_checkpoint(
+            held.progress.clone(),
+            "first",
+            original_fence,
+            NOW.into(),
+            MINUTE.into(),
+        )
+        .unwrap();
+
+    let mut successor = first.clone();
+    assert!(successor
+        .claim_background_checkpoint("second".into(), NOW.into(), TWO_MINUTES.into())
+        .is_err());
+    assert_eq!(successor, first);
+    successor
+        .claim_background_checkpoint("second".into(), MINUTE.into(), TWO_MINUTES.into())
+        .unwrap();
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    reopened
+        .commit_sandbox_lifecycle(mutation(&first, successor.clone()))
+        .await
+        .unwrap();
+    let current = successor.lifecycle.background_checkpoint.as_ref().unwrap();
+    let new_lease = current.work.lease.as_ref().unwrap();
+    assert_eq!(new_lease.holder, "second");
+    assert_eq!(new_lease.fence, original_fence + 1);
+    assert_eq!(current.plan, held.plan);
+    assert_eq!(current.progress, held.progress);
+
+    assert_eq!(
+        store
+            .commit_sandbox_lifecycle(mutation(&first, delayed))
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        reopened.get_sandbox(&parent.id).await.unwrap(),
+        Some(successor)
+    );
+    assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        reopened.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
     );
     client.database(&name).drop().await.unwrap();
 }
