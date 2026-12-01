@@ -72,6 +72,9 @@ fn delivery_ready(
             .is_some_and(|current| current.generation > floor)
         && agent.id == record.requester.agent_id
         && agent.conversation.conversation_id.as_deref() == Some(&record.requester.conversation)
-        && agent.conversation.runtime_generation == hot.runtime.provision_generation
+        && agent
+            .conversation
+            .runtime_generation
+            .is_some_and(|generation| generation > 0)
         && sandbox.credential.effective_reaches() == approved)
 }
