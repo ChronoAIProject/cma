@@ -41,10 +41,18 @@ const NOW: &str = "2026-09-05T00:00:00Z";
 #[derive(Default)]
 pub(crate) struct MemoryActivity {
     records: Mutex<Vec<ActivityRecord>>,
+    retention_days: std::sync::atomic::AtomicU32,
 }
 
 #[async_trait]
 impl ActivityStore for MemoryActivity {
+    fn retention_policy(&self) -> Option<std::time::Duration> {
+        let days = self
+            .retention_days
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (days != 0).then_some(std::time::Duration::from_secs(u64::from(days) * 86_400))
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.records.lock().unwrap().push(record.clone());
         Ok(())
