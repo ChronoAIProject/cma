@@ -106,6 +106,25 @@ pub trait AgentLogStore: Send + Sync {
         Ok(entries)
     }
 
+    /// Read exactly `limit` consecutive legacy rows after `after` within
+    /// the authorized Agent's captured log. `None` means the byte budget
+    /// was exhausted. Persistent stores enforce the byte budget as they read.
+    async fn agent_log_answer_range(
+        &self,
+        agent: &Agent,
+        after: u64,
+        limit: u16,
+        _byte_budget: usize,
+    ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+        let through = after
+            .checked_add(u64::from(limit))
+            .filter(|through| *through <= agent.conversation.last_seq)
+            .ok_or(SandboxStoreError::InvalidPage)?;
+        self.agent_log_range(&agent.id, after, through, limit)
+            .await
+            .map(Some)
+    }
+
     /// Stream one validated source interval into a bounded projection. Mongo
     /// overrides this to retain only one raw BSON row at a time. The visitor is
     /// called for every row, even after its output byte budget has been filled.
