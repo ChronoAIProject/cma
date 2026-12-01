@@ -3,7 +3,7 @@ use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
@@ -17,9 +17,8 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    pub(crate) fn into_runtime_frame(self, operation_id: String) -> CredentialFrame {
-        CredentialFrame {
-            operation_id,
+    pub(crate) fn into_runtime_plan(self) -> CredentialPlan {
+        CredentialPlan {
             value: RuntimeCredential::new(self.value.expose()),
             custody_generation: Some(self.authority.generation),
             github_route: self.github_route,
