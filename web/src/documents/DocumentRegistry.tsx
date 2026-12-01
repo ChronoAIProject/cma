@@ -6,7 +6,8 @@ import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
 import { readCreationRecovery, writeCreationRecovery } from './creationRecovery';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -16,34 +17,7 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 
-type DocumentScope = 'all' | 'owned' | 'shared';
-
-function emptyState(scope: DocumentScope, normalizedQuery: string) {
-  if (normalizedQuery) {
-    return {
-      title: 'No matching documents',
-      description: 'Try a different title or search term.',
-    };
-  }
-  if (scope === 'shared') {
-    return {
-      title: 'No documents have been shared with you yet',
-      description: 'When another owner shares a document with your account, it appears here.',
-    };
-  }
-  return {
-    title: 'A place for your next idea',
-    description: 'Create a document, or save something your Agent makes.',
-  };
-}
-
-function searchStatusMessage(count: number, hasMore: boolean): string {
-  if (count === 0) return '0 documents found';
-  const noun = count === 1 ? 'document' : 'documents';
-  return hasMore
-    ? `${String(count)} ${noun} shown, more available`
-    : `${String(count)} ${noun} found`;
-}
+import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
 
 export function DocumentRegistry({
   client,
@@ -69,10 +43,14 @@ export function DocumentRegistry({
   const [deleting, setDeleting] = useState<DocumentView>();
   const [deletedDocumentId, setDeletedDocumentId] = useState<string>();
   const searchInput = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    // The deleted row can no longer receive focus when its dialog closes.
-    if (deletedDocumentId) searchInput.current?.focus();
-  }, [deletedDocumentId]);
+  const focusRoot = useRef<HTMLElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: focusRoot,
+    keys: ['retry', 'clear'],
+    fallbackRef: searchInput,
+  });
+  const deleted = useRef(false);
+  const returnAfterDelete = useCallback(() => (deleted.current ? searchInput.current : null), []);
   const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
   const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
@@ -200,7 +178,7 @@ export function DocumentRegistry({
   const searchStatus =
     normalizedQuery && !loading && !error ? searchStatusMessage(items.length, next !== null) : '';
   return (
-    <section className="documents-page" aria-label="Artifacts">
+    <section ref={focusRoot} tabIndex={-1} className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
         <div>
           <h1>Artifacts</h1>
@@ -286,10 +264,8 @@ export function DocumentRegistry({
           actions={
             <Button
               size="sm"
-              onClick={({ currentTarget }) => {
-                if (currentTarget.ownerDocument.activeElement === currentTarget) {
-                  searchInput.current?.focus();
-                }
+              ref={itemRef('retry')}
+              onClick={() => {
                 setError(undefined);
                 setLoading(true);
                 setReload((value) => value + 1);
@@ -340,7 +316,10 @@ export function DocumentRegistry({
               <Button
                 size="sm"
                 aria-label={`Delete ${document.title}`}
-                onClick={() => setDeleting(document)}
+                onClick={() => {
+                  deleted.current = false;
+                  setDeleting(document);
+                }}
               >
                 Delete
               </Button>
@@ -358,8 +337,8 @@ export function DocumentRegistry({
           {normalizedQuery ? (
             <Button
               size="sm"
+              ref={itemRef('clear')}
               onClick={() => {
-                searchInput.current?.focus();
                 setQuery('');
                 resetList();
               }}
@@ -378,8 +357,10 @@ export function DocumentRegistry({
         <DocumentDeleteDialog
           client={client}
           document={deleting}
+          getReturnFocus={returnAfterDelete}
           onClose={() => setDeleting(undefined)}
           onDeleted={(id) => {
+            deleted.current = true;
             setDeleting(undefined);
             setDeletedDocumentId(id);
             resetList();
