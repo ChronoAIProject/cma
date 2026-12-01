@@ -5,12 +5,12 @@ use sha2::{Digest, Sha256};
 
 use super::ports::RecoveryError as Error;
 use super::{
-    CapacityRecoveryContext, CapacityRecoveryDisposition, CapacityRecoveryPlan, home_identity,
-    valid_sha256,
+    home_identity, valid_sha256, CapacityRecoveryContext, CapacityRecoveryDisposition,
+    CapacityRecoveryPlan,
 };
 use crate::sandbox::store::AgentLogPublicationIdentity;
 use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkLease, RuntimeBinding};
-use crate::{AgentId, seconds_from_rfc3339};
+use crate::{seconds_from_rfc3339, AgentId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,12 +1,12 @@
 use super::state::OriginalOpenReceipt;
 use super::*;
-use crate::WorkspaceProfileId;
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
+use crate::sandbox::{event::AgentPreparationStage, lifecycle_test_support};
 use crate::sandbox::{
     AgentCleanupDebt, AgentLogKind, AgentStopReason, FirstMessageRecord, SandboxHome, TypedFailure,
     WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
 };
-use crate::sandbox::{event::AgentPreparationStage, lifecycle_test_support};
+use crate::WorkspaceProfileId;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 const NOW: &str = lifecycle_test_support::NOW;
@@ -379,26 +379,22 @@ fn startup_receipt_keeps_the_original_open_across_lease_takeover() {
     );
 
     proof.authority_fence = originating_fence - 1;
-    assert!(
-        OriginalOpenReceipt::from_startup(
-            operation_id.into(),
-            originating_fence,
-            &proof,
-            NOW.into()
-        )
-        .is_none()
-    );
+    assert!(OriginalOpenReceipt::from_startup(
+        operation_id.into(),
+        originating_fence,
+        &proof,
+        NOW.into()
+    )
+    .is_none());
     proof.authority_fence = originating_fence + 1;
     proof.effect_key = "different-open-effect".into();
-    assert!(
-        OriginalOpenReceipt::from_startup(
-            operation_id.into(),
-            originating_fence,
-            &proof,
-            NOW.into()
-        )
-        .is_none()
-    );
+    assert!(OriginalOpenReceipt::from_startup(
+        operation_id.into(),
+        originating_fence,
+        &proof,
+        NOW.into()
+    )
+    .is_none());
 }
 
 #[test]

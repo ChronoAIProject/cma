@@ -232,15 +232,13 @@ async fn visitor_without_context_is_refused_without_creating_resources() {
             .await,
         Err(AgentContextError::Forbidden)
     );
-    assert!(
-        harness
-            .store
-            .list_agents(&SubjectId::new("owner"), &Default::default())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
+    assert!(harness
+        .store
+        .list_agents(&SubjectId::new("owner"), &Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -335,17 +333,15 @@ async fn first_input_durably_requests_revive_and_obeys_the_admission_bound() {
         sandbox.operation_lease().map(|lease| lease.op_kind),
         Some(crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
     ));
-    assert!(
-        harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .active_turn
-            .is_none()
-    );
+    assert!(harness
+        .store
+        .get_agent(&agent.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .conversation
+        .active_turn
+        .is_none());
 }
 
 #[tokio::test(start_paused = true)]

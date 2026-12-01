@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{AgentConversationMutation, validate_agent_conversation_admission};
+use crate::sandbox::store::{validate_agent_conversation_admission, AgentConversationMutation};
 
 async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation: bool) -> Sandbox {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();

@@ -6,7 +6,7 @@ mod lifecycle;
 mod profile_provisioning;
 
 use crate::profiles::store::AgentProfileStore;
-use crate::profiles::{AgentProfileRef, AgentProfileRevision, ProfileVisibility, content_digest};
+use crate::profiles::{content_digest, AgentProfileRef, AgentProfileRevision, ProfileVisibility};
 use crate::sandbox::service_trust::{validate_agent_profile, validate_agent_revision};
 use crate::sandbox::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,
@@ -141,14 +141,12 @@ async fn create_refuses_a_runtime_without_conversation_and_records_nothing() {
             capability: crate::RuntimeCapability::Conversation,
         })
     );
-    assert!(
-        store
-            .list_agents(&crate::SubjectId::new("owner"), &Default::default())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
+    assert!(store
+        .list_agents(&crate::SubjectId::new("owner"), &Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
 }
 
 #[tokio::test]

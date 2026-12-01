@@ -1,7 +1,7 @@
 use super::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     AgentStopReason, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
     QueuedAgentMessage,
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
 };
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -9,11 +9,11 @@ const LATER: &str = "2026-09-05T00:00:01Z";
 
 #[test]
 fn lifecycle_interruption_settles_the_original_task_once() {
-    use super::AgentLogKind;
     use super::task_acceptance::{
         TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskAcceptanceReason,
         TaskAcceptanceVerdict, TaskRequirement, TaskRequirementEvidence,
     };
+    use super::AgentLogKind;
     use crate::ids::AgentCommandId;
 
     let mut agent = super::tests::agent();
@@ -96,16 +96,12 @@ fn ambiguous_dispatch_requires_exact_acknowledged_recovery() {
     assert_eq!(record.state, FirstMessageDelivery::RecoveryRequired);
 
     let digest = record.payload_sha256.clone();
-    assert!(
-        record
-            .authorize_recovery(&digest, false, LATER.into())
-            .is_err()
-    );
-    assert!(
-        record
-            .authorize_recovery(&"0".repeat(64), true, LATER.into())
-            .is_err()
-    );
+    assert!(record
+        .authorize_recovery(&digest, false, LATER.into())
+        .is_err());
+    assert!(record
+        .authorize_recovery(&"0".repeat(64), true, LATER.into())
+        .is_err());
     record
         .authorize_recovery(&digest, true, LATER.into())
         .unwrap();
@@ -151,16 +147,12 @@ fn agent_operation_takeover_fences_the_stale_holder_and_keeps_effect_identity() 
     .unwrap();
     agent.hydrate_operation_lease(Some(initial.clone()));
     assert_eq!(agent.operation_fence(), initial.op_fence);
-    assert!(
-        initial
-            .take_over("worker-a".into(), initial.lease_until_ms)
-            .is_none()
-    );
-    assert!(
-        initial
-            .reacquire_expired(initial.lease_until_ms - 1)
-            .is_none()
-    );
+    assert!(initial
+        .take_over("worker-a".into(), initial.lease_until_ms)
+        .is_none());
+    assert!(initial
+        .reacquire_expired(initial.lease_until_ms - 1)
+        .is_none());
 
     let next = initial
         .take_over("worker-b".into(), initial.lease_until_ms)

@@ -1,6 +1,6 @@
-use crate::AgentId;
 use crate::profiles::ProfileVisibility;
 use crate::sandbox::store::{AgentControlStoreError, AgentStore};
+use crate::AgentId;
 
 use super::super::*;
 use super::fixtures::*;

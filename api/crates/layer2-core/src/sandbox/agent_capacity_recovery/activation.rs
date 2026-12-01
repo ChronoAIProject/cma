@@ -1,6 +1,6 @@
 //! Resumable attachment to an already committed completion. This is not a new
 //! admission, lease or publication, and must never cause input replay.
-use super::{CapacityRecoveryContext, ports::RecoveryError, state::*};
+use super::{ports::RecoveryError, state::*, CapacityRecoveryContext};
 use crate::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

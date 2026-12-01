@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::agent_attachments::*;
-use crate::{Authorization, Caller, Capability, resource_access::*};
+use crate::{resource_access::*, Authorization, Caller, Capability};
 use layer3_adapter::*;
 #[path = "agent_attachments_test_runtime.rs"]
 pub(super) mod runtime;
