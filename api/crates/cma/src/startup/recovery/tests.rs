@@ -352,25 +352,43 @@ pub(super) mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn interrupted_markerless_cutover_resumes_in_the_same_process() {
-        let fixture = Fixture::start(32, false).await;
-        fixture.seed_migrated_runtime_routes(32).await;
-        let routes = fixture.db.collection::<Document>("runtime_backend_routes");
-        let marker = doc! {"_id":"provider-routing-initialized:fixture"};
-        routes.delete_one(marker.clone()).await.unwrap();
         let (provider, surface) = mongo_regressions::provider().await;
-        let bind = bind_test_address();
-        let fault = doc! {
-            "failCommands":["getMore"], "appName":profile::APP, "errorCode":50,
-            "namespace":format!("{}.sandboxes", fixture.db.name()),
-            "blockConnection":true, "blockTimeMS":250,
-        };
-        verify_schema_retry(&fixture.db, &bind, http(), fault, || {
-            fixture.launch(&bind, &provider.to_string(), "isolated")
-        })
-        .await;
-        assert!(routes.find_one(marker).await.unwrap().is_some());
+        for operation in ["getMore", "update"] {
+            let fixture = Fixture::start(32, false).await;
+            fixture.seed_migrated_runtime_routes(32).await;
+            let routes = fixture.db.collection::<Document>("runtime_backend_routes");
+            let marker = doc! {"_id":"provider-routing-initialized:fixture"};
+            routes.delete_one(marker.clone()).await.unwrap();
+            let sandboxes = fixture.db.collection::<Document>("sandboxes");
+            let damaged = doc! {"_id":"sbx_fixture_00000"};
+            if operation == "update" {
+                sandboxes
+                    .update_one(
+                        damaged.clone(),
+                        doc! {"$set": {"record.limits.max_workspaces":0}},
+                    )
+                    .await
+                    .unwrap();
+            }
+            let bind = bind_test_address();
+            let fault = doc! {
+                "failCommands":[operation], "appName":profile::APP, "errorCode":50,
+                "namespace":format!("{}.sandboxes", fixture.db.name()),
+                "blockConnection":true, "blockTimeMS":250,
+            };
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+            assert!(routes.find_one(marker).await.unwrap().is_some());
+            let row = sandboxes.find_one(damaged).await.unwrap().unwrap();
+            assert_eq!(
+                row.contains_key("retained_sandbox_quarantine"),
+                operation == "update"
+            );
+            fixture.cleanup().await;
+        }
         surface.abort();
-        fixture.cleanup().await;
     }
 
     #[tokio::test]
@@ -385,7 +403,8 @@ pub(super) mod mongo {
             .await
             .unwrap();
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
-        fixture.db.client().database("admin").run_command(doc! {
+        let admin = fixture.db.client().database("admin");
+        let armed = admin.run_command(doc! {
             "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
                 "failCommands":["update"], "appName":profile::APP,
                 "namespace":format!("{}.runtime_backend_routes", fixture.db.name()),
@@ -393,6 +412,12 @@ pub(super) mod mongo {
             },
         }).await.unwrap();
         assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
+            .await.expect("the marker update must consume the write concern failpoint");
         assert!(fixture
             .db
             .collection::<Document>("runtime_backend_routes")
