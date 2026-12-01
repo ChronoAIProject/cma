@@ -33,7 +33,9 @@ pub(crate) use stale_turn::FLAG as STALE_TURN_SEAL_FLAG;
 const BUFFER_BYTES: usize = 8 * 1024 * 1024;
 const INPUT_BUFFER: usize = 256;
 pub(crate) const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(test)]
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(all(test, unix))]
 const CLOSE_POLL: Duration = Duration::from_millis(10);
 const CAPACITY_RECOVERY_LEASE: Duration = Duration::from_secs(30);
 const OUTPUT_UNSELECTED: u8 = 0;
@@ -98,6 +100,7 @@ impl Pending {
 
 pub(crate) struct Bridge {
     input: mpsc::Sender<BridgeInput>,
+    #[cfg(any(test, target_os = "linux"))]
     writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     output: tokio::sync::broadcast::Sender<Outbound>,
     pending: Arc<Mutex<Pending>>,
@@ -105,6 +108,7 @@ pub(crate) struct Bridge {
     output_mode: AtomicU8,
     reader: tokio::task::AbortHandle,
     reaped: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+    #[cfg(any(test, target_os = "linux"))]
     writer_session_root: Option<i32>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     startup: Arc<observation::Startup>,
@@ -123,6 +127,7 @@ impl Bridge {
         Self::start_with_recovery(launch, environment, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn start_with_recovery(
         launch: &AgentLaunch,
         environment: &BTreeMap<String, String>,
@@ -146,6 +151,7 @@ impl Bridge {
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
         open_diagnostics.process_spawned(spawn_elapsed);
+        #[cfg(any(test, target_os = "linux"))]
         let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
         let stdin = child
             .stdin
@@ -173,6 +179,8 @@ impl Bridge {
         let startup = Arc::new(observation::Startup::default());
         let writer =
             input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
+        #[cfg(not(any(test, target_os = "linux")))]
+        drop(writer);
         let reader = observation::spawn_reader(
             stdout,
             output.clone(),
@@ -190,6 +198,7 @@ impl Bridge {
         tracing::info!(agent = %launch.agent_id.as_str(), program = %launch.program, "agent bridge started");
         Ok(Self {
             input,
+            #[cfg(any(test, target_os = "linux"))]
             writer: Mutex::new(Some(writer)),
             output,
             pending,
@@ -197,6 +206,7 @@ impl Bridge {
             output_mode: AtomicU8::new(OUTPUT_UNSELECTED),
             reader,
             reaped,
+            #[cfg(any(test, target_os = "linux"))]
             writer_session_root,
             observation,
             startup,
@@ -293,6 +303,7 @@ impl Bridge {
         self.reaped.borrow().is_some() || self.reaped.has_changed().is_err()
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn writer_session_root(&self) -> Option<i32> {
         self.writer_session_root
     }
@@ -311,6 +322,7 @@ impl Bridge {
     }
 
     /// Cancel the writer so no queued input can reach a closing slot.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) async fn seal_slot_ingress(&self) {
         let mut writer = self.writer.lock().await;
         if let Some(task) = writer.as_mut() {
@@ -324,6 +336,7 @@ impl Bridge {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn terminate(&self) -> Result<(), String> {
         self.seal_slot_ingress().await;
         terminate_process_session(self.writer_session_root, self).await
@@ -339,7 +352,7 @@ impl Drop for Bridge {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 async fn terminate_process_session(session: Option<i32>, _bridge: &Bridge) -> Result<(), String> {
     let Some(session) = session else {
         return Err("agent process has no process-session identifier".into());
@@ -356,7 +369,7 @@ async fn terminate_process_session(session: Option<i32>, _bridge: &Bridge) -> Re
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 async fn wait_until_gone(session: i32) -> bool {
     tokio::time::timeout(CLOSE_TIMEOUT, async {
         while session_exists(session) {
@@ -367,7 +380,7 @@ async fn wait_until_gone(session: i32) -> bool {
     .is_ok()
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn signal_session(session: i32, signal: i32) -> Result<(), String> {
     if unsafe { libc::kill(-session, signal) } == 0 {
         return Ok(());
@@ -380,7 +393,7 @@ fn signal_session(session: i32, signal: i32) -> Result<(), String> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn session_exists(session: i32) -> bool {
     if unsafe { libc::kill(-session, 0) } == 0 {
         return true;
@@ -388,7 +401,7 @@ fn session_exists(session: i32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 async fn terminate_process_session(_session: Option<i32>, bridge: &Bridge) -> Result<(), String> {
     if bridge.is_ended() {
         return Ok(());
