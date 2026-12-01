@@ -2,8 +2,8 @@ use super::ledger_hold_tests::{request_identity, scoped_receiver, ReceiverEffect
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore as _};
-use layer2_core::AgentCommandId;
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::ConversationChannel;
 use mongodb::bson::{doc, DateTime, Document};
