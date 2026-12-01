@@ -69,11 +69,19 @@ pub(super) async fn assert_workspace_and_reconciliation(scope: &WorkScope<'_>, m
         cursor = page.next;
         discovered.push(candidate);
     }
-    assert!(cursor.is_none());
+    let cursor = cursor.expect("a full Workspace page offers a continuation");
+    assert_eq!(cursor.after.1, discovered[2].id.id);
+    let end = test
+        .store
+        .due_workspace_work_in(scope, &ready_through, Some(&cursor), 1)
+        .await
+        .unwrap();
+    assert!(end.candidates.is_empty());
+    assert!(end.next.is_none());
     assert_eq!(
         test.assert_scoped_queries("Workspace", members, "workspaces", scope.buckets)
             .await,
-        3
+        4
     );
     assert_eq!(discovered[0].sandbox_id, discovered[1].sandbox_id);
     assert_ne!(discovered[1].sandbox_id, discovered[2].sandbox_id);
