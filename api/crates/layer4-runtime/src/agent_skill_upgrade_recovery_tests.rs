@@ -4,6 +4,26 @@ use crate::{
     mutation_store::{Begin, Store},
 };
 
+async fn retry_started_upgrade(
+    store: &Store,
+    operation: &Operation,
+    config: &RuntimeConfig,
+    request: &AgentSkillInstallRequest,
+) {
+    let Begin::Started(ticket) = store
+        .begin::<AgentSkillInstallReceipt>(operation)
+        .await
+        .unwrap()
+    else {
+        panic!("the owner must be able to retry the started upgrade after restart");
+    };
+    match install(config, &reqwest::Client::new(), request).await {
+        Ok(receipt) => ticket.complete(&receipt).await.unwrap(),
+        Err(error) if !error.retryable => ticket.fail(&error).await.unwrap(),
+        Err(error) => panic!("upgrade recovery did not settle: {error:?}"),
+    }
+}
+
 #[tokio::test]
 async fn restart_settles_each_post_proof_state_without_discarding_conflicting_evidence() {
     for case in [
@@ -71,7 +91,7 @@ async fn restart_settles_each_post_proof_state_without_discarding_conflicting_ev
         let proof_bytes = std::fs::read(&evidence).unwrap();
         std::fs::remove_dir_all(config.state_root.join("warm-skills")).unwrap();
         drop(store);
-        // Real startup runs journal recovery before serving any new request.
+        // Restart preserves the intent. Its owner reenters the upgrade effect.
         let supervisor = crate::supervisor::Supervisor::start(
             config.clone(),
             crate::writer_fence::SupervisorBoundary::default(),
@@ -79,6 +99,7 @@ async fn restart_settles_each_post_proof_state_without_discarding_conflicting_ev
         .await
         .unwrap();
         let store = Store::new(config.clone(), None);
+        retry_started_upgrade(&store, &operation, &config, &request).await;
         let outcome = store
             .begin::<AgentSkillInstallReceipt>(&operation)
             .await
@@ -162,8 +183,8 @@ async fn preparation_attempts_survive_restart_and_exhaust_before_any_exchange() 
             assert!(!error.retryable);
         }
     }
-    // Lose the terminal reply before its journal commit. Startup must still fail
-    // this exact operation, even if the missing dependency has since recovered.
+    // Lose the terminal reply before its journal commit. The owner retry must
+    // still fail this exact operation even if the archive is available again.
     drop(ticket);
     drop(store);
     std::fs::write(next_archive, archive).unwrap();
@@ -174,6 +195,7 @@ async fn preparation_attempts_survive_restart_and_exhaust_before_any_exchange() 
     .await
     .unwrap();
     let store = Store::new(config.clone(), None);
+    retry_started_upgrade(&store, &operation, &config, &request).await;
     assert!(
         matches!(store.begin::<AgentSkillInstallReceipt>(&operation).await.unwrap(), Begin::Failed(error) if error.code == "agent_skill_upgrade_preparation_exhausted")
     );
