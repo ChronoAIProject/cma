@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{
     AgentPlacementTarget, ScopedCandidate, ScopedCursor, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+use layer2_core::sandbox::AgentStatus;
 
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
@@ -26,11 +27,24 @@ pub(in crate::sandbox) enum ScheduleOutcome {
     WorkspaceWaitRetrySuperseded,
 }
 
+#[derive(Clone, Copy)]
+enum DiscoveryLane {
+    Control,
+    Startup,
+    Skill,
+}
+
+const DISCOVERY_LANES: [DiscoveryLane; 3] = [
+    DiscoveryLane::Control,
+    DiscoveryLane::Startup,
+    DiscoveryLane::Skill,
+];
+
 #[derive(Default)]
 pub(super) struct StartupDiscovery {
     placement: Option<(String, u32, u64)>,
     after: Option<ScopedCursor<(String, AgentId)>>,
-    startup_first: bool,
+    next_lane: usize,
 }
 
 impl StartupDiscovery {
@@ -76,7 +90,10 @@ impl StartupDiscovery {
                 .any(|candidate| !scope.accepts(candidate))
             || page.next.as_ref().is_some_and(|next| {
                 !scope.accepts_cursor(next)
-                    || self.after.as_ref().is_some_and(|after| next == after)
+                    || self
+                        .after
+                        .as_ref()
+                        .is_some_and(|after| next.after <= after.after)
             })
         {
             return Err(SandboxStoreError::InvalidTransaction(
@@ -113,44 +130,53 @@ impl AgentWorker {
             None => Default::default(),
         };
         let startup_filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
-        // A full control page must leave room for startup. Single-slot callers
-        // alternate priority and can use the slot for the other lane if idle.
-        let startup_first = limit == 1 && discovery.startup_first;
-        let mut due = Vec::new();
-        if startup_first {
-            due = discovery.page(self, scope, now, 1, startup_filter).await?;
-        }
-        let control_limit = if limit > 1 {
-            limit - 1
-        } else {
-            u16::from(due.is_empty())
-        };
-        if control_limit > 0 {
-            let controls = operations
-                .effects
-                .controls
-                .due_control_in(scope, now, control_limit, &holds)
-                .await?;
-            if controls.len() > usize::from(control_limit)
-                || controls.iter().any(|candidate| !scope.accepts(candidate))
+        // Rotate the first lane so single-slot polls also service every kind
+        // of work. A larger page reserves one slot for each unvisited lane.
+        let mut lanes = DISCOVERY_LANES;
+        lanes.rotate_left(discovery.next_lane);
+        discovery.next_lane = (discovery.next_lane + 1) % lanes.len();
+        let mut due = Vec::with_capacity(usize::from(limit));
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, lane) in lanes.into_iter().enumerate() {
+            let remaining = usize::from(limit) - due.len();
+            if remaining == 0 {
+                break;
+            }
+            let reserved = lanes.len() - index - 1;
+            let allowance = u16::try_from(remaining.saturating_sub(reserved).max(1))
+                .map_err(|_| SandboxStoreError::InvalidPage)?;
+            let candidates = match lane {
+                DiscoveryLane::Control => {
+                    operations
+                        .effects
+                        .controls
+                        .due_control_in(scope, now, allowance, &holds)
+                        .await?
+                }
+                DiscoveryLane::Startup => {
+                    discovery
+                        .page(self, scope, now, allowance, startup_filter)
+                        .await?
+                }
+                DiscoveryLane::Skill => {
+                    self.dependencies
+                        .store
+                        .due_skills_in(scope, now, allowance, &holds)
+                        .await?
+                }
+            };
+            if candidates.len() > usize::from(allowance)
+                || candidates.iter().any(|candidate| !scope.accepts(candidate))
             {
                 return Err(SandboxStoreError::InvalidTransaction(
-                    "Invalid scoped Agent control page",
+                    "Invalid scoped Agent work page",
                 ));
             }
-            due.extend(controls);
-        }
-        let remaining =
-            limit - u16::try_from(due.len()).map_err(|_| SandboxStoreError::InvalidPage)?;
-        if !startup_first && remaining > 0 {
             due.extend(
-                discovery
-                    .page(self, scope, now, remaining, startup_filter)
-                    .await?,
+                candidates
+                    .into_iter()
+                    .filter(|candidate| seen.insert(candidate.id.clone())),
             );
-        }
-        if limit == 1 {
-            discovery.startup_first = !startup_first;
         }
         Ok(due)
     }
@@ -251,14 +277,26 @@ impl AgentWorker {
                     };
                     let Some(claim) = claim else {
                         if let Some(revision) = attempt.workspace_wait_revision() {
-                            if self
-                                .workspace_wait_retry_superseded(&candidate.id, revision)
-                                .await
-                            {
-                                return Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
-                            }
+                            return Ok(
+                                if self
+                                    .workspace_wait_retry_superseded(&candidate.id, revision)
+                                    .await
+                                {
+                                    ScheduleOutcome::WorkspaceWaitRetrySuperseded
+                                } else {
+                                    ScheduleOutcome::Idle
+                                },
+                            );
                         }
-                        return Ok(ScheduleOutcome::Idle);
+                        return self
+                            .run_pending_skill_in(
+                                &scope,
+                                candidate,
+                                now,
+                                attempt,
+                                &scope_is_current,
+                            )
+                            .await;
                     };
                     if !claim.matches_candidate(candidate, scope.member_instance_id)
                         || claim.context.owner_epoch != authority.token.epoch
@@ -302,6 +340,57 @@ impl AgentWorker {
             }
         }
         result.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?
+    }
+
+    async fn run_pending_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
+        if !scope_is_current() {
+            return Ok(ScheduleOutcome::Idle);
+        }
+        let Some(agent) = self
+            .dependencies
+            .store
+            .claim_skill_in(scope, candidate, now, self.config.lease_duration)
+            .await
+            .map_err(|error| attempt.store(Origin::Claim, error))?
+        else {
+            return Ok(ScheduleOutcome::Idle);
+        };
+        if agent.id != candidate.id
+            || agent.sandbox_id != candidate.sandbox_id
+            || agent.status != AgentStatus::Ready
+            || agent.operation_lease().is_some()
+            || agent
+                .work
+                .pending_skill()
+                .and_then(|skill| skill.origin.as_ref())
+                .is_none()
+            || agent
+                .work
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.holder != scope.member_instance_id || lease.fence == 0)
+        {
+            return Err(attempt.store(
+                Origin::Claim,
+                SandboxStoreError::InvalidTransaction(
+                    "Agent skill claim returned different custody",
+                ),
+            ));
+        }
+        if !scope_is_current() {
+            return Ok(ScheduleOutcome::Idle);
+        }
+        self.install_skill(agent, now)
+            .await
+            .map_err(|error| attempt.store(Origin::Execute, error))?;
+        Ok(ScheduleOutcome::Completed)
     }
 
     #[cfg(test)]
