@@ -18,6 +18,8 @@ pub(super) struct OpenRecord {
     pub scope: Scope,
     pub request: AgentOpenRequest,
     pub fence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered: Option<NumberedOpen>,
     pub conversation: Option<String>,
 }
 
