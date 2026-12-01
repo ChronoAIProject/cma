@@ -6,25 +6,30 @@ use layer3_adapter::runtime_ledger_collection::CollectionGroup;
 use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
 use sha2::{Digest, Sha256};
 
-use super::{invalid, Archive, GroupProof, Version};
+use super::{
+    invalid, Archive, BoundedReceiptReference, GroupProof, PreparedBoundedReceipt, Version,
+};
 use crate::mutation_journal::Operation;
-use crate::mutation_ledger::Ledger;
+use crate::mutation_ledger::{
+    Descendants, Ledger, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
+};
 use crate::{config::RuntimeConfig, failure::Result, ledger_reclamation::CollectionEvidence};
 
 pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
     let id = uuid::Uuid::new_v4().to_string();
     let mut original = None;
+    let (mut source, reopen) = Ledger::create_historical_sample_with_reopen(
+        path.with_extension("source"),
+        config.clone(),
+        16_384,
+    )
+    .await?;
+    let original_store = source.store_id().await?;
+    let mut previous_revision = 0;
     for (index, name) in ["collection-first", "collection-later"]
         .into_iter()
         .enumerate()
     {
-        let source = Ledger::open(
-            path.with_extension("source"),
-            config.clone(),
-            index == 0,
-            16_384,
-        )
-        .await?;
         let operation = Operation::remove_agent_home(&AgentHomeRemoveRequest::new(
             format!("agent:{name}:home:remove:v1"),
             AgentSlot::new(name),
@@ -35,11 +40,7 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             .finish(
                 entry
                     .record
-                    .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        agent_id: AgentSlot::new(name),
-                    })?,
+                    .completed(&super::probe::historical_home_removal(&operation, name))?,
             )
             .await?;
         let mut cursor = None;
@@ -55,6 +56,9 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             }
         }
         let context = context.ok_or_else(invalid)?;
+        if context.revision()? <= previous_revision {
+            return Err(invalid());
+        }
         let key = super::group_key(&operation);
         let (binding, bytes) = super::collection_probe::artifacts(
             config,
@@ -112,6 +116,18 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             (),
         )
         .await?;
+        source = Ledger::reopen_historical_sample(&reopen).await?;
+        let after = source.snapshot().await?;
+        if source.store_id().await? != original_store
+            || after.revision as u64 != completed.after_revision
+            || after.operations != 0
+            || after.authority != 0
+            || after.terminal != 0
+            || after.reserved_bytes != 0
+        {
+            return Err(invalid());
+        }
+        previous_revision = completed.after_revision;
         if index == 0 {
             original = Some((binding, reference, proof, completed));
         }
@@ -130,10 +146,12 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         }
         archive.close().await?;
     }
-    // Retry the first operation after a later group's source revision and cold
-    // acknowledgement. It must return exactly the original receipt.
+    source.close().await?;
+    drop(reopen);
+    std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
+    // Read the first cold acknowledgement after another collection has
+    // completed. Its exact receipt must remain available from the archive.
     let (binding, reference, proof, expected) = original.ok_or_else(invalid)?;
-    let source = Ledger::open(path.with_extension("source"), config.clone(), false, 16_384).await?;
     let archive = Archive::open_version(
         path.into(),
         config.clone(),
@@ -143,11 +161,12 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         Version::Collection,
     )
     .await?;
-    if super::complete_collection_held(archive, source, binding, reference, proof, ()).await?
-        != expected
+    if archive.collection_completion(binding, reference).await? != Some(expected)
+        || !archive.verify_indexed(proof).await?.complete
     {
         return Err(invalid());
     }
+    archive.close().await?;
     if let Ok(old) = Archive::open_version(
         path.into(),
         config.clone(),
@@ -161,5 +180,94 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         old.close().await?;
         return Err(invalid());
     }
-    Ok(())
+    // The historical proof is already checked. Reuse its synthetic allocation
+    // for the new evidence format within the image probe's fixed disk budget.
+    std::fs::remove_dir_all(path).map_err(|_| invalid())?;
+    qualify_bounded(path, config).await
+}
+
+async fn qualify_bounded(path: &Path, config: &RuntimeConfig) -> Result<()> {
+    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+
+    let archive_id = uuid::Uuid::new_v4().to_string();
+    let source = Ledger::open(path.with_extension("source"), config.clone(), true, 16_384).await?;
+    let store_id = source.store_id().await?;
+    let mutation = Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: "workspace".into(),
+            slot: "bounded-sample".into(),
+        },
+        action: "purge_agent_slot",
+        rt_op_id: format!("{:x}", Sha256::digest(b"bounded-sample-purge")),
+        originating_fence: 1,
+        fingerprint: Sha256::digest(b"bounded-sample-purge-request").into(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Home,
+        historical_workspace: Some("workspace".into()),
+        historical_worktree: Some("bounded-sample".into()),
+    };
+    let archive = Archive::open_version(
+        path.into(),
+        config.clone(),
+        archive_id.clone(),
+        true,
+        256,
+        Version::Bounded,
+    )
+    .await?;
+    let permit = source
+        .admit_mutation(1, mutation.clone())
+        .await?
+        .map_err(|_| invalid())?;
+    if !matches!(
+        source
+            .begin_mutation(&permit)
+            .await?
+            .map_err(|_| invalid())?,
+        MutationEntry::New
+    ) || archive
+        .prepare_bounded_retirement_evidence(&source, store_id.clone(), mutation.clone())
+        .await
+        .is_ok()
+    {
+        return Err(invalid());
+    }
+    let receipt = PurgeAgentSlotReceipt {
+        rt_op_id: mutation.rt_op_id.clone(),
+        slot: AgentSlot::new("bounded-sample"),
+    };
+    source
+        .finish_mutation(
+            &permit,
+            MutationOutcome::Completed {
+                receipt: serde_json::to_value(&receipt).map_err(|_| invalid())?,
+            },
+        )
+        .await?
+        .map_err(|_| invalid())?;
+    let prepared: PreparedBoundedReceipt = archive
+        .prepare_bounded_retirement_evidence(&source, store_id, mutation.clone())
+        .await?;
+    let reference: BoundedReceiptReference = prepared.reference().clone();
+    archive
+        .publish_bounded_retirement_evidence(prepared)
+        .await?;
+    archive.close().await?;
+    source.close().await?;
+    let archive = Archive::open_version(
+        path.into(),
+        config.clone(),
+        archive_id,
+        false,
+        256,
+        Version::Bounded,
+    )
+    .await?;
+    let evidence = archive
+        .read_bounded_retirement_evidence(reference, mutation)
+        .await?;
+    if evidence.receipt() != &receipt || archive.require_ready().await.is_ok() {
+        return Err(invalid());
+    }
+    archive.close().await
 }
