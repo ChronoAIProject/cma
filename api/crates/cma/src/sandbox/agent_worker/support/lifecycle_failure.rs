@@ -80,7 +80,7 @@ pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
 
-    async fn confirmed_timeout_lease(
+    async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError>;
@@ -317,7 +317,7 @@ impl AgentOperationClaim {
         let custody = worker
             .dependencies
             .store
-            .startup_custody(&startup, None)
+            .startup_recovery_custody(&startup)
             .await?;
         if custody.is_none() {
             return Ok(Some(Confirmed::StaleFence));

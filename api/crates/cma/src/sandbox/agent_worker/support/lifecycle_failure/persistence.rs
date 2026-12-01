@@ -12,16 +12,11 @@ impl ScopedTimeout<'_> {
             StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
             StartupTiming::RollingBack => OpExecPhase::FencingRollback,
         };
-        let mut predicate = self.phase_filter(phase)?;
-        predicate.extend(timing.clock_filter());
-        Ok(predicate)
-    }
-
-    fn phase_filter(&self, phase: OpExecPhase) -> Result<Document, SandboxStoreError> {
         let phase = serialize_to_bson(&phase)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut predicate = self.identity_filter()?;
         predicate.insert("op_lease.phase", phase);
+        predicate.extend(timing.clock_filter());
         Ok(predicate)
     }
 
@@ -311,7 +306,7 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
         .await
     }
 
-    async fn confirmed_timeout_lease(
+    async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
@@ -320,15 +315,10 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(None);
         }
-        let mut predicate = self.phase_filter(context.lease.phase)?;
-        predicate.insert(
-            "$expr",
-            doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-        );
         let Some(row) = self
             .writes
             .agents
-            .find_one(predicate)
+            .find_one(self.filter(StartupTiming::RollingBack)?)
             .projection(doc! {"op_lease": 1})
             .session(&mut session)
             .await
