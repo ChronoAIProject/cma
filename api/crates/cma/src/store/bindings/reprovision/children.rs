@@ -1,5 +1,6 @@
 //! Retain historical rows while proving the retired hierarchy has no work.
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     binding::BindingConversationState, Agent, AgentOperationDelivery, AgentStatus, WorktreeStatus,
 };
@@ -12,8 +13,11 @@ impl MongoBindingCredentials {
     pub(super) async fn require_terminal_children(
         &self,
         binding: &ProviderBinding,
+        retired_sandbox: &Document,
         session: &mut ClientSession,
     ) -> Result<(), CoreError> {
+        let retirement = retired_sandbox.get("op_lease").and_then(retirement_lease);
+        let retirement_id = retirement.as_ref().map(|lease| lease.op_id.as_str());
         let mut ids = BTreeSet::new();
         let mut retained = Vec::new();
         let mut archives = BTreeMap::new();
@@ -116,7 +120,7 @@ impl MongoBindingCredentials {
                 || has_cleanup(&document)
                 || agent.owner != binding.owner
                 || agent.sandbox_id != binding.sandbox_id
-                || !settled_agent(&agent, &document)
+                || !settled_agent(&agent, &document, retirement_id)
             {
                 return Err(conflict());
             }
@@ -224,11 +228,11 @@ fn has_cleanup(document: &Document) -> bool {
         || document.contains_key("owned_workspace_cleanup_admission_v1")
 }
 
-fn settled_agent(agent: &Agent, document: &Document) -> bool {
+fn settled_agent(agent: &Agent, document: &Document, retirement_id: Option<&str>) -> bool {
     // Owner Sandbox retirement stops Agents and retains their history; it does
     // not delete Agents, Worktrees, or binding conversation aliases.
     matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
-        && agent_operation_settled(document)
+        && agent_operation_settled(agent.status, document, retirement_id)
         && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
@@ -242,7 +246,11 @@ fn settled_agent(agent: &Agent, document: &Document) -> bool {
         && agent.conversation.queued_messages.is_empty()
 }
 
-fn agent_operation_settled(document: &Document) -> bool {
+fn agent_operation_settled(
+    status: AgentStatus,
+    document: &Document,
+    retirement_id: Option<&str>,
+) -> bool {
     match document.get("op_lease") {
         None | Some(Bson::Null) => true,
         Some(Bson::Document(lease)) if lease.len() == 1 => {
@@ -253,8 +261,22 @@ fn agent_operation_settled(document: &Document) -> bool {
                 _ => false,
             }
         }
-        _ => false,
+        // Atomic Sandbox retirement marks the child Deleted and leaves its
+        // preempting lease. The child's fence advances independently.
+        Some(lease) if status == AgentStatus::Deleted && retirement_id.is_some() => {
+            retirement_lease(lease).is_some_and(|lease| retirement_id == Some(lease.op_id.as_str()))
+        }
+        Some(_) => false,
     }
+}
+
+fn retirement_lease(value: &Bson) -> Option<ActiveOpLease> {
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone()).ok()?;
+    (lease.op_fence > 0
+        && !lease.op_id.is_empty()
+        && lease.op_kind == MajorOpKind::RetireSandbox
+        && lease.phase == OpExecPhase::Executing)
+        .then_some(lease)
 }
 
 fn has_retained_agent_work(document: &Document) -> bool {
