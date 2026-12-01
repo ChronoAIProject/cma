@@ -1,4 +1,5 @@
 //! Aggregate CAS and worktree writes inside the publication transaction.
+use super::startup_open::{startup_attachment, startup_open_provenance};
 use super::*;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{
@@ -57,6 +58,17 @@ pub(super) async fn read_startup_witness(
     else {
         return Ok(StartupOutcome::Unresolved);
     };
+    let Some(provenance) = startup_open_provenance(claim) else {
+        return Ok(StartupOutcome::Unresolved);
+    };
+    if witness.get("open_provenance") != Some(&record_bson(&provenance).map_err(invalid_startup)?)
+        || row.get_document("runtime_attachment").ok()
+            != Some(&startup_attachment(claim, proof, &provenance)?)
+        || row.contains_key("startup_open_provenance")
+        || row.contains_key("startup_open_payload")
+    {
+        return Ok(StartupOutcome::Unresolved);
+    }
     let worktree = &hierarchy.worktree;
     if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
         || worktree.status != layer2_core::sandbox::WorktreeStatus::Ready
