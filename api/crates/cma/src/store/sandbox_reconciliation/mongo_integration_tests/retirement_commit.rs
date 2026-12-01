@@ -1,8 +1,5 @@
-use super::retirement::finality_loss;
 use super::*;
-use crate::sandbox::native_retire::{
-    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
-};
+use crate::sandbox::native_retire::{RetirementOutcome, RetirementPublication};
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
 use layer2_core::{sandbox_shard_id, OutboxStatus};
 use mongodb::bson::DateTime;
@@ -22,23 +19,11 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
             options.app_name = Some(app_name.clone());
             let client = Client::with_options(options).unwrap();
             let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-            let member = store.seed_native_retirement_fixture("sbx_retirement").await;
-            let sandbox = store
-                .get_sandbox(&member.sandbox_id)
-                .await
-                .unwrap()
-                .unwrap();
-            let children = retirement::retirement_children(&store, &sandbox, segmented).await;
+            let (sandbox, children) = retirement::seed(&store, segmented).await;
             let child = &children[0];
             let history = store.agent_log(&child.id, 0, 100).await.unwrap();
             let parent_history = store.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
-            let request = RetireRequest {
-                sandbox_id: &sandbox.id,
-                owner: &sandbox.owner,
-                op_id: "fixture-retirement",
-                member: "fixture-manager",
-                now_ms: DateTime::now().timestamp_millis(),
-            };
+            let request = retirement::request(&sandbox);
             let (times, data) = match mode {
                 "committed" => (
                     5_i32,
@@ -125,12 +110,7 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                     .unwrap(),
                 RetirementOutcome::Replayed(receipt.clone())
             );
-            let target = RetireTarget {
-                sandbox_id: &sandbox.id,
-                owner: &sandbox.owner,
-                op_id: &receipt.op_id,
-                write_fence: receipt.op_fence,
-            };
+            let target = retirement::target(&receipt);
             let publication_at = DateTime::now().timestamp_millis();
             let retention = Duration::from_secs(60);
             assert_eq!(
@@ -237,43 +217,52 @@ pub(super) async fn settle_original_home(store: &MongoSandboxStore, parent: &San
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_finality_child_write_invalidates_transaction_snapshot() {
+    use crate::store::sandbox_transactions::{atomic_retire::seal_in_transaction, ApplyError};
+
     for segmented in [false, true] {
         let (client, name, store) = database().await;
-        let (sandbox, children) = retirement::retiring(&store, segmented).await;
+        let (sandbox, children) = retirement::seed(&store, segmented).await;
+        let request = retirement::request(&sandbox);
         let mut session = client.start_session().await.unwrap();
-        let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        scope
-            .find_one(&store.sandboxes, doc! {"_id":sandbox.id.as_str()})
+        start_transaction(&mut session).await.unwrap();
+        store
+            .agents
+            .find_one(doc! {"_id":children[1].id.as_str()})
+            .session(&mut session)
             .await
             .unwrap()
             .unwrap();
+
         let mut child = children[1].clone();
         child.revision += 1;
-        child
-            .work
-            .cleanup_debt
-            .push(layer2_core::sandbox::AgentCleanupDebt {
-                step: AgentWorkStep::DispatchFirstMessage,
-                operation_id: "concurrent-external".into(),
-                request_sha256: "c".repeat(64),
-            });
+        child.updated_at = OBSERVED.into();
         store
             .save_agent(children[1].revision, child.clone())
             .await
             .unwrap();
-        let attempted =
-            transaction::apply_scoped(&store, &finality_loss(&sandbox), None, scope).await;
+
+        let attempted = seal_in_transaction(&store, &mut session, &request).await;
         assert!(matches!(attempted, Err(ApplyError::Driver(error)) if is_transient(&error)));
         session.abort_transaction().await.unwrap();
         assert_eq!(
+            store.get_sandbox(&sandbox.id).await.unwrap(),
+            Some(sandbox.clone())
+        );
+        assert_eq!(
+            store.get_agent(&child.id).await.unwrap(),
+            Some(child.clone())
+        );
+
+        assert!(matches!(
             store
-                .recover_runtime_loss(finality_loss(&sandbox))
+                .seal_retirement_with_wake(&request, |_, _| {})
                 .await
                 .unwrap(),
-            SandboxRuntimeLossOutcome::NotEligible
-        );
-        assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
-        assert_eq!(store.get_agent(&child.id).await.unwrap(), Some(child));
+            RetirementOutcome::Sealed(_)
+        ));
+        let retired = store.get_agent(&child.id).await.unwrap().unwrap();
+        assert_eq!(retired.revision, child.revision + 1);
+        assert_eq!(retired.status, AgentStatus::Deleted);
         client.database(&name).drop().await.unwrap();
     }
 }

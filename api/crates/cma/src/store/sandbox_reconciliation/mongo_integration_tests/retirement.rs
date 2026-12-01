@@ -1,9 +1,13 @@
-//! Retirement uses the existing aggregate transaction in both log formats.
+//! Retirement seals child state and keeps terminal history in both log formats.
 use super::*;
-use layer2_core::sandbox::store::{AgentWorkMutation, AgentWorkerStore};
-use layer2_core::sandbox::{
-    AgentCleanupDebt, AgentLogEntry, FirstMessageDelivery, FirstMessageRecord, QueuedAgentMessage,
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
+use layer2_core::sandbox::{
+    AgentLogEntry, FirstMessageDelivery, FirstMessageRecord, QueuedAgentMessage,
+};
+use mongodb::bson::DateTime;
+use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -11,25 +15,37 @@ async fn retirement_case6_requires_exact_native_finality_across_two_coordinators
     crate::sandbox::exercise_native_retirement_finality().await;
 }
 
-pub(super) fn finality_loss(sandbox: &Sandbox) -> SandboxRuntimeLossRequest {
-    SandboxRuntimeLossRequest {
-        native_retirement_finality: true,
-        ..loss(sandbox)
+pub(super) async fn seed(store: &MongoSandboxStore, segmented: bool) -> (Sandbox, Vec<Agent>) {
+    let member = store.seed_native_retirement_fixture("sbx_retirement").await;
+    let parent = store
+        .get_sandbox(&member.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let children = retirement_children(store, &parent, segmented).await;
+    (parent, children)
+}
+
+pub(super) fn request(parent: &Sandbox) -> RetireRequest<'_> {
+    RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retirement",
+        member: "fixture-manager",
+        now_ms: DateTime::now().timestamp_millis(),
     }
 }
 
-pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (Sandbox, Vec<Agent>) {
-    let mut sandbox = active_sandbox("sbx_retirement");
-    sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:retiring:original-uid".into();
-    store.create_sandbox(sandbox.clone()).await.unwrap();
-    let revision = sandbox.revision;
-    sandbox.begin_retirement(BEFORE.into()).unwrap();
-    store.save_sandbox(revision, sandbox.clone()).await.unwrap();
-    let children = retirement_children(store, &sandbox, segmented).await;
-    (sandbox, children)
+pub(super) fn target(receipt: &RetirementReceipt) -> RetireTarget<'_> {
+    RetireTarget {
+        sandbox_id: &receipt.sandbox_id,
+        owner: &receipt.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    }
 }
 
-pub(super) async fn retirement_children(
+async fn retirement_children(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     segmented: bool,
@@ -50,25 +66,6 @@ pub(super) async fn retirement_children(
     );
     working.conversation.queued_messages =
         vec![QueuedAgentMessage::new(4, "queued work".into(), BEFORE.into()).unwrap()];
-    working
-        .request_stop(AgentStopReason::Owner, BEFORE.into())
-        .unwrap();
-    working
-        .work
-        .schedule(AgentWorkStep::CloseProcess, BEFORE.into());
-    working
-        .work
-        .claim(
-            "old-worker".into(),
-            "2026-09-05T00:29:00Z",
-            "2026-09-05T00:47:00Z".into(),
-        )
-        .unwrap();
-    working.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: "original-open".into(),
-        request_sha256: "a".repeat(64),
-    });
     store
         .agents
         .insert_one(crate::store::agents::agent_document(&working).unwrap())
@@ -193,63 +190,39 @@ pub(super) async fn retirement_children(
 async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_publication() {
     for segmented in [false, true] {
         let (client, name, store) = database().await;
-        let (sandbox, children) = retiring(&store, segmented).await;
+        let (parent, children) = seed(&store, segmented).await;
         let working = &children[0];
         let history = store.agent_log(&working.id, 0, 100).await.unwrap();
-        let left = store.recover_runtime_loss(finality_loss(&sandbox));
-        let right = store.recover_runtime_loss(finality_loss(&sandbox));
+        let request = request(&parent);
+        let left = store.seal_retirement_with_wake(&request, |_, _| {});
+        let right = store.seal_retirement_with_wake(&request, |_, _| {});
         let (left, right) = tokio::join!(left, right);
-        let outcomes = [left.unwrap(), right.unwrap()];
-        assert_eq!(
-            outcomes
-                .iter()
-                .filter(|o| **o == SandboxRuntimeLossOutcome::RecoveryScheduled)
-                .count(),
-            1
-        );
-        assert_eq!(
-            outcomes
-                .iter()
-                .filter(|o| **o == SandboxRuntimeLossOutcome::Superseded)
-                .count(),
-            1
-        );
-        let settled = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let (left, right) = (left.unwrap(), right.unwrap());
+        assert_eq!(left.receipt(), right.receipt());
+        assert!(matches!(
+            (&left, &right),
+            (RetirementOutcome::Sealed(_), RetirementOutcome::Replayed(_))
+                | (RetirementOutcome::Replayed(_), RetirementOutcome::Sealed(_))
+        ));
+
+        let settled = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert_eq!(settled.status, SandboxStatus::Retiring);
-        assert_eq!(settled.work.step, SandboxWorkStep::StopAgents);
-        assert!(settled.runtime.is_none());
-        assert_eq!(settled.lifecycle.home, sandbox.lifecycle.home);
-        assert_eq!(settled.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
-        assert_eq!(settled.credential, sandbox.credential);
-        assert!(settled.lifecycle.operation.is_none());
+        assert_eq!(settled.runtime, parent.runtime);
+        assert_eq!(settled.lifecycle.home, parent.lifecycle.home);
+        assert_eq!(settled.lifecycle.checkpoints, parent.lifecycle.checkpoints);
+        assert_eq!(settled.credential, parent.credential);
         for child in &children {
             let after = store.get_agent(&child.id).await.unwrap().unwrap();
-            if child.status == AgentStatus::Stopped {
-                assert_eq!(&after, child);
-                continue;
-            }
-            assert_eq!(after.status, AgentStatus::Stopped);
-            assert_eq!(after.work.step, AgentWorkStep::None);
-            assert!(after.work.lease.is_none());
-            assert!(after.work.cleanup_debt.is_empty());
+            assert_eq!(after.status, AgentStatus::Deleted);
+            assert_eq!(after.revision, child.revision + 1);
             assert_eq!(
                 after.conversation.conversation_id,
                 child.conversation.conversation_id
             );
             assert_eq!(
-                after.stop_reason,
-                Some(
-                    child
-                        .requested_stop_reason
-                        .clone()
-                        .unwrap_or(AgentStopReason::SandboxRetired)
-                )
+                after.conversation.runtime_generation,
+                child.conversation.runtime_generation
             );
-            assert!(!after
-                .work
-                .receipts
-                .iter()
-                .any(|r| r.step == AgentWorkStep::CloseProcess));
         }
         let after = store.get_agent(&working.id).await.unwrap().unwrap();
         assert_eq!(
@@ -257,23 +230,7 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
             AgentOperationDelivery::RuntimeLost
         );
         assert!(after.conversation.active_turn.is_none());
-        assert_eq!(
-            after.conversation.queued_messages,
-            working.conversation.queued_messages
-        );
-        let operations = layer2_core::sandbox::AgentOperationService::new(
-            std::sync::Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap()),
-            std::sync::Arc::new(crate::sandbox::LiveAgentRegistry::default()),
-        );
-        assert!(matches!(
-            operations
-                .dispatch_lifecycle_queued_message(&settled, &working.id, 4, OBSERVED.into())
-                .await,
-            Err(layer2_core::sandbox::AgentOperationError::StatusConflict {
-                status: AgentStatus::Stopped
-            })
-        ));
-        assert_eq!(after.conversation.runtime_generation, Some(2));
+        assert!(after.conversation.queued_messages.is_empty());
         assert_eq!(
             store
                 .get_agent(&children[2].id)
@@ -288,43 +245,29 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
         );
         let logs = store.agent_log(&working.id, 0, 100).await.unwrap();
         assert_eq!(&logs[..history.len()], history);
-        assert!(logs
-            .iter()
-            .any(|l| l.kind == AgentLogKind::TurnInterrupted { turn_sequence: 5 }));
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| entry.kind == AgentLogKind::TurnInterrupted { turn_sequence: 5 })
+                .count(),
+            1
+        );
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                .count(),
+            1
+        );
         assert!(!logs
             .iter()
-            .any(|l| matches!(l.kind, AgentLogKind::TurnCompleted { .. })));
-        // The old exact work claim cannot publish its delayed close result.
-        let old_lease = working.work.lease.as_ref().unwrap();
+            .any(|entry| matches!(entry.kind, AgentLogKind::TurnCompleted { .. })));
         let mut delayed = working.clone();
         delayed.revision += 1;
-        delayed
-            .work
-            .schedule(AgentWorkStep::PublishStopped, OBSERVED.into());
-        let delayed_result = store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: working.revision,
-                holder: old_lease.holder.clone(),
-                fence: old_lease.fence,
-                agent: delayed,
-                worktree: None,
-                appended_at: OBSERVED.into(),
-                sandbox_event: None,
-                agent_logs: vec![],
-            })
-            .await;
-        assert!(
-            matches!(delayed_result, Err(SandboxStoreError::Conflict)),
-            "{delayed_result:?}"
+        delayed.updated_at = OBSERVED.into();
+        assert_eq!(
+            store.save_agent(working.revision, delayed).await,
+            Err(SandboxStoreError::Conflict)
         );
         assert_eq!(store.agent_log(&working.id, 0, 100).await.unwrap(), logs);
-        assert_eq!(
-            store
-                .recover_runtime_loss(finality_loss(&sandbox))
-                .await
-                .unwrap(),
-            SandboxRuntimeLossOutcome::Superseded
-        );
         client.database(&name).drop().await.unwrap();
     }
 }
@@ -333,38 +276,17 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_finality_refuses_new_child_stale_parent_and_external_debt() {
     use super::retirement_commit::settle_original_home;
-    use crate::sandbox::native_retire::{RetireRequest, RetireTarget, RetirementPublication};
-    use mongodb::bson::DateTime;
-    use std::time::Duration;
 
     for segmented in [false, true] {
         let (client, name, store) = database().await;
-        let member = store.seed_native_retirement_fixture("sbx_retirement").await;
-        let parent = store
-            .get_sandbox(&member.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let children = retirement_children(&store, &parent, segmented).await;
-        let now = DateTime::now().timestamp_millis();
-        let request = RetireRequest {
-            sandbox_id: &parent.id,
-            owner: &parent.owner,
-            op_id: "fixture-fenced-retirement",
-            member: "fixture-manager",
-            now_ms: now,
-        };
+        let (parent, children) = seed(&store, segmented).await;
+        let request = request(&parent);
+        let now = request.now_ms;
         let outcome = store
             .seal_retirement_with_wake(&request, |_, _| {})
             .await
             .unwrap();
-        let receipt = outcome.receipt();
-        let target = RetireTarget {
-            sandbox_id: &parent.id,
-            owner: &parent.owner,
-            op_id: &receipt.op_id,
-            write_fence: receipt.op_fence,
-        };
+        let target = target(outcome.receipt());
         let sealed = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert_eq!(sealed.status, SandboxStatus::Retiring);
         let sealed_events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
