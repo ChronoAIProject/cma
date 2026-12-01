@@ -124,7 +124,6 @@ impl MongoSandboxStore {
                     owner_epoch: 0,
                     admitted_at_ms: now,
                     at: &at,
-                    evidence: None,
                 },
             )
             .await

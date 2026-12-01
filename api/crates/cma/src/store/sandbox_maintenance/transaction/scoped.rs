@@ -280,7 +280,7 @@ async fn stage_rotation<'session>(
     let (session, sandbox) = match candidate.status {
         SandboxStatus::Rotating => {
             let (session, sandbox, _, _) = store
-                .stage_active_image_update_with_agents(
+                .stage_active_image_update_with_evidence(
                     transaction.into_scope()?,
                     current,
                     ActiveImageUpdate {
@@ -291,8 +291,8 @@ async fn stage_rotation<'session>(
                         owner_epoch: admission.epoch,
                         admitted_at_ms: admission.at_ms,
                         at: &rotation.requested_at,
-                        evidence: Some(&candidate),
                     },
+                    Some(&candidate),
                 )
                 .await
                 .map_err(lifecycle_error)?;
@@ -463,7 +463,6 @@ mod tests {
                         owner_epoch: epoch,
                         admitted_at_ms: observed,
                         at: &at,
-                        evidence: None,
                     },
                 )
                 .await;

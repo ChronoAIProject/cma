@@ -58,7 +58,6 @@ pub(in crate::store) struct ActiveImageUpdate<'a> {
     pub(in crate::store) owner_epoch: u64,
     pub(in crate::store) admitted_at_ms: i64,
     pub(in crate::store) at: &'a str,
-    pub(in crate::store) evidence: Option<&'a Sandbox>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

@@ -59,8 +59,8 @@ impl MongoSandboxStore {
                     owner_epoch: 1,
                     admitted_at_ms: at_ms,
                     at: &at,
-                    evidence: None,
                 },
+                None,
             )
             .await
             .unwrap_or_else(|error| match error {

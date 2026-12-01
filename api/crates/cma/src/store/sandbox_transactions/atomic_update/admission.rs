@@ -68,37 +68,10 @@ impl MongoSandboxStore {
                     owner_epoch,
                     admitted_at_ms,
                     at: &at,
-                    evidence: None,
                 },
             )
             .await?;
         Ok(Some((session, next, lease)))
-    }
-
-    /// Stage the exact Active admission and child parking in one scope.
-    /// The caller retains the session to write its own receipt before commit.
-    pub(in crate::store) async fn stage_active_image_update_with_agents<'session>(
-        &self,
-        mut scope: TransactionScope<'session>,
-        expected: &Sandbox,
-        request: ActiveImageUpdate<'_>,
-    ) -> Result<
-        (
-            &'session mut ClientSession,
-            Sandbox,
-            ActiveOpLease,
-            ImageUpdateTarget,
-        ),
-        ApplyError,
-    > {
-        let at = request.at;
-        let (next, lease, target) = scope
-            .stage_active_image_update(self, expected, request)
-            .await?;
-        let session = self
-            .park_idle_retained_update_agents(scope, &next, &lease, at)
-            .await?;
-        Ok((session, next, lease, target))
     }
 
     /// Check the accepted request before resolving a current release or trying
@@ -242,6 +215,7 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         expected: &Sandbox,
         request: ActiveImageUpdate<'_>,
+        evidence: Option<&Sandbox>,
     ) -> Result<(Sandbox, ActiveOpLease, ImageUpdateTarget), ApplyError> {
         let row = self
             .sandboxes
@@ -386,7 +360,7 @@ impl MongoSandboxStore {
             .map_err(|_| conflict())?;
         next.lifecycle.runtime_generation_high_water = generation;
         next.lifecycle.rollback_image = Some(target.original.runtime_version.clone());
-        if let Some(evidence) = request.evidence {
+        if let Some(evidence) = evidence {
             copy_maintenance_evidence(&mut next, evidence);
         }
         next.validate()
