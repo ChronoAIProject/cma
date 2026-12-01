@@ -448,7 +448,7 @@ fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLeas
     .unwrap()
 }
 
-fn stored_sandbox() -> crate::sandbox::Sandbox {
+pub(super) fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
     value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
     value.lifecycle.runtime_generation_high_water = 1;

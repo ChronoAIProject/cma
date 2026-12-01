@@ -368,6 +368,14 @@ pub(super) fn memory_lifecycle_lease(
         .ok_or(SandboxStoreError::InvalidTransaction(
             "invalid operation time",
         ))?;
+    memory_lifecycle_lease_at(sandbox, kind, now_ms)
+}
+
+pub(super) fn memory_lifecycle_lease_at(
+    sandbox: &Sandbox,
+    kind: MajorOpKind,
+    now_ms: i64,
+) -> Result<ActiveOpLease, SandboxStoreError> {
     ActiveOpLease::successor(
         sandbox.operation_lease(),
         format!("{}:revision:{}", sandbox.id, sandbox.revision),
