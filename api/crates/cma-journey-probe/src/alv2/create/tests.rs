@@ -289,6 +289,21 @@ fn cold_failure_requires_exact_slot_and_physical_settlement() {
             fact(state("Failed"), Source::MongoMajority),
         );
         if stage == Stage::Terminal {
+            for (key, value) in [
+                ("owner_slots", integer(1)),
+                ("sandbox_state", state("Failed")),
+                ("owner_limit", integer(2)),
+                ("retiring_homes", integer(0)),
+                ("expected_debt_ids", FactValue::Array(vec![])),
+            ] {
+                record.facts.insert(
+                    key.into(),
+                    Fact {
+                        value,
+                        witness: failure.witness.clone(),
+                    },
+                );
+            }
             record.facts.insert(
                 "owner_slot_released".into(),
                 Fact {
@@ -297,6 +312,10 @@ fn cold_failure_requires_exact_slot_and_physical_settlement() {
                 },
             );
         }
+        result
+            .sample
+            .reconcile_ids
+            .push(record.reconcile_id.clone());
         result.reconciliation.push(record);
     }
     assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Pass);

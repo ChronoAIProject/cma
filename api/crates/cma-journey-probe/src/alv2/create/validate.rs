@@ -1,7 +1,7 @@
 use super::catalog::{CreationVariant, COLD_FACTS, FAILURE_EVENTS, WARM_FACTS, WARM_READY_EVENTS};
-use super::settlement::{no_failed_residue, primary_id};
+use super::settlement::{no_failed_residue, primary_id, record};
 use crate::alv2::evidence::sample_latency;
-use crate::alv2::reconcile::{rollback_order, scope_complete};
+use crate::alv2::reconcile::{local_atomic_release, rollback_order, scope_complete};
 use crate::alv2::types::{
     CaseClass, Check, CheckOperator, Clock, Domain, Event, Execution, Fact, FactValue, FaultStatus,
     Id, Int, OperationResult, Source, Stage, Verdict,
@@ -481,28 +481,28 @@ fn fact_count(facts: &BTreeMap<String, Fact>, key: &str) -> Option<i64> {
 
 fn atomic_release(result: &OperationResult) -> Option<bool> {
     let failed = result.sample.events.get("failed_commit")?;
-    let primary = result
-        .sample
-        .subjects
-        .iter()
-        .find(|s| s.role == crate::alv2::types::SubjectRole::Primary)?;
-    let mongo = |stage| {
-        result.reconciliation.iter().find(|r| {
-            r.subject_ref == primary.subject_ref && r.authority == Domain::M && r.stage == stage
-        })
-    };
-    let before = mongo(Stage::Before)?;
-    let terminal = mongo(Stage::Terminal)?;
-    let settled = mongo(Stage::Settled)?;
-    let release = terminal.facts.get("owner_slot_released")?;
+    let primary = primary_id(result)?;
+    let before = record(result, primary, Domain::M, Stage::Before)?;
+    let terminal = record(result, primary, Domain::M, Stage::Terminal)?;
+    let settled = record(result, primary, Domain::M, Stage::Settled)?;
     let slots = fact_count(&before.facts, "owner_slots")?;
+    let release = terminal.facts.get("owner_slot_released")?;
+    let debts = terminal.facts.get("expected_debt_ids")?;
+    let expected = [
+        ("sandbox_state", state("Failed")),
+        ("owner_slots", count(slots)),
+        ("expected_debt_ids", debts.value.clone()),
+    ];
+    let atomic = verdict_result(local_atomic_release(
+        before,
+        terminal,
+        &failed.witness.artifact,
+        &expected,
+        1,
+    ))?;
     Some(
-        terminal.witness.source == Source::MongoMajority
-            && release.value == FactValue::Bool(true)
-            && release.witness.artifact == failed.witness.artifact
+        atomic
             && release.witness.source_ref == failed.witness.source_ref
-            && terminal.facts.get("sandbox_state")?.value == state("Failed")
-            && fact_count(&terminal.facts, "owner_slots")? == slots
             && fact_count(&settled.facts, "owner_slots")? == slots,
     )
 }
