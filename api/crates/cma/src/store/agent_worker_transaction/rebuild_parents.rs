@@ -1,7 +1,183 @@
 //! Serialize a rebuilt publication against its freshly verified parent revisions.
 use super::*;
-use layer2_core::sandbox::store::AgentWorkPublicationLineage;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+};
+use cma_am_mongo_primitives::guarded_update;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentWorkPublicationLineage};
 use layer2_core::sandbox::AgentLogKind;
+
+pub(in crate::store) async fn startup_custody(
+    store: &MongoSandboxStore,
+    claim: &AgentStartupClaim,
+    renew: Option<&ActiveOpLease>,
+) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut session = store.client.start_session().await.map_err(unavailable)?;
+    super::super::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .map_err(unavailable)?;
+    let result = read_or_renew_startup(store, claim, renew, &mut session).await;
+    let lease = match result {
+        Ok(Some(lease)) if renew.is_some() => lease,
+        result => {
+            session.abort_guarded().await.map_err(unavailable)?;
+            return result.map_err(|error| match error {
+                GuardedWriteError::Mongo(error) => unavailable(error),
+                GuardedWriteError::Invalid(error) => SandboxStoreError::Corrupt(error),
+            });
+        }
+    };
+    match commit_transaction(&mut session).await {
+        CommitOutcome::Committed => Ok(Some(lease)),
+        CommitOutcome::Retry(_) => Ok(None),
+        CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}
+
+async fn read_or_renew_startup(
+    store: &MongoSandboxStore,
+    claim: &AgentStartupClaim,
+    renew: Option<&ActiveOpLease>,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<ActiveOpLease>, GuardedWriteError> {
+    use futures_util::TryStreamExt as _;
+    let id = claim.agent.id.as_str();
+    if check_fence(&store.agents, session, id, claim.lease.op_fence).await? != FenceCheck::Current {
+        return Ok(None);
+    }
+    let mut cursor = store.agents.aggregate([
+        doc! {"$match": {
+            "_id": id, "status": "starting", "owner": claim.agent.owner.as_str(),
+            "sandbox_id": claim.sandbox.id.as_str(), "workspace_id": claim.workspace.id.as_str(),
+            "worktree_id": claim.worktree.id.as_str(),
+            "op_lease.op_id": &claim.lease.op_id, "op_lease.owner_member": &claim.lease.owner_member,
+            "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?,
+            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        }},
+        doc! {"$set": {"custody_time": "$$NOW"}},
+    ]).session(&mut *session).await?;
+    let Some(row) = cursor.stream(session).try_next().await? else {
+        return Ok(None);
+    };
+    let current = read_agent(&row).map_err(invalid_startup_custody)?;
+    if current != claim.agent {
+        return Ok(None);
+    }
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+        row.get_document("op_lease")
+            .map_err(invalid_startup_custody)?
+            .clone(),
+    )
+    .map_err(invalid_startup_custody)?;
+    if !super::prepared_open_ready::same_startup_operation(&lease, &claim.lease)
+        || row.get("startup_receiver_epoch")
+            != Some(&record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?)
+    {
+        return Ok(None);
+    }
+    let Some(hierarchy) =
+        super::prepared_open_ready::startup_hierarchy(store, &current, session).await?
+    else {
+        return Ok(None);
+    };
+    if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
+        || hierarchy.worktree != claim.worktree
+    {
+        return Ok(None);
+    }
+    if !fence_startup_receiver(
+        store,
+        &current.id,
+        &lease.owner_member,
+        claim.receiver_epoch,
+        session,
+    )
+    .await?
+    {
+        return Ok(None);
+    }
+    let Some(incumbent) = renew else {
+        return Ok(Some(lease));
+    };
+    if incumbent != &lease {
+        return Ok(None);
+    }
+    if !super::prepared_open_ready::pin_startup_hierarchy(store, &hierarchy, session).await? {
+        return Ok(None);
+    }
+    let now = row
+        .get_datetime("custody_time")
+        .map_err(invalid_startup_custody)?
+        .timestamp_millis();
+    let Some(lease) = lease.renew(now) else {
+        return Ok(None);
+    };
+    let pinned = store
+        .agents
+        .update_one(
+            super::prepared_open_ready::startup_write_filter(&row, claim)?,
+            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
+        )
+        .session(&mut *session)
+        .await?;
+    if pinned.matched_count != 1 {
+        return Ok(None);
+    }
+    let updated = guarded_update!(
+        &store.agents,
+        session,
+        id,
+        lease.op_fence,
+        "starting",
+        doc! {"$set": {"op_lease.lease_until_ms": lease.lease_until_ms}},
+    )
+    .await?;
+    Ok((updated == TransitionOutcome::Applied).then_some(lease))
+}
+
+pub(in crate::store) async fn fence_startup_receiver(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::AgentId,
+    member: &str,
+    epoch: Option<u64>,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, GuardedWriteError> {
+    use layer2_core::agent_ownership::{execution_authority, PROTOCOL_VERSION};
+    let Some(ownership) = &store.agent_ownership else {
+        return Ok(epoch.is_none());
+    };
+    let Some(authority) = execution_authority().filter(|authority| {
+        let token = &authority.token;
+        authority.is_current()
+            && &token.agent_id == agent
+            && token.instance_id == member
+            && Some(token.epoch) == epoch
+            && token.protocol == PROTOCOL_VERSION
+    }) else {
+        return Ok(false);
+    };
+    match ownership
+        .fence_transaction_typed(&authority.token, session)
+        .await
+    {
+        Ok(()) => Ok(authority.is_current()),
+        Err(crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict)) => {
+            Ok(false)
+        }
+        Err(crate::store::agent_ownership::FenceError::Domain(error)) => {
+            Err(invalid_startup_custody(error))
+        }
+        Err(crate::store::agent_ownership::FenceError::Driver(error)) => Err(error.into()),
+    }
+}
+
+fn invalid_startup_custody(error: impl std::fmt::Display) -> GuardedWriteError {
+    GuardedWriteError::Invalid(error.to_string())
+}
 
 pub(super) async fn fence(
     store: &MongoSandboxStore,
