@@ -1,8 +1,10 @@
 use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{prepare_control, scoped_receiver, ReceiverEffect};
 use super::*;
 use crate::sandbox::agent_worker::{ScheduleOutcome, WorkerFailure};
 use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
 use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
@@ -12,6 +14,7 @@ mod sibling;
 
 pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover(
 ) {
+    retained_attachment_survives_startup_hold().await;
     for (kind, effect) in [
         (MajorOpKind::StopAgent, ReceiverEffect::Stop),
         (MajorOpKind::DeleteAgent, ReceiverEffect::Purge),
@@ -32,13 +35,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
         let mut previous_fence = None;
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
             let candidate = fixture.candidate(&initial.id).await;
-            receiver.refuse(
-                effect,
-                AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
-                    RuntimeStartupFailureClass::ExitedBeforeServing,
-                    3,
-                )),
-            );
+            receiver.refuse(effect, startup_hold());
             let began = DateTime::now().timestamp_millis();
             assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
             let ended = DateTime::now().timestamp_millis();
@@ -125,6 +122,55 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
         }
         fixture.database.drop().await.unwrap();
     }
+}
+
+fn startup_hold() -> AdapterError {
+    AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+        RuntimeStartupFailureClass::ExitedBeforeServing,
+        3,
+    ))
+}
+
+async fn retained_attachment_survives_startup_hold() {
+    let (scope, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let ready = fixture.ready("retained-startup-hold").await;
+    let scope = &fixture.scope;
+    let harness = &scope.harness;
+    let target = Harness::<MongoSandboxStore>::target(&ready);
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let owner = scope
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: ready.id.clone(),
+            sandbox_id: ready.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    harness.registry.detach_owner(&owner.token);
+    let before = scope.row(&ready.id).await;
+    let original_runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    let opens = receiver.count(ReceiverEffect::Open);
+    let attaches = receiver.count(ReceiverEffect::Attach);
+
+    receiver.refuse(ReceiverEffect::Attach, startup_hold());
+    let result = fixture.reconcile().await;
+    assert!(!matches!(result, Ok(count) if count > 0));
+    assert_eq!(receiver.count(ReceiverEffect::Attach), attaches + 1);
+    assert!(harness.registry.resolve(&target).is_none());
+    assert_eq!(scope.row(&ready.id).await, before);
+
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(harness.registry.resolve(&target).is_some());
+    assert_eq!(receiver.count(ReceiverEffect::Attach), attaches + 2);
+    assert_eq!(receiver.count(ReceiverEffect::Open), opens);
+    assert_eq!(
+        harness.backend.snapshot(&harness.runtime).await.unwrap(),
+        original_runtime
+    );
+    assert_eq!(scope.row(&ready.id).await, before);
+    scope.database.drop().await.unwrap();
 }
 
 async fn make_retry_due(fixture: &ScopedDeleteFixture, held: &Agent, lease: &ActiveOpLease) {
