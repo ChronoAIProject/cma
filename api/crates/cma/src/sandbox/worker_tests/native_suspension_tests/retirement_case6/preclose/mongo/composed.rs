@@ -1,16 +1,13 @@
 use super::SealedFixture;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
-use crate::sandbox::worker::SandboxWorker;
 use crate::sandbox::worker_tests::native_suspension_tests::{
     retirement_case6::open_manager, sealed_retirement_worker,
 };
 use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
-use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
-use layer2_core::sandbox::{AgentLogKind, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxStatus};
 use mongodb::bson::DateTime;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 #[tokio::test]
@@ -131,20 +128,4 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     );
     successor.drain().await.unwrap();
     fixture.database.drop().await.unwrap();
-}
-
-pub(crate) async fn restart_retirement_fixture(
-    store: Arc<MongoSandboxStore>,
-    _terminating: Option<&Sandbox>,
-    _enabled: bool,
-    _finality_proved: bool,
-) -> Arc<SandboxWorker> {
-    sealed_retirement_worker(store).await
-}
-
-pub(crate) async fn restart_retirement_capture_fixture(
-    store: Arc<MongoSandboxStore>,
-    terminating: Option<&Sandbox>,
-) -> Arc<SandboxWorker> {
-    restart_retirement_fixture(store, terminating, false, false).await
 }

@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
 use layer2_core::{sandbox::Sandbox, AgentId};
 use layer3_adapter::wire::{
@@ -24,7 +25,13 @@ pub(super) struct RecordingStop {
     runtime: Arc<dyn SandboxAdapter>,
     sibling: AgentSlot,
     next: Mutex<Option<StopProof>>,
-    requests: Mutex<Vec<(RuntimeHandle, StopAgentRequest)>>,
+    exchanges: Mutex<Vec<StopExchange>>,
+}
+
+struct StopExchange {
+    handle: RuntimeHandle,
+    request: StopAgentRequest,
+    response: StopAgentResponse,
 }
 
 impl RecordingStop {
@@ -33,12 +40,21 @@ impl RecordingStop {
             runtime,
             sibling: AgentSlot::new(sibling.as_str()),
             next: Mutex::new(None),
-            requests: Mutex::default(),
+            exchanges: Mutex::default(),
         }
     }
 
     pub(super) fn reply_with(&self, proof: StopProof) {
         assert!(self.next.lock().unwrap().replace(proof).is_none());
+    }
+
+    pub(super) fn last_acknowledgement(&self) -> DurableAgentControlReceipt {
+        let exchanges = self.exchanges.lock().unwrap();
+        let exchange = exchanges.last().unwrap();
+        DurableAgentControlReceipt::Stop {
+            provenance: exchange.request.provenance.clone().unwrap(),
+            response: exchange.response.clone(),
+        }
     }
 
     pub(super) fn assert_requests(
@@ -47,11 +63,14 @@ impl RecordingStop {
         parent: &Sandbox,
         id: &AgentId,
     ) {
-        let requests = self.requests.lock().unwrap();
-        assert_eq!(requests.len(), 4);
+        let exchanges = self.exchanges.lock().unwrap();
+        assert_eq!(exchanges.len(), 4);
         let lease = &claim.context.lease;
         let binding = parent.runtime.as_ref().unwrap();
-        for (handle, request) in requests.iter() {
+        for StopExchange {
+            handle, request, ..
+        } in exchanges.iter()
+        {
             assert_eq!(handle.as_str(), binding.runtime_id);
             assert_eq!(request.authority_fence, lease.op_fence);
             assert_eq!(request.request.slot.as_str(), id.as_str());
@@ -100,10 +119,6 @@ impl SandboxAdapter for RecordingStop {
         handle: &RuntimeHandle,
         request: &StopAgentRequest,
     ) -> Result<StopAgentResponse> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push((handle.clone(), request.clone()));
         let proof = self
             .next
             .lock()
@@ -116,14 +131,20 @@ impl SandboxAdapter for RecordingStop {
             StopProof::LiveProcess => (request.authority_fence, request.request.slot.clone(), 1),
             StopProof::Exact => (request.authority_fence, request.request.slot.clone(), 0),
         };
-        Ok(FencedReceipt::new(
+        let response = FencedReceipt::new(
             fence,
             StopAgentReceipt {
                 rt_op_id: request.request.rt_op_id.clone(),
                 slot,
                 live_processes,
             },
-        ))
+        );
+        self.exchanges.lock().unwrap().push(StopExchange {
+            handle: handle.clone(),
+            request: request.clone(),
+            response: response.clone(),
+        });
+        Ok(response)
     }
 
     async fn provision(&self, _: &SandboxSpec) -> Result<RuntimeHandle> {

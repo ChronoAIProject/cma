@@ -30,8 +30,11 @@ async fn exercise_agent_stop(hold_debt: bool) {
     use crate::sandbox::live_agents::LiveAgentRegistry;
     use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
+    use cma_am_mongo_primitives::guarded::GuardedWriteError;
     use layer2_core::agent_ownership::AgentPlacementTarget;
-    use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
+    use layer2_core::sandbox::store::{
+        AgentControlStore, AgentControlTarget, AgentStopRequest, SandboxStoreError,
+    };
     use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
 
     const MEMBER: &str = "fixture-member";
@@ -172,6 +175,21 @@ async fn exercise_agent_stop(hold_debt: bool) {
         .unwrap()
         .unwrap();
     let lease = &claim.context.lease;
+    let stopping = store.get_agent(&target.id).await.unwrap().unwrap();
+    let completed_at = layer2_core::now_rfc3339();
+    let mut proposed = stopping.clone();
+    proposed
+        .transition(
+            AgentStatus::Stopped,
+            completed_at.clone(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+    let fields = doc! {
+        "status": "stopped",
+        "revision": i64::try_from(proposed.revision).unwrap(),
+        "record": mongodb::bson::serialize_to_bson(&proposed).unwrap(),
+    };
 
     let before = retirement_snapshot(&database, &parent).await;
     assert_eq!(before.hierarchy["agents"].len(), 2);
@@ -185,6 +203,27 @@ async fn exercise_agent_stop(hold_debt: bool) {
         assert!(matches!(
             authority.run(controls.run_control(&claim)).await.unwrap(),
             Err(ExecError::MismatchedProof)
+        ));
+        assert_eq!(retirement_snapshot(&database, &parent).await, before);
+        let acknowledgement = receiver.last_acknowledgement();
+        let mut tx = database.client().start_session().await.unwrap();
+        tx.start_transaction().await.unwrap();
+        let refused = authority
+            .run(store.publish_owner_stop_with_acknowledgement(
+                &mut tx,
+                &stopping,
+                lease,
+                &acknowledgement,
+                completed_at.clone(),
+                fields.clone(),
+            ))
+            .await
+            .unwrap();
+        tx.abort_transaction().await.unwrap();
+        assert!(matches!(
+            refused,
+            Err(GuardedWriteError::Invalid(ref reason))
+                if reason == &SandboxStoreError::Conflict.to_string()
         ));
         assert_eq!(retirement_snapshot(&database, &parent).await, before);
     }
@@ -225,20 +264,21 @@ async fn exercise_agent_stop(hold_debt: bool) {
             .get_mut("agents")
             .unwrap()
             .retain(filter_target);
-        // Stop qualifies its original hierarchy by writing the control marker
-        // and sequence. The persisted lineage and every other field must match.
-        for row in std::iter::once(&mut snapshot.parent)
-            .chain(snapshot.hierarchy.get_mut("workspaces").unwrap())
-        {
-            row.remove("last_agent_control_operation");
-            row.remove("agent_control_write_sequence");
-        }
-        for row in snapshot.hierarchy.get_mut("worktrees").unwrap() {
-            if row.get_str("_id").unwrap() == target.worktree_id.as_str() {
-                row.remove("last_agent_control_operation");
-                row.remove("agent_control_write_sequence");
-            }
-        }
+    }
+    // Require the exact lineage writes as part of the full durable comparison.
+    expect_stop_settlement(&mut expected.parent, &lease.op_id);
+    for (collection, id) in [
+        ("workspaces", target.workspace_id.as_str()),
+        ("worktrees", target.worktree_id.as_str()),
+    ] {
+        let exact = expected
+            .hierarchy
+            .get_mut(collection)
+            .unwrap()
+            .iter_mut()
+            .find(|row| row.get_str("_id").ok() == Some(id))
+            .unwrap();
+        expect_stop_settlement(exact, &lease.op_id);
     }
     assert_eq!(after, expected);
     assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
@@ -251,6 +291,18 @@ async fn exercise_agent_stop(hold_debt: bool) {
     authority.revoke();
     manager.drain().await.unwrap();
     database.drop().await.unwrap();
+}
+
+fn expect_stop_settlement(row: &mut Document, operation_id: &str) {
+    assert_eq!(
+        row.get_str("last_agent_control_operation").unwrap(),
+        operation_id
+    );
+    let sequence = row.get_i64("agent_control_write_sequence").unwrap();
+    row.insert(
+        "agent_control_write_sequence",
+        sequence.checked_add(1).unwrap(),
+    );
 }
 
 #[tokio::test]
