@@ -267,6 +267,75 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
 }
 
 #[tokio::test]
+async fn prepared_workspace_replays_a_lost_reply_at_the_successor_fence() {
+    use crate::sandbox::native_prepared::prepare_fixture_at_fence;
+    use crate::store::native_prepared::NativePreparedWorkspaceProof;
+    use layer2_core::DeterministicKeyTree;
+
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let pools = pools(&harness, &[]);
+    let mut pending = reservation(&harness).await;
+    for _ in 0..20 {
+        if pending.installed_request_sha256.is_some() {
+            break;
+        }
+        pending = advance(&harness, &pools, &pending).await.unwrap();
+    }
+    assert_eq!(pending.state, WarmSandboxState::Bootstrapping);
+    assert!(pending.installed_request_sha256.is_some());
+    let key = DeterministicKeyTree::new(
+        pending.id.as_str(),
+        format!("native-preparation:{}", pending.id),
+        1,
+    )
+    .supervisor_operation_key("initialize-workspace");
+    let handle = RuntimeHandle::new(&pending.runtime.as_ref().unwrap().runtime_id);
+    harness.backend.record_receiver_observations();
+    harness
+        .backend
+        .lose_next_lifecycle_response(&handle, key.as_str());
+    let home = home_tests::home_policy();
+    let first = adapter(&harness, pools.clone());
+    assert!(matches!(
+        prepare_fixture_at_fence(first.as_ref(), "test", &pending, &home, None, 1).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let applied = harness.backend.snapshot(&handle).await.unwrap();
+    assert_eq!(applied.workspaces.len(), 1);
+    assert!(!applied.credential_delivered);
+
+    let successor = adapter(&harness, pools);
+    let (completed, proof) =
+        prepare_fixture_at_fence(successor.as_ref(), "test", &pending, &home, None, 2)
+            .await
+            .unwrap();
+    proof.unwrap().validate(&completed).unwrap();
+    let calls = harness.backend.initialize_workspace_observations();
+    let [lost, replay] = calls.as_slice() else {
+        panic!("expected the lost reply and its replay");
+    };
+    assert_eq!(replay.handle, handle);
+    assert_eq!(lost.request.authority_fence, 1);
+    assert_eq!(replay.request.authority_fence, 2);
+    assert_eq!(lost.request.request, replay.request.request);
+    assert_eq!(lost.request.provenance, replay.request.provenance);
+    let provenance = replay.request.provenance.as_ref().unwrap();
+    assert_eq!(provenance.originating_fence, 1);
+    assert!(provenance.workspace_id.is_none());
+    assert_eq!(replay.request.request.rt_op_id, key.as_str());
+    let receipt = replay.response.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(receipt.authority_fence, 2);
+    assert_eq!(harness.backend.snapshot(&handle).await.unwrap(), applied);
+
+    let mut wrong_origin = replay.request.clone();
+    wrong_origin.provenance.as_mut().unwrap().originating_fence = 2;
+    assert!(
+        NativePreparedWorkspaceProof::initialized(&completed, &wrong_origin, receipt.clone())
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn native_prepared_invalid_install_receipt_never_publishes_ready() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
