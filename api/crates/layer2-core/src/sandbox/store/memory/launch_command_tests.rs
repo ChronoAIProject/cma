@@ -262,7 +262,11 @@ async fn launch_revive_enforces_creation_origin_but_allows_owned_reuse_origins()
     );
 }
 
-async fn admit_failed(store: &InMemorySandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
+pub(super) async fn admit_failed(
+    store: &InMemorySandboxStore,
+    suffix: &str,
+    launch_id: &str,
+) -> Sandbox {
     let fresh = fresh_launch_sandbox(suffix, launch_id);
     admit(store, fresh.clone()).await;
     let mut failed = fresh;

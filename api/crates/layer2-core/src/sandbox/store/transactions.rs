@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::SandboxStoreError;
+use super::{SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxStoreError};
 use crate::sandbox::{Agent, Sandbox, SandboxEventKind, Workspace, Worktree};
 
 #[derive(Debug, Clone)]
@@ -81,6 +81,16 @@ pub trait SandboxTransactionStore: Send + Sync {
             "operator retirement admission is unavailable".into(),
         ))
     }
+
+    /// Apply Pause or Revive against the exact observed parent and lease. The
+    /// store issues any successor lease and atomically commits the parent and
+    /// event. Return Scheduled only when the write is confirmed. Both command
+    /// writers report unresolved commits as Unavailable.
+    async fn commit_sandbox_lifecycle_command(
+        &self,
+        current: &Sandbox,
+        command: &SandboxLifecycleCommand,
+    ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError>;
 
     /// Select the ProvisionSandbox successor under the store's current custody.
     /// The launch repair transaction must recheck custody and the predecessor.

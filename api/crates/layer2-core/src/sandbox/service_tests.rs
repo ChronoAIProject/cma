@@ -377,25 +377,26 @@ impl SandboxTransactionStore for RacingStore {
         }
         self.inner.commit(transaction).await
     }
-}
 
-#[async_trait::async_trait]
-impl store::SandboxLifecycleCommandStore for RacingStore {
-    async fn schedule_sandbox_lifecycle(
+    async fn commit_sandbox_lifecycle_command(
         &self,
-        command: store::SandboxLifecycleCommand,
+        current: &Sandbox,
+        command: &store::SandboxLifecycleCommand,
     ) -> Result<store::SandboxLifecycleCommandResult, SandboxStoreError> {
-        self.inner.schedule_sandbox_lifecycle(command).await
+        self.inner
+            .commit_sandbox_lifecycle_command(current, command)
+            .await
     }
-}
 
-#[async_trait::async_trait]
-impl store::SandboxLaunchCommandStore for RacingStore {
-    async fn schedule_sandbox_launch_command(
+    async fn launch_grant_repair_lease(
         &self,
-        command: store::SandboxLaunchCommand,
-    ) -> Result<store::SandboxLaunchCommandResult, SandboxStoreError> {
-        self.inner.schedule_sandbox_launch_command(command).await
+        current: &Sandbox,
+        launch_id: &str,
+        requested_at: &str,
+    ) -> Result<crate::sandbox::lifecycle::ActiveOpLease, SandboxStoreError> {
+        self.inner
+            .launch_grant_repair_lease(current, launch_id, requested_at)
+            .await
     }
 }
 

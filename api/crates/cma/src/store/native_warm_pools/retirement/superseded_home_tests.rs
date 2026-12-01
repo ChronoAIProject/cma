@@ -6,10 +6,25 @@ use super::{
     eligibility_tests::upgraded,
     *,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     SandboxHomeRestore, SandboxHomeRestoreEvidence, SandboxHomeRestoreEvidenceKind,
-    SandboxRotationIdentity, SandboxSupersededHome, TypedFailure,
+    SandboxSupersededHome, TypedFailure,
 };
+
+fn successor(sandbox: &Sandbox, id: &str, kind: MajorOpKind, at: &str) -> ActiveOpLease {
+    let at_ms = chrono::DateTime::parse_from_rfc3339(at)
+        .unwrap()
+        .timestamp_millis();
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        id.into(),
+        kind,
+        "worker".into(),
+        at_ms,
+    )
+    .unwrap()
+}
 
 fn other_pool_target(base: &PoolTarget, digit: char) -> PoolTarget {
     let mut other = base.clone();
@@ -67,17 +82,15 @@ fn parked_sandbox_with_superseded_home_on_pool_b() -> (Sandbox, PoolTarget, Pool
     sandbox
         .request_runtime_update(target_uri.clone(), false, "2026-11-29T00:01:00Z".into())
         .unwrap();
-    let rot_id = SandboxRotationIdentity::capture(&sandbox, &[]).unwrap();
+    let admitted_at = "2026-11-29T00:01:01Z";
+    let lease = successor(
+        &sandbox,
+        "fixture-image-update",
+        MajorOpKind::UpdateSandboxImage,
+        admitted_at,
+    );
     sandbox
-        .begin_image_rotation(target_uri, rot_id, "2026-11-29T00:01:01Z".into())
-        .unwrap();
-    let fence = sandbox
-        .work
-        .claim(
-            "worker".into(),
-            "2026-11-29T00:01:02Z",
-            "2026-11-29T00:10:00Z".into(),
-        )
+        .begin_image_rotation(target_uri, admitted_at.into(), lease.clone())
         .unwrap();
     sandbox
         .park_failed_runtime_update(
@@ -85,11 +98,14 @@ fn parked_sandbox_with_superseded_home_on_pool_b() -> (Sandbox, PoolTarget, Pool
                 class: "runtime_update_failed".into(),
                 detail: "rotation failed".into(),
             },
-            "worker",
-            fence,
+            &lease,
             "2026-11-29T00:01:03Z".into(),
         )
         .unwrap();
+    assert_eq!(
+        sandbox.in_flight_operation().unwrap().phase,
+        OpExecPhase::FencingRollback
+    );
     sandbox.validate().unwrap();
     (sandbox, pool_a, pool_b, current_image)
 }
@@ -278,15 +294,21 @@ pub(super) async fn assert_retired_superseded_home_filter(
     pool_b.id = "pool-superseded-b".into();
     pool_b.activated_at = Some(DateTime::from_millis(1));
     store.insert(pool_b.clone()).await.unwrap();
+    let retired_at = "2026-11-29T00:05:00Z";
+    let retire = successor(
+        &sandbox,
+        "fixture-retirement",
+        MajorOpKind::RetireSandbox,
+        retired_at,
+    );
+    sandbox
+        .begin_retirement(retired_at.into(), retire.clone())
+        .unwrap();
     sandbox.id = layer2_core::SandboxId("sbx_retired_superseded".into());
-    sandbox.status = SandboxStatus::Retired;
-    sandbox.retired_at = Some("2026-11-29T00:05:00Z".into());
     sandbox.runtime = None;
     sandbox.lifecycle.suspended_runtime = None;
     sandbox.lifecycle.runtime_update = None;
-    sandbox.lifecycle.operation = None;
-    sandbox.lifecycle.home_recovery = None;
-    sandbox.work.settle(sandbox.work.ready_at.clone());
+    sandbox.lifecycle.rollback_image = None;
     let cur = sandbox.lifecycle.home.as_mut().unwrap();
     cur.request.sandbox_id = sandbox.id.to_string();
     cur.request.volume_id = format!("home-{}", sandbox.id);
@@ -327,12 +349,19 @@ pub(super) async fn assert_retired_superseded_home_filter(
         .claim = old_native.claim.clone().unwrap();
     sandbox.lifecycle.superseded_homes[0].home_identity =
         old.attachment().unwrap().identity().unwrap();
+    sandbox
+        .transition(SandboxStatus::Retired, retired_at.into(), None)
+        .unwrap();
+    assert_eq!(sandbox.operation_lease(), Some(&retire));
     sandbox.validate().unwrap();
 
     let col = db.collection::<Document>("sandboxes");
-    col.insert_one(crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap())
-        .await
-        .unwrap();
+    let mut document = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
+    document.insert(
+        "op_lease",
+        crate::store::sandbox_mongo::record_bson(&retire).unwrap(),
+    );
+    col.insert_one(document).await.unwrap();
 
     // Finding 1: Mongo filter MUST select the Retired sandbox with retained superseded home.
     let selected = documents(store, "sandboxes", retirement_sandbox_filter())
@@ -367,12 +396,14 @@ pub(super) async fn assert_retired_superseded_home_filter(
     old_native.cleaned = true;
     old.released = true;
     sandbox.validate().unwrap();
-    col.replace_one(
-        doc! { "_id": sandbox.id.as_str() },
-        crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap(),
-    )
-    .await
-    .unwrap();
+    let mut document = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
+    document.insert(
+        "op_lease",
+        crate::store::sandbox_mongo::record_bson(&retire).unwrap(),
+    );
+    col.replace_one(doc! { "_id": sandbox.id.as_str() }, document)
+        .await
+        .unwrap();
     assert_eq!(
         store.retirement_homes(&pool_b, live_image).await.unwrap(),
         Some(vec![]),

@@ -37,13 +37,16 @@ impl RetainedPauseReceipt {
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let lease = current
+            .in_flight_operation()
+            .ok_or(SandboxStoreError::Conflict)?;
         let mut next = current.clone();
-        next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
-        next.lifecycle.operation = None;
-        next.transition(SandboxStatus::Paused, at.to_owned(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        next.validate()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        next.complete_lifecycle_runtime_suspension(
+            &lease.owner_member,
+            lease.op_fence,
+            at.to_owned(),
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(next)
     }
 }
@@ -296,7 +299,6 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
         return Err(SandboxStoreError::Conflict);
     }
     let mut next = current.clone();
-    next.lifecycle.operation = None;
     next.lifecycle.home_recovery = None;
     next.lifecycle.paused_notice = None;
     next.transition(SandboxStatus::Active, at.to_owned(), None)
