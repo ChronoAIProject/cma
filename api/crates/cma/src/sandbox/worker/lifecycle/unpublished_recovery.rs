@@ -269,53 +269,6 @@ fn recovery_failure(error: AdapterError) -> SandboxStoreError {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn work_retry_original_history_refusal_keeps_external_and_transient_failures_distinct() {
-        assert!(matches!(
-            recovery_failure(AdapterError::Rejected("original history refused".into())),
-            SandboxStoreError::Corrupt(_)
-        ));
-        for error in [
-            AdapterError::Unavailable("network".into()),
-            AdapterError::RuntimeLedgerHold("hold".into()),
-        ] {
-            assert!(matches!(
-                recovery_failure(error),
-                SandboxStoreError::Unavailable(_)
-            ));
-        }
-    }
-
-    #[test]
-    fn original_quiescence_retry_budget_ends_in_a_retained_hold() {
-        for (error, budget, kind) in [
-            (
-                recovery_failure(AdapterError::Rejected("fixture refusal".into())),
-                WORK_RETRY_EXTERNAL_BUDGET,
-                WorkRetryFailure::ExternalAction,
-            ),
-            (
-                recovery_failure(AdapterError::Unavailable("fixture timeout".into())),
-                WORK_RETRY_BUDGET,
-                WorkRetryFailure::Transient,
-            ),
-        ] {
-            let retry = quiescence_failure(&error, budget - 1);
-            assert!(retry.is_retryable());
-            assert_eq!(retry.retry_kind(), kind);
-            for attempts in [budget, u32::MAX] {
-                let hold = quiescence_failure(&error, attempts);
-                assert!(!hold.is_retryable());
-                assert_eq!(hold.typed().class, "terminal_validation");
-            }
-        }
-    }
-}
-
 pub(in crate::sandbox) struct RetainedReviveRollback {
     pub(super) operation: OperationContext,
     pub(super) source: layer2_core::sandbox::RuntimeBinding,
@@ -473,6 +426,53 @@ impl SandboxWorker {
         {
             Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
             Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_retry_original_history_refusal_keeps_external_and_transient_failures_distinct() {
+        assert!(matches!(
+            recovery_failure(AdapterError::Rejected("original history refused".into())),
+            SandboxStoreError::Corrupt(_)
+        ));
+        for error in [
+            AdapterError::Unavailable("network".into()),
+            AdapterError::RuntimeLedgerHold("hold".into()),
+        ] {
+            assert!(matches!(
+                recovery_failure(error),
+                SandboxStoreError::Unavailable(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn original_quiescence_retry_budget_ends_in_a_retained_hold() {
+        for (error, budget, kind) in [
+            (
+                recovery_failure(AdapterError::Rejected("fixture refusal".into())),
+                WORK_RETRY_EXTERNAL_BUDGET,
+                WorkRetryFailure::ExternalAction,
+            ),
+            (
+                recovery_failure(AdapterError::Unavailable("fixture timeout".into())),
+                WORK_RETRY_BUDGET,
+                WorkRetryFailure::Transient,
+            ),
+        ] {
+            let retry = quiescence_failure(&error, budget - 1);
+            assert!(retry.is_retryable());
+            assert_eq!(retry.retry_kind(), kind);
+            for attempts in [budget, u32::MAX] {
+                let hold = quiescence_failure(&error, attempts);
+                assert!(!hold.is_retryable());
+                assert_eq!(hold.typed().class, "terminal_validation");
+            }
         }
     }
 }
