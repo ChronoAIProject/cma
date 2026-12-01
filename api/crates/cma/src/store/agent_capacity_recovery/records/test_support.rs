@@ -1,8 +1,8 @@
 //! Synthetic codec/receipt fixtures; these do not grant admission authority.
 use layer2_core::sandbox::agent_capacity_recovery::state::{
-    RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
+    OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
 };
-use layer2_core::sandbox::{Agent, AgentWorkReceipt, AgentWorkStep, RuntimeBinding};
+use layer2_core::sandbox::{Agent, AgentWorkStep, RuntimeBinding};
 use layer2_core::AgentId;
 pub(in crate::store) const NOW: &str = "2026-11-11T00:00:00Z";
 
@@ -30,12 +30,11 @@ pub(in crate::store) fn work() -> RecoveryWork {
                 bound_at: NOW.into(),
             },
             home_identity: "original-home".into(),
-            original_open: AgentWorkReceipt {
-                step: AgentWorkStep::OpenConversation,
-                operation_id: format!("agent:{}:open:v1", request.agent_id),
-                request_sha256: "c".repeat(64),
-                completed_at: NOW.into(),
-            },
+            original_open: OriginalOpenReceipt::new(
+                format!("agent:{}:open:v1", request.agent_id),
+                "c".repeat(64),
+                NOW.into(),
+            ),
             active_turn: None,
             input_sha256: "d".repeat(64),
         },
