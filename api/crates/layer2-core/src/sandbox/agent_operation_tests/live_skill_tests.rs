@@ -146,7 +146,11 @@ async fn live_skill_admission_rejects_other_owners_busy_agents_and_unsafe_paths(
             skill.id = crate::SkillId::new("../escape");
         }
         if case == 4 {
-            skill.id = crate::SkillId::new("nyxid");
+            skill.id = crate::SkillId::new(
+                crate::profiles::AgentProvider::reserved_skill_ids()
+                    .next()
+                    .unwrap(),
+            );
         }
         if case == 5 {
             skill.version = Some("@stable".into());

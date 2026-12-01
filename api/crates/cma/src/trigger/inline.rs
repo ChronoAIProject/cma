@@ -190,7 +190,7 @@ impl InlineTriggerProfileMaterializer {
                         .image
                         .as_ref()
                         .and_then(|image| image.reference.clone()),
-                    nyxid_services: inline.agent.services.clone(),
+                    service_scopes: inline.agent.services.clone(),
                     agent_provider: AgentProvider::Codex,
                     model_access: ModelAccess::ChronoaiManaged,
                     max_workspaces: 16,

@@ -171,7 +171,7 @@ impl ObservationV1 {
             source_value_be: self.source_value_be,
             owner_subject: &self.binding.owner_subject,
             sandbox_id: &self.binding.sandbox_id,
-            compute_lineage: (!self.metric.is_pvc()).then_some((
+            compute_lineage: (!self.metric.is_volume()).then_some((
                 self.binding.runtime_generation,
                 self.binding.native_sandbox_uid.as_str(),
                 self.binding.claim_uid.as_str(),
@@ -259,7 +259,8 @@ enum PhysicalIdentity<'a> {
         container_id: &'a str,
     },
     Home {
-        pvc_uid: &'a str,
+        #[serde(rename = "pvc_uid")]
+        volume_uid: &'a str,
     },
 }
 
@@ -323,11 +324,11 @@ impl<'a> PhysicalIdentity<'a> {
                     container_id,
                 })
             }
-            (BindingKind::Home, SourceMetric::PvcUsed | SourceMetric::PvcCapacity)
-                if !binding.pvc_uid.is_empty() =>
+            (BindingKind::Home, SourceMetric::VolumeUsed | SourceMetric::VolumeCapacity)
+                if !binding.volume_uid.is_empty() =>
             {
                 Ok(Self::Home {
-                    pvc_uid: &binding.pvc_uid,
+                    volume_uid: &binding.volume_uid,
                 })
             }
             _ => Err(EvidenceError::Attribution),
@@ -347,8 +348,10 @@ impl<'a> PhysicalIdentity<'a> {
                         && label("pod_uid") == Some(pod_uid)
                         && label("container_id") == Some(container_id)
                 }
-                Self::Home { pvc_uid } => {
-                    source.name() == binding.pvc_name && label("pvc_uid") == Some(pvc_uid)
+                Self::Home { volume_uid } => {
+                    source.name() == binding.volume_name
+                        && label(layer3_adapter::sandbox_metrics::VOLUME_UID_LABEL)
+                            == Some(volume_uid)
                 }
             }
     }

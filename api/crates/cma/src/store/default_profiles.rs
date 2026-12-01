@@ -116,7 +116,7 @@ impl DefaultProfileSpec {
                 runtime_image: None,
                 cpu_millis: self.cpu_millis,
                 memory_mib: self.memory_mib,
-                nyxid_services: crate::config::REQUIRED_BASELINE_SERVICES
+                service_scopes: crate::config::REQUIRED_BASELINE_SERVICES
                     .iter()
                     .map(|id| layer2_core::ServiceId::new(*id))
                     .collect(),
