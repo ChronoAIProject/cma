@@ -20,6 +20,9 @@ use layer2_core::{
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorktreeId,
 };
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+};
 use mongodb::bson::{doc, Document};
 use std::sync::Arc;
 const NOW: &str = "2026-11-14T00:00:00Z";
@@ -306,19 +309,49 @@ async fn continuation(organization: bool, finish_erasure: bool) {
         .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
+    let effect_key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let base_commit = claim.workspace.resolved_commit.clone().unwrap();
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.to_string(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.id.to_string(),
+                name: claim.worktree.name.clone(),
+            },
+            base: base_commit.clone(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let recorded = store
+        .agents
+        .update_one(
+            doc! {"_id": claim.agent.id.as_str()},
+            doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(recorded.matched_count, 1);
     let proof = AgentStartupReady {
         agent_id: claim.agent.id.clone(),
-        effect_key: claim
-            .lease
-            .effect_keys(claim.agent.id.as_str())
-            .supervisor_operation_key("open_agent_complete")
-            .to_string(),
+        effect_key: effect_key.to_string(),
+        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
         authority_fence: claim.lease.op_fence,
         runtime_generation: 1,
         conversation_id: format!("declared-{}", claim.agent.id),
         worktree_path: claim.worktree.path.clone(),
-        worktree_branch: claim.worktree.branch.clone(),
-        worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+        worktree_base_commit: base_commit,
     };
     assert_eq!(
         store
