@@ -2,6 +2,7 @@
 use super::super::ceilings_tests::configure;
 use super::*;
 use layer2_core::admission::AdmissionCeilings;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -11,15 +12,26 @@ async fn legacy_first_message_capacity_refusal_is_terminal_without_dispatch_or_r
     let revision = agent.revision;
     agent.conversation.first_message =
         Some(FirstMessageRecord::new("creation-capacity", "Begin", NOW).unwrap());
-    agent.work = AgentWorkState::new(AgentWorkStep::DispatchFirstMessage, NOW.into());
-    agent.work.next_fence = 2;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "legacy-capacity-worker".into(),
-        fence: 1,
-        expires_at: "2099-01-01T00:00:00Z".into(),
-    });
+    agent.work.settle(NOW.into());
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        "creation-capacity".into(),
+        MajorOpKind::Turn,
+        "legacy-capacity-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    let changed = store
+        .agents
+        .update_one(
+            doc! { "_id": agent.id.as_str(), "op_lease": null },
+            doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap() } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
     configure(
         &store,
         AdmissionCeilings {
@@ -28,7 +40,7 @@ async fn legacy_first_message_capacity_refusal_is_terminal_without_dispatch_or_r
         },
     )
     .await;
-    let authority = AgentWorkAuthority::new("legacy-capacity-worker".into(), 1).unwrap();
+    let authority = AgentWorkAuthority::new(lease.owner_member, lease.op_fence).unwrap();
     let outcome = execution
         .operations
         .dispatch_queued_first_message(&agent.id, authority.clone())
