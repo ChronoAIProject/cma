@@ -1,16 +1,16 @@
 use super::*;
 use crate::sandbox::store::{DesktopSessionRequest, SandboxSessionStore, SandboxStoreError};
 use layer3_adapter::{
-    AdapterError, DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle,
-    DesktopFrame, RuntimeHandle,
     desktop_ownership::{
         DesktopOpenError, DesktopOwnedRuntime, DesktopOwnership, DesktopOwnershipChallenge,
         DesktopOwnershipControl,
     },
+    AdapterError, DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle,
+    DesktopFrame, RuntimeHandle,
 };
 use std::sync::{
-    Mutex,
     atomic::{AtomicUsize, Ordering},
+    Mutex,
 };
 
 #[path = "open_fencing_tests/adapter.rs"]
