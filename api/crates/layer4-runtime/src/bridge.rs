@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::process::Stdio;
+use std::fs::File;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,14 +8,13 @@ use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
     CapacityRecoveryRequest,
 };
-use layer3_adapter::AgentLaunch;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt as _;
-use tokio::io::{AsyncReadExt as _, BufReader};
+use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_observation.rs"]
 mod observation;
+#[cfg(test)]
+use observation::publish_native as publish;
 #[path = "bridge_open_diagnostics.rs"]
 mod open_diagnostics;
 use open_diagnostics::OpenDiagnostics;
@@ -45,6 +44,11 @@ const OUTPUT_ACKNOWLEDGED: u8 = 2;
 pub(crate) enum Outbound {
     Frame(Vec<u8>),
     Gap { frames: usize },
+}
+
+pub(crate) enum StartupConversation<'a> {
+    New,
+    Load(&'a ConversationId),
 }
 
 #[derive(Default)]
@@ -94,14 +98,18 @@ impl Pending {
 
 pub(crate) struct Bridge {
     input: mpsc::Sender<BridgeInput>,
+    writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     output: tokio::sync::broadcast::Sender<Outbound>,
     pending: Arc<Mutex<Pending>>,
     pub(crate) retained_output: Arc<OutputRetention>,
     output_mode: AtomicU8,
     reader: tokio::task::AbortHandle,
-    ended: tokio::sync::watch::Sender<bool>,
+    reaped: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
     writer_session_root: Option<i32>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
+    startup: Arc<observation::Startup>,
+    launch_operation_id: String,
+    slot: AgentSlot,
     capacity_recovery: Mutex<recovery::LeaseState>,
     stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
 }
@@ -120,29 +128,20 @@ impl Bridge {
         environment: &BTreeMap<String, String>,
         recovery_enabled: bool,
     ) -> std::io::Result<Self> {
-        let mut process = tokio::process::Command::new(&launch.program);
-        process
-            .args(&launch.args)
-            .current_dir(&launch.cwd)
-            .env_clear()
-            .envs(environment)
-            .env("HOME", &launch.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        unsafe {
-            process.as_std_mut().pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        Self::start_contained(launch, environment, recovery_enabled, None)
+    }
+
+    /// The slot owner supplies the opened cgroup.procs of its verified
+    /// delegated cgroup, or chooses the process-session fallback with None.
+    pub(crate) fn start_contained(
+        launch: &AgentLaunch,
+        environment: &BTreeMap<String, String>,
+        recovery_enabled: bool,
+        cgroup_procs: Option<&File>,
+    ) -> std::io::Result<Self> {
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
         let spawn_started = Instant::now();
-        let mut child = process.spawn()?;
+        let mut child = observation::spawn_process(launch, environment, cgroup_procs)?;
         let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
@@ -164,36 +163,45 @@ impl Bridge {
         let (output, _) = tokio::sync::broadcast::channel(INPUT_BUFFER);
         let pending = Arc::new(Mutex::new(Pending::default()));
         let retained_output = Arc::new(OutputRetention::default());
-        let (ended, _) = tokio::sync::watch::channel(false);
+        let (reap_result, reaped) = tokio::sync::watch::channel(None);
         let stale_turn = environment
             .get(stale_turn::FLAG)
             .is_some_and(|value| value == "1")
             .then(|| Arc::new(Mutex::new(None)));
         let observation = (recovery_enabled || stale_turn.is_some())
             .then(|| Arc::new(Mutex::new(observation::NativeObservation::default())));
-        input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
-        let reader = spawn_reader(
+        let startup = Arc::new(observation::Startup::default());
+        let writer =
+            input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
+        let reader = observation::spawn_reader(
             stdout,
             output.clone(),
             Arc::clone(&pending),
             Arc::clone(&retained_output),
-            observation.clone(),
-            stale_turn.clone(),
-            open_diagnostics.clone(),
+            observation::OutputObserver {
+                native: observation.clone(),
+                stale_turn: stale_turn.clone(),
+                diagnostics: open_diagnostics.clone(),
+                startup: startup.clone(),
+            },
         );
         observation::spawn_diagnostics(stderr, open_diagnostics);
-        observation::spawn_reaper(child, managed, ended.clone());
+        observation::spawn_reaper(child, managed, reap_result);
         tracing::info!(agent = %launch.agent_id.as_str(), program = %launch.program, "agent bridge started");
         Ok(Self {
             input,
+            writer: Mutex::new(Some(writer)),
             output,
             pending,
             retained_output,
             output_mode: AtomicU8::new(OUTPUT_UNSELECTED),
             reader,
-            ended,
+            reaped,
             writer_session_root,
             observation,
+            startup,
+            launch_operation_id: launch.operation_id.clone(),
+            slot: launch.agent_id.clone(),
             capacity_recovery: Mutex::new(recovery::LeaseState::default()),
             stale_turn,
         })
@@ -282,7 +290,7 @@ impl Bridge {
     }
 
     pub(crate) fn is_ended(&self) -> bool {
-        *self.ended.subscribe().borrow()
+        self.reaped.borrow().is_some() || self.reaped.has_changed().is_err()
     }
 
     pub(crate) fn writer_session_root(&self) -> Option<i32> {
@@ -290,14 +298,34 @@ impl Bridge {
     }
 
     pub(crate) async fn ended(&self) {
-        let mut ended = self.ended.subscribe();
-        if *ended.borrow() {
-            return;
+        let _ = self.wait_reaped().await;
+    }
+
+    pub(crate) async fn wait_reaped(&self) -> Result<(), String> {
+        let mut reaped = self.reaped.clone();
+        let result = reaped
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "agent bridge reaper ended without a wait result".to_owned())?;
+        result.as_ref().expect("reaper published a result").clone()
+    }
+
+    /// Cancel the writer so no queued input can reach a closing slot.
+    pub(crate) async fn seal_slot_ingress(&self) {
+        let mut writer = self.writer.lock().await;
+        if let Some(task) = writer.as_mut() {
+            task.abort();
+            if let Err(error) = task.await {
+                if !error.is_cancelled() {
+                    tracing::warn!(%error, "agent bridge writer failed");
+                }
+            }
+            *writer = None;
         }
-        let _ = ended.changed().await;
     }
 
     pub(crate) async fn terminate(&self) -> Result<(), String> {
+        self.seal_slot_ingress().await;
         terminate_process_session(self.writer_session_root, self).await
     }
 }
@@ -308,113 +336,6 @@ impl Drop for Bridge {
         // process exit. Once the supervisor and every attachment release it,
         // a full journal has no possible consumer and its waiter must end.
         self.reader.abort();
-    }
-}
-
-fn spawn_reader(
-    stdout: tokio::process::ChildStdout,
-    output: tokio::sync::broadcast::Sender<Outbound>,
-    pending: Arc<Mutex<Pending>>,
-    retained_output: Arc<OutputRetention>,
-    observation: Option<Arc<Mutex<observation::NativeObservation>>>,
-    stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
-    open_diagnostics: Arc<OpenDiagnostics>,
-) -> tokio::task::AbortHandle {
-    let reader = tokio::spawn(async move {
-        let mut stdout = BufReader::new(stdout);
-        let mut chunk = [0_u8; 8 * 1024];
-        let mut frame = Vec::new();
-        let mut discarding = false;
-        loop {
-            let read = match stdout.read(&mut chunk).await {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) => {
-                    tracing::warn!(%error, "agent bridge output failed");
-                    retained_output.gap().await;
-                    break;
-                }
-            };
-            for byte in &chunk[..read] {
-                if *byte == b'\n' {
-                    if discarding {
-                        retained_output.gap().await;
-                        pending.lock().await.gap();
-                    } else {
-                        open_diagnostics.output(&frame);
-                        publish(
-                            std::mem::take(&mut frame),
-                            &output,
-                            &pending,
-                            &retained_output,
-                            &observation,
-                            stale_turn.as_deref(),
-                        )
-                        .await;
-                    }
-                    frame.clear();
-                    discarding = false;
-                } else if !discarding {
-                    if frame.len() == MAX_FRAME_BYTES {
-                        frame.clear();
-                        discarding = true;
-                    } else {
-                        frame.push(*byte);
-                    }
-                }
-            }
-        }
-        if discarding {
-            retained_output.gap().await;
-            pending.lock().await.gap();
-        } else if !frame.is_empty() {
-            if stale_turn.is_some() {
-                // A partially delivered fence cannot establish the end of output.
-                retained_output.gap().await;
-            } else {
-                open_diagnostics.output(&frame);
-                publish(
-                    frame,
-                    &output,
-                    &pending,
-                    &retained_output,
-                    &observation,
-                    None,
-                )
-                .await;
-            }
-        }
-        retained_output.finish().await;
-    });
-    reader.abort_handle()
-}
-
-async fn publish(
-    frame: Vec<u8>,
-    output: &tokio::sync::broadcast::Sender<Outbound>,
-    pending: &Arc<Mutex<Pending>>,
-    retained_output: &OutputRetention,
-    observation: &Option<Arc<Mutex<observation::NativeObservation>>>,
-    stale_turn: Option<&Mutex<Option<stale_turn::Stop>>>,
-) {
-    if let (Some(stale_turn), Some(observation)) = (stale_turn, observation) {
-        if stale_turn::observe_fence(stale_turn, retained_output, observation, &frame).await {
-            return;
-        }
-    }
-    if let Some(observation) = observation {
-        // A full output window can await an ACK. Mark the in-flight boundary
-        // instead of holding a state lock across backpressure.
-        observation.lock().await.pending_output = true;
-        retained_output.retain(&frame).await;
-        let mut observed = observation.lock().await;
-        observed.output(&frame);
-        observed.pending_output = false;
-    } else {
-        retained_output.retain(&frame).await;
-    }
-    if output.send(Outbound::Frame(frame.clone())).is_err() {
-        pending.lock().await.push(frame);
     }
 }
 

@@ -1,7 +1,168 @@
 //! Correlated ACP observations; requested identity alone is never native proof.
 use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
-use layer3_adapter::{PromptIdentity, PromptResponse, RequestPermissionRequest};
-use serde_json::Value;
+use layer3_adapter::{ConversationId, PromptIdentity, PromptResponse, RequestPermissionRequest};
+use serde_json::{json, Value};
+use std::io;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
+use tokio::sync::oneshot;
+
+use crate::bridge::{Bridge, StartupConversation};
+
+struct StartupCall {
+    id: &'static str,
+    reply: oneshot::Sender<Value>,
+}
+
+#[derive(Default)]
+pub(in crate::bridge) struct Startup {
+    started: AtomicBool,
+    pending: Mutex<Option<StartupCall>>,
+}
+
+impl Startup {
+    pub(in crate::bridge) fn take_reply(
+        &self,
+        frame: &[u8],
+    ) -> Option<(oneshot::Sender<Value>, Value)> {
+        let mut pending = self.pending.lock().expect("startup state lock poisoned");
+        let id = pending.as_ref()?.id;
+        let value: Value = serde_json::from_slice(frame).ok()?;
+        if value.get("method").is_some() || value.get("id").and_then(Value::as_str) != Some(id) {
+            return None;
+        }
+        Some((pending.take()?.reply, value))
+    }
+}
+
+impl Bridge {
+    /// Verify one native conversation before publishing this bridge. If the
+    /// future fails or is cancelled, the slot owner must finish process cleanup
+    /// and use the durable open record to decide whether another launch is safe.
+    pub(crate) async fn verify_startup(
+        &self,
+        cwd: &str,
+        conversation: StartupConversation<'_>,
+        deadline: tokio::time::Instant,
+    ) -> io::Result<ConversationId> {
+        if self.startup.started.swap(true, Ordering::AcqRel) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "native conversation startup has already been issued",
+            ));
+        }
+        let verify = async {
+            let initialized = self
+                .startup_call(
+                    deadline,
+                    "cma-runtime-initialize",
+                    "initialize",
+                    json!({
+                        "protocolVersion": 1,
+                        "clientCapabilities": {
+                            "fs": { "readTextFile": false, "writeTextFile": false },
+                            "elicitation": { "url": {} },
+                            "_meta": {
+                                "jetbrains": { "air": { "version": 1, "capabilities": ["sessionFailure"] } }
+                            }
+                        }
+                    }),
+                )
+                .await?;
+            if initialized.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
+                return Err(invalid_startup(
+                    "native initialization returned another protocol",
+                ));
+            }
+            let mut params = json!({ "cwd": cwd, "mcpServers": [] });
+            let (method, expected) = match conversation {
+                StartupConversation::New => ("session/new", None),
+                StartupConversation::Load(id) if valid_conversation_id(&id.0) => {
+                    if initialized.pointer("/agentCapabilities/loadSession")
+                        != Some(&Value::Bool(true))
+                    {
+                        return Err(invalid_startup(
+                            "native agent does not support loading a conversation",
+                        ));
+                    }
+                    params["sessionId"] = json!(id);
+                    ("session/load", Some(id))
+                }
+                StartupConversation::Load(_) => {
+                    return Err(invalid_startup("native conversation ID is invalid"));
+                }
+            };
+            let result = self
+                .startup_call(deadline, "cma-runtime-session", method, params)
+                .await?;
+            match (expected, result.get("sessionId")) {
+                (Some(id), None) => Ok(id.clone()),
+                (Some(id), Some(value)) if value.as_str() == Some(id.0.as_ref()) => Ok(id.clone()),
+                (None, Some(Value::String(id))) if valid_conversation_id(id) => {
+                    Ok(ConversationId::new(id.as_str()))
+                }
+                _ => Err(invalid_startup(
+                    "native startup returned a different or missing conversation",
+                )),
+            }
+        };
+        let verified = tokio::select! {
+            biased;
+            _ = self.ended() => Err(io::Error::new(io::ErrorKind::BrokenPipe, "native process exited during startup")),
+            result = tokio::time::timeout_at(deadline, verify) => {
+                result.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "native conversation startup timed out"))?
+            }
+        }?;
+        self.retained_output.bind_conversation(verified.clone());
+        Ok(verified)
+    }
+
+    async fn startup_call(
+        &self,
+        deadline: tokio::time::Instant,
+        id: &'static str,
+        method: &str,
+        params: Value,
+    ) -> io::Result<Value> {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        let (reply, receiver) = oneshot::channel();
+        let frame = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0", "id": id, "method": method, "params": params
+        }))?;
+        self.startup
+            .pending
+            .lock()
+            .expect("startup state lock poisoned")
+            .replace(StartupCall { id, reply });
+        if !self.send_input(frame, None).await {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "native startup input was closed",
+            ));
+        }
+        let mut response = receiver.await.map_err(|_| {
+            io::Error::new(io::ErrorKind::BrokenPipe, "native startup reply was lost")
+        })?;
+        if response.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || response.get("error").is_some()
+        {
+            return Err(invalid_startup("native startup was refused"));
+        }
+        let result = response["result"].take();
+        if !result.is_object() {
+            return Err(invalid_startup("native startup returned no result"));
+        }
+        Ok(result)
+    }
+}
+
+fn invalid_startup(detail: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, detail)
+}
 
 #[derive(Default)]
 pub(in crate::bridge) struct NativeObservation {
@@ -247,7 +408,11 @@ fn session(value: &Value) -> Option<&str> {
     value
         .pointer("/params/sessionId")
         .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+        .filter(|id| valid_conversation_id(id))
+}
+
+fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 1_024 && !id.chars().any(char::is_control)
 }
 
 #[cfg(test)]
