@@ -1,19 +1,29 @@
 use super::*;
-use crate::store::ledger_census::{observe, Member, Request};
+use crate::store::ledger_census::{Member, Request, observe};
 use layer2_core::sandbox::ledger_census::LedgerFailureCause;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 fn fixture() -> (Sandbox, Workspace, Worktree, Agent) {
     let parent = sandbox("sbx_census");
     let mut workspace = workspace(&parent, "wks_atomic", "project");
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work.step = WorkspaceWorkStep::None;
+    workspace.work = WorkspaceWorkState::settled(NOW.into());
     let (worktree, mut agent) = worktree_and_agent(&parent.id);
     agent.status = AgentStatus::Failed;
     agent.failure = Some(TypedFailure {
         class: "adapter".into(),
         detail: "runtime mutation journal contains too many entries".into(),
     });
-    agent.work.step = AgentWorkStep::RemoveWorktree;
+    agent.work = AgentWorkState::settled(NOW.into());
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("delete:{}", agent.id),
+        MajorOpKind::DeleteAgent,
+        "fixture-census".into(),
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+    )
+    .unwrap();
+    agent.hydrate_operation_lease(Some(lease));
     (parent, workspace, worktree, agent)
 }
 
@@ -59,9 +69,11 @@ fn ledger_census_classifies_cause_and_parent_without_granting_recovery() {
         assert_eq!(result.filesystem_evidence, "not_observed");
         assert_eq!(result.provider_effects, "absence_not_proven");
         assert!(result.preserve.contains(&"complete_home_backup".into()));
-        assert!(result
-            .preserve
-            .contains(&"pending_cleanup_intent_and_receipts_hold_before_restart".into()));
+        assert!(
+            result
+                .preserve
+                .contains(&"pending_cleanup_intent_and_receipts_hold_before_restart".into())
+        );
     }
 }
 
@@ -73,9 +85,11 @@ fn ledger_census_preserves_conversation_inputs_and_unknown_effects() {
     agent.work.attempts = 1;
     let result = agent.ledger_census(&parent, &workspace, &worktree).unwrap();
     assert!(result.conversation_present && result.attempted_or_recorded_work);
-    assert!(result
-        .preserve
-        .contains(&"native_conversation_and_input_state_no_automatic_replay".into()));
+    assert!(
+        result
+            .preserve
+            .contains(&"native_conversation_and_input_state_no_automatic_replay".into())
+    );
     assert_eq!(
         result.recovery_route,
         "qualified_recovery_assessment_required"
@@ -113,9 +127,11 @@ fn ledger_census_retains_terminal_input_history_without_claiming_pending_work() 
         agent.conversation.last_seq = 1;
         let assessment = agent.ledger_census(&parent, &workspace, &worktree).unwrap();
         assert!(assessment.input_state_present);
-        assert!(assessment
-            .preserve
-            .contains(&"native_conversation_and_input_state_no_automatic_replay".into()));
+        assert!(
+            assessment
+                .preserve
+                .contains(&"native_conversation_and_input_state_no_automatic_replay".into())
+        );
         assert!(!assessment.recovery_authorized);
         let encoded = serde_json::to_string(&assessment).unwrap();
         assert!(!encoded.contains("active_or_queued_input"));
@@ -126,6 +142,11 @@ fn ledger_census_retains_terminal_input_history_without_claiming_pending_work() 
 
 fn documents() -> (Request, Vec<(&'static str, Document)>) {
     let (parent, workspace, worktree, agent) = fixture();
+    let mut agent_row = crate::store::agents::agent_document(&agent).unwrap();
+    agent_row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(agent.operation_lease().unwrap()).unwrap(),
+    );
     (
         request(&agent),
         vec![
@@ -141,10 +162,7 @@ fn documents() -> (Request, Vec<(&'static str, Document)>) {
                 WORKTREES,
                 crate::store::worktrees::worktree_document(&worktree).unwrap(),
             ),
-            (
-                AGENTS,
-                crate::store::agents::agent_document(&agent).unwrap(),
-            ),
+            (AGENTS, agent_row),
         ],
     )
 }
