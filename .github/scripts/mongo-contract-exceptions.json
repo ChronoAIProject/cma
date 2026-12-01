@@ -123,6 +123,10 @@
     "kind": "fixture",
     "reason": "Requires authenticated disposable service Mongo fixture; selected by authenticated-mongo-contract.sh am."
   },
+  "store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows": {
+    "kind": "fixture",
+    "reason": "Requires the authenticated migration operator and writer roles. Selected by authenticated-mongo-contract.sh am."
+  },
   "store::migrations::tests::segments_runtime::canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work": {
     "kind": "fixture",
     "reason": "Requires authenticated disposable service Mongo fixture."
