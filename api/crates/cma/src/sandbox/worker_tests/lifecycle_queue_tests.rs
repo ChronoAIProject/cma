@@ -271,7 +271,7 @@ mod b3_mongo_contracts {
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
         let database = format!("b3_pause_absence_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
+        let (active, operation, live, terminal_agents) = store.admit_retained_pause_fixture().await;
         let adapter = Arc::new(RetainedRuntimeObservation::default());
         let worker = retained_worker(store.clone(), adapter.clone()).await;
         let paused = worker.execute_retained_pause(&store, &operation);
@@ -296,6 +296,16 @@ mod b3_mongo_contracts {
         assert!(paused.runtime.is_none());
         assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
         assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+        let parked = store.get_agent(&live.id).await.unwrap().unwrap();
+        assert_eq!(parked.status, AgentStatus::Paused);
+        assert_eq!(
+            parked.conversation.conversation_id,
+            live.conversation.conversation_id
+        );
+        assert_eq!(
+            parked.conversation.runtime_generation,
+            live.conversation.runtime_generation
+        );
         for agent in terminal_agents {
             assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
         }
@@ -314,7 +324,7 @@ mod b3_mongo_contracts {
         let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let database = format!("b3_pause_cancel_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
+        let (active, operation, live, terminal_agents) = store.admit_retained_pause_fixture().await;
         let adapter = Arc::new(RetainedRuntimeObservation::default());
         {
             let worker = retained_worker(store.clone(), adapter.clone()).await;
@@ -337,6 +347,8 @@ mod b3_mongo_contracts {
         let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let readback = Arc::new(MongoSandboxStore::open(&peer, &database).await.unwrap());
         let current = readback.get_sandbox(&active.id).await.unwrap().unwrap();
+        let parked = readback.get_agent(&live.id).await.unwrap().unwrap();
+        assert_eq!(parked.status, AgentStatus::Paused);
         let rollback = readback
             .read_admitted_sandbox_operation(
                 &active.id,
@@ -377,6 +389,20 @@ mod b3_mongo_contracts {
         assert_eq!(restored.status, SandboxStatus::Active);
         assert_eq!(restored.runtime, active.runtime);
         assert_eq!(restored.lifecycle.home, active.lifecycle.home);
+        let ready = readback.get_agent(&live.id).await.unwrap().unwrap();
+        assert_eq!(ready.status, AgentStatus::Ready);
+        assert_eq!(
+            ready.conversation.conversation_id,
+            live.conversation.conversation_id
+        );
+        assert_eq!(
+            ready.conversation.runtime_generation,
+            live.conversation.runtime_generation
+        );
+        assert_eq!(
+            ready.conversation.last_seq,
+            parked.conversation.last_seq + 1
+        );
         for agent in terminal_agents {
             assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
         }

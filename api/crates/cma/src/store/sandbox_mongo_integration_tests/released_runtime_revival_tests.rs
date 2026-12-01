@@ -32,15 +32,17 @@ impl MongoSandboxStore {
     ) -> (
         layer2_core::sandbox::Sandbox,
         crate::sandbox::worker::fenced_timeout::OperationContext,
+        layer2_core::sandbox::Agent,
         Vec<layer2_core::sandbox::Agent>,
     ) {
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
         use crate::store::sandbox_controls::atomic_pause_revive::{
             RetainedPause, RetainedPauseCause,
         };
         use crate::store::sandbox_maintenance::mongo_integration_tests::{
             insert_agent, ready_agent,
         };
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
         use layer2_core::sandbox::store::SandboxStore;
         use layer2_core::sandbox::{AgentStatus, AgentStopReason};
@@ -48,6 +50,8 @@ impl MongoSandboxStore {
         let active = retained_sandbox("sandbox-retained-pause");
         self.create_sandbox(active.clone()).await.unwrap();
         let at = layer2_core::now_rfc3339();
+        let live = ready_agent(&active, "agt_paused_sandbox_live");
+        insert_agent(self, &live, &at).await;
         let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
         stopped
             .transition(
@@ -72,10 +76,10 @@ impl MongoSandboxStore {
             insert_agent(self, agent, &at).await;
         }
         let mut session = self.client.start_session().await.unwrap();
-        start_transaction(&mut session).await.unwrap();
-        match self
-            .stage_retained_pause(
-                &mut session,
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        let session = match self
+            .stage_retained_pause_with_agents(
+                scope,
                 &active,
                 RetainedPause {
                     operation_id: "fixture-pause",
@@ -88,12 +92,12 @@ impl MongoSandboxStore {
             )
             .await
         {
-            Ok(_) => {}
+            Ok((session, _, _)) => session,
             Err(ApplyError::Domain(error)) => panic!("Pause admission: {error}"),
             Err(ApplyError::Driver(error)) => panic!("Pause admission: {error}"),
-        }
+        };
         assert!(matches!(
-            commit_transaction(&mut session).await,
+            commit_transaction(session).await,
             CommitOutcome::Committed
         ));
         let operation = self
@@ -104,7 +108,7 @@ impl MongoSandboxStore {
             .await
             .unwrap()
             .unwrap();
-        (active, operation, terminal_agents)
+        (active, operation, live, terminal_agents)
     }
 
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
