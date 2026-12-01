@@ -362,8 +362,8 @@ impl SandboxUnpublishedRecoverySnapshot {
             if !workspace_ids.insert(&workspace.id)
                 || workspace.sandbox_id != self.sandbox.id
                 || workspace.owner != self.sandbox.owner
-                || !(workspace.work.is_settled()
-                    || (self.agents.is_empty() && workspace.work.is_unclaimed_initial_prepare()))
+                || !(workspace.work_is_settled()
+                    || (self.agents.is_empty() && workspace.is_unclaimed_initial_prepare()))
             {
                 return Err(refused());
             }
@@ -409,7 +409,7 @@ impl SandboxUnpublishedRecoveryProof {
             || (snapshot
                 .workspaces
                 .iter()
-                .any(|workspace| !workspace.work.is_settled())
+                .any(|workspace| !workspace.work_is_settled())
                 && !self.runtime_process_absent)
         {
             return Err(refused());

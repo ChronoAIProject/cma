@@ -5,8 +5,8 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     AgentMessageAssembly, AgentOperationIntent, AgentOperationRecord, AgentStopReason,
-    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxModelError,
-    SandboxPausePhase, Worktree, WorktreeStatus,
+    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxLifecycleOperation,
+    SandboxModelError, SandboxPausePhase, Worktree, WorktreeStatus,
 };
 
 const HOLDER: &str = "deleted-history-update";

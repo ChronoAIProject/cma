@@ -218,7 +218,7 @@ fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -244,8 +244,7 @@ fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending
     removing.workspaces[0].status = WorkspaceStatus::Removing;
     assert!(removing.validate().is_err());
     held.workspaces[0]
-        .work
-        .claim(HOLDER.into(), NOW, END.into())
+        .claim_work(HOLDER.into(), NOW, END.into())
         .unwrap();
     assert!(held.validate().is_err());
 }
