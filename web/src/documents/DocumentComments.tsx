@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Alert } from '../ui/Alert';
-import { presenceAttributes } from '../ui/Presence';
+import { presenceAttributes, usePresence } from '../ui/Presence';
 
 export function DocumentComments({
   client,
-  exiting = false,
+  open,
+  opener,
   document,
   viewer,
   shareToken,
@@ -16,7 +17,8 @@ export function DocumentComments({
   onClose,
 }: {
   readonly client: DocumentsClient;
-  readonly exiting?: boolean;
+  readonly open: boolean;
+  readonly opener: RefObject<HTMLButtonElement | null>;
   readonly document: DocumentView;
   readonly viewer: string;
   readonly shareToken?: string;
@@ -25,7 +27,8 @@ export function DocumentComments({
 }) {
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
-  const [error, setError] = useState<string>();
+  const [readError, setReadError] = useState<string>();
+  const [postError, setPostError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -33,8 +36,33 @@ export function DocumentComments({
   const [next, setNext] = useState<string | null>(null);
   const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
   const request = useRef<AbortController | undefined>(undefined);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
+  const focusAfterPost = useRef(false);
+  const { present, exiting } = usePresence(open);
+  const [previousOpen, setPreviousOpen] = useState(open);
+  // Reopen on the latest comments while preserving the composer and any retry intent.
+  if (previousOpen !== open) {
+    setPreviousOpen(open);
+    if (open) {
+      setComments([]);
+      setCursor(undefined);
+      setNext(null);
+      setLoading(true);
+      setReadError(undefined);
+    }
+  }
+  const body = text.trim();
+  const tooLong = new TextEncoder().encode(body).length > 8192;
+  const canPost = !busy && body.length > 0 && !tooLong;
+  useLayoutEffect(() => {
+    if (!focusAfterPost.current) return;
+    focusAfterPost.current = false;
+    if (open && submit.current?.matches(':focus')) composer.current?.focus();
+  }, [busy, open]);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
+    if (!open) return;
     const read = new AbortController();
     void client
       .comments(document.id, { shareToken, cursor, signal: read.signal })
@@ -50,36 +78,30 @@ export function DocumentComments({
               : page.items,
           );
           setNext(page.next);
-          setError(undefined);
+          setReadError(undefined);
         },
         (cause) => {
           if (!read.signal.aborted)
-            setError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
+            setReadError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
         },
       )
       .finally(() => {
         if (!read.signal.aborted) setLoading(false);
       });
     return () => read.abort();
-  }, [client, document.id, shareToken, cursor, reload]);
+  }, [client, document.id, shareToken, cursor, reload, open]);
   const post = async () => {
-    if (
-      request.current ||
-      document.access === 'read' ||
-      !text.trim() ||
-      new TextEncoder().encode(text.trim()).length > 8192
-    )
-      return;
+    if (!open || request.current || document.access === 'read' || !canPost) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
-      text: text.trim(),
+      text: body,
       revision: document.source_revision,
     };
     const mutation = new AbortController();
     request.current = mutation;
     setBusy(true);
     setIntent(retained);
-    setError(undefined);
+    setPostError(undefined);
     try {
       const value = await client.comment(
         document.id,
@@ -89,6 +111,7 @@ export function DocumentComments({
       if (mutation.signal.aborted) return;
       onUpdated(value.document);
       setIntent(undefined);
+      focusAfterPost.current = true;
       setText('');
       setCursor(undefined);
       setReload((value) => value + 1);
@@ -96,7 +119,7 @@ export function DocumentComments({
       if (!mutation.signal.aborted) {
         if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
           setIntent(undefined);
-        setError(
+        setPostError(
           cause instanceof Error
             ? cause.message
             : 'Comment could not be confirmed. Retry the same request.',
@@ -107,6 +130,7 @@ export function DocumentComments({
       if (!mutation.signal.aborted) setBusy(false);
     }
   };
+  if (!present) return null;
   return (
     <aside
       className="document-comments"
@@ -120,7 +144,10 @@ export function DocumentComments({
           variant="ghost"
           icon={<IconCloseOutline16 />}
           aria-label="Close comments"
-          onClick={onClose}
+          onClick={() => {
+            opener.current?.focus();
+            onClose();
+          }}
         />
       </header>
       <div className="document-comments__list">
@@ -146,7 +173,7 @@ export function DocumentComments({
             More comments
           </Button>
         ) : null}
-        {error ? (
+        {readError ? (
           <Alert
             tone="error"
             actions={
@@ -155,7 +182,7 @@ export function DocumentComments({
               </Button>
             }
           >
-            {error}
+            {readError}
           </Alert>
         ) : null}
       </div>
@@ -169,22 +196,24 @@ export function DocumentComments({
             void post();
           }}
         >
+          {postError ? <Alert tone="error">{postError}</Alert> : null}
           <textarea
+            ref={composer}
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
             maxLength={4000}
-            disabled={busy || intent !== undefined}
+            readOnly={busy || intent !== undefined}
             onChange={(event) => setText(event.target.value)}
           />
-          {new TextEncoder().encode(text.trim()).length > 8192 ? (
-            <p role="alert">Keep your comment within 8 KiB.</p>
-          ) : null}
+          {tooLong ? <p role="alert">Keep your comment within 8 KiB.</p> : null}
           <Button
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !text.trim() || new TextEncoder().encode(text.trim()).length > 8192}
+            ref={submit}
+            aria-disabled={!canPost}
+            tabIndex={canPost ? undefined : -1}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>

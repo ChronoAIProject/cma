@@ -7,7 +7,6 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
-import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
 import { DocumentDeletion } from './DocumentDeletion';
@@ -49,7 +48,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [markdown, setMarkdown] = useState('');
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [preview, setPreview] = useState(false);
-  const commentsPresence = usePresence(commentsOpen);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -57,6 +55,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [intent, setIntent] = useState<DocumentSaveIntent>();
   const loadRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef<AbortController | undefined>(undefined);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const focusReloadAfterExport = useRef(false);
@@ -306,6 +305,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               ) : null}
               <Button
                 size="sm"
+                ref={commentsButton}
                 aria-expanded={commentsOpen}
                 onClick={() => setCommentsOpen(!commentsOpen)}
               >
@@ -445,10 +445,11 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               </div>
             )}
           </div>
-          {loaded && commentsPresence.present ? (
+          {loaded ? (
             <DocumentComments
               client={client}
-              exiting={commentsPresence.exiting}
+              open={commentsOpen}
+              opener={commentsButton}
               document={loaded.document}
               viewer={viewer}
               shareToken={shareToken}
