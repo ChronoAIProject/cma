@@ -30,10 +30,6 @@ pub(in crate::store) async fn observe_owner_stop_receipt(
     }))
 }
 
-pub(in crate::store) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
-    read_owner_stop_acknowledgement(row, agent).is_ok_and(|receipt| receipt.is_some())
-}
-
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OwnerStopAcknowledgement {
@@ -229,7 +225,8 @@ impl MongoSandboxStore {
     }
 }
 
-fn read_owner_stop_acknowledgement(
+/// Qualify the Stop acknowledgement from the snapshot used for Restart admission.
+pub(in crate::store) fn read_owner_stop_acknowledgement(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
