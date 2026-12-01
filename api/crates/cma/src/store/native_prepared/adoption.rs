@@ -114,6 +114,12 @@ pub(in crate::store) async fn completed_workspace(
     workspace: &Workspace,
 ) -> Result<Option<layer2_core::sandbox::store::WorkspacePreparationCompletion>, SandboxStoreError>
 {
+    use crate::store::work_claim_authority::workspace_claim;
+    use crate::store::workspace_admission::commit::live_workspace_operation_claim;
+
+    if workspace.status != WorkspaceStatus::Preparing || workspace.work.lease.is_none() {
+        return Ok(None);
+    }
     // Coherent current ownership/lease snapshot before the worker's fresh runtime observation.
     let mut session = store
         .client
@@ -138,7 +144,14 @@ pub(in crate::store) async fn completed_workspace(
     }
     let Some(child) = store
         .workspaces
-        .find_one(doc! {"_id":workspace.id.as_str()})
+        .find_one(doc! {"$and": [
+            workspace_claim(workspace)?,
+            {
+                "status": "preparing",
+                "op_lease.phase": "executing",
+                "$expr": live_workspace_operation_claim(),
+            },
+        ]})
         .session(&mut session)
         .await
         .map_err(unavailable)?
@@ -146,9 +159,7 @@ pub(in crate::store) async fn completed_workspace(
         return Ok(None);
     };
     let current = super::super::workspaces::read_workspace(&child)?;
-    if current.operation_lease() != workspace.operation_lease()
-        || !crate::store::work_lease_update::workspace_matches(Some(&current), workspace)
-    {
+    if !crate::store::work_lease_update::workspace_matches(Some(&current), workspace) {
         return Ok(None);
     }
     let Some(record) = claimed(store, sandbox, &mut session).await? else {
@@ -210,9 +221,7 @@ pub(super) fn workspace_completion(
         || workspace.source != layer2_core::sandbox::WorkspaceSource::Empty
         || workspace.work.execution != Some(record.payload.plan.execution)
         || workspace.status != WorkspaceStatus::Preparing
-        || workspace.operation_lease().is_none_or(|lease| {
-            lease.op_kind != MajorOpKind::CreateWorkspace || lease.phase != OpExecPhase::Executing
-        })
+        || workspace.work.lease.is_none()
         || workspace
             .resolved_commit
             .as_ref()
