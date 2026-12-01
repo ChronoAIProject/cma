@@ -176,6 +176,8 @@ impl Supervisor {
             Ok(Ok(conversation)) => conversation,
             Ok(Err(refusal)) => return Ok(Err(refusal)),
             Err(error) if !error.retryable => {
+                let mut binding = binding;
+                binding.writer = None;
                 match self
                     .trash_slot_artifacts(permit, &request.rt_op_id, binding)
                     .await?
