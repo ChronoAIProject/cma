@@ -91,11 +91,22 @@ fn census_summary_contains_only_counts_and_hashes() {
 fn census_summary_counts_joint_cohorts_without_losing_unknown_or_changed_members() {
     use crate::store::{agent_access_fixtures, sandbox_maintenance::mongo_integration_tests};
     use layer2_core::sandbox::ledger_census::LedgerFailureCause;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{AgentStatus, SandboxStatus, Worktree, WorktreeStatus};
     let parent = agent_access_fixtures::sandbox("census");
     let workspace = agent_access_fixtures::workspace(&parent, "census");
     let mut agent = mongo_integration_tests::ready_agent(&parent, "agt_census");
     agent.workspace_id = workspace.id.clone();
+    agent.status = AgentStatus::Deleting;
+    let lease = ActiveOpLease::successor(
+        None,
+        "census-delete".into(),
+        MajorOpKind::DeleteAgent,
+        "census-member".into(),
+        100,
+    )
+    .unwrap();
+    agent.hydrate_operation_lease(Some(lease));
     let tree = Worktree {
         id: agent.worktree_id.clone(),
         workspace_id: workspace.id.clone(),
@@ -110,19 +121,25 @@ fn census_summary_counts_joint_cohorts_without_losing_unknown_or_changed_members
         revision: 1,
     };
     let mut assessment = agent.ledger_census(&parent, &workspace, &tree).unwrap();
+    assert_eq!(
+        assessment.scheduled_operation,
+        Some(MajorOpKind::DeleteAgent)
+    );
+    assert!(assessment.cleanup_scheduled);
+    assert!(assessment.preserve.iter().any(
+        |requirement| requirement == "pending_cleanup_intent_and_receipts_hold_before_restart"
+    ));
     assessment.cause = LedgerFailureCause::JournalLifetimeBound;
-    assessment.agent_state = AgentStatus::Failed;
     assessment.parent_state = SandboxStatus::Retiring;
     assessment.agent_revision = 11111;
     assessment.parent_revision = 22222;
-    assessment.cleanup_scheduled = true;
     assessment.cleanup_debt = 1;
     assessment.input_state_present = true;
     assessment.runtime_generation = Some(33333);
-    assessment.recovery_route = "owner_disposition_then_supported_workload_migration".into();
     let mut changed = assessment.clone();
     changed.agent_state = AgentStatus::Deleted;
     changed.parent_state = SandboxStatus::Active;
+    changed.scheduled_operation = None;
     changed.cleanup_scheduled = false;
     changed.recovery_route = "changed_agent_state_requires_reclassification".into();
     let census = Census {
@@ -160,6 +177,7 @@ fn census_summary_counts_joint_cohorts_without_losing_unknown_or_changed_members
     assert_eq!(result["assessed"], 3);
     assert_eq!(result["unknown"], 1);
     assert_eq!(result["parent_states"]["retiring"], 2);
+    assert_eq!(result["agent_states"]["deleting"], 2);
     assert_eq!(result["agent_states"]["deleted"], 1);
     assert_eq!(result["cohorts"].as_array().unwrap().len(), 2);
     assert_eq!(
