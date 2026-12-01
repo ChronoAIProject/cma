@@ -13,9 +13,7 @@ use layer2_core::sandbox::{
 };
 
 fn successor(sandbox: &Sandbox, id: &str, kind: MajorOpKind, at: &str) -> ActiveOpLease {
-    let at_ms = chrono::DateTime::parse_from_rfc3339(at)
-        .unwrap()
-        .timestamp_millis();
+    let at_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
     ActiveOpLease::successor(
         sandbox.operation_lease(),
         id.into(),

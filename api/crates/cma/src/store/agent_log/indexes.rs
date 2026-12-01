@@ -13,7 +13,7 @@ pub(in crate::store) fn agent_log_indexes() -> Vec<IndexModel> {
                     .build(),
             )
             .build(),
-        cma_service_migrations::lifecycle_v2::agent_log_sequence_index(),
+        cma_service_migrations::atomic_lifecycle::agent_log_sequence_index(),
     ]
 }
 

@@ -218,9 +218,12 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         mutation: AgentWorkMutation,
         observed: layer2_core::sandbox::store::PreparedAgentOpenContext,
+        proof: &AgentStartupReady,
     ) -> Result<bool, SandboxStoreError> {
-        super::agent_worker_transaction::commit_prepared_agent_open_ready(self, mutation, observed)
-            .await
+        super::agent_worker_transaction::commit_prepared_agent_open_ready(
+            self, mutation, observed, proof,
+        )
+        .await
     }
 
     async fn live_agent_connections(
