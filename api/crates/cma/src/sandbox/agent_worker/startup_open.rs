@@ -25,14 +25,24 @@ use super::support::{
 };
 use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::store::MongoSandboxStore;
 
 const UPDATE_BUFFER: usize = 256;
 
-struct ScopedConnections(Weak<AgentWorker>);
+struct ScopedConnections {
+    worker: Weak<AgentWorker>,
+    store: Arc<MongoSandboxStore>,
+}
 
 impl AgentWorker {
-    pub(crate) fn scoped_connections(self: &Arc<Self>) -> Arc<dyn ScopedAgentConnections> {
-        Arc::new(ScopedConnections(Arc::downgrade(self)))
+    pub(crate) fn scoped_connections(
+        self: &Arc<Self>,
+        store: Arc<MongoSandboxStore>,
+    ) -> Arc<dyn ScopedAgentConnections> {
+        Arc::new(ScopedConnections {
+            worker: Arc::downgrade(self),
+            store,
+        })
     }
 }
 
@@ -43,7 +53,7 @@ impl ScopedAgentConnections for ScopedConnections {
         scope: &WorkScope<'_>,
         now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
-        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
         worker.reconcile_scoped_connections(scope, now).await
     }
 
@@ -53,7 +63,7 @@ impl ScopedAgentConnections for ScopedConnections {
         now: SystemTime,
         sweep: &mut ConnectionSweep,
     ) -> Result<bool, SandboxStoreError> {
-        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
         worker
             .reconcile_scoped_connection_slice(scope, now, sweep)
             .await
@@ -64,7 +74,7 @@ impl ScopedAgentConnections for ScopedConnections {
         claim: &AgentOperationClaim,
         receipt: &AgentStartupReady,
     ) -> Result<(), SandboxStoreError> {
-        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
         let startup = claim
             .startup
             .as_deref()
@@ -76,13 +86,13 @@ impl ScopedAgentConnections for ScopedConnections {
                     && authority.is_current()
             })
             .ok_or(SandboxStoreError::Conflict)?;
-        let store = worker.dependencies.store.as_ref();
         authority
             .check()
             .await
             .map_err(|_| SandboxStoreError::Conflict)?;
-        let observed = store
-            .startup_attachment(startup, receipt)
+        let observed = self
+            .store
+            .read_runtime_attachment(&authority.token, Some((startup, receipt)))
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
         let target = LiveAgentTarget {
@@ -97,17 +107,18 @@ impl ScopedAgentConnections for ScopedConnections {
         if !registry.owned_target_is_recording(&target, &authority.token) {
             let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
             let channel = worker
-                .reconnect_startup(&authority, &observed, receipt, updates)
+                .reconnect_startup(&authority, &observed, updates)
                 .await?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict);
             }
-            let current = store
-                .startup_attachment(startup, receipt)
+            let current = self
+                .store
+                .read_runtime_attachment(&authority.token, Some((startup, receipt)))
                 .await?
                 .ok_or(SandboxStoreError::Conflict)?;
             if !authority.is_current()
-                || current.stream_id != observed.stream_id
+                || current.attachment != observed.attachment
                 || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
             {
                 return Err(SandboxStoreError::Conflict);

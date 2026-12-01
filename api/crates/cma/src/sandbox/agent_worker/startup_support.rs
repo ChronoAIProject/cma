@@ -81,20 +81,14 @@ impl super::AgentWorker {
     pub(super) async fn reconnect_startup(
         &self,
         authority: &layer2_core::agent_ownership::Authority,
-        observed: &layer2_core::sandbox::store::AgentStartupAttachment,
-        receipt: &layer2_core::sandbox::store::AgentStartupReady,
+        observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> Result<layer3_adapter::ConversationChannel, layer2_core::sandbox::store::SandboxStoreError>
     {
         use layer2_core::sandbox::store::SandboxStoreError;
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
-        let boot_id = observed
-            .sandbox
-            .runtime
-            .as_ref()
-            .and_then(|binding| binding.boot_id.clone())
-            .ok_or(SandboxStoreError::Conflict)?;
+        let receipt = &observed.attachment;
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
         offered
@@ -111,25 +105,28 @@ impl super::AgentWorker {
         )
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        if runtime.as_str() != receipt.runtime_id {
+            return Err(SandboxStoreError::Conflict);
+        }
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
         let identity = HostedAttachmentIdentity {
             runtime: runtime.clone(),
             slot: options.slot.clone(),
             authority_fence: receipt.authority_fence,
-            boot_id,
-            rt_op_id: receipt.effect_key.clone(),
+            boot_id: receipt.boot_id.clone(),
+            rt_op_id: receipt.rt_op_id.clone(),
             conversation_id: layer3_adapter::ConversationId::new(receipt.conversation_id.as_str()),
-            stream_id: observed.stream_id,
+            stream_id: receipt.stream_id,
         };
         let request = AgentOpenRequest::new(
-            &receipt.effect_key,
+            &receipt.rt_op_id,
             options,
             Some(receipt.conversation_id.clone()),
         );
         let prompt = observed.agent.conversation.active_turn.map(|turn| {
             layer3_adapter::PromptIdentity::new(
                 &receipt.conversation_id,
-                receipt.runtime_generation,
+                receipt.conversation_generation,
                 turn,
             )
         });

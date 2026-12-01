@@ -278,7 +278,7 @@ pub(super) mod scoped_startup {
                     skills,
                     registry: harness.registry.clone(),
                     updates: harness.updates.clone(),
-                    operations: AgentOperationService::new(store, harness.registry.clone()),
+                    operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
                 },
                 AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
                     .with_ownership(Some(coordinator.clone()))
@@ -289,7 +289,7 @@ pub(super) mod scoped_startup {
                 .install_scoped_operations(
                     ScopedAgentOperations {
                         controls: Arc::new(StartupOnly),
-                        connections: harness.worker.scoped_connections(),
+                        connections: harness.worker.scoped_connections(store),
                     },
                     AgentStartupWrites::new(
                         client,
