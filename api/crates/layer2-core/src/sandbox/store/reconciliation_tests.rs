@@ -98,10 +98,9 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         );
 
         let mut external_debt = pending.clone();
-        // A persisted historical command debt is an external obligation, even
-        // when the native runtime itself is gone.
+        // Unsettled process closure remains an external obligation until finality is proved.
         external_debt.work.cleanup_debt.push(serde_json::from_value(serde_json::json!({
-            "step": "dispatch_first_message", "operation_id": "first-msg", "request_sha256": "c".repeat(64),
+            "step": "close_process", "operation_id": "close-process", "request_sha256": "c".repeat(64),
         })).unwrap());
         assert_eq!(
             precheck_agent_recovery(&parent, &external_debt, &request).unwrap(),
