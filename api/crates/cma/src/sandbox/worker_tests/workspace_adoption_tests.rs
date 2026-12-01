@@ -4,7 +4,7 @@ use crate::sandbox::workspace_worker::{
     WorkspaceWorkerDependencies,
 };
 use layer2_core::sandbox::store::{WorkspaceStore as _, WorkspaceWorkerStore as _};
-use layer2_core::sandbox::{SandboxHome, WorkspaceService, WorkspaceStatus, WorkspaceWorkStep};
+use layer2_core::sandbox::{SandboxHome, WorkspaceService, WorkspaceStatus};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
@@ -311,9 +311,22 @@ async fn durable_provisioner_keeps_each_effect_proof_and_removes_only_outer_adop
         .unwrap();
     assert_eq!(fixture.probe.events.snapshot(), ["adopt", "initialize"]);
     let parent = fixture.harness.stored(&fixture.parent.id).await;
-    assert_eq!(parent.work.step, SandboxWorkStep::Activate);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
+    assert_eq!(parent.operation_lease(), fixture.parent.operation_lease());
     let child = fixture.child().await;
     assert_eq!(child.status, WorkspaceStatus::Ready);
+    assert!(child.work.is_settled());
+    let events = fixture
+        .harness
+        .store
+        .sandbox_events(&parent.id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(
+        &event.kind,
+        SandboxEventKind::WorkspaceReady { workspace_id, resolved_commit }
+            if workspace_id == &child.id && Some(resolved_commit) == child.resolved_commit.as_ref()
+    )).count(), 1);
     let requests = fixture.harness.backend.workspace_recovery_requests();
     let [(_, HostedMutation::InitializeWorkspace(initialize))] = requests.as_slice() else {
         panic!("expected exactly one Workspace initialization");
@@ -450,7 +463,15 @@ async fn adoption_failures_keep_parent_categories_and_prevent_workspace_effects(
             }
             None => {
                 assert_eq!(parent.status, SandboxStatus::Provisioning);
-                assert_eq!(parent.work.step, SandboxWorkStep::CreateProfileWorkspace(0));
+                assert_eq!(parent.operation_lease(), fixture.parent.operation_lease());
+                assert!(fixture
+                    .harness
+                    .store
+                    .list_workspaces(&parent.id, &Default::default())
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty());
                 assert_eq!(parent.work.attempts, 1);
             }
         }
@@ -485,12 +506,14 @@ async fn authority_changes_after_initialize_refuse_child_and_parent_publication(
             "{change:?}"
         );
         let parent = fixture.harness.stored(&fixture.parent.id).await;
-        assert_ne!(parent.work.step, SandboxWorkStep::Activate, "{change:?}");
+        assert_ne!(parent.status, SandboxStatus::Active, "{change:?}");
         let child = fixture.child().await;
         assert_ne!(child.status, WorkspaceStatus::Ready, "{change:?}");
         if matches!(change, AuthorityChange::WorkspaceLease) {
             assert_eq!(child.work.lease.as_ref().unwrap().holder, "successor");
-            assert_eq!(child.work.step, WorkspaceWorkStep::Prepare);
+            assert_eq!(child.status, WorkspaceStatus::Preparing);
+            assert!(child.resolved_commit.is_none());
+            assert!(!child.work.is_settled());
         }
     }
 }

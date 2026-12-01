@@ -74,7 +74,6 @@ impl SandboxWorker {
 
 fn same_provisioning(observed: &Sandbox, current: &Sandbox, at: SystemTime) -> bool {
     current.status == SandboxStatus::Provisioning
-        && current.work.step == SandboxWorkStep::ProvisionRuntime
         && matches!((&observed.work.lease, &current.work.lease),
             (Some(old), Some(new)) if new.holder == old.holder
                 && new.fence == old.fence && new.expires_at > rfc3339_at(at))
@@ -97,12 +96,7 @@ fn same_provisioning(observed: &Sandbox, current: &Sandbox, at: SystemTime) -> b
         && current.lifecycle.runtime_migration_admission
             == observed.lifecycle.runtime_migration_admission
         && current.lifecycle.suspended_runtime == observed.lifecycle.suspended_runtime
-        && current
-            .operation_lease()
-            .map(|lease| (lease.op_id.as_str(), lease.op_fence, lease.phase))
-            == observed
-                .operation_lease()
-                .map(|lease| (lease.op_id.as_str(), lease.op_fence, lease.phase))
+        && current.operation_lease() == observed.operation_lease()
         && current.lifecycle.checkpoint_capture.is_none()
         && !current.retirement_archive_pending()
 }

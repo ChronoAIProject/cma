@@ -49,7 +49,10 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
                 .timestamp_millis(),
         )
         .unwrap();
-        parent.begin_retirement(NOW.into(), lease.clone()).unwrap();
+        parent
+            .transition(SandboxStatus::Retiring, NOW.into(), None)
+            .unwrap();
+        parent.hydrate_operation_lease(Some(lease.clone()));
         if i == 0 {
             let mut home = SandboxHome::reserve(
                 &parent.id,

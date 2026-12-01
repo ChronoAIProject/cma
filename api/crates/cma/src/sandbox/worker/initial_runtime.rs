@@ -132,27 +132,27 @@ impl SandboxWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let inspection_started = std::time::Instant::now();
-        let next = self.inspect_initial_installation(&sandbox, &adoption).await;
+        let installation = self.inspect_initial_installation(&sandbox, &adoption).await;
         tracing::info!(
             sandbox_id = %sandbox.id,
-            step = ?SandboxWorkStep::ProvisionRuntime,
+            runtime_generation = adoption.generation,
             elapsed_ms = inspection_started.elapsed().as_millis() as u64,
-            succeeded = next.is_ok(),
+            succeeded = installation.is_ok(),
             "Sandbox runtime inspection completed"
         );
-        match next {
-            Ok(Some(step)) => {
+        match installation {
+            Ok(true) => {
                 let binding = binding.clone();
                 self.publish_runtime_binding(
                     sandbox,
                     binding,
-                    step,
+                    SandboxWorkStep::MintInitialCredential,
                     now + inspection_started.elapsed(),
                 )
                 .await?;
                 Ok(None)
             }
-            Ok(None) => {
+            Ok(false) => {
                 // No owner credential has been delivered. Persist the next
                 // generation before replacing a lost, prebound runtime.
                 let expected = sandbox.revision;
@@ -182,9 +182,9 @@ impl SandboxWorker {
         &self,
         sandbox: &Sandbox,
         request: &RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<SandboxWorkStep>> {
+    ) -> layer3_adapter::Result<bool> {
         let Some(inspected) = self.dependencies.adapter.inspect_runtime(request).await? else {
-            return Ok(None);
+            return Ok(false);
         };
         validate_bound_inspection(sandbox, request.generation, &inspected)?;
         let status = inspected.status.as_ref().ok_or_else(|| {
@@ -206,7 +206,7 @@ impl SandboxWorker {
                 "completed installation does not match the initial runtime state".into(),
             ));
         }
-        Ok(Some(SandboxWorkStep::MintInitialCredential))
+        Ok(true)
     }
 }
 

@@ -23,7 +23,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     let completed = active.operation_lease().unwrap();
     assert_eq!(completed.op_id, admitted.op_id);
     assert_eq!(completed.originating_fence(), admitted.originating_fence());
-    assert!(active.in_flight_operation().is_none());
+    assert!(active.work.lease.is_none());
     assert!(active.credential.delivered);
     assert_eq!(active.credential.key_generation, 1);
     assert!(active.credential.current.is_some());
@@ -145,7 +145,7 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let paused = harness.stored(&active.id).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none());
-    assert!(paused.in_flight_operation().is_none());
+    assert!(paused.work.lease.is_none());
     assert_eq!(
         paused.operation_lease().unwrap().op_kind,
         MajorOpKind::PauseSandbox
@@ -178,7 +178,7 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     }
     let revived = harness.stored(&paused.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(revived.in_flight_operation().is_none());
+    assert!(revived.work.lease.is_none());
     assert_eq!(
         revived.operation_lease().unwrap().op_kind,
         MajorOpKind::ReviveSandbox

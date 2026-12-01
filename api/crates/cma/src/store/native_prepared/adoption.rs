@@ -184,6 +184,14 @@ pub(super) fn workspace_completion(
     let Some(setup) = proof.setup.as_ref() else {
         return Ok(None);
     };
+    let owns_prepared_runtime = match sandbox.status {
+        SandboxStatus::Provisioning => sandbox.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+                && lease.phase == OpExecPhase::Executing
+        }),
+        SandboxStatus::Active => true,
+        _ => false,
+    };
     if sandbox.origin
         != (SandboxOrigin::Lifecycle {
             operation_id: owned.operation_id.clone(),
@@ -210,14 +218,7 @@ pub(super) fn workspace_completion(
             .as_ref()
             .is_some_and(|commit| commit != &proof.prepare.resolved_commit)
         || !sandbox.credential.delivered
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        || sandbox.in_flight_operation().is_some_and(|lease| {
-            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-                || lease.phase != OpExecPhase::Executing
-        })
+        || !owns_prepared_runtime
         || sandbox.lifecycle.checkpoint_capture.is_some()
     {
         return Ok(None);

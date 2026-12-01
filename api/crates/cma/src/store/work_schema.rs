@@ -91,8 +91,14 @@ pub(super) fn hydrate_sandbox_operation(
         Some(Bson::Boolean(released)) => *released,
         Some(_) => return Err(invalid()),
     };
+    let rollback_image = match document.get("rollback_image") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::String(image)) if !image.trim().is_empty() => Some(image.clone()),
+        Some(_) => return Err(invalid()),
+    };
     sandbox.hydrate_operation_lease(lease);
-    sandbox.hydrate_owner_slot_released(owner_slot_released);
+    sandbox.lifecycle.owner_slot_released = owner_slot_released;
+    sandbox.lifecycle.rollback_image = rollback_image;
     sandbox
         .hydrate_pending_followup_update(pending)
         .map_err(|_| invalid())
