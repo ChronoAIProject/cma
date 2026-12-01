@@ -157,9 +157,7 @@ async fn check_owner_stop_fences(
         };
 
         enable_segments(&store, &agent).await;
-        let adopted = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        };
+        let adopted = AgentLogKind::ConversationGap { frames: 1 };
         store
             .append_agent_log_keyed(
                 &agent.id,
