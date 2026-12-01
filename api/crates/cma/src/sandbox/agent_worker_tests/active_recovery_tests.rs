@@ -641,11 +641,8 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
         .await
         .unwrap()
         .unwrap();
-    assert!(checkpoint
-        .assembly
-        .content
-        .ends_with("more retained output"));
-    assert_eq!(checkpoint.active_turn, Some(turn));
+    assert!(checkpoint.matches(&progress));
+    assert_ne!(checkpoint.assembly, earlier_checkpoint.assembly);
     assert!(same_recovery_observation(&original, &progress));
 
     let mut turn_lease = ActiveOpLease::successor(
@@ -712,7 +709,8 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
         assert!(!same_recovery_observation(&original, &current), "{change}");
     }
 
-    h.updates
+    let terminal = h
+        .updates
         .record_update(
             &original.id,
             generation,
@@ -731,6 +729,10 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
         )
         .await
         .unwrap();
+    assert!(terminal.appended.iter().any(|entry| matches!(
+        &entry.kind,
+        AgentLogKind::AgentMessage { content } if content.ends_with("more retained output")
+    )));
     let settled = h.stored(&original.id).await;
     assert_eq!(settled.status, AgentStatus::Ready);
     assert_eq!(settled.conversation.active_turn, None);
