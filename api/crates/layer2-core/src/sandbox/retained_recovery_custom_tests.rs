@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::{
     SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin, SandboxRotationIdentity,
 };
@@ -12,7 +14,11 @@ fn step(sandbox: &mut Sandbox, action: impl FnOnce(&mut Sandbox, u64)) {
         .unwrap();
     action(sandbox, fence);
     sandbox.validate().unwrap();
+    let operation = sandbox.operation_lease().cloned();
+    let rollback_image = sandbox.lifecycle.rollback_image.clone();
     *sandbox = serde_json::from_slice(&serde_json::to_vec(sandbox).unwrap()).unwrap();
+    sandbox.hydrate_operation_lease(operation);
+    sandbox.lifecycle.rollback_image = rollback_image;
 }
 
 fn migrated() -> RetainedRecoverySnapshot {
@@ -27,7 +33,7 @@ fn migrated() -> RetainedRecoverySnapshot {
     let request = SandboxCustomRuntimeMigration {
         request_key: "custom-recovery".into(),
         expected_revision: sandbox.revision,
-        expected_image: original,
+        expected_image: original.clone(),
         target_image: target.clone(),
         origin: SandboxCustomRuntimeOrigin::capture(sandbox).unwrap(),
     };
@@ -35,9 +41,30 @@ fn migrated() -> RetainedRecoverySnapshot {
         .request_custom_runtime_migration(request, &target, NOW.into())
         .unwrap();
     let identity = SandboxRotationIdentity::capture(sandbox, &[]).unwrap();
+    let update = lease(
+        sandbox.operation_lease(),
+        "custom-update",
+        MajorOpKind::UpdateSandboxImage,
+        NOW,
+    );
     sandbox
-        .begin_image_rotation(target.clone(), identity, NOW.into())
+        .lifecycle
+        .start_image_rotation(&sandbox.id, NOW.into(), target.clone(), identity)
         .unwrap();
+    sandbox
+        .lifecycle
+        .runtime_update
+        .as_mut()
+        .unwrap()
+        .request
+        .as_mut()
+        .unwrap()
+        .started_at = Some(NOW.into());
+    sandbox.lifecycle.rollback_image = Some(original);
+    sandbox
+        .transition(SandboxStatus::Rotating, NOW.into(), None)
+        .unwrap();
+    sandbox.hydrate_operation_lease(Some(update));
     step(sandbox, |s, f| {
         s.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
             .unwrap();

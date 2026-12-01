@@ -1,3 +1,4 @@
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
 use crate::sandbox::store::{
     validate_lifecycle_mutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
@@ -8,6 +9,17 @@ use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 const HOLDER: &str = "suspension-worker";
 const END: &str = "2026-09-05T01:00:00Z";
+
+fn operation(value: &Sandbox, kind: MajorOpKind, id: &str) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        value.operation_lease(),
+        id.into(),
+        kind,
+        HOLDER.into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+    )
+    .unwrap()
+}
 
 fn claimed(value: &mut Sandbox) -> u64 {
     value.work.claim(HOLDER.into(), NOW, END.into()).unwrap()
@@ -39,7 +51,8 @@ fn ready_to_suspend() -> Sandbox {
     let runtime = value.runtime.as_mut().unwrap();
     runtime.provision_generation = Some(1);
     runtime.boot_id = Some("1".repeat(32));
-    value.begin_pause(NOW.into(), None).unwrap();
+    let lease = operation(&value, MajorOpKind::PauseSandbox, "suspend");
+    value.begin_pause(NOW.into(), None, lease).unwrap();
     let fence = claimed(&mut value);
     value
         .complete_lifecycle_persistent_pause(HOLDER, fence, NOW.into())
@@ -100,10 +113,11 @@ fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publicat
         .unwrap()
         .runtime_id = "foreign".into();
     assert!(validate_lifecycle_mutation(&current, &[], &forged).is_err());
-    assert_eq!(
-        serde_json::from_slice::<Sandbox>(&serde_json::to_vec(&next).unwrap()).unwrap(),
-        next
-    );
+    let record = serde_json::to_vec(&next).unwrap();
+    let stored_lease = serde_json::to_vec(&next.operation_lease()).unwrap();
+    let mut loaded: Sandbox = serde_json::from_slice(&record).unwrap();
+    loaded.hydrate_operation_lease(serde_json::from_slice(&stored_lease).unwrap());
+    assert_eq!(loaded, next);
 }
 
 #[test]
@@ -115,8 +129,9 @@ fn resumption_requires_same_crd_and_image_but_new_generation_and_process() {
         .as_deref()
         .unwrap()
         .clone();
+    let lease = operation(&value, MajorOpKind::ReviveSandbox, "resume");
     value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
         .unwrap();
     let source = value.retained_home_recovery().unwrap().clone();
     let fence = claimed(&mut value);
@@ -159,7 +174,8 @@ fn resumption_requires_same_crd_and_image_but_new_generation_and_process() {
 fn retiring_a_paused_sandbox_keeps_its_crd_until_delete_finality() {
     let mut value = suspended();
     let retained = value.lifecycle.suspended_runtime.clone();
-    value.begin_retirement(NOW.into()).unwrap();
+    let lease = operation(&value, MajorOpKind::RetireSandbox, "retire");
+    value.begin_retirement(NOW.into(), lease).unwrap();
     value.validate().unwrap();
     assert_eq!(value.lifecycle.suspended_runtime, retained);
     value.status = SandboxStatus::Retired;
@@ -170,7 +186,8 @@ fn retiring_a_paused_sandbox_keeps_its_crd_until_delete_finality() {
 fn retirement_preempting_native_suspension_does_not_invent_archive_writer_debt() {
     let mut value = ready_to_suspend();
     let original = value.runtime.clone();
-    value.begin_retirement(NOW.into()).unwrap();
+    let lease = operation(&value, MajorOpKind::RetireSandbox, "retire");
+    value.begin_retirement(NOW.into(), lease).unwrap();
     value.validate().unwrap();
     assert_eq!(value.runtime, original);
     assert!(value.lifecycle.checkpoint_capture.is_none());
