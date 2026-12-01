@@ -222,10 +222,7 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> layer2_core::sand
 mod service_access;
 
 pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<SandboxWorker> {
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
+    let adapter = harness.adapter.clone();
     SandboxReconciler::new(
         harness.store.clone(),
         adapter.clone(),
@@ -236,7 +233,7 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
     .await
     .unwrap();
     let registry = Arc::new(LiveAgentRegistry::default());
-    SandboxWorker::new(
+    let worker = SandboxWorker::new(
         SandboxWorkerDependencies {
             store: harness.store.clone(),
             adapter,
@@ -248,8 +245,11 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), registry),
         },
-        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone()),
-    )
+        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone())
+            .with_home_policy(Some(home_tests::home_policy())),
+    );
+    harness.install_numbered_fixture(&worker);
+    worker
 }
 
 pub(super) async fn prepare_agent(
