@@ -27,6 +27,10 @@ mod agent_resources;
 mod agent_validation;
 #[path = "supervisor_attachment.rs"]
 mod attachment;
+#[path = "supervisor_batch_v4.rs"]
+mod batch_v4;
+#[path = "supervisor_bootstrap_v4.rs"]
+mod bootstrap_v4;
 #[path = "supervisor_browser.rs"]
 mod browser;
 #[path = "supervisor_execute.rs"]
@@ -34,8 +38,6 @@ mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
 pub(crate) use guards::MutationExecutor;
-#[path = "supervisor_mutations.rs"]
-mod mutations;
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -51,14 +53,13 @@ mod workspace_reconciliation;
 pub(crate) enum Phase {
     Provisioned,
     Installed,
-    RestorePending,
-    RestoreCredentialed,
     Credentialed,
 }
 
 struct AgentProcess {
     launch: AgentLaunch,
     bridge: Arc<Bridge>,
+    slot: Option<Arc<agent::slot_v4::SlotProcess>>,
 }
 
 pub(crate) struct Supervisor {
@@ -236,9 +237,6 @@ impl Supervisor {
         if let Err(error) = crate::persistent_home::verify(&self.config) {
             return error.response(operation);
         }
-        if let Err(error) = self.authorize_mutation(&request).await {
-            return error.response(operation);
-        }
         if let Err(error) = self.recover_journals_locked().await {
             return error.response(operation);
         }
@@ -292,15 +290,7 @@ impl Supervisor {
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::RestorePending => {
-                let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(frame).await?;
-                proxies.start(self.credential.clone());
-                *self.phase.write().await = Phase::RestoreCredentialed;
-            }
-            Phase::RestoreCredentialed | Phase::Credentialed => {
-                self.credential.install(frame).await?
-            }
+            Phase::Credentialed => self.credential.install(frame).await?,
         }
         Ok(())
     }
@@ -310,6 +300,12 @@ impl Supervisor {
             .read()
             .await
             .get(&AgentSlot::new(agent_id))
+            .filter(|agent| {
+                agent
+                    .slot
+                    .as_ref()
+                    .is_none_or(|slot| slot.accepting_attachments())
+            })
             .map(|agent| Arc::clone(&agent.bridge))
     }
 

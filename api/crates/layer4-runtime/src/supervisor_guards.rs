@@ -103,16 +103,10 @@ impl Supervisor {
     pub(super) async fn require_credentialed(&self) -> Result<()> {
         match *self.phase.read().await {
             Phase::Credentialed => Ok(()),
-            Phase::RestoreCredentialed => Err(RuntimeError::rejected(
-                "restore_not_completed",
-                "operation is fenced until the admitted checkpoint restore completes",
+            Phase::Provisioned | Phase::Installed => Err(RuntimeError::rejected(
+                "credential_not_installed",
+                "operation is not valid before credential delivery",
             )),
-            Phase::Provisioned | Phase::Installed | Phase::RestorePending => {
-                Err(RuntimeError::rejected(
-                    "credential_not_installed",
-                    "operation is not valid before credential delivery",
-                ))
-            }
         }
     }
 }
