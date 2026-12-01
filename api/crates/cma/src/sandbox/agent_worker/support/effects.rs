@@ -472,6 +472,7 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let mut timing = super::super::startup_timing::StartupTiming::new(&startup.agent);
         let conversation_generation = startup
             .agent
             .conversation
@@ -542,12 +543,14 @@ impl AgentOperationClaim {
             Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
             Confirmed::Superseded => return Err(AgentOpenError::Superseded),
         }
+        timing.completed("open_intent");
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let runtime = self
             .inspect_claimed_runtime(worker, &self.context.lease)
             .await?;
+        timing.completed("open_context");
         let custody = worker
             .dependencies
             .store
@@ -565,6 +568,7 @@ impl AgentOperationClaim {
             .adapter
             .open_agent_complete(&runtime, &request)
             .await?;
+        timing.completed("open_runtime");
         let verified = self.verify_open_reply(
             reply,
             &expected,
@@ -590,6 +594,7 @@ impl AgentOperationClaim {
             );
             PhaseBError::RetryAfter(Duration::from_millis(250))
         })?;
+        worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
 

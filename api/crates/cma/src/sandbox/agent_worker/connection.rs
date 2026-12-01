@@ -1,12 +1,16 @@
+use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
-use layer2_core::agent_ownership::WorkScope;
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::agent_ownership::{execution_authority, WorkScope};
+use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus};
 
 use super::attempt::scoped_store_unavailable;
+use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 use super::support::{AgentContext, WorkerFailure};
 use super::{AgentWorker, ConnectionSweep};
+use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::store::MongoSandboxStore;
 
 impl super::AgentWorkerConfig {
     pub(crate) fn with_parent_not_ready_pacing(mut self, enabled: bool) -> Self {
@@ -78,5 +82,85 @@ impl AgentWorker {
             ));
         }
         Ok(context)
+    }
+}
+
+struct ScopedConnections {
+    worker: Weak<AgentWorker>,
+    store: Arc<MongoSandboxStore>,
+}
+
+impl AgentWorker {
+    pub(crate) fn scoped_connections(
+        self: &Arc<Self>,
+        store: Arc<MongoSandboxStore>,
+    ) -> Arc<dyn ScopedAgentConnections> {
+        Arc::new(ScopedConnections {
+            worker: Arc::downgrade(self),
+            store,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for ScopedConnections {
+    async fn reconcile_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker
+            .reconcile_scoped_connections(self.store.as_ref(), scope, now)
+            .await
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker
+            .reconcile_scoped_connection_slice(self.store.as_ref(), scope, now, sweep)
+            .await
+    }
+
+    async fn attach_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        receipt: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let startup = claim
+            .startup
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let authority = execution_authority()
+            .filter(|authority| {
+                authority.token.agent_id == receipt.agent_id
+                    && Some(authority.token.epoch) == startup.receiver_epoch
+                    && authority.is_current()
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let target = LiveAgentTarget {
+            agent_id: receipt.agent_id.clone(),
+            conversation_id: receipt.conversation_id.clone(),
+            runtime_generation: receipt.runtime_generation,
+        };
+        worker
+            .attach_runtime_witness(
+                self.store.as_ref(),
+                &authority,
+                &target,
+                &startup.sandbox.id,
+                Some((startup, receipt)),
+            )
+            .await?;
+        if startup.first_command.is_some() {
+            worker.wake_command_scheduler(&receipt.agent_id);
+        }
+        Ok(())
     }
 }

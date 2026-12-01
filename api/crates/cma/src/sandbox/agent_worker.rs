@@ -215,7 +215,6 @@ pub(crate) struct AgentWorker {
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
-    #[cfg(test)]
     startup_timings: Mutex<HashMap<AgentId, startup_timing::StartupPhaseDurations>>,
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
@@ -248,7 +247,6 @@ impl AgentWorker {
             acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
             capacity_restart,
-            #[cfg(test)]
             startup_timings: Mutex::new(HashMap::new()),
             completion_admission_slots: Arc::new(Semaphore::new(CREATE_COMPLETION_ADMISSION_SLOTS)),
             #[cfg(test)]
@@ -286,7 +284,6 @@ impl AgentWorker {
             })
     }
 
-    #[cfg(test)]
     fn retain_startup_timing(
         &self,
         agent: &AgentId,
@@ -310,7 +307,6 @@ impl AgentWorker {
         timings.insert(agent.clone(), timing);
     }
 
-    #[cfg(test)]
     fn take_startup_timing(
         &self,
         agent: &AgentId,
