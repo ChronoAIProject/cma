@@ -290,7 +290,7 @@ async fn credential_rotation_and_retirement_take_precedence_over_pause() {
     for (index, status, step) in [
         (
             0,
-            SandboxStatus::CredentialRotating,
+            SandboxStatus::Active,
             SandboxWorkStep::MintRotatedCredential,
         ),
         (1, SandboxStatus::Retiring, SandboxWorkStep::StopAgents),
