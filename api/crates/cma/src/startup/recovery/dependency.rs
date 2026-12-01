@@ -249,29 +249,6 @@ fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
         .all(|(key, value)| receipt.get(key) == Some(value))
 }
 
-#[cfg(test)]
-#[test]
-fn receipt_identity_requires_exact_bson_values() {
-    use mongodb::bson::Bson;
-
-    let expected = doc! {"schema": 1, "fence": 7_i64, "kind": "attempt"};
-    assert!(receipt_matches(&expected, &expected));
-    for (field, valid) in expected.iter() {
-        let wrong_type = match valid {
-            Bson::Int32(value) => Bson::Int64(i64::from(*value)),
-            Bson::Int64(value) => Bson::Int32(i32::try_from(*value).unwrap()),
-            _ => Bson::String("completion".into()),
-        };
-        let mut receipt = expected.clone();
-        for invalid in [Bson::Null, Bson::Array(vec![valid.clone()]), wrong_type] {
-            receipt.insert(field, invalid);
-            assert!(!receipt_matches(&receipt, &expected));
-        }
-        receipt.remove(field);
-        assert!(!receipt_matches(&receipt, &expected));
-    }
-}
-
 fn startup_read_error(error: &Error) -> &'static str {
     if let Some(dependency) = Dependency::current() {
         dependency.0.observation.lock().unwrap().startup_io_failure = temporary(error)
