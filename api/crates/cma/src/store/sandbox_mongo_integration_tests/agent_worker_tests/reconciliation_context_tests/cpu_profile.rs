@@ -89,6 +89,14 @@ async fn production_shaped_idle_profile() {
         },
         AgentWorkerConfig::new("cpu-profile", "cpu-profile").with_managed_documents(true),
     );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "cpu-profile",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let mut senders = Vec::new();
     for agent in agents
         .iter()
@@ -115,8 +123,8 @@ async fn production_shaped_idle_profile() {
     meter
         .phase("agent_reconciliation_50_candidates", 100, || async {
             assert_eq!(
-                worker
-                    .reconcile_connections(SystemTime::now())
+                connections
+                    .reconcile_in(&scope, SystemTime::now())
                     .await
                     .unwrap(),
                 0
