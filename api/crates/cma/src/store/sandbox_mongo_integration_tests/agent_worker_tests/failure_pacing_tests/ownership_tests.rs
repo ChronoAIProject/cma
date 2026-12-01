@@ -63,11 +63,11 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
     for (store, member) in [(&off, "unowned"), (&on, "owner")] {
         assert_held_prefix(store, &held, &fresh, member, 451).await;
         assert!(matches!(
-            admission(store, &held.id, 749).await,
+            connection_retry_admission(store, &held.id, 749).await,
             ConnectionRetryAdmission::Held
         ));
         assert!(matches!(
-            admission(store, &held.id, 750).await,
+            connection_retry_admission(store, &held.id, 750).await,
             ConnectionRetryAdmission::Due(_)
         ));
     }
@@ -97,7 +97,7 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
     for (parent, agent) in agents {
         for store in [&off, &on] {
             assert!(matches!(
-                admission(store, &agent.id, 31).await,
+                connection_retry_admission(store, &agent.id, 31).await,
                 ConnectionRetryAdmission::Held
             ));
         }
@@ -115,7 +115,7 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
             .unwrap();
         for store in [&off, &on] {
             assert!(matches!(
-                admission(store, &agent.id, 31).await,
+                connection_retry_admission(store, &agent.id, 31).await,
                 ConnectionRetryAdmission::Due(_)
             ));
         }

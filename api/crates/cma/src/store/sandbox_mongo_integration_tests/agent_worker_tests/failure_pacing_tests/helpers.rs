@@ -25,7 +25,7 @@ pub(super) fn scans() -> u64 {
     )[0]
 }
 
-pub(super) async fn admission(
+pub(super) async fn connection_retry_admission(
     store: &MongoSandboxStore,
     id: &AgentId,
     seconds: u64,
@@ -92,7 +92,7 @@ pub(super) async fn observation(
     id: &AgentId,
     seconds: u64,
 ) -> ConnectionRetryObservation {
-    match admission(store, id, seconds).await {
+    match connection_retry_admission(store, id, seconds).await {
         ConnectionRetryAdmission::Due(observed) => observed,
         _ => panic!("connection inspection must be due"),
     }
