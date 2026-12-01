@@ -48,12 +48,13 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
                 &due,
             )
             .unwrap();
-            ordinary.agent_logs = vec![AgentLogKind::WorkStepFailed {
-                step: current.work.step,
-                failure: TypedFailure {
-                    class: "runtime_unavailable".into(),
-                    detail: "retry".into(),
-                },
+            ordinary.agent_logs = vec![AgentLogKind::Historical {
+                payload: serde_json::json!({
+                    "type": "work_step_failed",
+                    "step": current.work.step.operation_name(),
+                    "failure": {"class": "runtime_unavailable", "detail": "retry"},
+                }),
+                preparation_failure: None,
             }];
             assert_eq!(
                 store.commit_agent_work(ordinary.clone()).await,
@@ -157,7 +158,10 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         .await
         .unwrap();
     assert_eq!(tail.len(), 4);
-    assert!(matches!(&tail[1].kind, AgentLogKind::WorkStepFailed { .. }));
+    assert!(
+        matches!(&tail[1].kind, AgentLogKind::LifecycleCapacityExhausted { failure }
+        if failure.class == layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE)
+    );
     assert_eq!(
         tail[3].kind,
         AgentLogKind::Stopped {

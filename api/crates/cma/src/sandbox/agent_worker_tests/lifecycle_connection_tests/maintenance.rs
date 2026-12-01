@@ -1,7 +1,6 @@
 use super::*;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
 use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
-use crate::store::MongoSandboxStore;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -11,7 +10,7 @@ async fn maintenance_throttling_keeps_connection_loss_recovery_immediate() {
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("maintenance-reconnect").await;
     let fence = fixture.settled_fence(&ready.id).await;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);

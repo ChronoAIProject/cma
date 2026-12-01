@@ -212,7 +212,7 @@ async fn durable_eof_schedules_and_republishes_the_same_conversation() {
     let fixture = RetainedConnectionFixture::new().await;
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("eof-recovery").await;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let attachment = harness.registry.published_attachment(&target).unwrap();
     let original = fixture.settled_fence(&ready.id).await;
@@ -243,7 +243,7 @@ async fn restart_reconciles_ready_working_and_waiting_approval_agents() {
         let fixture = RetainedConnectionFixture::new().await;
         let harness = &fixture.scope.harness;
         let mut agent = fixture.ready(status.as_str()).await;
-        let target = Harness::<MongoSandboxStore>::target(&agent);
+        let target = Harness::target(&agent);
         assert!(harness.registry.resolve(&target).is_none());
         let original = fixture.settled_fence(&agent.id).await;
         if status != AgentStatus::Ready {
@@ -320,6 +320,7 @@ pub(super) async fn c3e_parked_observation_cannot_publish_over_successor() {
         .run(store.claim_in(&scope, &candidate, SystemTime::now(), None))
         .await
         .unwrap()
+        .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
     assert_eq!(claimed.lease.op_kind, MajorOpKind::StartAgent);
