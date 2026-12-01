@@ -228,7 +228,7 @@ pub(super) async fn memory_ready_first_message(
         .admit_with_first_message("first-message", Vec::new(), Some(text))
         .await;
     let claim = claim_memory_startup(&harness, &agent).await;
-    let proof = memory_startup_receipt(&claim);
+    let proof = memory_startup_receipt(&harness, &claim).await;
     assert_eq!(
         harness
             .store

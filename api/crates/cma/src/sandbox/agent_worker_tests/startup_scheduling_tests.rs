@@ -24,21 +24,87 @@ pub(super) async fn claim_memory_startup(harness: &Harness, agent: &Agent) -> Ag
         .expect("admitted startup should be claimable")
 }
 
-pub(super) fn memory_startup_receipt(claim: &AgentStartupClaim) -> AgentStartupReady {
+pub(super) async fn memory_startup_receipt(
+    harness: &Harness,
+    claim: &AgentStartupClaim,
+) -> AgentStartupReady {
+    use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+    use layer3_adapter::wire::v4::{
+        MutationProvenance, OpenAgentCompleteRequest, RuntimeIdentity, WorktreeTarget,
+    };
+    use layer3_adapter::AgentHomeRequest;
+
     let key = claim
         .lease
         .effect_keys(claim.agent.id.as_str())
         .supervisor_operation_key("open_agent_complete")
         .to_string();
+    let options = crate::sandbox::runtime_options(&claim.agent, &claim.sandbox, &claim.worktree);
+    let home = AgentHomeRequest::new(
+        &key,
+        options,
+        &claim.agent.profile.content.system_prompt,
+        Vec::new(),
+    );
+    let payload = render_open_agent_plan(
+        &home,
+        WorktreeTarget {
+            workspace: claim.workspace.name.clone(),
+            name: claim.worktree.name.clone(),
+        },
+        claim.workspace.resolved_commit.clone().unwrap(),
+        &CodexConfig::default(),
+    )
+    .unwrap();
+    let request_sha256 = harness.store.pin_startup_open(claim, &payload).unwrap();
+    let status = harness
+        .adapter
+        .runtime_status(&harness.runtime)
+        .await
+        .unwrap();
+    let request = OpenAgentCompleteRequest::new_v4(
+        claim.lease.op_fence,
+        payload,
+        MutationProvenance {
+            originating_fence: claim.lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: status.sandbox_id,
+                generation: status.generation,
+                home_identity: status.home_identity,
+                boot_id: status.boot_id,
+            },
+            workspace_id: Some(claim.workspace.id.to_string()),
+        },
+    );
+    let reply = harness
+        .adapter
+        .open_agent_complete(&harness.runtime, &request)
+        .await
+        .unwrap();
+    assert_eq!(reply.authority_fence, claim.lease.op_fence);
+    assert_eq!(reply.receipt.rt_op_id, key);
+    assert_eq!(
+        reply.receipt.resources.agent_id.as_str(),
+        claim.agent.id.as_str()
+    );
+    assert_eq!(reply.receipt.resources.worktree_path, claim.worktree.path);
+    assert_eq!(
+        reply.receipt.resources.branch,
+        format!("cma/{}-{key}", claim.worktree.name)
+    );
+    assert_eq!(
+        Some(&reply.receipt.resources.base_commit),
+        claim.workspace.resolved_commit.as_ref()
+    );
     AgentStartupReady {
         agent_id: claim.agent.id.clone(),
-        open_request_sha256: "a".repeat(64),
+        open_request_sha256: request_sha256,
         authority_fence: claim.lease.op_fence,
         runtime_generation: 1,
-        conversation_id: "memory-startup-conversation".into(),
-        worktree_path: claim.worktree.path.clone(),
-        worktree_branch: format!("cma/{}-{key}", claim.worktree.name),
-        worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+        conversation_id: reply.receipt.conversation_id.to_string(),
+        worktree_path: reply.receipt.resources.worktree_path,
+        worktree_branch: reply.receipt.resources.branch,
+        worktree_base_commit: reply.receipt.resources.base_commit,
         effect_key: key,
     }
 }
@@ -157,7 +223,7 @@ async fn worker_dispatches_the_original_command_released_by_ready() {
         .await;
     let claim = claim_memory_startup(&harness, &agent).await;
     let receipt = claim.first_command.as_ref().unwrap();
-    let proof = memory_startup_receipt(&claim);
+    let proof = memory_startup_receipt(&harness, &claim).await;
     assert_eq!(
         harness
             .store
@@ -226,7 +292,7 @@ async fn startup_without_a_first_prompt_releases_no_command() {
         .await;
     let claim = claim_memory_startup(&harness, &agent).await;
     assert!(claim.first_command.is_none());
-    let proof = memory_startup_receipt(&claim);
+    let proof = memory_startup_receipt(&harness, &claim).await;
     assert_eq!(
         harness
             .store
