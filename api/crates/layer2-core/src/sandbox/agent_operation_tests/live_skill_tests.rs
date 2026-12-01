@@ -170,8 +170,8 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
     let mut next = ready.clone();
     next.work
         .live_skills
-        .push(AgentSkillInstallation::new(reference()));
-    next.work.ready_at = next.updated_at.clone();
+        .push(agent_live_skills::admitted_intent(&ready, reference()));
+    next.work.settle(next.updated_at.clone());
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[0].material = Some(ResolvedAgentSkill {
         source: SkillSource::Ornn,
