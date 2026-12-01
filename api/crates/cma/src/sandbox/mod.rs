@@ -107,7 +107,6 @@ pub(crate) mod binding_lifecycle_test_support {
     pub(crate) use super::agent_worker::{
         CapacityRecoveryReconnect, ReconnectAction, RecoveryReconnect,
     };
-    pub(crate) use super::live_agent_stopper::DurableLiveAgentStopper;
     pub(crate) use super::live_agents::{
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
         LiveAgentConnectionLossHandler,
