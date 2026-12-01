@@ -101,19 +101,25 @@ impl SandboxWorker {
             stamp.clone(),
         )
         .map_err(|error| failure(model_error(error)))?;
-        store
-            .commit_runtime_recovery_quiescence(
-                ctx,
-                SandboxLifecycleMutation {
-                    guard: SandboxMutationGuard::capture(&sandbox),
-                    sandbox: next,
-                    agents: vec![],
-                    agent_scope: SandboxLifecycleAgentScope::Touched,
-                    appended_at: stamp,
-                    events: vec![event],
-                },
-            )
-            .await
-            .map_err(failure)
+        let mutation = SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&sandbox),
+            sandbox: next,
+            agents: vec![],
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: stamp,
+            events: vec![event],
+        };
+        match crate::store::lifecycle_transaction::commit_lifecycle_classified(
+            store,
+            mutation,
+            None,
+            Some(ctx),
+        )
+        .await
+        .map_err(failure)?
+        {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => Ok(()),
+            Confirmed::StaleFence | Confirmed::Superseded => Err(PhaseBError::CustodyLost),
+        }
     }
 }
