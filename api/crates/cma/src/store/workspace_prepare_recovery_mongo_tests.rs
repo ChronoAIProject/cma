@@ -482,7 +482,7 @@ async fn workspace_sweeps_advance_past_a_full_page_of_blocked_parents() {
             0,
         )
         .unwrap();
-        let now = SystemTime::now();
+        let now = std::time::SystemTime::now();
         let at = layer2_core::rfc3339_at(now);
         for index in 0..50 {
             let mut target = workspace(&blocked);

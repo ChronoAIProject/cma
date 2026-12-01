@@ -6,12 +6,10 @@ use layer2_core::sandbox::store::{
     PageRequest, SandboxStore, SandboxStoreError, WorkspaceStore, WorktreeStore,
 };
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireFailure,
-};
-use layer3_adapter::{AgentLaunch, ConversationChannel, RuntimeObservation};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireFailure};
+use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 
@@ -470,17 +468,12 @@ impl HostedBackend for ProofTestBackend {
         }
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.backend.exchange_mutation(handle, request).await
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
