@@ -21,7 +21,7 @@ export type TreeAction =
   | { readonly kind: 'pause_sandbox'; readonly sandboxId: string }
   | { readonly kind: 'revive_sandbox'; readonly sandboxId: string }
   | { readonly kind: 'delete_sandbox'; readonly sandboxId: string }
-  | { readonly kind: 'new_agent'; readonly workspaceId: string }
+  | { readonly kind: 'new_agent'; readonly workspaceId: string; readonly workspaceLabel?: string }
   | { readonly kind: 'new_agent'; readonly sandboxId: string }
   | { readonly kind: 'remove_workspace'; readonly workspaceId: string }
   | { readonly kind: 'stop_agent'; readonly agentId: string }
