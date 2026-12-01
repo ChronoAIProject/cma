@@ -137,27 +137,9 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
             .await?;
             return result;
         }
-        // An interrupted terminal reply can still have committed the write.
-        let uncertain =
-            match tokio::time::timeout(STORE_STEP, commit_transaction(&mut session)).await {
-                Ok(CommitOutcome::Committed) => return Ok(Publication::Published),
-                Ok(CommitOutcome::Unknown(error)) => mongo_error(error),
-                Ok(CommitOutcome::Retry(error) | CommitOutcome::Failed(error)) => {
-                    return Err(mongo_error(error));
-                }
-                Err(_) => SandboxStoreError::Unavailable("binding commit deadline exceeded".into()),
-            };
-        if bound_store_step(
-            STORE_STEP,
-            "binding publication readback",
-            observation.committed(self.sandboxes),
-        )
-        .await?
-        {
-            Ok(Publication::Published)
-        } else {
-            Err(uncertain)
-        }
+        observation
+            .resolve_commit(self.sandboxes, STORE_STEP, commit_transaction(&mut session))
+            .await
     }
 
     fn wake_sandbox(&self, _: &SandboxId) {
@@ -175,6 +157,34 @@ fn sandbox_identity(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
 }
 
 impl BindingObservation<'_> {
+    pub(in crate::sandbox::reconciliation) async fn resolve_commit(
+        &self,
+        sandboxes: &Collection<Document>,
+        budget: std::time::Duration,
+        commit: impl std::future::Future<Output = CommitOutcome>,
+    ) -> Result<Publication, SandboxStoreError> {
+        // An interrupted terminal reply can still have committed the write.
+        let uncertain = match tokio::time::timeout(budget, commit).await {
+            Ok(CommitOutcome::Committed) => return Ok(Publication::Published),
+            Ok(CommitOutcome::Unknown(error)) => mongo_error(error),
+            Ok(CommitOutcome::Retry(error) | CommitOutcome::Failed(error)) => {
+                return Err(mongo_error(error));
+            }
+            Err(_) => SandboxStoreError::Unavailable("binding commit deadline exceeded".into()),
+        };
+        if bound_store_step(
+            STORE_STEP,
+            "binding publication readback",
+            self.committed(sandboxes),
+        )
+        .await?
+        {
+            Ok(Publication::Published)
+        } else {
+            Err(uncertain)
+        }
+    }
+
     async fn committed(&self, sandboxes: &Collection<Document>) -> Result<bool, SandboxStoreError> {
         let mut next = self.sandbox.clone();
         let runtime = next.runtime.clone().ok_or(SandboxStoreError::Conflict)?;

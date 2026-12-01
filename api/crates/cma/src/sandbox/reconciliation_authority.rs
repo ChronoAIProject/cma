@@ -402,8 +402,32 @@ pub(super) mod binding_fixture {
                 .await
                 .unwrap();
         }
+        let timed_out_commit = || async {
+            observation()
+                .resolve_commit(
+                    &publication_sandboxes,
+                    std::time::Duration::from_millis(10),
+                    std::future::pending(),
+                )
+                .await
+        };
         let admin = publication_client.database("admin");
         let initial_failures = if ambiguous {
+            let unanswered = timed_out_commit().await;
+            assert!(
+                matches!(unanswered, Err(layer2_core::sandbox::SandboxStoreError::Unavailable(detail)) if detail == "binding commit deadline exceeded")
+            );
+            assert_eq!(
+                store.get_sandbox(&current.id).await.unwrap(),
+                Some(current.clone())
+            );
+            assert!(futures_util::FutureExt::now_or_never(wake.notified()).is_none());
+            assert!(matches!(
+                super::StartupCheckpoint::load(&members, &scope)
+                    .await
+                    .unwrap(),
+                super::StartupCheckpoint::Beginning
+            ));
             let reply = admin
                 .run_command(doc! {
                     "configureFailPoint": "failCommand",
@@ -435,6 +459,8 @@ pub(super) mod binding_fixture {
                 .await
                 .unwrap();
             assert!(failure_count(&reply) > initial_failures);
+            assert_eq!(timed_out_commit().await.unwrap(), Publication::Published);
+            assert!(futures_util::FutureExt::now_or_never(wake.notified()).is_none());
         }
         assert_eq!(result.unwrap(), Publication::Published);
         publisher.wake_sandbox(&current.id);
