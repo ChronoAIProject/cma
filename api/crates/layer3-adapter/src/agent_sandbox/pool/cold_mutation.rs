@@ -71,6 +71,31 @@ pub struct ColdPoolMutation {
 }
 
 impl ColdPoolMutation {
+    pub fn from_dispatch_key(
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+        dispatch_key: &str,
+    ) -> Result<Self> {
+        let (name, uid) = operation.name_uid(binding);
+        let request = Self {
+            audit_id: audit_id(dispatch_key)?,
+            operation,
+            namespace: namespace.into(),
+            path: format!(
+                "/apis/{API_VERSION}/namespaces/{namespace}/{}/{name}",
+                operation.resource()
+            ),
+            resource_version: resource_version.into(),
+            body: operation.body(uid, resource_version),
+        };
+        if !request.valid_for(binding) {
+            return Err(rejected("cold pool request identity is invalid"));
+        }
+        Ok(request)
+    }
+
     pub fn valid_for(&self, binding: &NativePoolBinding) -> bool {
         let (name, uid) = self.operation.name_uid(binding);
         let namespace = &self.namespace;
@@ -142,18 +167,20 @@ pub(super) async fn send(
     operation: ColdPoolOperation,
     namespace: &str,
     resource_version: &str,
+    dispatch_key: &str,
 ) -> Result<bool> {
-    let (name, uid) = operation.name_uid(binding);
-    let mutation = ColdPoolMutation {
-        audit_id: Uuid::new_v4().to_string(),
+    let mutation = ColdPoolMutation::from_dispatch_key(
+        binding,
         operation,
-        namespace: namespace.into(),
-        path: format!("{}/{name}", api.resource_url()),
-        resource_version: resource_version.into(),
-        body: operation.body(uid, resource_version),
-    };
-    if !mutation.valid_for(binding) {
-        return Err(rejected("cold pool request identity is invalid"));
+        namespace,
+        resource_version,
+        dispatch_key,
+    )?;
+    let (name, _) = operation.name_uid(binding);
+    if mutation.path != format!("{}/{name}", api.resource_url()) {
+        return Err(rejected(
+            "cold pool request is bound to another provider API",
+        ));
     }
     let content_type = match operation {
         ColdPoolOperation::MarkerPatch => "application/merge-patch+json",
@@ -172,9 +199,6 @@ pub(super) async fn send(
         )
         .body(Body::from(bytes))
         .map_err(|_| rejected("cold pool request cannot be built"))?;
-    if !guard.authorize(binding, &mutation).await? {
-        return Ok(false);
-    }
     let response = api
         .clone()
         .into_client()
@@ -202,6 +226,18 @@ pub(super) async fn send(
         return Err(super::super::api_error(error));
     }
     Ok(accepted)
+}
+
+fn audit_id(dispatch_key: &str) -> Result<String> {
+    if !crate::provider_finality::digest(dispatch_key) {
+        return Err(rejected(
+            "cold pool mutation requires its admitted dispatch key",
+        ));
+    }
+    // The provider requires UUID syntax. Re-encode the recorded action key
+    // while the request carries the exact provider UID and resource version.
+    let name = format!("cma-cold-pool-dispatch:{dispatch_key}");
+    Ok(Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string())
 }
 
 pub(super) fn classify_response(
@@ -258,4 +294,106 @@ pub(super) fn classify_response(
         marker_resource_version,
         body_sha256: crate::provider_request_digest(&canonical_body)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        fixture::{prefix, Fixture},
+        home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
+        NativeHomeVolumes,
+    };
+    use crate::{HomeVolumeMode, HomeVolumeStore};
+
+    fn admitted_spec() -> super::super::NativePoolSpec {
+        let mut spec = super::super::tests::spec();
+        spec.image.labels.insert(
+            crate::RUNTIME_CONTRACT_LABEL.into(),
+            crate::RUNTIME_CONTRACT_VERSION.into(),
+        );
+        spec
+    }
+
+    #[test]
+    fn cold_pool_audit_id_preserves_the_admitted_key() {
+        let first = "a".repeat(64);
+        let next = "b".repeat(64);
+        let audit = super::audit_id(&first).unwrap();
+        assert_eq!(uuid::Uuid::parse_str(&audit).unwrap().to_string(), audit);
+        assert_eq!(super::audit_id(&first).unwrap(), audit);
+        assert_ne!(super::audit_id(&next).unwrap(), audit);
+        assert!(super::audit_id("unadmitted").is_err());
+    }
+
+    #[tokio::test]
+    async fn cold_pool_dispatch_keeps_original_uid_version_and_audit_id() {
+        use super::{ColdPoolMutation, ColdPoolOperation};
+
+        let fixture = Fixture::new().await;
+        let claim = assigned_spec(&fixture, &admitted_spec()).await;
+        let binding = &claim.request.pool;
+        let request = ColdPoolMutation::from_dispatch_key(
+            binding,
+            ColdPoolOperation::PoolDelete,
+            "cma-test",
+            "17",
+            &"b".repeat(64),
+        )
+        .unwrap();
+        assert!(request.valid_for(binding));
+        assert_eq!(request.body["preconditions"]["uid"], binding.uid);
+        assert_eq!(request.body["preconditions"]["resourceVersion"], "17");
+        assert_eq!(request.audit_id, super::audit_id(&"b".repeat(64)).unwrap());
+
+        let mut replacement = binding.clone();
+        replacement.uid = "replacement-uid".into();
+        assert!(!request.valid_for(&replacement));
+    }
+
+    #[tokio::test]
+    async fn v4_home_release_refuses_absence_for_a_replaced_allocation() {
+        let fixture = Fixture::new().await;
+        let mut spec = admitted_spec();
+        spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
+        spec.home.template_name.clear();
+        spec.home.template_generation.clear();
+        let claim = assigned_spec(&fixture, &spec).await;
+        let home = adopted(&fixture, &claim).await;
+        let store = NativeHomeVolumes::new(
+            fixture.kubernetes.clone(),
+            fixture.client.config.clone(),
+            "fixture",
+        )
+        .unwrap();
+
+        let before = {
+            let mut state = fixture.state.lock().unwrap();
+            let mut replacement = state.rows.remove(MEMBER).unwrap();
+            assert_eq!(replacement["metadata"]["uid"], "member-uid");
+            replacement["metadata"]["uid"] = serde_json::json!("replacement-uid");
+            state.rows.insert(MEMBER.into(), replacement);
+            state
+                .rows
+                .remove(&format!("{}/sandboxclaims/{}", prefix(), claim.name))
+                .unwrap();
+            state.rows.remove(VOLUME).unwrap();
+            state.calls.len()
+        };
+        for _ in 0..2 {
+            assert!(matches!(
+                store.observe_native_home_finality(&home).await,
+                Err(crate::AdapterError::Unavailable(_))
+            ));
+        }
+        fixture.state.lock().unwrap().rows.remove(MEMBER).unwrap();
+        let proof = store.observe_native_home_finality(&home).await.unwrap();
+        assert_eq!(proof.home(), &home);
+        let origin = proof.home().receipt.native_authority.as_deref().unwrap();
+        assert_eq!(origin.sandbox_uid, "member-uid");
+        assert_eq!(origin.claim.uid, claim.uid);
+        assert_eq!(origin.pvc_uid, "pvc-uid");
+        assert!(fixture.state.lock().unwrap().calls[before..]
+            .iter()
+            .all(|(request, _)| request.starts_with("GET ")));
+    }
 }

@@ -43,6 +43,12 @@ pub trait NativePoolAdmissionFence: Send + Sync {
         Err(super::rejected("native pool dispatch audit is unavailable"))
     }
     async fn reserve(&self, allocation: &NativePoolAllocation<'_>) -> Result<String>;
+    /// Bind the permit's durable dispatch identity to this logical allocation.
+    async fn reserve_named(&self, _: &NativePoolAllocation<'_>, _: &str) -> Result<String> {
+        Err(super::rejected(
+            "named native pool admission is unavailable",
+        ))
+    }
     async fn reserve_target(&self, config_sha256: &str) -> Result<String>;
     async fn selected(&self, permit: &str, binding: &NativePoolBinding) -> Result<()>;
     async fn release(&self, permit: &str) -> Result<()>;
@@ -52,6 +58,17 @@ pub trait NativePoolAdmissionFence: Send + Sync {
         binding: &NativePoolBinding,
         permit: Option<&str>,
     ) -> Result<()>;
+    async fn claimed_named(
+        &self,
+        _: &NativePoolAllocation<'_>,
+        _: &str,
+        _: &NativePoolBinding,
+        _: Option<&str>,
+    ) -> Result<()> {
+        Err(super::rejected(
+            "named native pool admission is unavailable",
+        ))
+    }
     async fn close_for_retirement(&self, binding: &NativePoolBinding) -> Result<bool>;
     async fn retirement_closed(&self, binding: &NativePoolBinding) -> Result<bool>;
 }

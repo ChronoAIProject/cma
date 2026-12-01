@@ -37,6 +37,9 @@ pub enum AdapterError {
     NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason),
     #[error("runtime rejected request: {0}")]
     Rejected(String),
+    /// Returned before receipt lookup when the runtime has newer authority.
+    #[error("runtime authority fence is stale (current fence {current_fence})")]
+    StaleFence { current_fence: u64 },
     /// The admitted identity is intact, but the provider's current spec differs.
     #[error("Sandbox spec differs from its admitted configuration")]
     AdmittedSandboxSpecDrift,
@@ -78,6 +81,16 @@ pub enum AdapterError {
 }
 
 impl AdapterError {
+    /// Decode the authenticated v4 fence refusal without conflating other conflicts.
+    pub fn from_v4_conflict(status: http::StatusCode, body: &[u8]) -> Option<Self> {
+        if status != http::StatusCode::CONFLICT {
+            return None;
+        }
+        let crate::wire::v4::MutationRefusal::StaleFence { current_fence } =
+            serde_json::from_slice(body).ok()?;
+        Some(Self::StaleFence { current_fence })
+    }
+
     pub(crate) fn is_native_pool_binding_hold(&self) -> bool {
         matches!(
             self,
@@ -111,6 +124,7 @@ impl AdapterError {
             held @ Self::RuntimeStartupHold(_) => held,
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
+            stale @ Self::StaleFence { .. } => stale,
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
             Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
@@ -132,7 +146,8 @@ impl AdapterError {
         }
     }
 
-    /// Only silence or loss of reachability proves that a runtime disappeared.
+    /// The runtime is unreachable or held at startup. Physical finality requires
+    /// independent evidence of exact provider absence.
     #[must_use]
     pub fn is_runtime_loss(&self) -> bool {
         matches!(self, Self::Unavailable(_) | Self::RuntimeStartupHold(_))
