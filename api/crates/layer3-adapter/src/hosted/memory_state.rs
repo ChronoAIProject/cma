@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
-use super::{InMemoryHostedBackend, MemoryRuntime};
+use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
     BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
@@ -194,6 +194,22 @@ impl InMemoryHostedBackend {
             .unwrap_or_default()
     }
 
+    /// Record subsequent restore and workspace initialization requests in backend entry order.
+    /// Restore requests contain credentials and should only be recorded in tests.
+    #[doc(hidden)]
+    pub fn record_workspace_recovery_requests(&self) {
+        self.workspace_recovery_requests
+            .get_or_init(WorkspaceRecoveryRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn workspace_recovery_requests(&self) -> Vec<(RuntimeHandle, HostedMutation)> {
+        self.workspace_recovery_requests
+            .get()
+            .map(|requests| requests.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
     /// Suppress delivery once when this runtime successfully applies the mutation.
     #[doc(hidden)]
     pub fn lose_next_lifecycle_response(&self, handle: &RuntimeHandle, rt_op_id: &str) {
@@ -274,10 +290,17 @@ pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
 
 pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
     if let Some(authority) = crate::owner_protocol::current_authority() {
-        if slot.is_some_and(|slot| authority.owner().agent_id != slot.as_str()) {
+        if slot.is_none_or(|slot| authority.owner().agent_id != slot.as_str()) {
             return Err(AdapterError::AccessRevoked);
         }
         authority.check().await?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_current_authority() -> crate::Result<()> {
+    if crate::owner_protocol::current_authority().is_some_and(|authority| !authority.is_current()) {
+        return Err(AdapterError::AccessRevoked);
     }
     Ok(())
 }
@@ -418,6 +441,7 @@ pub(super) fn runtime_identity(
 #[cfg(test)]
 mod attachment_tests {
     use super::super::lifecycle_tests;
+    use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
     use crate::{AdapterError, SandboxAdapter};
     use tokio::sync::mpsc;
 
@@ -459,10 +483,71 @@ mod attachment_tests {
                 .await,
             Err(AdapterError::Rejected(_))
         ));
-        let channel = adapter
-            .reconnect_agent(&handle, 2, &attach(opened.cwd), conversation_id, updates)
-            .await
-            .unwrap();
+        let identity = {
+            let runtimes = backend.runtimes.lock().await;
+            let agent = &runtimes[&handle].agents[&opened.agent_id];
+            HostedAttachmentIdentity {
+                runtime: handle.clone(),
+                slot: opened.agent_id.clone(),
+                authority_fence: 1,
+                boot_id: receiver.boot_id,
+                rt_op_id: agent.rt_op_id.clone(),
+                conversation_id: opened.conversation_id.clone(),
+                stream_id: Some(agent.output_stream_id),
+            }
+        };
+        let request = attach(opened.cwd);
+        for wrong in [
+            HostedAttachmentIdentity {
+                runtime: crate::RuntimeHandle::new("other"),
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                slot: sibling.agent_id,
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                authority_fence: 3,
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                authority_fence: 0,
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                boot_id: "d".repeat(32),
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                rt_op_id: "e".repeat(64),
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                conversation_id: crate::ConversationId::new("other"),
+                ..identity.clone()
+            },
+            HostedAttachmentIdentity {
+                stream_id: Some(uuid::Uuid::nil()),
+                ..identity.clone()
+            },
+        ] {
+            let result = with_hosted_attachment_identity(
+                wrong,
+                adapter.reconnect_agent(&handle, 2, &request, conversation_id, updates.clone()),
+            )
+            .await;
+            assert!(matches!(result, Err(AdapterError::Rejected(_))));
+            assert_eq!(
+                backend.runtimes.lock().await[&handle].agents[&opened.agent_id].connection_fence,
+                0
+            );
+        }
+        let channel = with_hosted_attachment_identity(
+            identity,
+            adapter.reconnect_agent(&handle, 2, &request, conversation_id, updates),
+        )
+        .await
+        .unwrap();
         assert_eq!(channel.conversation_id.as_deref(), Some(conversation_id));
         assert_eq!(backend.snapshot(&handle).await.unwrap().agents.len(), 2);
     }

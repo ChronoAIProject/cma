@@ -149,6 +149,19 @@ pub(super) fn publish_resources(
     plan: &AgentResourcePlan,
     resources: &PreparedAgentResources,
 ) {
+    runtime
+        .homes
+        .insert(plan.agent_id.clone(), agent_home_plan(rt_op_id, plan));
+    runtime
+        .worktree_bindings
+        .insert(plan.agent_id.clone(), plan.worktree.clone());
+    runtime.worktrees.insert(
+        (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
+        resources.clone(),
+    );
+}
+
+pub(super) fn agent_home_plan(rt_op_id: &str, plan: &AgentResourcePlan) -> AgentHomePlan {
     let mut home = AgentHomePlan {
         operation_id: rt_op_id.to_owned(),
         request_sha256: String::new(),
@@ -158,11 +171,7 @@ pub(super) fn publish_resources(
         skills: plan.skills.clone(),
     };
     home.request_sha256 = home.payload_sha256();
-    runtime.homes.insert(plan.agent_id.clone(), home);
-    runtime.worktrees.insert(
-        (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
-        resources.clone(),
-    );
+    home
 }
 
 pub(super) fn install_skill(

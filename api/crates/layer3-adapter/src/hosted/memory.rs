@@ -44,6 +44,10 @@ pub(super) mod lifecycle_tests;
 #[derive(Debug, Clone)]
 struct MemoryAgent {
     conversation_id: ConversationId,
+    rt_op_id: String,
+    boot_id: String,
+    accepted_fence: u64,
+    launch: lifecycle::AgentProcessPlan,
     output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
@@ -55,17 +59,21 @@ struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
     installation_ready: bool,
+    bootstrap_operation: Option<String>,
     credential_delivered: bool,
     credential: Option<lifecycle::CredentialPlan>,
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
     ledger: MutationLedger,
     worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
+    worktree_bindings: BTreeMap<AgentSlot, lifecycle::WorktreeTarget>,
     homes: BTreeMap<AgentSlot, AgentHomePlan>,
     agents: BTreeMap<AgentSlot, MemoryAgent>,
     restored_conversations: BTreeMap<AgentSlot, ConversationId>,
     removed_workspaces: BTreeSet<String>,
     purged_slots: BTreeSet<AgentSlot>,
 }
+
+type WorkspaceRecoveryRequests = StdMutex<Vec<(RuntimeHandle, HostedMutation)>>;
 
 /// Deterministic hosted backend with no filesystem or network effects.
 #[derive(Clone, Default)]
@@ -76,6 +84,7 @@ pub struct InMemoryHostedBackend {
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
+    workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
@@ -122,11 +131,13 @@ impl HostedBackend for InMemoryHostedBackend {
             request,
             boot_id: format!("{id:032x}"),
             installation_ready: false,
+            bootstrap_operation: None,
             credential_delivered: false,
             credential: None,
             workspaces: BTreeMap::new(),
             ledger: MutationLedger::default(),
             worktrees: BTreeMap::new(),
+            worktree_bindings: BTreeMap::new(),
             homes: BTreeMap::new(),
             agents: BTreeMap::new(),
             restored_conversations: BTreeMap::new(),
@@ -281,6 +292,12 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::InitializeWorkspaceRequest,
     ) -> crate::Result<lifecycle::InitializeWorkspaceResponse> {
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::InitializeWorkspace(request.clone()),
+            ));
+        }
         self.mutate(
             handle,
             MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
@@ -312,6 +329,7 @@ impl HostedBackend for InMemoryHostedBackend {
         request: &lifecycle::OpenAgentCompleteRequest,
     ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
         let mut pause = None;
+        let fence = request.authority_fence;
         let response = self
             .mutate(
                 handle,
@@ -319,7 +337,7 @@ impl HostedBackend for InMemoryHostedBackend {
                 "open_agent_complete",
                 request,
                 |runtime, request| {
-                    let receipt = process::open(runtime, request)?;
+                    let receipt = process::open(runtime, request, fence)?;
                     pause = self
                         .open_complete_reply_pauses
                         .get()
@@ -354,12 +372,20 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RestoreAndReopenBatchRequest,
     ) -> crate::Result<lifecycle::RestoreAndReopenBatchResponse> {
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::RestoreAndReopen(request.clone()),
+            ));
+        }
         self.mutate(
             handle,
             MutationScope::Runtime,
             "restore_and_reopen_batch",
             request,
-            bootstrap::restore_and_reopen,
+            |runtime, payload| {
+                bootstrap::restore_and_reopen(runtime, payload, request.authority_fence)
+            },
         )
         .await
     }
@@ -374,7 +400,7 @@ impl HostedBackend for InMemoryHostedBackend {
             MutationScope::agent(request, &request.request.resources.agent_id)?,
             "prepare_agent_resources",
             request,
-            process::adopt_prepared,
+            |runtime, payload| process::adopt_prepared(runtime, payload, request.authority_fence),
         )
         .await
     }
@@ -384,6 +410,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RestartAgentRequest,
     ) -> crate::Result<lifecycle::RestartAgentResponse> {
+        let fence = request.authority_fence;
         self.mutate(
             handle,
             MutationScope::agent(request, &request.request.agent.agent_id)?,
@@ -392,7 +419,7 @@ impl HostedBackend for InMemoryHostedBackend {
             |runtime, request| {
                 Ok(lifecycle::RestartAgentReceipt {
                     rt_op_id: request.rt_op_id.clone(),
-                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent)?,
+                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent, fence)?,
                 })
             },
         )
@@ -496,13 +523,35 @@ impl HostedBackend for InMemoryHostedBackend {
         let agent = runtime
             .agents
             .get_mut(slot)
-            .filter(|agent| agent.running && agent.conversation_id.0.as_ref() == conversation_id)
+            .filter(|agent| {
+                agent.running
+                    && agent.boot_id == runtime.boot_id
+                    && agent.conversation_id.0.as_ref() == conversation_id
+            })
             .ok_or_else(|| AdapterError::Rejected("agent conversation is not live".into()))?;
+        if let Some(identity) = super::hosted_control_transport::current_attachment_identity() {
+            if &identity.runtime != handle
+                || &identity.slot != slot
+                || identity.authority_fence < agent.accepted_fence
+                || identity.authority_fence > authority_fence
+                || identity.boot_id != agent.boot_id
+                || identity.rt_op_id != agent.rt_op_id
+                || identity.conversation_id != agent.conversation_id
+                || identity
+                    .stream_id
+                    .is_some_and(|stream| stream != agent.output_stream_id)
+            {
+                return Err(AdapterError::Rejected(
+                    "attachment differs from the accepted runtime receipt".into(),
+                ));
+            }
+        }
         if authority_fence < agent.connection_fence {
             return Err(AdapterError::StaleFence {
                 current_fence: agent.connection_fence,
             });
         }
+        state::require_current_authority()?;
         agent.connection_fence = authority_fence;
         agent.updates = updates;
         Ok(channel(Some(conversation_id.to_owned())))
