@@ -135,6 +135,54 @@ fn durable_terminal_temp_is_promoted_after_a_crash_before_rename() {
     cleanup(&config);
 }
 
+#[tokio::test]
+async fn historical_writer_observation_preserves_an_unpublished_close() {
+    use crate::mutation_store::{ProcessFilter, Store};
+
+    let config = config("observe-pending-close");
+    let launch = launch(&config);
+    complete_and_replay(
+        &config,
+        Operation::open_agent(&launch),
+        &HistoricalAgentOpen {
+            operation_id: launch.operation_id.clone(),
+            request_sha256: launch.request_sha256.clone(),
+            agent_id: launch.agent_id.clone(),
+            cwd: launch.cwd,
+            home: launch.home,
+            conversation_id: None,
+        },
+    );
+    let close = AgentCloseRequest::new("agent:agent-1:close:v1", launch.agent_id);
+    let ticket = begin_ticket::<HistoricalAgentRemoval>(&config, &Operation::close_agent(&close));
+    let started_bytes = std::fs::read(&ticket.path).unwrap();
+    let terminal_bytes = encode_record(
+        &ticket
+            .record
+            .completed(&HistoricalAgentRemoval {
+                operation_id: close.operation_id,
+                request_sha256: close.request_sha256,
+                agent_id: close.agent_id,
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let temporary = ticket.path.with_file_name(".mutation-journal-close.tmp");
+    std::fs::write(&temporary, &terminal_bytes).unwrap();
+
+    let store = Store::new(config.clone(), None);
+    let scope = || ProcessFilter::Agent("agent-1".into());
+    assert!(store.active(scope()).await.unwrap());
+    assert_eq!(std::fs::read(&ticket.path).unwrap(), started_bytes);
+    assert_eq!(std::fs::read(&temporary).unwrap(), terminal_bytes);
+
+    assert!(started(&config).unwrap().is_empty());
+    assert!(!temporary.exists());
+    assert!(!store.active(scope()).await.unwrap());
+    assert_eq!(std::fs::read(ticket.path).unwrap(), terminal_bytes);
+    cleanup(&config);
+}
+
 #[test]
 fn semantic_receipt_corruption_is_refused_before_replay() {
     let config = config("receipt-corrupt");

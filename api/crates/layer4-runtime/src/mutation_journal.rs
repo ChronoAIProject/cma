@@ -209,7 +209,7 @@ pub(crate) fn validate_all(config: &RuntimeConfig) -> Result<()> {
 pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> {
     use layer3_adapter::AgentProcessAction::{Close, Open};
 
-    let records = records(config)?;
+    let records = read_records(config, io::ReadMode::PublishedProcesses)?;
     let closed = records
         .iter()
         .filter(|record| record.status == Status::Completed)
@@ -310,15 +310,16 @@ impl Ticket {
 }
 
 pub(crate) fn inventory(config: &RuntimeConfig) -> Result<Vec<Operation>> {
-    read_records(config, false).map(|records| records.iter().map(Record::operation).collect())
+    read_records(config, io::ReadMode::Inventory)
+        .map(|records| records.iter().map(Record::operation).collect())
 }
 
 fn records(config: &RuntimeConfig) -> Result<Vec<Record>> {
     crate::mutation_capacity::check_recovery(config)?;
-    read_records(config, true)
+    read_records(config, io::ReadMode::Recover)
 }
 
-fn read_records(config: &RuntimeConfig, apply: bool) -> Result<Vec<Record>> {
+fn read_records(config: &RuntimeConfig, mode: io::ReadMode) -> Result<Vec<Record>> {
     let mut files = Vec::new();
     let mut budget = crate::mutation_recovery::ScanBudget::new(MAX_JOURNAL_ENTRIES);
     for root in crate::mutation_scope::roots(config)? {
@@ -343,7 +344,7 @@ fn read_records(config: &RuntimeConfig, apply: bool) -> Result<Vec<Record>> {
             ));
         }
     }
-    let records: Vec<_> = io::reconcile(files, apply)?
+    let records: Vec<_> = io::reconcile(files, mode)?
         .into_iter()
         .map(|file| file.record)
         .collect();

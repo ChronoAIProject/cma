@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Record, Status, MAX_JOURNAL_BYTES};
+use super::{corrupt, io_error, Record, Status, Subject, MAX_JOURNAL_BYTES};
 use crate::failure::{Result, RuntimeError};
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -17,6 +17,13 @@ const TEMP_SUFFIX: &str = ".tmp";
 enum FileKind {
     Canonical,
     Temporary,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadMode {
+    Inventory,
+    Recover,
+    PublishedProcesses,
 }
 
 pub(super) struct JournalFile {
@@ -57,7 +64,7 @@ pub(super) fn scan(
     Ok(files)
 }
 
-pub(super) fn reconcile(files: Vec<JournalFile>, apply: bool) -> Result<Vec<JournalFile>> {
+pub(super) fn reconcile(files: Vec<JournalFile>, mode: ReadMode) -> Result<Vec<JournalFile>> {
     let mut canonical = BTreeMap::<PathBuf, JournalFile>::new();
     let mut temporary = BTreeMap::<PathBuf, Vec<JournalFile>>::new();
     for file in files {
@@ -106,6 +113,20 @@ pub(super) fn reconcile(files: Vec<JournalFile>, apply: bool) -> Result<Vec<Jour
             ));
         }
     }
+    if mode == ReadMode::PublishedProcesses {
+        for current in canonical.values() {
+            if matches!(
+                current.record.subject,
+                Subject::OpenAgent { .. } | Subject::CloseAgent { .. }
+            ) {
+                sync_terminal(&current.path, &current.record)?;
+            }
+        }
+        // A pending replacement cannot prove that a historical writer stopped.
+        return Ok(canonical.into_values().collect());
+    }
+
+    let apply = mode == ReadMode::Recover;
     if apply {
         for current in canonical.values() {
             sync_terminal(&current.path, &current.record)?;
