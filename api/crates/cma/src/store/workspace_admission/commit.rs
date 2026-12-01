@@ -1,5 +1,130 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
+use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
+use crate::store::workspaces::workspace_replacement_fields;
+use cma_am_mongo_primitives::guarded::{
+    transition_with_fence, GuardedWriteError, TransitionOutcome,
+};
+
+pub(in crate::store) async fn settle_paused_workspace_removal(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    mut workspace: Workspace,
+    lease: &ActiveOpLease,
+    parent: &TombstoneParent<'_>,
+    at: &str,
+) -> Result<Workspace, ApplyError> {
+    if parent.sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
+        || parent.sandbox.runtime.is_some()
+        || workspace.sandbox_id != parent.sandbox.id
+        || workspace.owner != parent.sandbox.owner
+        || workspace.status != WorkspaceStatus::Removing
+        || lease.op_kind != MajorOpKind::RemoveWorkspace
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    if layer2_core::profiles::validate_workspace_name(&workspace.name).is_err()
+        || workspace.path != format!("/home/cma/{}", workspace.name)
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+            "Workspace directory does not match its admitted name".into(),
+        )));
+    }
+    store
+        .append_dir_tombstones(
+            tx,
+            parent,
+            &[IncarnationPath {
+                incarnation_id: workspace.id.to_string(),
+                path: workspace.path.clone(),
+            }],
+        )
+        .await?;
+    workspace
+        .work
+        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace
+        .transition(WorkspaceStatus::Removed, at.to_owned(), None)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    let outcome = transition_with_fence(
+        &store.workspaces,
+        tx,
+        workspace.id.as_str(),
+        lease.op_fence,
+        "removing",
+        doc! {"$set": fields},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(detail) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+        }
+    })?;
+    if outcome != TransitionOutcome::Applied {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    append_in_transaction(
+        store,
+        tx,
+        &workspace.sandbox_id,
+        at.to_owned(),
+        SandboxEventKind::WorkspaceRemoved {
+            workspace_id: workspace.id.clone(),
+        },
+    )
+    .await?;
+    Ok(workspace)
+}
+
+pub(super) fn initial_workspace_lease(
+    workspace: &Workspace,
+    at: &str,
+) -> Result<ActiveOpLease, ApplyError> {
+    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(at)
+        .map_err(|_| {
+            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+                "invalid Workspace operation admission time",
+            ))
+        })?
+        .timestamp_millis();
+    // A public request can arrive outside the Workspace's assigned shard.
+    // Publish the operation and its deadline with immediately claimable custody.
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("workspace:{}:create", workspace.id),
+        MajorOpKind::CreateWorkspace,
+        "workspace-admission".into(),
+        admitted_at,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    lease.lease_until_ms = admitted_at;
+    Ok(lease)
+}
+
+pub(super) fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
+    mongodb::bson::serialize_to_bson(lease)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(super) async fn reconcile_workspace_admission(
+    store: &MongoSandboxStore,
+    expected: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<bool, SandboxStoreError> {
+    let row = store
+        .workspaces
+        .find_one(doc! {
+            "_id": expected.id.as_str(),
+            "op_lease": lease_bson(lease)?,
+        })
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let actual = row.as_ref().map(read_workspace).transpose()?;
+    Ok(actual.as_ref() == Some(expected))
+}
 
 impl MongoSandboxStore {
     pub(super) async fn commit_workspace_admission(

@@ -17,6 +17,10 @@ mod counters;
 #[test]
 fn every_declared_namespace_has_exactly_one_explicit_policy() {
     census::validate_catalog().unwrap();
+    let names = super::super::manifest_collections();
+    for namespace in super::super::census_catalog::OPERATIONAL_ONLY {
+        assert!(!names.contains(namespace));
+    }
 }
 
 #[tokio::test]

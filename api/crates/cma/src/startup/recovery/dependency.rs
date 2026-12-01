@@ -1,8 +1,10 @@
 //! Coalesce connectivity loss into the existing readiness monitor.
 use mongodb::{
+    bson::{doc, Document},
     error::{Error, ErrorKind},
     event::{sdam::SdamEvent, EventHandler},
-    options::ClientOptions,
+    options::{ClientOptions, ReadConcern, ReadPreference},
+    Database,
 };
 use std::{
     sync::{Arc, Mutex, Weak},
@@ -17,6 +19,7 @@ struct State {
     observation: Mutex<Observation>,
     probe: Notify,
     database: Option<mongodb::Database>,
+    initial_check: Option<crate::health::CompletedCheck>,
     fatal: tokio::sync::watch::Sender<bool>,
 }
 
@@ -24,7 +27,6 @@ struct State {
 struct Observation {
     checked: Option<Instant>,
     lost: Option<Instant>,
-    typed_outage: bool,
     startup_io_failure: bool,
     manager: Weak<crate::agent_manager::AgentManager>,
 }
@@ -35,6 +37,7 @@ impl Default for State {
             observation: Mutex::default(),
             probe: Notify::new(),
             database: None,
+            initial_check: None,
             fatal: tokio::sync::watch::channel(false).0,
         }
     }
@@ -46,11 +49,24 @@ tokio::task_local! {
 }
 
 impl Dependency {
-    pub(super) fn with_database(database: mongodb::Database) -> Self {
+    pub(super) fn with_database(
+        database: Database,
+        initial_check: crate::health::CompletedCheck,
+    ) -> Self {
+        let started = initial_check.started;
         Self(Arc::new(State {
             database: Some(database),
+            initial_check: Some(initial_check),
+            observation: Mutex::new(Observation {
+                checked: Some(started),
+                ..Observation::default()
+            }),
             ..State::default()
         }))
+    }
+
+    pub(crate) fn initial_check(&self) -> Option<crate::health::CompletedCheck> {
+        self.0.initial_check.clone()
     }
 
     pub(crate) fn readiness_database() -> Option<mongodb::Database> {
@@ -92,7 +108,6 @@ impl Dependency {
     pub(crate) fn connectivity_lost(&self) {
         let mut observation = self.0.observation.lock().unwrap();
         observation.lost = Some(Instant::now());
-        observation.typed_outage = true;
         if let Some(manager) = observation.manager.upgrade() {
             manager.coordinator.hold_new_ownership(true);
         }
@@ -138,12 +153,7 @@ impl Dependency {
         }
         if available {
             observation.lost = None;
-            observation.typed_outage = false;
         }
-    }
-
-    pub(super) fn waiting_for_connectivity(&self) -> bool {
-        self.0.observation.lock().unwrap().typed_outage
     }
 
     pub(crate) fn incompatible(&self) {
@@ -167,6 +177,84 @@ impl Dependency {
         let state = self.0.observation.lock().unwrap();
         state.startup_io_failure && !*self.0.fatal.borrow()
     }
+}
+
+pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String> {
+    use cma_service_migrations::{indexes, inspect, lifecycle_v2 as migration};
+
+    let manifest = migration::manifest(db).await?;
+    let ledger = db.collection::<Document>(migration::LEDGER);
+    let common = doc! {
+        "schema": 1,
+        "service": migration::SERVICE,
+        "migration": migration::MIGRATION_ID,
+        "checksum": manifest.checksum(),
+    };
+    let read_receipt = |id: &str| {
+        ledger
+            .find_one(doc! {"_id": id})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .max_time(Duration::from_secs(2))
+    };
+    let completion_id = format!("completed:{}", migration::MIGRATION_ID);
+    let complete = read_receipt(&completion_id)
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .ok_or("Lifecycle migration completion is missing")?;
+    let mut completion_identity = common.clone();
+    completion_identity.extend(doc! {"_id": completion_id, "kind": "completion"});
+    let attempt = complete
+        .get_str("attempt")
+        .map_err(|_| "Invalid migration attempt")?;
+    let fence = complete
+        .get_i64("fence")
+        .map_err(|_| "Invalid migration fence")?;
+    if attempt.is_empty() || fence <= 0 || !receipt_matches(&complete, &completion_identity) {
+        return Err("Invalid lifecycle migration completion".into());
+    }
+    let attempt_receipt = read_receipt(attempt)
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .ok_or("Lifecycle migration attempt receipt is missing")?;
+    let mut attempt_identity = common;
+    attempt_identity
+        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
+    if !receipt_matches(&attempt_receipt, &attempt_identity) {
+        return Err("Invalid lifecycle migration attempt receipt".into());
+    }
+
+    let indexes_ready = inspect(async {
+        indexes(
+            db,
+            migration::OUTBOX_DEBTS,
+            migration::outbox_debt_indexes(),
+        )
+        .await
+        .map_err(|error| startup_read_error(&error))?;
+        indexes(db, "agent_log", vec![migration::agent_log_sequence_index()])
+            .await
+            .map_err(|error| startup_read_error(&error))
+    })
+    .await?;
+    if !indexes_ready {
+        return Err("Required lifecycle indexes are missing".into());
+    }
+    Ok(())
+}
+
+fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
+    expected
+        .iter()
+        .all(|(key, value)| receipt.get(key) == Some(value))
+}
+
+fn startup_read_error(error: &Error) -> &'static str {
+    if let Some(dependency) = Dependency::current() {
+        dependency.0.observation.lock().unwrap().startup_io_failure = temporary(error)
+            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50);
+    }
+    "Lifecycle migration or index verification failed"
 }
 
 impl Observation {
@@ -221,5 +309,164 @@ pub(crate) fn temporary(error: &Error) -> bool {
             matches!(error.code, 91 | 189 | 10107 | 11600 | 11602 | 13435 | 13436)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+pub(super) mod profile {
+    use super::*;
+    use futures_util::TryStreamExt as _;
+    use mongodb::bson::{Bson, DateTime};
+    use std::collections::HashMap;
+
+    pub(in crate::startup::recovery) const APP: &str = "e1-startup";
+    const HISTORY: &[&str] = &[
+        "sandboxes",
+        "workspaces",
+        "worktrees",
+        "agents",
+        "agent_commands",
+        "outbox_debts",
+    ];
+
+    pub(in crate::startup::recovery) async fn clock(db: &Database) -> DateTime {
+        *db.run_command(doc! {"hello":1})
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+    }
+
+    async fn commands(db: &Database, interval: Document) -> Vec<Document> {
+        db.collection("system.profile")
+            .find(doc! {"appName": APP, "ts": interval, "$or":[
+                {"command.find": {"$in": HISTORY}},
+                {"command.aggregate": {"$in": HISTORY}},
+                {"command.count": {"$in": HISTORY}},
+                {"command.getMore": {"$exists": true}, "$or": [
+                    {"command.collection": {"$in": HISTORY}},
+                    {"originatingCommand.find": {"$in": HISTORY}},
+                    {"originatingCommand.aggregate": {"$in": HISTORY}},
+                ]},
+            ]})
+            .sort(doc! {"$natural":1})
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap()
+    }
+
+    pub(in crate::startup::recovery) async fn assert_no_historical_scan(
+        db: &Database,
+        launched: DateTime,
+        first_response: DateTime,
+    ) {
+        let receipt = db
+            .collection::<Document>("system.profile")
+            .find_one(doc! {
+                "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
+                "command.find": cma_service_migrations::lifecycle_v2::LEDGER,
+                "command.filter._id": format!("completed:{}", cma_service_migrations::lifecycle_v2::MIGRATION_ID),
+                "nreturned": 1,
+            })
+            .await
+            .unwrap();
+        assert!(
+            receipt.is_some(),
+            "Mongo profiling must observe the candidate's readiness receipt read"
+        );
+        let evidence = commands(db, doc! {"$gte":launched, "$lte":first_response}).await;
+        assert!(
+            !has_historical_scan(&evidence),
+            "Mongo command profile shows a historical scan before the readiness response"
+        );
+    }
+
+    fn has_historical_scan(evidence: &[Document]) -> bool {
+        let mut examined_by_cursor = HashMap::<i64, i64>::new();
+        evidence.iter().any(|entry| {
+            let full_scan = entry
+                .get_str("planSummary")
+                .is_ok_and(|plan| plan.contains("COLLSCAN"));
+            let examined = number(entry.get("docsExamined")).max(number(entry.get("keysExamined")));
+            let cursor = entry
+                .get_document("command")
+                .ok()
+                .map_or(0, |command| number(command.get("getMore")));
+            let cursor = if cursor == 0 {
+                number(entry.get("cursorid"))
+            } else {
+                cursor
+            };
+            let examined = if cursor == 0 {
+                examined
+            } else {
+                let total = examined_by_cursor.entry(cursor).or_default();
+                *total += examined;
+                *total
+            };
+            full_scan || examined >= 1_000
+        })
+    }
+
+    fn number(value: Option<&Bson>) -> i64 {
+        match value {
+            Some(Bson::Int32(number)) => i64::from(*number),
+            Some(Bson::Int64(number)) => *number,
+            _ => 0,
+        }
+    }
+
+    pub(in crate::startup::recovery) async fn authority_read_after(
+        db: &Database,
+        since: DateTime,
+    ) -> bool {
+        commands(db, doc! {"$gt":since}).await.iter().any(|entry| {
+            let Ok(command) = entry.get_document("command") else {
+                return false;
+            };
+            let Ok(filter) = command.get_document("filter") else {
+                return false;
+            };
+            command.get_str("find").ok() == Some("sandboxes")
+                && command
+                    .get_document("sort")
+                    .ok()
+                    .is_some_and(|sort| sort.get_i32("_id").ok() == Some(1))
+                && has_field(filter, "document_schema_version")
+                && !has_field(filter, "work_pending")
+                && !has_field(filter, "owner")
+                && number(entry.get("nreturned")) > 0
+        })
+    }
+
+    fn has_field(document: &Document, field: &str) -> bool {
+        document.contains_key(field)
+            || ["$and", "$or"].iter().any(|operator| {
+                document.get_array(*operator).ok().is_some_and(|branches| {
+                    branches
+                        .iter()
+                        .filter_map(Bson::as_document)
+                        .any(|branch| has_field(branch, field))
+                })
+            })
+    }
+
+    #[test]
+    fn historical_scan_accumulates_documents_across_cursor_continuations() {
+        let mut evidence = vec![
+            doc! {"command":{"aggregate":"sandboxes"}, "cursorid":7_i64, "docsExamined":400},
+            doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":400},
+            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":200},
+        ];
+        assert!(!has_historical_scan(&evidence));
+        evidence
+            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "keysExamined":200});
+        assert!(has_historical_scan(&evidence));
+        assert!(has_historical_scan(&[doc! {
+            "command":{"aggregate":"sandboxes","pipeline":[{"$count":"quarantined"}]},
+            "keysExamined":50_000,
+        }]));
     }
 }

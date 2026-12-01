@@ -14,6 +14,7 @@ mod maintenance;
 pub(crate) mod relay;
 mod renewal;
 mod retirement;
+pub(crate) mod shard_router;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
 use layer2_core::{
     agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
