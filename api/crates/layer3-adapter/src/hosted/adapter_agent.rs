@@ -1,3 +1,4 @@
+use super::access_tools::startup_access;
 use super::exchange::require_mutation_receipt;
 use super::*;
 use crate::hosted::hosted_control_transport::with_mutation_home;
@@ -13,10 +14,22 @@ pub(super) async fn open_complete(
     request: &OpenAgentCompleteRequest,
 ) -> crate::Result<OpenAgentCompleteResponse> {
     let state = adapter.verify_mutation_target(handle, request).await?;
+    let access = startup_access(
+        adapter,
+        handle,
+        request,
+        (
+            &request.request.rt_op_id,
+            &request.request.resources.agent_id,
+            None,
+        ),
+    )
+    .await?;
+    let transport = access.as_ref().map_or(request, |access| &access.transport);
     let response = with_mutation_home(
         handle,
         &state.home_directory,
-        adapter.backend.open_agent_complete(handle, request),
+        adapter.backend.open_agent_complete(handle, transport),
     )
     .await?;
     require_mutation_receipt(
@@ -35,6 +48,11 @@ pub(super) async fn open_complete(
         return Err(AdapterError::Rejected(
             "open returned an invalid conversation ID".into(),
         ));
+    }
+    if let Some(access) = &access {
+        access
+            .confirm(response.receipt.conversation_id.0.as_ref())
+            .await?;
     }
     Ok(response)
 }
@@ -66,7 +84,20 @@ pub(super) async fn restart(
     request: &RestartAgentRequest,
 ) -> crate::Result<RestartAgentResponse> {
     adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.restart_agent(handle, request).await?;
+    let agent = &request.request.agent;
+    let access = startup_access(
+        adapter,
+        handle,
+        request,
+        (
+            &request.request.rt_op_id,
+            &agent.agent_id,
+            Some(agent.conversation_id.0.as_ref()),
+        ),
+    )
+    .await?;
+    let transport = access.as_ref().map_or(request, |access| &access.transport);
+    let response = adapter.backend.restart_agent(handle, transport).await?;
     require_mutation_receipt(
         request.authority_fence,
         &request.request.rt_op_id,
@@ -81,6 +112,9 @@ pub(super) async fn restart(
         return Err(AdapterError::Rejected(
             "restart returned another agent conversation".into(),
         ));
+    }
+    if let Some(access) = &access {
+        access.confirm(reopened.conversation_id.0.as_ref()).await?;
     }
     Ok(response)
 }

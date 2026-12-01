@@ -304,6 +304,15 @@ impl SandboxAdapter for HostedAdapter {
         agent_resources::prepare(self, handle, request).await
     }
 
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.verify_mutation_target(handle, request).await?;
+        self.backend.read_open_agent_notice(handle, request).await
+    }
+
     async fn open_agent_complete(
         &self,
         handle: &RuntimeHandle,
