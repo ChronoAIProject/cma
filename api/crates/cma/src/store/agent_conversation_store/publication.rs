@@ -344,30 +344,37 @@ pub(super) async fn require_current_replay(
     owner: Option<&OwnershipToken>,
     next: &AgentMessageCheckpoint,
 ) -> Result<(), SandboxStoreError> {
+    if authority.is_none() && store.agent_ownership.is_none() {
+        return Ok(());
+    }
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut session = store.client.start_session().await.map_err(unavailable)?;
     let mut scope = TransactionScope::start(&mut session)
         .await
         .map_err(unavailable)?;
-    scoped::fence_checkpoint_writer(store, id, owner, &mut scope)
-        .await
-        .map_err(crate::store::agent_ownership::FenceError::into_store)?;
-    if let Some(authority) = authority {
-        let row = scope
-            .find_one(&store.agents, doc! {"_id": id.as_str()})
+    let result = async {
+        scoped::fence_checkpoint_writer(store, id, owner, &mut scope)
             .await
-            .map_err(unavailable)?
-            .ok_or(SandboxStoreError::NotFound)?;
-        let actual = read_agent(&row)?;
-        let saved = checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
-        require_checkpoint_replay(authority, &actual, &row, &saved, next)?;
-        replay_at_anchor(Some(&saved), next, authority.repair_anchor)?
-            .ok_or(SandboxStoreError::Conflict)?;
+            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
+        if let Some(authority) = authority {
+            let row = scope
+                .find_one(&store.agents, doc! {"_id": id.as_str()})
+                .await
+                .map_err(unavailable)?
+                .ok_or(SandboxStoreError::NotFound)?;
+            let actual = read_agent(&row)?;
+            let saved = checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
+            require_checkpoint_replay(authority, &actual, &row, &saved, next)?;
+            replay_at_anchor(Some(&saved), next, authority.repair_anchor)?
+                .ok_or(SandboxStoreError::Conflict)?;
+        }
+        Ok(())
     }
+    .await;
     // This transaction only checks authority. Its fence writes need no publication.
     let _ = scope.release().abort_guarded().await;
-    Ok(())
+    result
 }
 
 pub(in crate::store) fn replay(

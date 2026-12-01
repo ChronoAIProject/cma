@@ -102,9 +102,16 @@ pub(super) async fn capacity_and_owner(
         capacity: true,
         repair_anchor: false,
     };
+    assert!(fence_capacity_replay(&store, authority, &checkpoint)
+        .await
+        .is_ok());
     require_current_replay(&store, &terminal.id, Some(authority), None, &checkpoint)
         .await
         .unwrap();
+    assert!(matches!(
+        fence_capacity_replay(&store, authority, &checkpoint).await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
     store
         .agents
         .update_one(
@@ -179,6 +186,18 @@ pub(super) async fn capacity_and_owner(
         store.agent_message_checkpoint(&terminal.id).await.unwrap(),
         Some(checkpoint)
     );
+}
+
+async fn fence_capacity_replay(
+    store: &MongoSandboxStore,
+    authority: ReplayAuthority<'_>,
+    checkpoint: &AgentMessageCheckpoint,
+) -> Result<(), ApplyError> {
+    let mut session = store.client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let result = scoped::fence_checkpoint_replay(store, authority, checkpoint, &mut scope).await;
+    scope.release().abort_transaction().await.unwrap();
+    result
 }
 
 fn member(instance_id: &str) -> Member {
