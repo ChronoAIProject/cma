@@ -84,10 +84,7 @@ async fn reset_routes_queued_event_to_successor_and_refuses_predecessor_replay()
         .unwrap()
         .unwrap();
     let revision = workspace.revision;
-    workspace.work = layer2_core::sandbox::WorkspaceWorkState::new(
-        layer2_core::sandbox::WorkspaceWorkStep::None,
-        layer2_core::now_rfc3339(),
-    );
+    workspace.work = layer2_core::sandbox::WorkspaceWorkState::new(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store.save_workspace(revision, workspace).await.unwrap();
     let receipt = store
