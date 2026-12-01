@@ -18,7 +18,7 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
         "expired",
         "marker",
     ] {
-        let mut f = seeded(AgentWorkStep::CloseProcess).await;
+        let mut f = seeded(STOP_CLOSE).await;
         warm(&mut f).await;
         let mut mutation = proposal(&f, THIRD, FOURTH).await;
         match damage {
@@ -127,7 +127,7 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
             damage,
             "tail" | "missing_tail" | "extra" | "quarantine" | "malformed"
         ) {
-            decision(&metrics.render(), f.agent.work.step, "proof_error", 1);
+            decision(&metrics.render(), MajorOpKind::StopAgent, "proof_error", 1);
         }
         assert_eq!(
             f.store.get_agent(&f.agent.id).await.unwrap(),
@@ -140,7 +140,7 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn capacity_settlement_unknown_commit_keeps_complete_receipt_reconciliation() {
-    let mut f = seeded(AgentWorkStep::CloseProcess).await;
+    let mut f = seeded(STOP_CLOSE).await;
     warm(&mut f).await;
     let mutation = proposal(&f, THIRD, FOURTH).await;
     let admin = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())

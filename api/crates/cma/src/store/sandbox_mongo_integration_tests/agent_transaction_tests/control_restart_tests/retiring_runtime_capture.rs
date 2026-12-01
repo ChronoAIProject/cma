@@ -434,9 +434,7 @@ pub(super) async fn settle_fixture_stop(
     )
     .unwrap();
     let mut stopped = admitted.clone();
-    stopped
-        .work
-        .schedule(AgentWorkStep::None, stopped_at.into());
+    stopped.work.settle(stopped_at.into());
     stopped
         .transition(
             AgentStatus::Stopped,
