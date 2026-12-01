@@ -1,4 +1,8 @@
 use super::*;
+use crate::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner,
+};
 use crate::{
     desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
     RuntimeTransitionAction, RuntimeTransitionPermit,
@@ -15,6 +19,24 @@ impl SandboxAdapter for CodexAdapter {
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
     }
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge> {
+        self.hosted.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement> {
+        self.hosted
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+    }
+
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.hosted.startup_binding_headroom(handles)
     }
