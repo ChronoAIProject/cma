@@ -59,6 +59,7 @@ impl TeardownTiming {
 pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
     match error {
         AdapterError::StaleFence { .. } => "stale_fence",
+        AdapterError::InitializeWorkspaceDiscarded(_) => "workspace_initialize_discarded",
         AdapterError::AccessRevoked => "access_revoked",
         AdapterError::Unavailable(_) | AdapterError::RuntimeStartupHold(_) => "unavailable",
         AdapterError::NativeClaimNotReady(_) => "claim_pending",

@@ -46,6 +46,10 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         AdapterError::Rejected(detail) | AdapterError::OperationIdentityConflict(detail) => {
             WorkerFailure::terminal("agent_runtime_rejected", detail)
         }
+        AdapterError::InitializeWorkspaceDiscarded(_) => WorkerFailure::terminal(
+            "agent_runtime_rejected",
+            "runtime returned a Workspace initialization refusal",
+        ),
         error @ (AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::AdmittedSandboxSpecDrift
