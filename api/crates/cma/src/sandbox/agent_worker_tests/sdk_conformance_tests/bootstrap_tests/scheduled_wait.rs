@@ -1,17 +1,21 @@
 use super::*;
 use crate::sandbox::agent_worker_tests::startup_scheduling_tests::try_claim_memory_startup;
-use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 
-async fn discover_startup(h: &Harness, agent: &Agent, now: SystemTime) -> Vec<AgentId> {
-    let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
-    let scope = WorkScope {
+fn startup_scope(shard: &u16) -> WorkScope<'_> {
+    WorkScope {
         member_instance_id: "fixture-startup-worker",
         protocol: PROTOCOL_VERSION,
-        buckets: &[shard],
+        buckets: std::slice::from_ref(shard),
         placement_revision: 1,
-    };
+    }
+}
+
+async fn discover_startup(h: &Harness, agent: &Agent, now: SystemTime) -> Vec<AgentId> {
+    let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = startup_scope(&shard);
     let holds = Default::default();
     h.store
         .due_in(
@@ -35,13 +39,15 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
-    let waiting = h.stored(&agent.id).await;
-    let original = waiting.operation_lease().unwrap();
-    let ready_at = SystemTime::UNIX_EPOCH
+    let mut waiting = h.stored(&agent.id).await;
+    waiting.work.ready_at = rfc3339_at(h.now + Duration::from_secs(2));
+    waiting.revision += 1;
+    h.store
+        .save_agent(agent.revision, waiting.clone())
+        .await
+        .unwrap();
+    let due = SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&waiting.work.ready_at).unwrap());
-    let lease_due = SystemTime::UNIX_EPOCH
-        + Duration::from_millis(u64::try_from(original.lease_until_ms).unwrap());
-    let due = ready_at.max(lease_due);
     assert!(discover_startup(h, &agent, due).await.is_empty());
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -55,11 +61,25 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
         .await
         .is_empty());
     assert_eq!(discover_startup(h, &agent, due).await, [agent.id.clone()]);
-    let claim = try_claim_memory_startup(h, &agent).await.unwrap();
-    assert_eq!(claim.lease.op_id, original.op_id);
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = startup_scope(&shard_id);
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    let claim = h
+        .store
+        .claim_in(&scope, &candidate, due, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.lease.op_id, OPERATION);
+    assert_eq!(claim.lease.originating_fence(), 1);
     assert_eq!(
-        claim.lease.originating_fence(),
-        original.originating_fence()
+        h.store.startup_custody(&claim, None).await.unwrap(),
+        Some(claim.lease.clone())
     );
     assert_eq!(claim.workspace.status, WorkspaceStatus::Ready);
     assert_eq!(h.backend.requests().await.len(), before);
@@ -77,8 +97,8 @@ async fn bootstrap_stopped_or_unclaimed_workspace_wait_does_not_request_rediscov
     let claimed = try_claim_memory_startup(h, &agent).await.unwrap();
     assert!(discover_startup(h, &agent, now).await.is_empty());
     assert_eq!(
-        h.stored(&agent.id).await.operation_lease(),
-        Some(&claimed.lease)
+        h.store.startup_custody(&claimed, None).await.unwrap(),
+        Some(claimed.lease.clone())
     );
 
     h.store

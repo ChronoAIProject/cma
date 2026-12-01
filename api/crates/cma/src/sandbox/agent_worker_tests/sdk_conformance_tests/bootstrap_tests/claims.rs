@@ -254,12 +254,35 @@ async fn bootstrap_profile_observation_is_bounded_and_keeps_the_other_workers_le
     );
     let before = h.backend.requests().await.len();
     let started = tokio::time::Instant::now();
-    let result = worker
-        .run_until_ready_observing_bootstrap(&h.workspace.id, &parent, h.now)
-        .await
-        .unwrap();
+    let observe = worker.run_until_ready_observing_bootstrap(&h.workspace.id, &parent, h.now);
+    let renew = async {
+        let mut expected = claimed.clone();
+        // Keep the same numbered claim live throughout the observation budget.
+        for elapsed in [2, 4, 6, 8] {
+            tokio::time::sleep_until(started + Duration::from_secs(elapsed)).await;
+            let at = h.now + Duration::from_secs(elapsed);
+            let expires_at = h
+                .store
+                .renew_workspace_work(
+                    &claimed,
+                    &rfc3339_at(at),
+                    &rfc3339_at(at + ActiveOpLease::LEASE_DURATION),
+                )
+                .await
+                .unwrap()
+                .expect("independent scheduler retains its live claim");
+            expected.work.lease.as_mut().unwrap().expires_at = expires_at;
+        }
+        expected
+    };
+    let (result, expected) = tokio::join!(observe, renew);
+    let result = result.unwrap();
     assert_eq!(started.elapsed(), Duration::from_secs(10));
-    assert_eq!(result.workspace, claimed);
+    assert_eq!(result.workspace, expected);
+    assert_eq!(
+        h.store.get_workspace(&h.workspace.id).await.unwrap(),
+        Some(expected)
+    );
     assert!(!result.executed_work);
     assert_eq!(h.backend.requests().await.len(), before);
 }
