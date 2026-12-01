@@ -127,10 +127,18 @@ fn hidden_binary_files_round_trip_and_save_requires_current_version() {
     assert_eq!(read.sha256, original.sha256);
     assert_eq!(
         fixture
-            .write(".codex/session.dat", b"overwrite", None)
+            .write(".codex/session.dat", b"", None)
             .unwrap_err()
             .code,
-        "file_conflict"
+        "file_name_taken"
+    );
+    assert_eq!(
+        fixture
+            .read(".codex/session.dat", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        [0, 255, 37]
     );
     let changed = fixture
         .write(".codex/session.dat", b"new", Some(original.sha256.clone()))

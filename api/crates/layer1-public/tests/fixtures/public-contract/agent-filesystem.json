@@ -288,11 +288,11 @@
           "x-content-type-options": "nosniff"
         },
         "body": {
-          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/file_conflict",
-          "title": "file_conflict",
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/file_name_taken",
+          "title": "file_name_taken",
           "status": 409,
-          "detail": "The file changed; refresh before saving.",
-          "code": "file_conflict"
+          "detail": "A file or folder already has that name. Choose a different name.",
+          "code": "file_name_taken"
         },
         "bodyKind": "json"
       },

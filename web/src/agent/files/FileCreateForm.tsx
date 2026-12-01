@@ -48,7 +48,7 @@ export function FileCreateForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || unchanged) return;
-        if (issue || renaming) input.current?.focus();
+        input.current?.focus();
         if (!issue) onCreate();
       }}
     >
@@ -56,12 +56,12 @@ export function FileCreateForm({
         {label}
         <Input
           ref={input}
-          autoFocus={renaming}
+          autoFocus
           aria-label={label}
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? errorId : undefined}
           value={name}
-          readOnly={renaming && busy}
+          readOnly={busy}
           onChange={(event) => onName(event.target.value)}
         />
       </label>

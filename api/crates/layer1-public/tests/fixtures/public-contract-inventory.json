@@ -3279,6 +3279,7 @@
       "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Current Agent file authority and bound runtime validate persistent home reads, writes, deletes and downloads.",
       "required_problems": [
         "file_conflict",
+        "file_name_taken",
         "file_not_found",
         "file_runtime_not_ready",
         "file_runtime_unsupported",

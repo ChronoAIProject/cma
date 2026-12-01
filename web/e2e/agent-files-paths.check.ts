@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { cursor, LocalAgentV2 } from './agent-v2.fixture';
+import { recorded } from './agent-startup-fixtures';
 
 const directory = 'cma/project/.worktrees/wt-fixture';
 const name = '笔记 with spaces.md';
@@ -12,6 +13,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 async function files(page: Page) {
   const contents = new Map<string, string>();
   const writes: string[] = [];
+  const conflicts: string[] = [];
   const reads: { operation: string; path: string }[] = [];
   await page.route('**/api/v1/agents/*/files**', async (route) => {
     const request = route.request();
@@ -20,8 +22,20 @@ async function files(page: Page) {
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       expect(body.path).toBe(filePath);
-      if (body.expected_sha256) expect(body.expected_sha256).toBe(digest(contents.get(body.path)!));
+      const existing = contents.get(body.path);
       const value = Buffer.from(body.content_base64, 'base64').toString();
+      if (
+        existing !== undefined &&
+        existing !== value &&
+        body.expected_sha256 !== digest(existing)
+      ) {
+        const conflict =
+          body.expected_sha256 === undefined
+            ? 'filesystem-overwrite-without-version'
+            : 'filesystem-overwrite-stale-version';
+        conflicts.push(conflict);
+        return route.fulfill({ status: 409, json: recorded('agent-filesystem.json', conflict) });
+      }
       contents.set(body.path, value);
       writes.push(body.path);
       return route.fulfill({
@@ -60,7 +74,7 @@ async function files(page: Page) {
       },
     });
   });
-  return { contents, writes, reads };
+  return { contents, writes, reads, conflicts };
 }
 
 async function openComputer(page: Page) {
@@ -82,8 +96,13 @@ async function expectPointerTarget(button: Locator) {
   ).toBe(true);
 }
 
-for (const width of [390, 1600]) {
-  test(`LOCAL paths stay consistent through create, preview, copy, reopen and reload at ${width}px`, async ({
+for (const [width, theme] of [
+  [390, 'light'],
+  [390, 'dark'],
+  [1600, 'light'],
+  [1600, 'dark'],
+] as const) {
+  test(`LOCAL paths stay consistent through create, preview, copy, reopen and reload at ${width}px in ${theme}`, async ({
     page,
     context,
     baseURL,
@@ -99,6 +118,8 @@ for (const width of [390, 1600]) {
     });
     try {
       await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
@@ -140,12 +161,27 @@ for (const width of [390, 1600]) {
         expect(filesystem.writes).toEqual([]);
       }
       await filename.fill(name);
-      await computer.getByRole('button', { name: 'Create', exact: true }).click();
+      await filename.press('Enter');
+      await expect(computer.getByRole('checkbox', { name: 'Show hidden' })).toBeFocused();
       const editor = computer.getByRole('textbox', { name: `Contents of ${name}` });
       await expect(editor).toHaveValue('');
       await editor.fill(text);
-      await computer.getByRole('button', { name: 'Save', exact: true }).click();
+      await computer.getByRole('button', { name: 'Save', exact: true }).press('Enter');
       await expect(computer.getByText('File saved.', { exact: true })).toBeVisible();
+      await expect(editor).toBeFocused();
+      await computer.getByRole('button', { name: 'New file', exact: true }).press('Enter');
+      await expect(filename).toBeFocused();
+      await filename.fill(name);
+      await filename.press('Enter');
+      await expect(computer.getByRole('alert')).toContainText('already has that name');
+      await expect(filename).toBeFocused();
+      await expect(filename).toHaveValue(name);
+      await page.keyboard.press('Tab');
+      await expect(computer.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(computer.getByRole('button', { name: 'Refresh files' })).toBeFocused();
+      expect(filesystem.contents.get(filePath)).toBe(text);
+      expect(filesystem.conflicts).toEqual(['filesystem-overwrite-without-version']);
       await computer.getByRole('button', { name, exact: true }).click();
       await expect(editor).toHaveValue(text);
       await computer.getByRole('button', { name: 'Copy path', exact: true }).click();
@@ -166,6 +202,23 @@ for (const width of [390, 1600]) {
       await save.click();
       await expect.poll(() => filesystem.contents.get(filePath)).toBe(secondEdit);
       expect(filesystem.writes).toEqual([filePath, filePath, filePath]);
+      const concurrentEdit = `${secondEdit}\nAnother editor saved this line.`;
+      filesystem.contents.set(filePath, concurrentEdit);
+      await editor.fill('Unsaved stale draft');
+      await save.press('Enter');
+      await expect(computer.getByRole('alert')).toContainText(
+        'The file changed; refresh before saving.',
+      );
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue('Unsaved stale draft');
+      expect(filesystem.contents.get(filePath)).toBe(concurrentEdit);
+      expect(filesystem.conflicts).toEqual([
+        'filesystem-overwrite-without-version',
+        'filesystem-overwrite-stale-version',
+      ]);
+      await computer.getByRole('button', { name: 'Reload file', exact: true }).press('Enter');
+      await computer.getByRole('button', { name: 'Confirm', exact: true }).press('Enter');
+      await expect(editor).toHaveValue(concurrentEdit);
       const location = computer.locator('.agent-files__location');
       const preview = computer.getByRole('region', { name: 'File preview', exact: true });
       const previewBottom = await preview.evaluate(
@@ -186,14 +239,14 @@ for (const width of [390, 1600]) {
       await page.screenshot({ path: info.outputPath(`paths-${width}.png`), fullPage: true });
       await computer.getByRole('button', { name: 'Close computer' }).click();
       await openComputer(page);
-      await expect(editor).toHaveValue(secondEdit);
+      await expect(editor).toHaveValue(concurrentEdit);
       await computer.getByRole('button', { name: 'Sandbox root /home/', exact: true }).click();
       await expect(current).toHaveText('Current directory/home/');
       await page.reload();
       await openComputer(page);
       await expect(current).toHaveText(`Current directory/home/${directory}`);
       await computer.getByRole('button', { name, exact: true }).click();
-      await expect(editor).toHaveValue(secondEdit);
+      await expect(editor).toHaveValue(concurrentEdit);
       await computer.getByRole('button', { name: 'Close computer' }).click();
       await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
       await page.getByRole('button', { name: 'Browse files' }).click();
@@ -203,7 +256,7 @@ for (const width of [390, 1600]) {
       );
       await dialog.getByRole('button', { name, exact: true }).click();
       await expect(dialog.getByRole('textbox', { name: `Contents of ${name}` })).toHaveValue(
-        secondEdit,
+        concurrentEdit,
       );
       await page.evaluate(() =>
         Object.defineProperty(navigator, 'clipboard', {
@@ -218,7 +271,7 @@ for (const width of [390, 1600]) {
       await expect(dialog.getByLabel('Selected file', { exact: true })).toHaveText(
         `Selected file/home/${filePath}`,
       );
-      expect(filesystem.contents.get(filePath)).toBe(secondEdit);
+      expect(filesystem.contents.get(filePath)).toBe(concurrentEdit);
       expect(filesystem.writes).toEqual([filePath, filePath, filePath]);
       expect(filesystem.reads).toContainEqual({ operation: 'tree', path: directory });
       expect(filesystem.reads).toContainEqual({ operation: 'tree', path: '' });

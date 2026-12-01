@@ -29,6 +29,7 @@ import { useInitialFileListing } from './useInitialFileListing';
 import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
+
 export function FileExplorer({
   client,
   agentId,
@@ -316,18 +317,14 @@ export function FileExplorer({
   };
   const createFile = () => {
     if (blocked || !create) return;
-    const issue = fileNameIssue(name);
-    if (issue) {
-      setError(issue);
-      return;
-    }
+    if (fileNameIssue(name)) return;
     const path = (directory ? `${directory}/` : '') + name;
     const folder = create === 'directory';
     void run(async (signal) => {
       await client.write(agentId, { path, content_base64: '', directory: folder }, { signal });
       if (signal.aborted) return;
+      toolbar.current?.focusAfterDismiss();
       setCreate(undefined);
-      setName('');
       await load(directory, signal);
       if (signal.aborted) return;
       if (!folder)
@@ -440,7 +437,10 @@ export function FileExplorer({
           name={name}
           busy={busy}
           onName={setName}
-          onCancel={() => setCreate(undefined)}
+          onCancel={() => {
+            toolbar.current?.focusAfterDismiss();
+            setCreate(undefined);
+          }}
           onCreate={createFile}
         />
       ) : null}

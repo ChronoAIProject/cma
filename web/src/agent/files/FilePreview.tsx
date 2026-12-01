@@ -77,6 +77,7 @@ export function FilePreview({
 }) {
   const [rename, setRename] = useState<{ path: string; name: string }>();
   const restoreRenameFocus = useRef(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
   if (rename && (readOnly || !onRename || rename.path !== file?.path)) setRename(undefined);
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
@@ -167,6 +168,7 @@ export function FilePreview({
           ) : draft !== undefined ? (
             <>
               <textarea
+                ref={editor}
                 className="agent-files__editor"
                 aria-label={`Contents of ${file.name}`}
                 value={draft}
@@ -185,7 +187,15 @@ export function FilePreview({
                   <Button size="sm" disabled={busy || !dirty} onClick={onReload}>
                     Reload file
                   </Button>
-                  <Button size="sm" variant="primary" disabled={busy || !dirty} onClick={onSave}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || !dirty}
+                    onClick={() => {
+                      editor.current?.focus();
+                      onSave();
+                    }}
+                  >
                     {busy ? 'Saving…' : 'Save'}
                   </Button>
                 </div>

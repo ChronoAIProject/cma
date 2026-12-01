@@ -208,7 +208,7 @@ fn write_with_mode_change(
                     sha256: current,
                 });
             }
-            let expected = request.expected_sha256.as_ref().ok_or_else(conflict)?;
+            let expected = request.expected_sha256.as_ref().ok_or_else(name_taken)?;
             if current != *expected {
                 return Err(conflict());
             }
@@ -279,7 +279,12 @@ fn write_with_mode_change(
                 )
             } != 0
             {
-                return Err(conflict());
+                let error = std::io::Error::last_os_error();
+                return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    name_taken()
+                } else {
+                    io_error(error)
+                });
             }
             unlink(&parent, &stage_name, false)?;
         }
@@ -456,6 +461,9 @@ fn io_error(error: std::io::Error) -> RuntimeError {
 }
 fn rejected(detail: &str) -> RuntimeError {
     RuntimeError::rejected("filesystem_rejected", detail)
+}
+fn name_taken() -> RuntimeError {
+    RuntimeError::rejected("file_name_taken", "destination already exists")
 }
 fn conflict() -> RuntimeError {
     RuntimeError::rejected("file_conflict", "file changed since it was read")
