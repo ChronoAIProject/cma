@@ -11,6 +11,7 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
         [(1_i64, 1_i64), (3, 1), (1, 3), (3, 3), (4, 1), (4, 3)]
     {
         let (client, name, store, agent, mut observed) = fixture().await;
+        let open_proof = proof(&agent, &observed.worktree);
         let workspace_before_change = store
             .get_workspace(&agent.workspace_id)
             .await
@@ -63,7 +64,7 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 worktree: observed.worktree.clone(),
             };
             let rejected = store
-                .commit_prepared_agent_open_ready(done.clone(), mixed)
+                .commit_prepared_agent_open_ready(done.clone(), mixed, &open_proof)
                 .await;
             assert!(matches!(
                 rejected,
@@ -72,11 +73,11 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
             assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
         }
         assert!(store
-            .commit_prepared_agent_open_ready(done.clone(), observed.clone())
+            .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
             .await
             .unwrap());
         assert!(!store
-            .commit_prepared_agent_open_ready(done.clone(), observed.clone())
+            .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
             .await
             .unwrap());
         assert_eq!(
@@ -120,6 +121,7 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
 async fn prepared_open_ready_preserves_an_independent_parent_renewal() {
     use layer2_core::sandbox::store::SandboxWorkerStore;
     let (client, name, store, agent, mut observed) = fixture().await;
+    let open_proof = proof(&agent, &observed.worktree);
     let now = layer2_core::now_rfc3339();
     let until = crate::store::sandbox_mongo_integration_tests::work_lease_deadline();
     observed.sandbox = store
@@ -140,7 +142,11 @@ async fn prepared_open_ready_preserves_an_independent_parent_renewal() {
         .unwrap();
     assert!(extended > observed.sandbox.work.lease.as_ref().unwrap().expires_at);
     assert!(store
-        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), observed.clone())
+        .commit_prepared_agent_open_ready(
+            completion(&agent, &observed.worktree),
+            observed.clone(),
+            &open_proof
+        )
         .await
         .unwrap());
     let parent = successor
@@ -183,9 +189,14 @@ async fn prepared_open_ready_reads_eligibility_once_inside_its_publication_trans
         workspace,
         worktree,
     };
+    let open_proof = proof(&agent, &observed.worktree);
     trace.lock().unwrap().clear();
     assert!(store
-        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), observed,)
+        .commit_prepared_agent_open_ready(
+            completion(&agent, &observed.worktree),
+            observed,
+            &open_proof
+        )
         .await
         .unwrap());
     let commands = trace.lock().unwrap().clone();
@@ -218,6 +229,7 @@ async fn prepared_open_ready_reads_eligibility_once_inside_its_publication_trans
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_ineligible_snapshot_leaves_all_publication_records_unchanged() {
     let (client, name, store, agent, observed) = fixture().await;
+    let open_proof = proof(&agent, &observed.worktree);
     let mut incompatible = observed.clone();
     incompatible.sandbox.credential.delivered = false;
     let collections = [
@@ -244,7 +256,11 @@ async fn prepared_open_ready_ineligible_snapshot_leaves_all_publication_records_
         );
     }
     assert!(!store
-        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), incompatible,)
+        .commit_prepared_agent_open_ready(
+            completion(&agent, &observed.worktree),
+            incompatible,
+            &open_proof
+        )
         .await
         .unwrap());
     for (collection, expected) in collections.into_iter().zip(before) {
@@ -300,6 +316,7 @@ async fn prepared_open_ready_preparation_write_conflicts_with_the_consumed_snaps
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() {
     let (client, name, store, agent, observed) = fixture().await;
+    let open_proof = proof(&agent, &observed.worktree);
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
@@ -336,7 +353,7 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
     session.abort_transaction().await.unwrap();
     assert!(matches!(
         store
-            .commit_prepared_agent_open_ready(done, observed.clone())
+            .commit_prepared_agent_open_ready(done, observed.clone(), &open_proof)
             .await,
         Err(SandboxStoreError::Corrupt(message))
             if message.starts_with("unsupported document schema version ")

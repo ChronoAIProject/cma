@@ -190,15 +190,15 @@ pub(super) async fn reuse_profile_agent(
             .checked_add(1)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
         advance_workspace(store, workspace, &next_workspace, scope.session()).await?;
-        let mut next_sandbox = sandbox.clone();
-        let revival = next_sandbox
-            .record_creation_admission_with_managed_runtime(
-                SandboxReviveCause::TriggerLaunch,
-                None,
-                admission.event_at.clone(),
-            )
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        advance_sandbox(store, sandbox, &next_sandbox, scope.session()).await?;
+        let revival = super::advance_parent_for_child(
+            store,
+            admission,
+            sandbox,
+            workspace,
+            SandboxReviveCause::TriggerLaunch,
+            scope,
+        )
+        .await?;
         if let Some(event) = revival {
             append_in_transaction(
                 store,

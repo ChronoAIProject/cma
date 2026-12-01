@@ -205,7 +205,7 @@ fn eligible(agent: &Agent, parent: &Sandbox) -> bool {
         && agent.owner == parent.owner
         && parent.status == SandboxStatus::Active
         && parent.runtime.is_some()
-        && parent.lifecycle.operation.is_none()
+        && parent.in_flight_operation().is_none()
         && parent.lifecycle.checkpoint_capture.is_none()
         && parent.lifecycle.runtime_update.is_none()
         && parent.lifecycle.runtime_provision.is_none()

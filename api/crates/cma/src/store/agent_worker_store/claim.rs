@@ -15,7 +15,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     store::{
         AgentStartupClaim, AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError,
-        AgentWorkerStore, SandboxStoreError, WorktreeStore,
+        AgentWorkerStore, SandboxStoreError,
     },
     Agent, AgentStatus, WorktreeStatus,
 };
@@ -147,6 +147,11 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
+        if retry_revision.is_some()
+            && (!agent.has_no_runtime_effects() || !hierarchy.worktree.base_commit.is_empty())
+        {
+            return Ok(None);
+        }
         let first = crate::store::agent_log_segments::admission::first_message::command_witness(
             self, &row, &agent, session,
         )
@@ -314,6 +319,48 @@ impl MongoSandboxStore {
         lease_expires_at: String,
         retry_revision: Option<u64>,
     ) -> Result<Option<Agent>, AgentWorkClaimError> {
+        if let Some(revision) = retry_revision {
+            let Some(authority) =
+                layer2_core::agent_ownership::execution_authority().filter(|authority| {
+                    authority.is_current() && authority.token.instance_id == holder
+                })
+            else {
+                return Ok(None);
+            };
+            let Some(target) = authority
+                .placement_target()
+                .filter(|target| &target.agent_id == id)
+            else {
+                return Ok(None);
+            };
+            let Some(view) = self
+                .sandbox_admission_routing()
+                .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+            else {
+                return Ok(None);
+            };
+            let Some(scope) = view.work_scope() else {
+                return Ok(None);
+            };
+            if scope.member_instance_id != holder {
+                return Ok(None);
+            }
+            let Some(now) = layer2_core::seconds_from_rfc3339(&now).and_then(|seconds| {
+                SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds))
+            }) else {
+                return Ok(None);
+            };
+            let candidate = ScopedCandidate {
+                id: id.clone(),
+                sandbox_id: target.sandbox_id.clone(),
+                shard_id: layer2_core::sandbox_shard_id(target.sandbox_id.as_str()),
+                placement_revision: scope.placement_revision,
+            };
+            return self
+                .claim_in(&scope, &candidate, now, Some(revision))
+                .await
+                .map(|claim| claim.map(|claim| claim.agent));
+        }
         for _ in 0..TRANSACTION_ATTEMPTS {
             let Some(row) = self
                 .agents
@@ -340,26 +387,6 @@ impl MongoSandboxStore {
                 return Ok(None);
             }
             let mut agent = agents::read_agent(&row)?;
-            if let Some(revision) = retry_revision {
-                if agent.revision != revision
-                    || agent.status != AgentStatus::Starting
-                    || !agent.has_no_runtime_effects()
-                    || !agent.work.is_due(&now)
-                {
-                    return Ok(None);
-                }
-                let tree = self.get_worktree(&agent.worktree_id).await?;
-                if tree.is_none_or(|tree| {
-                    tree.status != WorktreeStatus::Creating
-                        || !tree.base_commit.is_empty()
-                        || tree.sandbox_id != agent.sandbox_id
-                        || tree.workspace_id != agent.workspace_id
-                        || tree.owner != agent.owner
-                        || tree.agent_id.as_ref() != Some(&agent.id)
-                }) {
-                    return Ok(None);
-                }
-            }
             if agent_worker_transaction::pending_adoption::witness::blocks_claim(self, &row, &agent)
                 .map_err(|error| {
                     AgentWorkClaimError::with_detail(error, ClaimDetail::PublicationCustody)
@@ -405,13 +432,16 @@ impl MongoSandboxStore {
                 }
                 agent_failure_pacing::Decision::Ordinary => {}
             }
-            if !agent.work.is_due(&now) {
+            if agent.status != AgentStatus::Ready
+                || agent.requested_stop_reason.is_some()
+                || !agent.work.skill_is_due(&now)
+            {
                 return Ok(None);
             }
             let expected = agent.revision;
             agent
                 .work
-                .claim(holder.to_string(), &now, lease_expires_at.clone())
+                .claim_skill(holder.to_string(), &now, lease_expires_at.clone())
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             match persist_observed(
