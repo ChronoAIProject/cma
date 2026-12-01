@@ -191,7 +191,8 @@ pub(in crate::sandbox) mod scoped_startup {
             _: SystemTime,
             _: Option<u64>,
         ) -> Result<Option<AgentOperationClaim>, SandboxStoreError> {
-            panic!("startup qualification must not execute a control claim")
+            // A waiting startup can reach control lookup without owning control work.
+            Ok(None)
         }
 
         async fn confirm_claim(
@@ -253,6 +254,14 @@ pub(in crate::sandbox) mod scoped_startup {
         }
 
         pub async fn with_segment_adoption(client: Client, enabled: bool) -> Self {
+            Self::with_parent_wake(client, enabled, false).await
+        }
+
+        pub(in crate::sandbox::agent_worker_tests) async fn with_parent_wake(
+            client: Client,
+            segment_adoption: bool,
+            parent_wake: bool,
+        ) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -277,7 +286,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     .enable_agent_ownership(MEMBER.into())
                     .await
                     .unwrap()
-                    .with_segment_adoption_enabled(enabled),
+                    .with_segment_adoption_enabled(segment_adoption),
             );
             let skills: Arc<dyn AgentSkillResolver> = Arc::new(EmptyAgentSkillResolver);
             let mut harness =
@@ -287,6 +296,12 @@ pub(in crate::sandbox) mod scoped_startup {
             harness.backend.record_receiver_observations();
             harness.now = SystemTime::now();
             let (notify, wake) = tokio::sync::broadcast::channel(8);
+            let mut config = AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
+                .with_ownership(Some(coordinator.clone()))
+                .with_command_wake(notify);
+            if parent_wake {
+                config = config.with_parent_readiness(store.agent_parent_ready.clone());
+            }
             harness.worker = AgentWorker::new(
                 AgentWorkerDependencies {
                     store: store.clone(),
@@ -296,9 +311,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     updates: harness.updates.clone(),
                     operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
                 },
-                AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
-                    .with_ownership(Some(coordinator.clone()))
-                    .with_command_wake(notify),
+                config,
             );
             harness
                 .worker
