@@ -384,9 +384,7 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
     client.database(&name).drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn prepared_open_ready_parent_write_conflicts_after_snapshot_read() {
+pub(super) async fn assert_parent_write_conflicts_after_snapshot_read() {
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
     let (client, name, store, agent, observed) = fixture().await;
     let mut session = client.start_session().await.unwrap();
