@@ -1,6 +1,7 @@
 use super::{positive_duration, ConfigError};
+use crate::effective_config::{self as capture, registry};
 use cmaeg_core::channel::Platform;
-use std::{env, time::Duration};
+use std::{env::VarError, time::Duration};
 pub const CMAEG_NYXID_REPLY_TIMEOUT_MS: &str = "CMAEG_NYXID_REPLY_TIMEOUT_MS";
 pub const CMAEG_NYXID_COMMONMARK_RELAY_ENABLED: &str = "CMAEG_NYXID_COMMONMARK_RELAY_ENABLED";
 pub(crate) const CMAEG_NYXID_COMMONMARK_LARK_FEISHU_DISCORD_ENABLED: &str =
@@ -38,8 +39,14 @@ impl DeliveryConfig {
     pub(super) fn from_env() -> Result<Self, ConfigError> {
         let defaults = Self::default();
         Ok(Self {
-            reply_timeout: positive_duration(CMAEG_NYXID_REPLY_TIMEOUT_MS, 5000)?,
-            heartbeat: positive_duration(CMAEG_HEARTBEAT_MS, 60000)?,
+            reply_timeout: positive_duration(
+                &crate::effective_config::registry::CMAEG_NYXID_REPLY_TIMEOUT_MS,
+                5000,
+            )?,
+            heartbeat: positive_duration(
+                &crate::effective_config::registry::CMAEG_HEARTBEAT_MS,
+                60000,
+            )?,
             ack_text: text(CMAEG_ACK_TEXT, defaults.ack_text)?,
             failure_text: text(CMAEG_FAILURE_TEXT, defaults.failure_text)?,
         })
@@ -71,24 +78,27 @@ impl CommonmarkRelay {
 }
 
 pub(crate) fn nyxid_complete_replies_from_env() -> Result<bool, ConfigError> {
-    complete_replies(env::var(CMAEG_NYXID_COMPLETE_REPLIES))
+    capture::parsed_bool(&registry::CMAEG_NYXID_COMPLETE_REPLIES, complete_replies)
 }
 
 pub(crate) fn nyxid_native_media_from_env() -> Result<bool, ConfigError> {
-    native_media(env::var(CMAEG_NYXID_NATIVE_MEDIA_ENABLED))
+    capture::parsed_bool(&registry::CMAEG_NYXID_NATIVE_MEDIA_ENABLED, native_media)
 }
 
 pub(crate) fn relay_text_edits_from_env() -> Result<bool, ConfigError> {
-    relay_text_edits(env::var(CMAEG_RELAY_TEXT_EDITS_ENABLED))
+    capture::parsed_bool(&registry::CMAEG_RELAY_TEXT_EDITS_ENABLED, relay_text_edits)
 }
 
 pub(crate) fn consumer_interactions_from_env() -> Result<bool, ConfigError> {
-    consumer_interactions(env::var(CMAEG_CONSUMER_INTERACTIONS_ENABLED))
+    capture::parsed_bool(
+        &registry::CMAEG_CONSUMER_INTERACTIONS_ENABLED,
+        consumer_interactions,
+    )
 }
-fn consumer_interactions(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn consumer_interactions(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_CONSUMER_INTERACTIONS_ENABLED} must be true or false"),
         }),
@@ -96,12 +106,15 @@ fn consumer_interactions(value: Result<String, env::VarError>) -> Result<bool, C
 }
 
 pub(crate) fn whatsapp_interactions_from_env() -> Result<bool, ConfigError> {
-    whatsapp_interactions(env::var(CMAEG_WHATSAPP_INTERACTIONS_ENABLED))
+    capture::parsed_bool(
+        &registry::CMAEG_WHATSAPP_INTERACTIONS_ENABLED,
+        whatsapp_interactions,
+    )
 }
-fn whatsapp_interactions(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn whatsapp_interactions(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_WHATSAPP_INTERACTIONS_ENABLED} must be true or false"),
         }),
@@ -109,12 +122,15 @@ fn whatsapp_interactions(value: Result<String, env::VarError>) -> Result<bool, C
 }
 
 pub(crate) fn whatsapp_templates_from_env() -> Result<bool, ConfigError> {
-    whatsapp_templates(env::var(CMAEG_WHATSAPP_TEMPLATES_ENABLED))
+    capture::parsed_bool(
+        &registry::CMAEG_WHATSAPP_TEMPLATES_ENABLED,
+        whatsapp_templates,
+    )
 }
-fn whatsapp_templates(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn whatsapp_templates(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_WHATSAPP_TEMPLATES_ENABLED} must be true or false"),
         }),
@@ -122,57 +138,60 @@ fn whatsapp_templates(value: Result<String, env::VarError>) -> Result<bool, Conf
 }
 
 pub(crate) fn lark_cards_from_env() -> Result<bool, ConfigError> {
-    lark_cards(env::var(CMAEG_LARK_CARDS_ENABLED))
+    capture::parsed_bool(&registry::CMAEG_LARK_CARDS_ENABLED, lark_cards)
 }
 pub(crate) fn telegram_message_effects_from_env() -> Result<bool, ConfigError> {
-    telegram_effects(env::var(CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED))
+    capture::parsed_bool(
+        &registry::CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED,
+        telegram_effects,
+    )
 }
 pub(crate) fn telegram_media_effects_from_env() -> Result<bool, ConfigError> {
     super::routing::write_flag(CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED)
 }
-fn telegram_effects(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn telegram_effects(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED} must be true or false"),
         }),
     }
 }
-fn lark_cards(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn lark_cards(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_LARK_CARDS_ENABLED} must be true or false"),
         }),
     }
 }
 
-fn relay_text_edits(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn relay_text_edits(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_RELAY_TEXT_EDITS_ENABLED} must be true or false"),
         }),
     }
 }
 
-fn native_media(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn native_media(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_NYXID_NATIVE_MEDIA_ENABLED} must be true or false"),
         }),
     }
 }
 
-fn complete_replies(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
+fn complete_replies(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
         Ok("true") => Ok(true),
-        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        Ok("false") | Err(VarError::NotPresent) => Ok(false),
         _ => Err(ConfigError::InvalidManagement {
             detail: format!("{CMAEG_NYXID_COMPLETE_REPLIES} must be true or false"),
         }),
@@ -180,7 +199,12 @@ fn complete_replies(value: Result<String, env::VarError>) -> Result<bool, Config
 }
 
 fn text(name: &'static str, default: String) -> Result<String, ConfigError> {
-    let value = env::var(name).unwrap_or(default);
+    let value = capture::protected(match name {
+        CMAEG_ACK_TEXT => &registry::CMAEG_ACK_TEXT,
+        CMAEG_FAILURE_TEXT => &registry::CMAEG_FAILURE_TEXT,
+        _ => unreachable!("registered delivery text"),
+    })
+    .unwrap_or(default);
     if value.trim().is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
         return Err(ConfigError::InvalidManagement {
             detail: format!("{name} must be nonempty text of at most 1024 bytes without controls"),
@@ -195,7 +219,7 @@ mod tests {
 
     #[test]
     fn whatsapp_interactions_require_explicit_reader_rollout() {
-        assert!(!whatsapp_interactions(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!whatsapp_interactions(Err(VarError::NotPresent)).unwrap());
         assert!(!whatsapp_interactions(Ok("false".into())).unwrap());
         assert!(whatsapp_interactions(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
@@ -205,7 +229,7 @@ mod tests {
 
     #[test]
     fn native_effect_issuance_requires_explicit_reader_rollout() {
-        assert!(!telegram_effects(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!telegram_effects(Err(VarError::NotPresent)).unwrap());
         assert!(!telegram_effects(Ok("false".into())).unwrap());
         assert!(telegram_effects(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
@@ -214,7 +238,7 @@ mod tests {
     }
     #[test]
     fn templates_require_explicit_relay_attestation() {
-        assert!(!whatsapp_templates(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!whatsapp_templates(Err(VarError::NotPresent)).unwrap());
         assert!(!whatsapp_templates(Ok("false".into())).unwrap());
         assert!(whatsapp_templates(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
@@ -224,18 +248,18 @@ mod tests {
 
     #[test]
     fn consumer_interactions_require_explicit_reader_rollout() {
-        assert!(!consumer_interactions(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!consumer_interactions(Err(VarError::NotPresent)).unwrap());
         assert!(!consumer_interactions(Ok("false".into())).unwrap());
         assert!(consumer_interactions(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
             assert!(consumer_interactions(Ok(value.into())).is_err());
         }
-        assert!(consumer_interactions(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+        assert!(consumer_interactions(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
 
     #[test]
     fn lark_cards_require_explicit_reader_rollout() {
-        assert!(!lark_cards(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!lark_cards(Err(VarError::NotPresent)).unwrap());
         assert!(!lark_cards(Ok("false".into())).unwrap());
         assert!(lark_cards(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
@@ -245,34 +269,34 @@ mod tests {
 
     #[test]
     fn relay_text_edits_require_explicit_reader_rollout_attestation() {
-        assert!(!relay_text_edits(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!relay_text_edits(Err(VarError::NotPresent)).unwrap());
         assert!(!relay_text_edits(Ok("false".into())).unwrap());
         assert!(relay_text_edits(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
             assert!(relay_text_edits(Ok(value.into())).is_err());
         }
-        assert!(relay_text_edits(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+        assert!(relay_text_edits(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
 
     #[test]
     fn native_media_requires_explicit_operator_attestation() {
-        assert!(!native_media(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!native_media(Err(VarError::NotPresent)).unwrap());
         assert!(!native_media(Ok("false".into())).unwrap());
         assert!(native_media(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
             assert!(native_media(Ok(value.into())).is_err());
         }
-        assert!(native_media(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+        assert!(native_media(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
 
     #[test]
     fn complete_replies_requires_explicit_operator_attestation() {
-        assert!(!complete_replies(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!complete_replies(Err(VarError::NotPresent)).unwrap());
         assert!(!complete_replies(Ok("false".into())).unwrap());
         assert!(complete_replies(Ok("true".into())).unwrap());
         for value in ["", "TRUE", "1", " true "] {
             assert!(complete_replies(Ok(value.into())).is_err());
         }
-        assert!(complete_replies(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+        assert!(complete_replies(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
 }

@@ -120,9 +120,9 @@ export const TASK_GUIDES: Record<HelpTopic, TaskGuide> = {
         state:
           'Artifacts lists documents you own or that have been shared with you. A generated answer is not automatically a saved document in this library.',
         action:
-          'Open Artifacts and use its search and ownership filters. Open the document you need. After editing, use the document’s Save action and check the save result before leaving.',
+          'Open Artifacts and use its search and ownership filters. After editing, select Save and check that the document is saved. For a document you own, use Export saved document (JSON) when available.',
         completion:
-          'The document confirms that your changes are saved. This is separate from downloading a copy to your device; an unsaved editor or an unconfirmed save is not evidence of a saved revision.',
+          'The JSON contains the latest saved Markdown and a SHA-256 checksum. Saved documents are stored separately from Workspace files. Keep a downloaded copy for access after deletion.',
       },
       {
         title: 'Download an available output',

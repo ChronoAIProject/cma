@@ -19,6 +19,7 @@ use std::{
 use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct ManagementState {
+    pub(crate) effective_config: Arc<cma_effective_config::StartupSnapshotCell>,
     pub managed_telegram_setup_enabled: bool,
     pub github_enabled: bool,
     pub github: Arc<OnceLock<Arc<crate::github::Gateway>>>,
@@ -213,6 +214,7 @@ impl ManagementState {
             index.clone(),
         );
         Self {
+            effective_config: Arc::default(),
             github: Arc::new(OnceLock::new()),
             github_enabled: false,
             activity: Arc::new(crate::activity::ActivityStore::new(

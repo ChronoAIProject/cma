@@ -176,6 +176,8 @@ mod binary_support;
 mod boundaries;
 #[path = "management/configuration_view.rs"]
 mod configuration_view;
+#[path = "management/effective_config.rs"]
+mod effective_config;
 #[path = "management/github_integrations.rs"]
 mod github_integrations;
 #[path = "management/github_write_gate.rs"]

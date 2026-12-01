@@ -57,6 +57,7 @@ impl Process {
         Self::with_env(fixture, provider, budget_ms, nyxid, &[]).await
     }
     /// Start the executable with `env` added to its fixed environment.
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub async fn with_env(
         fixture: &mut Fixture,
         provider: &FakeProvider,

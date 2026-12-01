@@ -13,6 +13,7 @@ export type AuthorizedRead<Value> =
   | {
       readonly status: 'error';
       readonly message: string;
+      readonly httpStatus?: number;
       readonly transient?: true;
       readonly retryAt?: number;
     }
@@ -165,6 +166,7 @@ export function useAuthorizedRead<Value>(
           }
           publish({
             status: 'error',
+            ...(error instanceof ApiError ? { httpStatus: error.status } : {}),
             ...(limited ? { retryAt: retry.current.at } : {}),
             ...(transient ? { transient: true as const } : {}),
             message: request.signal.aborted

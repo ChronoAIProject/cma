@@ -101,8 +101,8 @@ test.each(['different owner', 'older API', 'invalid link'])(
   },
 );
 
-test('links the insufficient grant to the exact owner connection', () => {
-  const fetch = vi.fn();
+test('links the insufficient grant to the exact owner connection on an older API', async () => {
+  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
   vi.stubGlobal('fetch', fetch);
   render(
     <RepositoryConnectionRepair
@@ -124,5 +124,10 @@ test('links the insufficient grant to the exact owner connection', () => {
   expect(
     screen.getByRole('link', { name: 'Manage permissions in NyxID (opens in a new tab)' }),
   ).toHaveAttribute('href', root + '/weak');
-  expect(fetch).not.toHaveBeenCalled();
+  expect(await screen.findByText(/Connection details are unavailable/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Check permissions/ })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    '/auth/connections/repository-access',
+    expect.objectContaining({ body: JSON.stringify({ target }) }),
+  );
 });

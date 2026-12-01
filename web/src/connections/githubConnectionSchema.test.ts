@@ -44,7 +44,7 @@ describe('GitHub inventory', () => {
     );
     expect(value.kind).toBe('available');
     if (value.kind === 'available') {
-      expect(value.rows.map(({ account }) => account?.observed_scopes)).toEqual([[], null]);
+      expect(value.rows.map(({ observedScopes }) => observedScopes)).toEqual([[], null]);
     }
   });
 
