@@ -12,6 +12,7 @@ use layer3_adapter::{AgentSlot, ConversationId};
 
 fn scoped_start_claim() -> AgentOperationClaim {
     AgentOperationClaim {
+        startup: None,
         context: OperationContext {
             sandbox_id: SandboxId("sandbox-fixture".into()),
             resource: OperationResource::Agent("agent-fixture".into()),

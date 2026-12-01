@@ -1,6 +1,7 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
+use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
@@ -48,7 +49,25 @@ impl AgentWorker {
             Some(coordinator) => coordinator.background_cleanup_holds().await,
             None => Default::default(),
         };
-        let due = operations.due_in(scope, now, limit, &holds).await?;
+        let mut due = operations.due_control_in(scope, now, limit, &holds).await?;
+        let used = u16::try_from(due.len()).map_err(|_| {
+            SandboxStoreError::InvalidTransaction("Agent discovery exceeded the page limit")
+        })?;
+        if let Some(remaining) = limit.checked_sub(used).filter(|remaining| *remaining > 0) {
+            due.extend(
+                self.dependencies
+                    .store
+                    .due_in(
+                        scope,
+                        now,
+                        None,
+                        remaining,
+                        AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
+                    )
+                    .await?
+                    .candidates,
+            );
+        }
         if due.len() > usize::from(limit) || due.iter().any(|candidate| !scope.accepts(candidate)) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent discovery returned work outside its scope",
@@ -122,11 +141,23 @@ impl AgentWorker {
                 if !scope_is_current() {
                     return Ok(ScheduleOutcome::Idle);
                 }
-                let Some(claim) = operations
+                let store = self.dependencies.store.as_ref();
+                let startup = store
                     .claim_in(&scope, candidate, now, attempt.workspace_wait_revision())
                     .await
-                    .map_err(|error| attempt.store(Origin::Claim, error))?
-                else {
+                    .map_err(|error| attempt.claim(error))?;
+                let claim = match startup {
+                    Some(startup) => Some(
+                        super::support::effects::AgentOperationClaim::from_startup(startup)
+                            .map_err(|error| attempt.store(Origin::Claim, error))?,
+                    ),
+                    None if scope_is_current() => operations
+                        .claim_control_in(&scope, candidate, now, attempt.workspace_wait_revision())
+                        .await
+                        .map_err(|error| attempt.store(Origin::Claim, error))?,
+                    None => return Ok(ScheduleOutcome::Idle),
+                };
+                let Some(claim) = claim else {
                     if let Some(revision) = attempt.workspace_wait_revision() {
                         if self
                             .workspace_wait_retry_superseded(&candidate.id, revision)
@@ -152,7 +183,7 @@ impl AgentWorker {
                 }
                 use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
                 let outcome = claim
-                    .execute(operations.as_ref(), &scope_is_current)
+                    .execute(store, operations.as_ref(), &scope_is_current)
                     .await
                     .map_err(|error| {
                         let error = match error {

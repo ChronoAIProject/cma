@@ -1,13 +1,16 @@
 use std::{
     collections::BTreeSet,
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
-#[cfg(test)]
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer2_core::sandbox::store::{
+    AgentLifecycleStore, AgentStartupClaim, AgentStartupPublication, AgentStartupReady,
+    SandboxStoreError,
+};
 #[cfg(test)]
 use layer2_core::sandbox::store::{AgentWorkMutation, MAX_AGENT_CLEANUP_DEBT};
 use layer2_core::sandbox::{Agent, AgentWorkStep};
@@ -32,6 +35,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 
 pub(crate) struct AgentOperationClaim {
+    pub(crate) startup: Option<Box<AgentStartupClaim>>,
     pub(crate) context: OperationContext,
     pub(crate) status: AgentStatus,
     pub(crate) owner: SubjectId,
@@ -66,7 +70,7 @@ impl VerifiedAgentOpen {
 /// authenticated target in the claim and run outside MongoDB transactions.
 #[async_trait::async_trait]
 pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
-    async fn due_in(
+    async fn due_control_in(
         &self,
         scope: &WorkScope<'_>,
         now: SystemTime,
@@ -87,7 +91,7 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
         sweep: &mut ConnectionSweep,
     ) -> Result<bool, SandboxStoreError>;
 
-    async fn claim_in(
+    async fn claim_control_in(
         &self,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<AgentId>,
@@ -101,13 +105,6 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn server_time_ms(&self) -> Result<i64, SandboxStoreError>;
-
-    async fn renew_claim(
-        &self,
-        claim: &AgentOperationClaim,
-        incumbent: &ActiveOpLease,
-        now_ms: i64,
-    ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError>;
 
     /// Resolve the immutable request under the current startup fence.
     async fn open_plan(&self, claim: &AgentOperationClaim) -> Result<AgentOpenPlan, PhaseBError>;
@@ -133,12 +130,12 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
         request: PurgeAgentSlotRequest,
     ) -> Result<Option<PurgeAgentSlotResponse>, SandboxStoreError>;
 
-    /// Confirm Phase C or exact replay before attachment and command wake.
-    async fn publish_ready(
+    /// Attach the committed conversation and wake its original command.
+    async fn attach_ready(
         &self,
         claim: &AgentOperationClaim,
-        receipt: VerifiedAgentOpen,
-    ) -> Result<Confirmed<()>, SandboxStoreError>;
+        receipt: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError>;
 
     async fn publish_failed(
         &self,
@@ -152,8 +149,63 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
 }
 
 impl AgentOperationClaim {
+    pub(in crate::sandbox::agent_worker) fn from_startup(
+        startup: AgentStartupClaim,
+    ) -> Result<Self, SandboxStoreError> {
+        const INVALID_TARGET: SandboxStoreError =
+            SandboxStoreError::InvalidTransaction("Agent startup has no exact runtime target");
+        let runtime = startup.sandbox.runtime.as_ref().ok_or(INVALID_TARGET)?;
+        let runtime_generation = runtime
+            .provision_generation
+            .filter(|generation| *generation > 0)
+            .ok_or(INVALID_TARGET)?;
+        let boot_id = runtime
+            .boot_id
+            .as_ref()
+            .filter(|boot| !boot.is_empty())
+            .ok_or(INVALID_TARGET)?;
+        let home_identity = startup
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(INVALID_TARGET)?
+            .identity()
+            .map_err(|_| INVALID_TARGET)?;
+        let owner_epoch = startup.receiver_epoch.ok_or(INVALID_TARGET)?;
+        let context = OperationContext {
+            sandbox_id: startup.sandbox.id.clone(),
+            resource: OperationResource::Agent(startup.agent.id.to_string()),
+            lease: startup.lease.clone(),
+            owner_epoch,
+            runtime_generation,
+            attempt: startup.agent.work.attempts,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: runtime.runtime_id.clone(),
+                boot_id: boot_id.clone(),
+                slot: startup.agent.id.to_string(),
+                authority_fence: startup.lease.op_fence,
+            },
+        };
+        Ok(Self {
+            context,
+            status: AgentStatus::Starting,
+            owner: startup.agent.owner.clone(),
+            workspace_id: startup.workspace.id.clone(),
+            worktree_id: startup.worktree.id.clone(),
+            worktree: WorktreeTarget {
+                workspace: startup.workspace.name.clone(),
+                name: startup.worktree.name.clone(),
+            },
+            home_identity,
+            startup: Some(Box::new(startup)),
+        })
+    }
+
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
+        store: &dyn AgentLifecycleStore,
         operations: &dyn ScopedAgentOperations,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Outcome, ExecError> {
@@ -170,16 +222,28 @@ impl AgentOperationClaim {
                 .into());
             }
         }
-        match operations.confirm_claim(self).await? {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-            Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-            Confirmed::Superseded => return Ok(Outcome::Superseded),
-        }
         if !scope_is_current() {
             return Ok(Outcome::Superseded);
         }
         if context.lease.op_kind != MajorOpKind::StartAgent {
+            match operations.confirm_claim(self).await? {
+                Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+                Confirmed::StaleFence => return Ok(Outcome::StaleFence),
+                Confirmed::Superseded => return Ok(Outcome::Superseded),
+            }
+            if !scope_is_current() {
+                return Ok(Outcome::Superseded);
+            }
             return operations.run_control(self).await;
+        }
+        let startup = self
+            .startup
+            .as_deref()
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "Agent startup is missing its durable claim",
+            ))?;
+        if store.startup_custody(startup, None).await?.is_none() {
+            return Ok(Outcome::StaleFence);
         }
 
         let server_now = operations.server_time_ms().await?;
@@ -193,6 +257,7 @@ impl AgentOperationClaim {
             scope_is_current,
         };
         let timeout = FencedTimeoutGuard::new(&persistence, &clock);
+        let published = OnceLock::new();
         let run = timeout.run(
             context,
             self.open(operations, scope_is_current),
@@ -207,7 +272,24 @@ impl AgentOperationClaim {
                     write_fence = context.lease.op_fence,
                     "Agent open receipt verified"
                 );
-                operations.publish_ready(self, receipt).await
+                let publication = store
+                    .publish_startup_ready(startup, receipt.proof(), &rfc3339_at(SystemTime::now()))
+                    .await?;
+                let confirmed = match publication {
+                    AgentStartupPublication::Committed => Confirmed::Applied(()),
+                    AgentStartupPublication::Replayed => Confirmed::Replayed(()),
+                    AgentStartupPublication::StaleFence => return Ok(Confirmed::StaleFence),
+                    AgentStartupPublication::Superseded => return Ok(Confirmed::Superseded),
+                    AgentStartupPublication::KnownAborted | AgentStartupPublication::Unresolved => {
+                        return Err(SandboxStoreError::Unavailable(
+                            "Agent startup publication was not confirmed".into(),
+                        ));
+                    }
+                };
+                published.set(receipt).map_err(|_| {
+                    SandboxStoreError::InvalidTransaction("Agent startup published twice")
+                })?;
+                Ok(confirmed)
             },
             async |proof, cause| {
                 if !scope_is_current() {
@@ -222,22 +304,25 @@ impl AgentOperationClaim {
         );
         tokio::pin!(run);
         let mut incumbent = context.lease.clone();
-        loop {
+        let outcome = loop {
             tokio::select! {
-                result = &mut run => return result,
+                biased;
+                result = &mut run => break result?,
                 () = tokio::time::sleep(ActiveOpLease::LEASE_DURATION / 2) => {
                     if !scope_is_current() {
                         return Ok(Outcome::Superseded);
                     }
-                    let now_ms = operations.server_time_ms().await?;
-                    match operations.renew_claim(self, &incumbent, now_ms).await? {
-                        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => incumbent = lease,
-                        Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-                        Confirmed::Superseded => return Ok(Outcome::Superseded),
-                    }
+                    let Some(lease) = store.startup_custody(startup, Some(&incumbent)).await? else {
+                        return Ok(Outcome::StaleFence);
+                    };
+                    incumbent = lease;
                 }
             }
+        };
+        if let Some(receipt) = published.get().filter(|_| scope_is_current()) {
+            operations.attach_ready(self, receipt.proof()).await?;
         }
+        Ok(outcome)
     }
 
     async fn open(
@@ -307,6 +392,11 @@ impl AgentOperationClaim {
             || resources.home.trim().is_empty()
             || conversation_id.trim().is_empty()
             || conversation_id.len() > 512
+            || self.startup.as_ref().is_some_and(|startup| {
+                resources.worktree_path != startup.worktree.path
+                    || resources.branch != startup.worktree.branch
+                    || startup.workspace.resolved_commit.as_ref() != Some(&resources.base_commit)
+            })
         {
             return Err(PhaseBError::Fatal);
         }
