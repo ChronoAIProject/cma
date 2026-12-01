@@ -3,6 +3,15 @@ use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION}
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 
 pub(super) async fn claim_memory_startup(harness: &Harness, agent: &Agent) -> AgentStartupClaim {
+    try_claim_memory_startup(harness, agent)
+        .await
+        .expect("admitted startup should be claimable")
+}
+
+pub(super) async fn try_claim_memory_startup(
+    harness: &Harness,
+    agent: &Agent,
+) -> Option<AgentStartupClaim> {
     let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
     let scope = WorkScope {
         member_instance_id: "fixture-startup-worker",
@@ -21,7 +30,6 @@ pub(super) async fn claim_memory_startup(harness: &Harness, agent: &Agent) -> Ag
         .claim_in(&scope, &candidate, SystemTime::now(), None)
         .await
         .unwrap()
-        .expect("admitted startup should be claimable")
 }
 
 pub(super) async fn memory_startup_receipt(

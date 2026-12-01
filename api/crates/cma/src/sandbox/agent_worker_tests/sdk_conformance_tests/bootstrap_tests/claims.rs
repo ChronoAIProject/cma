@@ -29,7 +29,9 @@ async fn bootstrap_stop_preempts_the_workspace_readiness_lease() {
             .unwrap();
         assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
         let closing = h.stored(&agent.id).await;
-        assert_eq!(closing.work.step, AgentWorkStep::CloseProcess);
+        assert_eq!(closing.requested_stop_reason.as_ref(), Some(&reason));
+        assert!(closing.work.lease.is_none());
+        assert!(closing.work.next_fence > claimed.work.lease.as_ref().unwrap().fence);
         assert_eq!(closing.work.ready_at, rfc3339_at(stop_at));
 
         // A waiter that resumes after fencing cannot advance startup, even if
@@ -135,7 +137,11 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    assert!(claimed.resolved_commit.is_none());
+    let lease = claimed.work.lease.as_ref().unwrap();
+    assert_eq!(lease.holder, "workspace-worker");
+    assert_eq!(lease.fence, h.workspace.work.next_fence);
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, h.workspace.revision + 1);
     assert!(claimed.failed.is_none());

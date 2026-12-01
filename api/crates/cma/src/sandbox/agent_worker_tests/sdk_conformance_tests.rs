@@ -153,7 +153,7 @@ impl TestServer {
 }
 
 async fn start_server(port: u16) -> TestServer {
-    let harness = Arc::new(Harness::new(Arc::new(EmptyAgentSkillResolver)).await);
+    let harness = Arc::new(Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await);
     let (router, command_worker) = conversation_router(&harness).await;
     let (shutdown, receiver) = oneshot::channel();
     let shutdown = Arc::new(Mutex::new(Some(shutdown)));
@@ -330,6 +330,12 @@ async fn projection_components<S: FixtureStore>(
 }
 
 async fn drive_agent_readiness(harness: Arc<Harness>) {
+    use layer2_core::sandbox::store::AgentStartupPublication;
+    use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+    use layer3_adapter::{AgentOpenRequest, ConversationId};
+
+    use super::startup_scheduling_tests::{memory_startup_receipt, try_claim_memory_startup};
+
     loop {
         let agents = harness
             .store
@@ -338,15 +344,66 @@ async fn drive_agent_readiness(harness: Arc<Harness>) {
             .unwrap();
         assert!(agents.next.is_none(), "SDK fixture exceeded one owner page");
         for agent in agents.items {
-            if agent.status == AgentStatus::Starting
-                || agent.work.step == AgentWorkStep::PublishConnection
-            {
+            let Some(claim) = try_claim_memory_startup(&harness, &agent).await else {
+                continue;
+            };
+            let proof = memory_startup_receipt(&harness, &claim).await;
+            assert_eq!(
                 harness
-                    .worker
-                    .run_one(&agent.id, SystemTime::now())
+                    .store
+                    .publish_startup_ready(&claim, &proof, &rfc3339_at(SystemTime::now()))
                     .await
-                    .unwrap();
-            }
+                    .unwrap(),
+                AgentStartupPublication::Committed
+            );
+            let options =
+                crate::sandbox::runtime_options(&claim.agent, &claim.sandbox, &claim.worktree);
+            let binding = claim.sandbox.runtime.as_ref().unwrap();
+            let identity = HostedAttachmentIdentity {
+                runtime: harness.runtime.clone(),
+                slot: options.slot.clone(),
+                authority_fence: proof.authority_fence,
+                boot_id: binding.boot_id.clone().unwrap(),
+                rt_op_id: proof.effect_key.clone(),
+                conversation_id: ConversationId::new(proof.conversation_id.as_str()),
+                stream_id: None,
+            };
+            let request = AgentOpenRequest::new(
+                &proof.effect_key,
+                options,
+                Some(proof.conversation_id.clone()),
+            );
+            let (updates, receive) = mpsc::channel(256);
+            let channel = with_hosted_attachment_identity(
+                identity,
+                harness.adapter.reconnect_agent(
+                    &harness.runtime,
+                    proof.authority_fence,
+                    &request,
+                    &proof.conversation_id,
+                    updates,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                channel.conversation_id.as_deref(),
+                Some(proof.conversation_id.as_str())
+            );
+            let attachment = harness
+                .registry
+                .attach(
+                    agent.id,
+                    proof.conversation_id,
+                    proof.runtime_generation,
+                    proof.authority_fence,
+                    agent.capabilities,
+                    channel.input,
+                    receive,
+                    harness.updates.clone(),
+                )
+                .unwrap();
+            harness.registry.publish_and_activate(&attachment).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

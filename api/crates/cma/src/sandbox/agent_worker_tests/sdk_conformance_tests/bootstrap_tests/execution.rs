@@ -2,43 +2,49 @@ use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() {
+    use super::super::super::startup_scheduling_tests::{
+        memory_startup_receipt, try_claim_memory_startup,
+    };
+    use layer2_core::sandbox::store::AgentStartupPublication;
+
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
+    h.backend.record_receiver_observations();
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
-    tokio::join!(h.run(&agent.id, h.now), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        fixture.ready().await;
-    });
-    let bound = h.stored(&agent.id).await;
-    assert_eq!(bound.work.step, AgentWorkStep::AddWorktree);
+    assert!(try_claim_memory_startup(h, &agent).await.is_none());
+    let waiting = h.stored(&agent.id).await;
+    assert_eq!(waiting, agent);
+    assert!(waiting.has_no_runtime_effects());
+    fixture.ready().await;
+    let claim = try_claim_memory_startup(h, &agent).await.unwrap();
     assert_eq!(h.backend.requests().await.len(), before);
     assert_eq!(
-        h.store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .base_commit,
+        claim.worktree.base_commit,
         fixture.ready_workspace.resolved_commit.clone().unwrap()
     );
-    assert!(h
-        .worker
-        .run_scheduled(&agent.id, h.now + Duration::from_secs(1))
-        .await
-        .unwrap());
+    let proof = memory_startup_receipt(h, &claim).await;
+    assert_eq!(
+        h.store
+            .publish_startup_ready(&claim, &proof, &rfc3339_at(SystemTime::now()))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.receipts.len(), 3);
+    let opens = h.backend.open_agent_complete_observations();
+    assert_eq!(opens.len(), 1);
+    assert_eq!(opens[0].request.request.rt_op_id, proof.effect_key);
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(proof.conversation_id.as_str())
+    );
     assert!(ready.work.cleanup_debt.is_empty());
     let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
     assert_eq!(snapshot.worktrees.len(), 1);
     assert_eq!(snapshot.homes.len(), 1);
-    assert!(!h
-        .worker
-        .run_scheduled(&agent.id, h.now + Duration::from_secs(2))
-        .await
-        .unwrap());
+    assert!(try_claim_memory_startup(h, &ready).await.is_none());
     assert!(!h
         .store
         .agent_log(&agent.id, 0, 100)
