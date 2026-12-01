@@ -47,10 +47,11 @@ async fn execution_pins_survive_reopen_and_reject_cas_or_transaction_replacement
     failed
         .transition(SandboxStatus::Failed, MINUTE.into(), Some(failure.clone()))
         .unwrap();
+    let pinned_revision = pinned.revision;
     let publish_failure = |sandbox| SandboxTransaction::SaveSandboxAndAppend {
         command_revival: None,
         released_runtime: None,
-        expected_revision: pinned.revision,
+        expected_revision: pinned_revision,
         sandbox: Box::new(sandbox),
         event_at: MINUTE.into(),
         event: SandboxEventKind::Failed {
