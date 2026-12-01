@@ -137,9 +137,6 @@ impl LiveAgentRegistry {
         recorder: Arc<dyn AgentUpdateRecorder>,
     ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
         let manager_authority = self.attachment_owner(&agent_id)?;
-        if runtime_generation == 0 || authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
         let mut state = self.lock();
         validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
         for existing in [&state.staged, &state.entries]
@@ -153,13 +150,21 @@ impl LiveAgentRegistry {
                 authority_fence,
             )?;
             if exact_authority(existing, runtime_generation, authority_fence) {
-                return match (&existing.manager_authority, &manager_authority) {
+                match (&existing.manager_authority, &manager_authority) {
                     (Some(old), Some(new)) if Arc::ptr_eq(old, new) && new.is_current() => {
-                        Ok(attachment(&agent_id, existing, false))
+                        if !existing.task.is_finished() {
+                            return Ok(attachment(&agent_id, existing, false));
+                        }
                     }
-                    (None, None) => Ok(attachment(&agent_id, existing, false)),
-                    _ => Err(LiveAgentRegistryError::StaleGeneration),
-                };
+                    (Some(old), Some(new))
+                        if !old.is_current() && old.token != new.token && new.is_current() =>
+                    {
+                        // Cleanup of the prior token cannot detach the successor.
+                    }
+                    (None, Some(new)) if new.is_current() => {}
+                    (None, None) => return Ok(attachment(&agent_id, existing, false)),
+                    _ => return Err(LiveAgentRegistryError::StaleGeneration),
+                }
             }
         }
         accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);
