@@ -9,7 +9,7 @@ use layer2_core::{
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[path = "agent_lifecycle_managed_repository_tests.rs"]
-mod managed;
+pub(super) mod managed;
 
 struct Probe {
     result: Result<String, AuthoringSourceError>,
@@ -32,7 +32,7 @@ impl RepositoryReadiness for Probe {
 }
 
 #[derive(Clone)]
-struct Connections(Arc<AtomicBool>);
+pub(super) struct Connections(pub(super) Arc<AtomicBool>);
 
 #[async_trait]
 impl SandboxCredentialPrerequisite for Connections {
@@ -57,7 +57,7 @@ impl SandboxCredentialPrerequisite for Connections {
     }
 }
 
-async fn read_operation_when(
+pub(super) async fn read_operation_when(
     operations: &MongoAgentLifecycleStore,
     id: &str,
     ready: impl Fn(&crate::store::LifecycleRecord) -> bool,
@@ -103,6 +103,7 @@ async fn missing_github_does_not_block_another_creation_for_the_same_owner() {
         Connections(Arc::new(AtomicBool::new(false))),
     )
     .with_task_experience(fixture::task_policy());
+    service.resume_pending();
     let mut owner = fixture::context("owner");
     owner.caller.authorization =
         Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]);
@@ -165,6 +166,11 @@ async fn missing_github_does_not_block_another_creation_for_the_same_owner() {
     assert_eq!(original.status, "waiting_for_connection");
     assert_eq!(original.attempts, waiting.attempts);
     assert!(original.sandbox_id.is_none());
+    service
+        .drain_handle()
+        .drain(Duration::from_secs(5))
+        .await
+        .unwrap();
     database.drop().await.unwrap();
 }
 
@@ -173,17 +179,6 @@ async fn missing_github_does_not_block_another_creation_for_the_same_owner() {
 async fn repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-    let database = client.database(&format!(
-        "repository_preflight_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let operations = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
-    let profiles = Arc::new(
-        crate::store::MongoProfileStore::open(&client, database.name())
-            .await
-            .unwrap(),
-    );
-    let store = Arc::new(layer2_core::sandbox::store::InMemorySandboxStore::default());
     let mut owner = fixture::context("owner");
     owner.caller.authorization =
         Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]);
@@ -205,20 +200,32 @@ async fn repository_preflight_waits_for_repair_before_refusing_and_pins_connecte
         ),
         ("allowed", Ok(commit.clone()), None),
     ] {
+        // Keep a queued retry with an unavailable probe isolated from the next probe.
+        let database = client.database(&format!(
+            "repository_preflight_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let operations = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
+        let profiles = Arc::new(
+            crate::store::MongoProfileStore::open(&client, database.name())
+                .await
+                .unwrap(),
+        );
         let probe = Arc::new(Probe {
             result,
             reads: AtomicUsize::new(0),
         });
         let connection = Connections(Arc::new(AtomicBool::new(false)));
         let service = fixture::facade_with_limit(
-            store.clone(),
-            profiles.clone(),
+            Arc::new(InMemorySandboxStore::default()),
+            profiles,
             operations.clone(),
             4,
             connection.clone(),
         )
         .with_task_experience(fixture::task_policy())
         .with_repository_preflight(probe.clone());
+        service.resume_pending();
         let receipt = service
             .create(&owner.caller, Some(&owner), None, request.clone(), key)
             .await
@@ -240,6 +247,7 @@ async fn repository_preflight_waits_for_repair_before_refusing_and_pins_connecte
         );
 
         connection.0.store(true, Ordering::SeqCst);
+        fixture::release_connection_wait(&database, &receipt.id).await;
         let replay = service
             .create(&owner.caller, Some(&owner), None, request.clone(), key)
             .await
@@ -270,6 +278,158 @@ async fn repository_preflight_waits_for_repair_before_refusing_and_pins_connecte
         }
         let live = service.sandbox.capacity(&owner.caller).await.unwrap().live;
         assert_eq!(live, if expected.is_none() { 1 } else { 0 });
+        service
+            .drain_handle()
+            .drain(Duration::from_secs(5))
+            .await
+            .unwrap();
+        database.drop().await.unwrap();
     }
+}
+
+pub(super) async fn url_only_private_repository_uses_default_connection_and_repairs_before_allocation(
+) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "repository_choice_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let operations = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
+    let profiles = Arc::new(
+        crate::store::MongoProfileStore::open(&client, database.name())
+            .await
+            .unwrap(),
+    );
+    let store = Arc::new(InMemorySandboxStore::default());
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let provider = crate::trigger::GithubRepositoryFixture::start().await;
+    provider.set_default_private_read(false);
+    let probe = Arc::new(managed::PublicProbe(AtomicUsize::new(0)));
+    let service = fixture::facade_with_limit(
+        store,
+        profiles.clone(),
+        operations.clone(),
+        4,
+        layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready,
+    )
+    .with_task_experience(fixture::task_policy())
+    .with_released_runtime(Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
+        image.clone(),
+        None,
+    )))
+    .with_managed_repository_preflight(true)
+    .with_public_repository_images([image.clone()].into_iter().collect(), true)
+    .with_public_repository_probe(probe.clone());
+    assert!(service
+        .managed_repository_runtime_images
+        .set((image.clone(), vec![image]))
+        .is_ok());
+    assert!(service
+        .managed_repository_broker
+        .set(provider.broker())
+        .is_ok());
+    service.resume_pending();
+    let mut owner = fixture::context("owner");
+    owner.caller.authorization =
+        Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]);
+    let input = request(json!({
+        "name":"Private source", "initial_message":"Read the source",
+        "repository":{"url":"https://github.com/example/private-project"}
+    }));
+    let first = service
+        .create(
+            &owner.caller,
+            Some(&owner),
+            None,
+            input.clone(),
+            "private-repair",
+        )
+        .await
+        .unwrap();
+    let held = read_operation_when(&operations, &first.id, |row| {
+        row.status == "waiting_for_connection"
+    })
+    .await;
+    assert_eq!(held.input.behavior, LifecycleBehavior::RepositoryChoice);
+    assert!(
+        held.sandbox_id.is_none()
+            && held.public_repository.is_none()
+            && held.repository_access_pin.is_none()
+    );
+    let connection = held.connection.unwrap();
+    assert_eq!(
+        connection.repository_access,
+        Some(layer1_public::rest::RepositoryAccessRefusal::InsufficientScope)
+    );
+    let repair = connection.repository_scope_repair.unwrap();
+    assert_eq!(repair.connection_id, "selected");
+    assert_eq!(repair.required_scope, "repo");
+    assert_eq!(
+        service.sandbox.capacity(&owner.caller).await.unwrap().live,
+        0
+    );
+
+    provider.set_default_private_read(true);
+    fixture::release_connection_wait(&database, &first.id).await;
+    let replay = service
+        .create(
+            &owner.caller,
+            Some(&owner),
+            None,
+            input.clone(),
+            "private-repair",
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.id, first.id);
+    let direct = service
+        .create(&owner.caller, Some(&owner), None, input, "private-ready")
+        .await
+        .unwrap();
+    for receipt in [replay, direct] {
+        let allocated =
+            read_operation_when(&operations, &receipt.id, |row| row.sandbox_id.is_some()).await;
+        assert!(allocated.public_repository.is_none());
+        let pin = allocated.repository_access_pin.unwrap();
+        assert_eq!(pin.connection.selection.connection_id, "selected");
+        assert_eq!(
+            pin.connection.requirement,
+            layer2_core::sandbox::RepositoryCredentialRequirement::PrivateRepositoryRead
+        );
+        assert_eq!(pin.commit, "a".repeat(40));
+        let sandbox = service
+            .sandbox
+            .read(&owner.caller, &SandboxId(allocated.sandbox_id.unwrap()))
+            .await
+            .unwrap();
+        let reference = &sandbox.profile.content.workspace_profiles[0];
+        let revision = layer2_core::profiles::WorkspaceProfileStore::workspace_profile_revision(
+            &*profiles,
+            &reference.id,
+            reference.revision,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            revision.content.location,
+            layer2_core::profiles::WorkspaceLocation::RepositorySnapshot {
+                url: "https://github.com/example/private-project".into(),
+                reference: Some("a".repeat(40)),
+                connection_id: Some("selected".into()),
+            }
+        );
+    }
+    assert_eq!(
+        service.sandbox.capacity(&owner.caller).await.unwrap().live,
+        2
+    );
+    assert_eq!(probe.0.load(Ordering::SeqCst), 3);
+    service
+        .drain_handle()
+        .drain(Duration::from_secs(5))
+        .await
+        .unwrap();
     database.drop().await.unwrap();
 }
