@@ -66,7 +66,7 @@ it('retains the full comment draft and blocks submission only above the service 
   const comment = vi.fn().mockResolvedValue({ document: { ...view, revision: 4 } });
   page(client({ comment }));
   fireEvent.click(await screen.findByRole('button', { name: 'Comments' }));
-  const panel = screen.getByRole('complementary', { name: 'Document comments' });
+  const panel = screen.getByRole('region', { name: 'Document comments' });
   const field = within(panel).getByRole('textbox', { name: 'Add a comment' });
   const submit = within(panel).getByRole('button', { name: 'Comment' });
   const withinLimit = 'a'.repeat(4000) + 'END';

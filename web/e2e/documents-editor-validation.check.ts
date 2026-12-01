@@ -114,7 +114,7 @@ for (const width of [390, 1600]) {
       const fixture = await openDocument(page, baseURL!, width, theme);
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.getByRole('button', { name: 'Comments', exact: true }).click();
-      const panel = page.getByRole('complementary', { name: 'Document comments' });
+      const panel = page.getByRole('region', { name: 'Document comments' });
       const composer = panel.getByRole('textbox', { name: 'Add a comment' });
       const submit = panel.getByRole('button', { name: 'Comment', exact: true });
       const paste = async (text: string) => {

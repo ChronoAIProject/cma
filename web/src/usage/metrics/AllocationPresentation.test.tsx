@@ -234,7 +234,11 @@ it('copies the complete identity and shows a selectable fallback when clipboard 
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const value = `registry.example.test/runtime@sha256:${'a'.repeat(64)}`;
   render(<UsageIdentity label="runtime image" value={value} />);
-  expect(screen.getByTitle(value)).toHaveTextContent('…');
+  const identifier = screen.getByRole('group', { name: `runtime image: ${value}` });
+  expect(identifier).toHaveAttribute('title', value);
+  expect(identifier).toHaveTextContent('…');
+  await actor.tab();
+  expect(identifier).toHaveFocus();
   await actor.click(screen.getByRole('button', { name: 'Copy runtime image' }));
   expect(copy).toHaveBeenCalledWith(value);
   expect(await screen.findByRole('status')).toHaveTextContent('runtime image copied');

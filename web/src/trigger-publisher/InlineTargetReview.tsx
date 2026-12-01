@@ -1,4 +1,5 @@
 import type { TriggerInlineTarget } from '@cma/client';
+import { inlineEffortLabel, inlinePermissionLabel } from './inlineTargetLabels';
 
 export function InlineTargetReview({ target }: { readonly target: TriggerInlineTarget }) {
   const repository = target.workspace?.repository;
@@ -29,11 +30,11 @@ export function InlineTargetReview({ target }: { readonly target: TriggerInlineT
         </div>
         <div>
           <dt>Reasoning effort</dt>
-          <dd>{target.agent.reasoning_effort}</dd>
+          <dd>{inlineEffortLabel(target.agent.reasoning_effort)}</dd>
         </div>
         <div>
           <dt>Permission level</dt>
-          <dd>{target.agent.permission_mode}</dd>
+          <dd>{inlinePermissionLabel(target.agent.permission_mode)}</dd>
         </div>
         <div>
           <dt>Agent key scope</dt>

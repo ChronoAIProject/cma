@@ -107,7 +107,7 @@ export function DocumentComments({
     }
   };
   return (
-    <aside
+    <section
       className="document-comments"
       aria-label="Document comments"
       {...presenceAttributes(exiting)}
@@ -192,6 +192,6 @@ export function DocumentComments({
           </Button>
         </form>
       )}
-    </aside>
+    </section>
   );
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 353,
+  "openapi_operations": 354,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",

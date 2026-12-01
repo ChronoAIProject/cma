@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { TriggerDocument, TriggerEmbed, TriggerRevision } from '@cma/client';
 import type { Page } from '@playwright/test';
+import { inlineEffortLabel } from '../src/trigger-publisher/inlineTargetLabels';
 import { expect, type Harness } from './harness';
 import { object, type PublisherRole } from './environment';
 import { currentTriggerTarget } from './current-trigger-target';
@@ -27,7 +28,10 @@ export async function publishCurrentTrigger(h: Harness, page: Page, role: Publis
   await page.getByLabel('Model', { exact: true }).fill(fixture.model);
   await page.getByRole('button', { name: 'Reasoning effort', exact: true }).click();
   await page
-    .getByRole('menuitemradio', { name: target.agent.reasoning_effort, exact: true })
+    .getByRole('menuitemradio', {
+      name: inlineEffortLabel(target.agent.reasoning_effort),
+      exact: true,
+    })
     .click();
   await page.getByLabel('System prompt', { exact: true }).fill(target.agent.system_prompt);
   await page
