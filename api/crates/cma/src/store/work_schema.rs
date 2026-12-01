@@ -1,5 +1,8 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
+use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use super::sandbox_mongo::signed;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::SandboxStatus;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
@@ -87,6 +90,55 @@ pub(super) fn hydrate_sandbox_operation(
     sandbox
         .hydrate_pending_followup_update(pending)
         .map_err(|_| invalid())
+}
+
+pub(super) fn sandbox_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    if !matches!(&ctx.resource, OperationResource::Sandbox) {
+        return Err(SandboxStoreError::InvalidTransaction(
+            "expected a Sandbox operation",
+        ));
+    }
+    let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
+    let epoch = signed(ctx.owner_epoch, "owner_epoch").map_err(SandboxStoreError::Corrupt)?;
+    let generation =
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?;
+    let invalid = |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    let mut filter = doc! {
+        "_id": ctx.sandbox_id.as_str(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
+        "status": status,
+        "op_lease.op_id": &ctx.lease.op_id,
+        "op_lease.op_kind": mongodb::bson::serialize_to_bson(&ctx.lease.op_kind).map_err(invalid)?,
+        "op_lease.op_fence": fence,
+        "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
+        "op_lease.owner_member": &ctx.lease.owner_member,
+        "op_lease.phase": mongodb::bson::serialize_to_bson(&phase).map_err(invalid)?,
+        "owner_epoch": epoch,
+        "runtime_generation": generation,
+        "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).map_err(invalid)?,
+        "op_attempt": if ctx.attempt == 0 {
+            doc! { "$in": [0_i64, null] }
+        } else {
+            doc! { "$eq": i64::from(ctx.attempt) }
+        },
+    };
+    let mut scalar_guards = vec![
+        doc! { "$eq": [{ "$type": "$status" }, "string"] },
+        doc! { "$in": [{ "$type": "$shard_id" }, ["int", "long"]] },
+        doc! { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+    ];
+    if require_lease {
+        scalar_guards.push(doc! {
+            "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }]
+        });
+    }
+    filter.insert("$expr", doc! { "$and": scalar_guards });
+    Ok(filter)
 }
 
 pub(super) mod admitted {
