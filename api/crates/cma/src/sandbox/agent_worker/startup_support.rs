@@ -7,6 +7,7 @@ use layer3_adapter::{
 };
 use tokio::sync::mpsc;
 
+use super::same_recovery_observation;
 use super::support::{runtime_options, AgentContext, WorkerFailure};
 use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentRegistryError, LiveAgentTarget};
 use crate::store::MongoSandboxStore;
@@ -179,10 +180,8 @@ impl super::AgentWorker {
                 .ok_or(SandboxStoreError::Conflict)?;
             if !authority.is_current()
                 || current.attachment != observed.attachment
-                || current.agent.created_at != observed.agent.created_at
                 || current.worktree != observed.worktree
-                || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
-                || current.agent.conversation.settings != observed.agent.conversation.settings
+                || !same_recovery_observation(&observed.agent, &current.agent)
             {
                 return Err(SandboxStoreError::Conflict.into());
             }
