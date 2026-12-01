@@ -9,9 +9,24 @@ use crate::sandbox::{
 use layer3_adapter::{ConversationUpdate, RuntimeOutputReceipt, RuntimeOutputSource};
 
 async fn fixture() -> (ValidationFixture, AgentReopenGuard) {
-    let mut parent = claimed_revive_phase(SandboxRevivePhase::ConversationReopen);
-    parent.work.lease.as_mut().unwrap().expires_at =
-        crate::rfc3339_at(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+    let mut parent = claimed_revive();
+    let now = std::time::SystemTime::now();
+    let now_ms = i64::try_from(
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            now_ms,
+        )
+        .unwrap(),
+    ));
     let agent = test_agent("agt_reopen_output", AgentStatus::Paused);
     let guard = AgentReopenGuard {
         owner_restart: None,
@@ -83,12 +98,14 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
         .unwrap();
     assert_eq!(receipt.runtime_generation, 5);
     assert_eq!(receipt.output.as_ref().unwrap().cursor, 1);
-    assert!(fixture
-        .store
-        .agent_log(&original.id, 0, 200)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        fixture
+            .store
+            .agent_log(&original.id, 0, 200)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(matches!(
         recorder
             .record_update(
@@ -210,21 +227,23 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
     for change in 0..4 {
         let mut stale = guard.clone();
         match change {
-            0 => stale.sandbox.lease.as_mut().unwrap().fence += 1,
+            0 => stale.sandbox.op_lease.as_mut().unwrap().op_fence += 1,
             1 => stale.native_conversation_id = "other-original".into(),
             2 => stale.runtime_generation += 1,
             _ => stale.agent_fence += 1,
         }
-        assert!(recorder
-            .record_reopen_update(
-                &agent.id,
-                &stale,
-                &mut AgentMessageAssembly::default(),
-                &output(&guard, 1, None),
-                NOW.into()
-            )
-            .await
-            .is_err());
+        assert!(
+            recorder
+                .record_reopen_update(
+                    &agent.id,
+                    &stale,
+                    &mut AgentMessageAssembly::default(),
+                    &output(&guard, 1, None),
+                    NOW.into()
+                )
+                .await
+                .is_err()
+        );
         assert_eq!(
             fixture
                 .store
@@ -236,27 +255,29 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
     }
     // Takeover after the first ACK: even a duplicate cursor requires the current
     // parent fence, so a replaced worker cannot claim ongoing authority.
-    fixture
-        .store
-        .lock()
-        .sandboxes
-        .get_mut(&fixture.current.id)
-        .unwrap()
-        .work
-        .lease
-        .as_mut()
-        .unwrap()
-        .fence += 1;
-    assert!(recorder
-        .record_reopen_update(
-            &agent.id,
-            &guard,
-            &mut AgentMessageAssembly::default(),
-            &output(&guard, 1, None),
-            NOW.into()
-        )
-        .await
-        .is_err());
+    {
+        let mut state = fixture.store.lock();
+        let parent = state.sandboxes.get_mut(&fixture.current.id).unwrap();
+        let incumbent = parent.operation_lease().unwrap();
+        let successor = incumbent
+            .take_over("replacement-member".into(), incumbent.lease_until_ms)
+            .unwrap();
+        assert_eq!(successor.op_id, incumbent.op_id);
+        assert_eq!(successor.originating_fence(), incumbent.originating_fence());
+        parent.hydrate_operation_lease(Some(successor));
+    }
+    assert!(
+        recorder
+            .record_reopen_update(
+                &agent.id,
+                &guard,
+                &mut AgentMessageAssembly::default(),
+                &output(&guard, 1, None),
+                NOW.into()
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(
         fixture
             .store
@@ -325,13 +346,15 @@ async fn reopen_metadata_commits_in_order_without_publishing_the_generation() {
         .await
         .unwrap()
         .unwrap();
-    assert!(fixture
-        .store
-        .agent_message_checkpoint(&original.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .matches(&ready));
+    assert!(
+        fixture
+            .store
+            .agent_message_checkpoint(&original.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .matches(&ready)
+    );
 }
 
 #[tokio::test]

@@ -2,9 +2,10 @@ use super::*;
 
 use crate::now_rfc3339;
 use crate::sandbox::store::{
-    apply_image_rotation, apply_proved_inactivity_pause, validate_image_rotation_request,
-    validate_inactivity_pause_request, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
-    SandboxMaintenanceApplication, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
+    SandboxImageRotationRequest, SandboxInactivityPauseRequest, SandboxMaintenanceApplication,
+    SandboxMaintenanceOutcome, SandboxMaintenanceStore, apply_image_rotation,
+    apply_proved_inactivity_pause, validate_image_rotation_request,
+    validate_inactivity_pause_request,
 };
 use crate::sandbox::{Agent, Sandbox, SandboxAgentActivity, SandboxStatus};
 
@@ -208,10 +209,11 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
             .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
         let agents = sandbox_agents(&state, &current.id)?;
-        if state.workspaces.values().any(|workspace| {
-            workspace.sandbox_id == current.id
-                && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
-        }) {
+        if state
+            .workspaces
+            .values()
+            .any(|workspace| workspace.sandbox_id == current.id && !workspace.work_is_settled())
+        {
             return Ok(SandboxMaintenanceOutcome::NotEligible);
         }
         persist_application(
@@ -238,10 +240,10 @@ fn inactivity_work_busy(
     {
         return Ok(true);
     }
-    let workspace_busy = state.workspaces.values().any(|workspace| {
-        workspace.sandbox_id == sandbox.id
-            && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
-    });
+    let workspace_busy = state
+        .workspaces
+        .values()
+        .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
     if workspace_busy || !activities.is_empty() {
         return Ok(workspace_busy);
     }

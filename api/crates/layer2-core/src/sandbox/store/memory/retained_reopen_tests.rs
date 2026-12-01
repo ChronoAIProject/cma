@@ -1,12 +1,13 @@
 use super::*;
 use crate::sandbox::AgentStatus;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{
     RetainedReopenError as E, RetainedReopenProof, RetainedReopenService, RetainedReopenSnapshot,
     RetainedReopenVerifier,
 };
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
@@ -226,13 +227,22 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
     checked.snapshot = before.clone();
     checked.proof = proof(&before);
     checked.requested_at = crate::now_rfc3339();
-    crate::sandbox::apply_retained_reopen(&before, &checked)
+    let lease = retained_reopen::revive_lease(&before.retained.sandbox).unwrap();
+    crate::sandbox::apply_retained_reopen(&before, &checked, lease)
         .expect("fixture transition must qualify");
     let accepted = enabled
         .request(&caller, &id, 7, "same-key", true)
         .await
         .unwrap();
     assert_eq!(accepted.revision, 8);
+    let parent = store.get_sandbox(&id).await.unwrap().unwrap();
+    let persisted = parent.in_flight_operation().unwrap();
+    before
+        .retained
+        .sandbox
+        .validate_operation_successor(persisted, MajorOpKind::ReviveSandbox)
+        .unwrap();
+    assert_eq!(persisted.op_id, accepted.operation_id);
     assert_eq!(store.lock().sandbox_events[&id].len(), 1);
     assert_eq!(
         store.lock().agents.values().next(),
