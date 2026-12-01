@@ -357,7 +357,7 @@ pub(super) async fn exercise_unowned_recording() {
     fixture.database.drop().await.unwrap();
 }
 
-async fn install_mongo_worker(fixture: &mut Fixture, client: Client) {
+pub(super) async fn install_mongo_worker(fixture: &mut Fixture, client: Client) {
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
     use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;

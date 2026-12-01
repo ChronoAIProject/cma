@@ -34,6 +34,14 @@ pub(crate) trait AgentStartupWriteCustody: Send + Sync {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
 
+    async fn schedule_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        retry_not_before_ms: i64,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
+
     /// Own the transaction and resolve its outcome before reporting settlement.
     async fn publish_failed_startup(
         &self,
@@ -67,6 +75,8 @@ pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
     TimeoutPersistence
 {
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
+
+    fn observe_startup_hold(&self, retry_not_before_ms: i64);
 
     async fn confirmed_rollback_lease(
         &self,
@@ -105,6 +115,7 @@ impl AgentStartupPersistence for AgentStartupWrites {
             writes: self,
             claim,
             scope_is_current,
+            startup_hold: std::sync::OnceLock::new(),
         })
     }
 }
@@ -194,6 +205,7 @@ struct ScopedTimeout<'a> {
     writes: &'a AgentStartupWrites,
     claim: &'a AgentStartupClaim,
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
+    startup_hold: std::sync::OnceLock<i64>,
 }
 
 pub(in crate::sandbox::agent_worker) struct StartupOpenMaterial {
@@ -390,6 +402,17 @@ impl AgentStartupWriteCustody
                     provenance: reserved.provenance,
                 })
             })
+    }
+
+    async fn schedule_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        retry_not_before_ms: i64,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.schedule_startup_hold(claim, context, retry_not_before_ms, scope_is_current)
+            .await
     }
 
     async fn publish_failed_startup(

@@ -223,3 +223,126 @@ async fn mongo_skill_material_is_atomic_fenced_and_immutable_for_ordinary_saves(
 
 #[path = "skill_upgrade_tests.rs"]
 mod upgrade_tests;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_skill_claim_checks_shard_holds_and_pending_origin() {
+    use std::collections::BTreeSet;
+    use std::time::{Duration, SystemTime};
+
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::{
+        agent_live_skills::AgentSkillAdmissionOrigin, AgentSkillInstallation, AgentWorkState,
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set is required");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let name = format!("cma_scoped_skill_{}", std::process::id());
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = sandbox("skill-parent");
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let foreign = (0..)
+        .map(|index| SandboxId(format!("foreign-skill-{index}")))
+        .find(|id| layer2_core::sandbox_shard_id(id.as_str()) != bucket)
+        .unwrap();
+    let mut skill = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new("research"),
+        version: None,
+    });
+    skill.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: 1,
+    });
+    let ready = |id, parent_id: SandboxId| {
+        let mut agent = agent_for_worker(id, NOW);
+        agent.sandbox_id = parent_id;
+        agent.status = AgentStatus::Ready;
+        agent.work = AgentWorkState::settled(NOW.into());
+        agent.work.live_skills.push(skill.clone());
+        agent
+    };
+    let held = ready("agt_held_skill", parent.id.clone());
+    let eligible = ready("agt_ready_skill", parent.id.clone());
+    for agent in [
+        ready("agt_foreign_skill", foreign),
+        held.clone(),
+        eligible.clone(),
+    ] {
+        store
+            .agents
+            .insert_one(agent_document(&agent).unwrap())
+            .await
+            .unwrap();
+    }
+    let scope = WorkScope {
+        member_instance_id: "skill-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[bucket],
+        placement_revision: 2,
+    };
+    let now = SystemTime::now();
+    let duration = Duration::from_secs(30);
+    let mut candidates = store
+        .due_skills_in(&scope, now, 1, &BTreeSet::from([held.id.clone()]))
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    let candidate = candidates.pop().unwrap();
+    assert_eq!(candidate.id, eligible.id);
+    let mut stale = candidate.clone();
+    stale.placement_revision -= 1;
+    assert!(store
+        .claim_skill_in(&scope, &stale, now, duration)
+        .await
+        .unwrap()
+        .is_none());
+
+    let (one, two) = tokio::join!(
+        store.claim_skill_in(&scope, &candidate, now, duration),
+        store.claim_skill_in(&scope, &candidate, now, duration),
+    );
+    let claimed: Vec<_> = [one.unwrap(), two.unwrap()].into_iter().flatten().collect();
+    let [claimed] = claimed.as_slice() else {
+        panic!("expected one guarded claim")
+    };
+    assert_eq!(claimed.revision, eligible.revision + 1);
+    assert_eq!(claimed.work.pending_skill(), Some(&skill));
+    assert!(claimed.operation_lease().is_none());
+    assert!(claimed
+        .work
+        .owns(scope.member_instance_id, eligible.work.next_fence));
+    assert_eq!(
+        store.get_agent(&eligible.id).await.unwrap().as_ref(),
+        Some(claimed)
+    );
+
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"retirement_seal": {}}},
+        )
+        .await
+        .unwrap();
+    let held_candidate = store
+        .due_skills_in(&scope, now, 1, &BTreeSet::new())
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(held_candidate.id, held.id);
+    assert!(store
+        .claim_skill_in(&scope, &held_candidate, now, duration)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.get_agent(&held.id).await.unwrap().as_ref(),
+        Some(&held)
+    );
+
+    client.database(&name).drop().await.unwrap();
+}

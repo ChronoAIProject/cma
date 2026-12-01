@@ -12,12 +12,15 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
+use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use super::sandbox_mongo::MongoSandboxStore;
 
 mod claim;
+mod connection_recovery;
 mod creation_admission;
+mod skill_claim;
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for MongoSandboxStore {
@@ -42,6 +45,26 @@ impl AgentWorkerStore for MongoSandboxStore {
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
         self.claim_startup_in(scope, candidate, now, retry_revision)
             .await
+    }
+
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        skill_claim::due(self, scope, now, limit, receiver_holds).await
+    }
+
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        skill_claim::claim(self, scope, candidate, now, lease_duration).await
     }
 
     async fn startup_custody(
@@ -456,38 +479,5 @@ impl AgentWorkerStore for MongoSandboxStore {
         parents: layer2_core::sandbox::store::AgentWorkPublicationParents,
     ) -> Result<(), SandboxStoreError> {
         super::agent_worker_transaction::commit_agent_connection_work(self, mutation, parents).await
-    }
-}
-
-impl MongoSandboxStore {
-    async fn schedule_observed_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-        current: Agent,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        match apply_agent_connection_recovery(&current, &request)? {
-            AgentConnectionRecoveryApplication::Complete(outcome) => Ok(outcome),
-            AgentConnectionRecoveryApplication::Persist(agent) => {
-                match super::agents::save::save_connection_recovery(self, &current, *agent).await {
-                    Ok(()) => {
-                        self.agent_admitted.notify_one();
-                        Ok(AgentConnectionRecoveryOutcome::Scheduled)
-                    }
-                    Err(SandboxStoreError::Conflict) => {
-                        let current = self
-                            .get_agent(&request.agent_id)
-                            .await?
-                            .ok_or(SandboxStoreError::NotFound)?;
-                        match apply_agent_connection_recovery(&current, &request)? {
-                            AgentConnectionRecoveryApplication::Complete(outcome) => Ok(outcome),
-                            AgentConnectionRecoveryApplication::Persist(_) => {
-                                Ok(AgentConnectionRecoveryOutcome::Superseded)
-                            }
-                        }
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-        }
     }
 }

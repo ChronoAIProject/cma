@@ -1,16 +1,13 @@
 use super::*;
 use crate::store::adoption_probe::{self, Boundary};
-use layer2_core::sandbox::store::{
-    AgentLogPublicationIdentity, AgentWorkMutation, VersionedWorktree, WorktreeStore,
-};
-use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::sandbox::store::{AgentLogPublicationIdentity, WorktreeStore};
 use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_reopen() {
     let fixture = Fixture::with_adoption(None, true).await;
-    let full = initialize_connection(&fixture).await;
+    let full = initialize_ready(&fixture).await;
     adoption_policy(&fixture.client, &fixture.name, full.id.as_str(), 0, true).await;
     let store = fixture.store.clone();
     let now = SystemTime::now();
@@ -32,18 +29,7 @@ async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_r
         .unwrap()
         .unwrap()
         .revision;
-    let original = fixture
-        .worker
-        .progress_mutation(
-            claimed.clone(),
-            AgentWorkStep::DispatchFirstMessage,
-            now,
-            None,
-            Vec::new(),
-            None,
-            None,
-        )
-        .unwrap();
+    let original = ready_proposal(&fixture, &claimed, now);
     let barrier = adoption_probe::arm(&fixture.name, Boundary::BeforeCommit);
     let attempted = tokio::spawn({
         let store = store.clone();
@@ -80,22 +66,11 @@ async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_r
         .is_err());
     // The registered worker's original operation and first input still bind
     // this storage proposal. Only its claim authority and timestamp change.
-    let next = fixture
-        .worker
-        .progress_mutation(
-            replacement,
-            AgentWorkStep::DispatchFirstMessage,
-            SystemTime::now(),
-            None,
-            Vec::new(),
-            None,
-            None,
-        )
-        .unwrap();
+    let next = ready_proposal(&fixture, &replacement, SystemTime::now());
     on.commit_agent_connection_work(next, parents)
         .await
         .unwrap();
-    check_publication(&fixture, &full, 1).await;
+    check_publication(&fixture, &full, 2).await;
     assert_eq!(
         fixture
             .client
@@ -126,28 +101,7 @@ async fn replacement_claim(store: &MongoSandboxStore, agent: &Agent) -> Option<A
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writes() {
     let fixture = Fixture::with_adoption(None, true).await;
-    let request = layer3_adapter::AgentOpenRequest::new(
-        format!("agent:{}:open:v1", fixture.agent.id),
-        crate::sandbox::runtime_options(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &fixture.context.worktree,
-        ),
-        None,
-    );
-    fixture
-        .worker
-        .retain_completed_open_after_conflict(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &request,
-            &fixture.attachment,
-            at(),
-        )
-        .await
-        .unwrap();
-    let original = current(&fixture).await;
-    fill_count_boundary(&fixture, &original).await;
+    let original = initialize_ready(&fixture).await;
     adoption_policy(
         &fixture.client,
         &fixture.name,
@@ -157,7 +111,7 @@ async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writ
     )
     .await;
     let claimed = replacement_claim(&fixture.store, &original).await.unwrap();
-    let proposal = ready_proposal(&fixture, claimed.clone());
+    let proposal = ready_proposal(&fixture, &claimed, SystemTime::now());
     let parents = fixture.context.publication_parents();
     fixture
         .store
@@ -223,48 +177,4 @@ async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writ
         .await
         .is_err());
     fixture.cleanup().await;
-}
-
-fn ready_proposal(fixture: &Fixture, claimed: Agent) -> AgentWorkMutation {
-    let target = target(fixture);
-    let now = SystemTime::now();
-    let stamp = rfc3339_at(now);
-    let mut worktree = fixture.context.worktree.clone();
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    let logs = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id: target.conversation_id,
-            runtime_generation: target.runtime_generation,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    let event = SandboxEventKind::AgentStatusChanged {
-        agent_id: claimed.id.clone(),
-        from: AgentStatus::Starting,
-        to: AgentStatus::Ready,
-    };
-    let mut proposal = fixture
-        .worker
-        .progress_mutation(
-            claimed,
-            AgentWorkStep::PublishConnection,
-            now,
-            None,
-            logs,
-            Some(VersionedWorktree {
-                expected_revision: fixture.context.worktree.revision,
-                worktree,
-            }),
-            Some(event),
-        )
-        .unwrap();
-    proposal.agent.revision -= 1;
-    proposal
-        .agent
-        .transition(AgentStatus::Ready, stamp, None)
-        .unwrap();
-    proposal
 }

@@ -4,9 +4,8 @@ use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry, AgentWorkMutation, AGENT_LOG_CAPACITY_FAILURE,
 };
 use layer2_core::sandbox::{
-    lifecycle::MajorOpKind,
-    Agent, AgentLogKind, AgentPreparationStage, AgentStatus, AgentWorkStep, SandboxEventKind,
-    TypedFailure,
+    lifecycle::MajorOpKind, Agent, AgentLogKind, AgentPreparationStage, AgentStatus, AgentWorkStep,
+    SandboxEventKind, TypedFailure,
 };
 
 use super::agent_log_integrity::AppendCapacity;
@@ -30,7 +29,11 @@ pub(super) fn publication_capacity(
         AppendCapacity::Delete
     } else if stop_evidence_matches(current, mutation)
         || startup_failure_evidence_matches(current, mutation)
-        || capacity_failure_evidence_matches(current, mutation)
+        || capacity_failure_evidence_matches(
+            current,
+            mutation,
+            current.operation_lease().map(|lease| lease.op_kind),
+        )
         || cleanup_completion_capacity(current, mutation) == Some(AppendCapacity::StopOrFailure)
     {
         AppendCapacity::StopOrFailure
@@ -42,6 +45,7 @@ pub(super) fn publication_capacity(
 pub(super) fn capacity_failure_evidence_matches(
     current: &Agent,
     mutation: &AgentWorkMutation,
+    operation: Option<MajorOpKind>,
 ) -> bool {
     let next = &mutation.agent;
     current.status.is_live()
@@ -49,7 +53,7 @@ pub(super) fn capacity_failure_evidence_matches(
         && next.status == AgentStatus::Failed
         && next.work.step == AgentWorkStep::None
         && next.updated_at == mutation.appended_at
-        && failure_matches(current, &mutation.agent_logs).is_some_and(|failure| {
+        && failure_matches(current, &mutation.agent_logs, operation).is_some_and(|failure| {
             failure.class == AGENT_LOG_CAPACITY_FAILURE && Some(&failure) == next.failure.as_ref()
         })
         && transition_event_matches(current, mutation, AgentStatus::Failed)
@@ -132,13 +136,21 @@ fn startup_failure_evidence_matches(current: &Agent, mutation: &AgentWorkMutatio
     current.status == AgentStatus::Starting
         && next.status == AgentStatus::Failed
         && next.updated_at == mutation.appended_at
-        && failure_matches(current, &mutation.agent_logs)
-            .is_some_and(|logged| logged == *failure)
+        && failure_matches(
+            current,
+            &mutation.agent_logs,
+            current.operation_lease().map(|lease| lease.op_kind),
+        )
+        .is_some_and(|logged| logged == *failure)
         && transition_event_matches(current, mutation, AgentStatus::Failed)
 }
 
-fn failure_matches(current: &Agent, logs: &[AgentLogKind]) -> Option<TypedFailure> {
-    match (current.operation_lease().map(|lease| lease.op_kind), logs) {
+fn failure_matches(
+    current: &Agent,
+    logs: &[AgentLogKind],
+    operation: Option<MajorOpKind>,
+) -> Option<TypedFailure> {
+    match (operation, logs) {
         (
             Some(MajorOpKind::StartAgent),
             [AgentLogKind::InitialPreparationFailed { stage, failure }],

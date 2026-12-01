@@ -349,13 +349,17 @@ mod tests {
             .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "prompt-fixture"))
             .await
             .unwrap();
+        let open = open_request(&receiver, "agent-1");
         let opened = adapter
-            .open_agent_complete(&handle, &open_request(&receiver, "agent-1"))
+            .open_agent_complete(&handle, &open)
             .await
             .unwrap()
             .receipt;
+        let replayed = adapter.open_agent_complete(&handle, &open).await.unwrap();
+        assert_eq!(replayed.receipt.conversation_id, opened.conversation_id);
         let slot = opened.resources.agent_id;
         let conversation = opened.conversation_id.0.as_ref();
+        assert!(uuid::Uuid::parse_str(conversation).is_ok());
         let attach = AgentOpenRequest::new(
             "prompt-fixture-attach",
             RuntimeOptions {
@@ -375,6 +379,7 @@ mod tests {
         let attach_at =
             |fence| adapter.reconnect_agent(&handle, fence, &attach, conversation, updates.clone());
         let unobserved = attach_at(1).await.unwrap();
+        assert_eq!(unobserved.conversation_id.as_deref(), Some(conversation));
         unobserved.input.send(prompt(1)).await.unwrap();
         assert!(backend.prompt_acceptances().is_empty());
 
