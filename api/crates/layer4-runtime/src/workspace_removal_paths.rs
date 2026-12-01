@@ -217,17 +217,39 @@ pub(crate) fn trash_destination(
     )))
 }
 
+pub(crate) fn artifact_workspace(path: &Path) -> Result<Option<String>> {
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(metadata) if metadata.is_dir() => workspace_identity(path).map(Some),
+        Ok(metadata) if metadata.is_file() => Ok(None),
+        Ok(_) => Err(trash_identity_error()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(trash_io_error(error)),
+    }
+}
+
 pub(crate) fn sweep_workspace_identity<'a>(name: &'a str, path: &Path) -> Result<&'a str> {
-    let (expected, operation) = name
+    if let Some((expected, operation)) = name
         .strip_prefix("workspace-")
         .and_then(|name| name.split_once('-'))
-        .ok_or_else(trash_identity_error)?;
-    safe_component(operation, "trash operation ID")?;
-    let workspace_id = workspace_identity(path)?;
-    if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) != expected {
+        .filter(|(digest, _)| digest.len() == 64)
+    {
+        safe_component(operation, "trash operation ID")?;
+        let workspace_id = workspace_identity(path)?;
+        if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) == expected {
+            return Ok(operation);
+        }
         return Err(trash_identity_error());
     }
-    Ok(operation)
+    if let Some(operation) = name.strip_prefix("~artifact-") {
+        safe_component(operation, "trash operation ID")?;
+        return Ok(operation);
+    }
+    safe_component(name, "trash operation ID")?;
+    match artifact_workspace(path)? {
+        None => Ok(name),
+        Some(workspace_id) if workspace_id == name => Ok(name),
+        Some(_) => Err(trash_identity_error()),
+    }
 }
 
 pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
@@ -245,10 +267,12 @@ struct RemovalScope<'a> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemovalIsolation {
+    #[serde(alias = "rt_op_id")]
     operation: String,
     workspace_id: String,
     name: String,
-    source: PathBuf,
+    #[serde(default)]
+    source: Option<PathBuf>,
     identity: (u64, u64),
     isolated: bool,
 }
@@ -288,6 +312,13 @@ pub(crate) fn isolate_historical_workspace(
 }
 
 impl RemovalScope<'_> {
+    fn recorded_source<'a>(&'a self, saved: &'a RemovalIsolation) -> Option<&'a Path> {
+        saved
+            .source
+            .as_deref()
+            .or_else(|| (!self.historical).then(|| Path::new(self.name)))
+    }
+
     fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
         if self.historical {
             return inspect_location(home, self.workspace_id, self.name);
@@ -327,7 +358,9 @@ impl RemovalScope<'_> {
                 if saved.operation == self.operation
                     && saved.workspace_id == self.workspace_id
                     && saved.name == self.name
-                    && self.permits_source(&saved.source) =>
+                    && self
+                        .recorded_source(&saved)
+                        .is_some_and(|source| self.permits_source(source)) =>
             {
                 saved
             }
@@ -351,10 +384,12 @@ impl RemovalScope<'_> {
                     operation: self.operation.into(),
                     workspace_id: self.workspace_id.into(),
                     name: self.name.into(),
-                    source: source
-                        .strip_prefix(home)
-                        .map_err(|_| trash_identity_error())?
-                        .to_owned(),
+                    source: Some(
+                        source
+                            .strip_prefix(home)
+                            .map_err(|_| trash_identity_error())?
+                            .to_owned(),
+                    ),
                     identity: target.identity(),
                     isolated: false,
                 };
@@ -362,10 +397,15 @@ impl RemovalScope<'_> {
                 saved
             }
         };
-        let source = home.join(&saved.source);
+        let source = home.join(
+            self.recorded_source(&saved)
+                .ok_or_else(trash_identity_error)?,
+        );
         let target = trash::OwnedPath::expected(home, &source, saved.identity)?;
         if !saved.isolated {
-            trash::hold_in_trash(home, &target, self.operation, self.workspace_id)?;
+            if !trash::has_legacy_trash_entry(home, &target, self.operation, self.workspace_id)? {
+                trash::hold_in_trash(home, &target, self.operation, self.workspace_id)?;
+            }
             saved.isolated = true;
             save_cleanup(&marker, &saved)?;
         }
@@ -397,38 +437,6 @@ pub(crate) fn isolate_fixture(
         false,
     )
     .unwrap()
-}
-
-#[test]
-fn workspace_historical_removal_uses_the_inspected_location() {
-    use std::fs;
-
-    for relative in ["notes", ".cma/preparing/original", ".cma/removing/original"] {
-        let home =
-            std::env::temp_dir().join(format!("cma-workspace-history-{}", uuid::Uuid::new_v4()));
-        let path = home.join(relative);
-        fs::create_dir_all(path.join(".git/info")).unwrap();
-        fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
-        fs::write(path.join("retained"), b"exact checkout").unwrap();
-        let request =
-            layer3_adapter::WorkspaceRemoveRequest::new("remove-operation", "original", "notes");
-        assert!(crate::workspace_source::remove(&home, &request).is_err());
-        assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
-        fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();
-        crate::workspace_source::remove(&home, &request).unwrap();
-        assert!(!path.exists());
-        let isolated = fs::read_dir(home.join(".trash"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        assert_eq!(
-            fs::read(isolated.join("retained")).unwrap(),
-            b"exact checkout"
-        );
-        fs::remove_dir_all(home).unwrap();
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

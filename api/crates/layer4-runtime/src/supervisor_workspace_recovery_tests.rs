@@ -465,3 +465,35 @@ async fn v4_workspace_discard_replay_preserves_exact_successor() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn workspace_historical_removal_uses_the_inspected_location() {
+    use std::fs;
+
+    for relative in ["notes", ".cma/preparing/original", ".cma/removing/original"] {
+        let home =
+            std::env::temp_dir().join(format!("cma-workspace-history-{}", uuid::Uuid::new_v4()));
+        let path = home.join(relative);
+        fs::create_dir_all(path.join(".git/info")).unwrap();
+        fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
+        fs::write(path.join("retained"), b"exact checkout").unwrap();
+        let request =
+            layer3_adapter::WorkspaceRemoveRequest::new("remove-operation", "original", "notes");
+        assert!(crate::workspace_source::remove(&home, &request).is_err());
+        assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
+        fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();
+        crate::workspace_source::remove(&home, &request).unwrap();
+        assert!(!path.exists());
+        let isolated = fs::read_dir(home.join(".trash"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read(isolated.join("retained")).unwrap(),
+            b"exact checkout"
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+}

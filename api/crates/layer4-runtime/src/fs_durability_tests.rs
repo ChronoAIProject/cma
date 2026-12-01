@@ -219,3 +219,183 @@ fn workspace_sweep_rechecks_lineage_after_interrupted_release() {
         fs::remove_dir_all(home).unwrap();
     }
 }
+
+#[test]
+fn v4_trash_invalid_entry_does_not_starve_later_batches() {
+    use crate::workspace_removal_paths::{isolate_fixture, trash_root};
+    use crate::workspace_source::trash::{OwnedPath, SweepCursor};
+    use std::fs;
+
+    let home = std::env::temp_dir().join(format!("cma-trash-batches-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&home).unwrap();
+    let suspect = trash_root(&home).unwrap().join("invalid");
+    fs::create_dir(&suspect).unwrap();
+    fs::write(suspect.join("retained"), b"suspect").unwrap();
+    let mut moved = Vec::new();
+    for index in 0..7 {
+        let path = home.join(format!("resource-{index}"));
+        fs::create_dir(&path).unwrap();
+        let owned = OwnedPath::capture(&home, &path).unwrap();
+        moved.push(isolate_fixture(&home, &path, &owned, &"c".repeat(64)));
+    }
+    let mut cursor = SweepCursor::default();
+    let mut total = 0;
+    for _ in 0..8 {
+        let count = cursor.sweep(&home, 2).unwrap();
+        assert!(count <= 2);
+        total += count;
+    }
+    assert_eq!(total, 7);
+    assert!(moved.iter().all(|path| !path.exists()));
+    assert_eq!(fs::read(suspect.join("retained")).unwrap(), b"suspect");
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_trash_sweeper_cannot_remove_immediate_namesake() {
+    use crate::workspace_removal_paths::isolate_fixture;
+    use crate::workspace_source::trash::{run_sweeper, OwnedPath};
+    use std::{fs, time::Duration};
+
+    let home = std::env::temp_dir().join(format!("cma-trash-worker-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&home).unwrap();
+    let live = home.join("resource");
+    fs::create_dir(&live).unwrap();
+    let target = OwnedPath::capture(&home, &live).unwrap();
+    let moved = isolate_fixture(&home, &live, &target, &"b".repeat(64));
+    fs::create_dir(&live).unwrap();
+    fs::write(live.join("successor"), b"retained").unwrap();
+    let (shutdown, receiver) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(run_sweeper(home.clone(), receiver));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while moved.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    shutdown.send(true).unwrap();
+    worker.await.unwrap();
+    assert_eq!(fs::read(live.join("successor")).unwrap(), b"retained");
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn workspace_removal_reopens_predecessor_isolation_records() {
+    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_source::trash::{remove_workspace, OwnedPath, SweepCursor};
+    use layer3_adapter::wire::v4::RemoveWorkspacePayload;
+    use std::fs;
+
+    for (phase, isolated) in [
+        ("live", false),
+        ("held", false),
+        ("ready", false),
+        ("held", true),
+        ("ready", true),
+        ("swept", true),
+        ("swept", false),
+    ] {
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let live = home.join("workspace");
+        fs::create_dir_all(live.join(".git/info")).unwrap();
+        fs::write(live.join(".git/info/cma-workspace-id"), "original").unwrap();
+        let target = OwnedPath::capture(&home, &live).unwrap();
+        let operation = "a".repeat(64);
+        let trash = home.join(".trash");
+        fs::create_dir(&trash).unwrap();
+        let records = home.join(".cma/workspace-removals");
+        fs::create_dir_all(&records).unwrap();
+        let marker = records.join(format!("{operation}.json"));
+        let previous = serde_json::json!({
+            "rt_op_id": operation, "workspace_id": "original", "name": "workspace",
+            "identity": target.identity(), "isolated": isolated,
+        });
+        fs::write(&marker, serde_json::to_vec(&previous).unwrap()).unwrap();
+        if phase == "swept" {
+            fs::remove_dir_all(&live).unwrap();
+        } else if phase != "live" {
+            let legacy = trash_destination(
+                &trash,
+                Path::new("workspace"),
+                target.identity(),
+                &operation,
+                None,
+                phase == "held",
+            )
+            .unwrap();
+            fs::rename(&live, legacy).unwrap();
+        }
+        let request = RemoveWorkspacePayload {
+            rt_op_id: operation,
+            workspace_id: "original".into(),
+            name: "workspace".into(),
+            agent_slots: Vec::new(),
+        };
+        let outcome = remove_workspace(&home, &request);
+        if phase == "swept" && !isolated {
+            assert!(outcome.unwrap_err().retryable);
+            assert!(marker.is_file());
+        } else {
+            outcome.unwrap();
+            assert!(!live.exists());
+            assert!(!marker.exists());
+            assert_eq!(
+                SweepCursor::default().sweep(&home, 4).unwrap(),
+                usize::from(phase != "swept")
+            );
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
+    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
+    use std::fs;
+
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let root = home.join(".trash");
+    fs::create_dir_all(&root).unwrap();
+    for (source, workspace, operation) in [
+        ("old-workspace", Some("original"), "original"),
+        ("foreign-workspace", Some("successor"), "foreign"),
+        ("old-home", None, "legacy-operation"),
+    ] {
+        let path = home.join(source);
+        fs::create_dir(&path).unwrap();
+        if let Some(id) = workspace {
+            fs::create_dir_all(path.join(".git/info")).unwrap();
+            fs::write(path.join(".git/info/cma-workspace-id"), id).unwrap();
+        }
+        let owned = OwnedPath::capture(&home, &path).unwrap();
+        let legacy = trash_destination(
+            &root,
+            Path::new(source),
+            owned.identity(),
+            operation,
+            None,
+            false,
+        )
+        .unwrap();
+        fs::rename(path, legacy).unwrap();
+    }
+    for artifact in [
+        ".cma/agents/slot/home",
+        "workspace/.worktrees/tree",
+        "workspace/.git/worktrees/registration",
+    ] {
+        let path = home.join(artifact);
+        fs::create_dir_all(&path).unwrap();
+        let owned = OwnedPath::capture(&home, &path).unwrap();
+        atomic_move_to_trash(&home, &owned, "current-operation").unwrap();
+    }
+    assert_eq!(SweepCursor::default().sweep(&home, 12).unwrap(), 5);
+    let retained = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(
+        fs::read(retained.join(".git/info/cma-workspace-id")).unwrap(),
+        b"successor"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
