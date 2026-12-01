@@ -3,8 +3,8 @@ use crate::alv2::{
     evidence::{sample_latency, Elapsed, Error},
     reconcile::combine,
     types::{
-        Check, CheckOperator, Clock, Execution, FactValue, Id, Ns, PlanCase, Sample, Stats, UInt,
-        Verdict,
+        AttemptOutcome, CaseClass, Check, CheckOperator, Clock, Execution, FactValue, Id, Ns,
+        PlanCase, Sample, Stats, UInt, Verdict,
     },
 };
 
@@ -27,11 +27,7 @@ pub(super) fn assess(
             checks.push(case_check(plan, None, "missing_sample", Verdict::Blocked));
             continue;
         };
-        let mut verdict = match sample.execution {
-            Execution::Completed => Verdict::Pass,
-            Execution::Failed | Execution::Timeout => Verdict::Fail,
-            Execution::Unknown | Execution::NotStarted | Execution::Skipped => Verdict::Blocked,
-        };
+        let mut verdict = execution_verdict(sample);
         if verdict != Verdict::Pass {
             checks.push(case_check(
                 plan,
@@ -207,6 +203,28 @@ pub(super) fn assess(
         min_ms: min.map(display_ms),
         checks,
     }
+}
+
+pub(super) fn execution_verdict(sample: &Sample) -> Verdict {
+    let execution = match sample.execution {
+        Execution::Completed => Verdict::Pass,
+        Execution::Failed | Execution::Timeout => Verdict::Fail,
+        Execution::Unknown | Execution::NotStarted | Execution::Skipped => Verdict::Blocked,
+    };
+    if sample.class != CaseClass::Sla {
+        return execution;
+    }
+    combine(
+        std::iter::once(execution).chain(sample.attempts.iter().map(
+            |attempt| match attempt.outcome {
+                AttemptOutcome::TransportError
+                | AttemptOutcome::Timeout
+                | AttemptOutcome::Cancelled => Verdict::Fail,
+                AttemptOutcome::Unknown => Verdict::Blocked,
+                AttemptOutcome::Response => Verdict::Pass,
+            },
+        )),
+    )
 }
 
 fn case_check(

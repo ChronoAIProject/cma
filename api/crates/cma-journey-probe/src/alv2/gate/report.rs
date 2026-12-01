@@ -105,15 +105,9 @@ fn assess_row(
         let result = bundle.case_result(&case.case_id);
         let case_verdict = match result.as_ref() {
             None => Verdict::Blocked,
-            Some(result)
-                if matches!(
-                    result.sample.execution,
-                    Execution::Failed | Execution::Timeout
-                ) =>
-            {
-                Verdict::Fail
+            Some(result) if timing::execution_verdict(&result.sample) != Verdict::Pass => {
+                timing::execution_verdict(&result.sample)
             }
-            Some(result) if result.sample.execution != Execution::Completed => Verdict::Blocked,
             Some(result) => {
                 let scope = scope_complete(&result.sample, &result.reconciliation, &[]).verdict;
                 if matches!(row, Row::Row811A | Row::Row811B) {
