@@ -81,15 +81,14 @@ async fn lost_home_reply_retries_with_a_rotated_locator_for_the_same_archive() {
         ..first.clone()
     };
     let skills = ScriptedSkills::new([Ok(vec![first.clone()]), Ok(vec![second])]);
-    let harness = Harness::new(skills.clone()).await;
+    let mut harness = Harness::with_upgrade_support(skills.clone()).await;
+    let faults = super::skill_material_tests::attach_mutation_faults(&mut harness, skills.clone());
     let agent = harness
         .admit("rotated-skill-locator", vec![reference])
         .await;
 
     harness.run(&agent.id, harness.now).await;
-    harness
-        .backend
-        .lose_next_response(WireOperation::MaterializeAgentHome);
+    faults.lose_open_receipt();
     harness.run(&agent.id, harness.now).await;
     let retrying = harness.stored(&agent.id).await;
     assert_eq!(retrying.work.step, AgentWorkStep::MaterializeHome);
