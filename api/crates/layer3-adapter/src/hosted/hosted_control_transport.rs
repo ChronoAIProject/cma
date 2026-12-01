@@ -21,7 +21,6 @@ pub struct HostedAttachmentIdentity {
 struct AttachmentContext {
     identity: HostedAttachmentIdentity,
     observed_stream: Option<Arc<OnceLock<uuid::Uuid>>>,
-    first_retained: Arc<OnceLock<u64>>,
 }
 
 tokio::task_local! {
@@ -38,7 +37,6 @@ pub async fn with_hosted_attachment_identity<F: std::future::Future>(
             AttachmentContext {
                 identity,
                 observed_stream: None,
-                first_retained: Arc::default(),
             },
             attachment,
         )
@@ -55,7 +53,6 @@ pub(super) async fn observe_attachment_stream<F: std::future::Future>(
             AttachmentContext {
                 identity,
                 observed_stream: Some(observed_stream),
-                first_retained: Arc::default(),
             },
             attachment,
         )
@@ -68,7 +65,7 @@ pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> 
         .ok()
 }
 
-fn remember_attachment_boundary(stream: uuid::Uuid, first_cursor: u64) -> crate::Result<()> {
+fn pin_attachment_stream(stream: uuid::Uuid) -> crate::Result<()> {
     ATTACHMENT_CONTEXT.with(|context| {
         if let Some(observed) = &context.observed_stream {
             if *observed.get_or_init(|| stream) != stream {
@@ -77,54 +74,8 @@ fn remember_attachment_boundary(stream: uuid::Uuid, first_cursor: u64) -> crate:
                 ));
             }
         }
-        context.first_retained.set(first_cursor).map_err(|_| {
-            AdapterError::Rejected("retained output boundary was declared twice".into())
-        })
+        Ok(())
     })
-}
-
-pub(super) fn check_retained_socket(
-    socket: super::acp::Socket,
-    retained_lane: u8,
-) -> super::acp::Socket {
-    use futures_util::StreamExt as _;
-    use tokio_tungstenite::tungstenite::Message;
-
-    let Ok(first_cursor) =
-        ATTACHMENT_CONTEXT.try_with(|context| Arc::clone(&context.first_retained))
-    else {
-        return socket;
-    };
-    let mut first = true;
-    // Guard the cursor from Ready before any payload can produce an ACK.
-    Box::new(socket.map(move |frame| {
-        if let Ok(Message::Binary(bytes)) = &frame {
-            if first && bytes.first() == Some(&retained_lane) {
-                check_first_retained_frame(bytes, first_cursor.get().copied())?;
-                first = false;
-            }
-        }
-        frame
-    }))
-}
-
-pub(super) fn check_first_retained_frame(
-    bytes: &[u8],
-    expected: Option<u64>,
-) -> Result<(), tokio_tungstenite::tungstenite::Error> {
-    let cursor = bytes
-        .get(17..25)
-        .and_then(|cursor| cursor.try_into().ok())
-        .map(u64::from_be_bytes);
-    if expected.is_none() || cursor != expected {
-        return Err(tokio_tungstenite::tungstenite::Error::Io(
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "first retained output cursor differs from Ready",
-            ),
-        ));
-    }
-    Ok(())
 }
 
 /// Contract-4 operations sent to an authenticated runtime.
@@ -436,7 +387,7 @@ pub(super) fn validate_attachment_ready(
                 "runtime Ready changed the retained output stream".into(),
             ));
         }
-        remember_attachment_boundary(confirmed_stream, first_cursor)?;
+        pin_attachment_stream(confirmed_stream)?;
         return Ok((stream, Some(first_cursor - 1)));
     }
     Ok((stream, None))

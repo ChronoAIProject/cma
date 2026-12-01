@@ -96,56 +96,12 @@ pub(crate) fn invalid_receipt() {
     });
 }
 
-/// Record only fixed codes from the correlated reply to a v4 initialization.
-pub(crate) fn wire(code: &str, retryable: bool) {
-    let code = match code {
-        "repository_connection_required" => Code::RepositoryConnectionRequired,
-        "repository_unavailable" => Code::RepositoryUnavailable,
-        "repository_ref_not_found" => Code::RepositoryRefNotFound,
-        "repository_archive_unavailable" => Code::RepositoryArchiveUnavailable,
-        "repository_source_invalid" => Code::RepositorySourceInvalid,
-        "repository_source_unavailable" => Code::RepositorySourceUnavailable,
-        "repository_source_io" => Code::RepositorySourceIo,
-        "workspace_prepare_indeterminate" => Code::WorkspacePrepareIndeterminate,
-        "workspace_prepare_outcome_unknown" => Code::WorkspacePrepareOutcomeUnknown,
-        _ => Code::Unknown,
-    };
-    record(Observation {
-        stage: Stage::PrepareRpc,
-        code,
-        wire_retryable: Some(retryable),
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn observes_only_fixed_codes_for_workspace_replies() {
-        for (code, expected) in [
-            (
-                "repository_source_unavailable",
-                Code::RepositorySourceUnavailable,
-            ),
-            ("workspace_prepare_outcome_unknown suffix", Code::Unknown),
-        ] {
-            let (_, observed) = observe(async {
-                wire(code, false);
-            })
-            .await;
-            let observation = observed.unwrap();
-            assert_eq!(
-                observation,
-                Observation {
-                    stage: Stage::PrepareRpc,
-                    code: expected,
-                    wire_retryable: Some(false)
-                }
-            );
-            let json = serde_json::to_string(&observation).unwrap();
-            assert!(!json.contains("suffix"));
-        }
+    async fn records_transport_failures_only_during_workspace_initialization() {
         let (_, observed) = observe(initialize_rpc(async {
             native_transport();
         }))

@@ -177,6 +177,7 @@ mod tests {
                     home_plan_digest: None,
                     home_adoption: None,
                     worktree_identity: None,
+                    worktree_stage_attempt: 0,
                     registration: None,
                     conversation: None,
                     writer: Some(SlotWriter {

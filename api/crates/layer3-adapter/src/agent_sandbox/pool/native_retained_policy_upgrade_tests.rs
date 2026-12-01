@@ -27,6 +27,153 @@ async fn dispatch(
         .await
 }
 
+async fn historical_fixture() -> Resume {
+    use crate::agent_sandbox::pool::{model, NATIVE_HOME_ANNOTATION};
+    use kube::ResourceExt as _;
+
+    let mut fixture = Resume::new().await;
+    let origin = fixture
+        .home
+        .receipt
+        .native_authority
+        .as_deref_mut()
+        .unwrap();
+    let pool = &mut origin.claim.request.pool;
+    pool.spec
+        .image
+        .labels
+        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+    let config = &fixture.fixture.client.config;
+    let template = model::template(config, &pool.spec).unwrap();
+    pool.config_sha256 = model::recorded_digest(config, &pool.spec).unwrap();
+    pool.name = model::pool_name(&pool.config_sha256);
+    pool.template_name = template.name_any();
+    let pool_label = pool.config_sha256[..52].to_owned();
+    let mut spec = model::sandbox_spec(&template, pool);
+    spec["operatingMode"] = json!("Running");
+    let spec_digest = crate::provider_request_digest(&spec).unwrap();
+    spec["operatingMode"] = json!("Suspended");
+    let origin_json = serde_json::to_string(origin).unwrap();
+    let claim = model::claim(config, &origin.claim.request).unwrap();
+    let mut annotations = claim.metadata.annotations.unwrap();
+    annotations.insert(NATIVE_HOME_ANNOTATION.into(), origin_json.clone());
+    fixture.previous = request(&fixture.home, 1);
+    {
+        let mut state = fixture.fixture.state.lock().unwrap();
+        let claim_row = state.rows.get_mut(&fixture.claim_path).unwrap();
+        claim_row["metadata"]["annotations"] = json!(annotations);
+        claim_row["spec"] = claim.data["spec"].clone();
+        state.rows.get_mut(VOLUME).unwrap()["metadata"]["labels"]["cma/pool-config"] =
+            json!(pool_label);
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"] = spec;
+        member["metadata"]["annotations"][NATIVE_HOME_ANNOTATION] = json!(origin_json);
+        member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(spec_digest);
+        let home = fixture.home.identity().unwrap();
+        member["metadata"]["annotations"]["cma/home-identity"] = json!(home);
+    }
+    fixture
+}
+
+#[tokio::test]
+async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays() {
+    use crate::{hosted, provider_request_digest};
+
+    for policy in [None, Some(false), Some(true)] {
+        let fixture = historical_fixture().await;
+        let mut historical = fixture.previous.clone();
+        historical
+            .env
+            .insert("CHRONO_RUNTIME_CONTRACT".into(), "3".into());
+        historical
+            .metadata
+            .insert("cma/runtime-contract".into(), "3".into());
+        if let Some(policy) = policy {
+            historical
+                .env
+                .insert(hosted::JOURNAL_RECOVERY.into(), policy.to_string());
+        }
+        historical.metadata.remove("cma/spec-sha256");
+        let fingerprint = hosted::provider_request_fingerprint(&historical).unwrap();
+        historical
+            .metadata
+            .insert("cma/spec-sha256".into(), fingerprint.clone());
+        let digest = provider_request_digest(&historical).unwrap();
+        {
+            let mut state = fixture.fixture.state.lock().unwrap();
+            let annotations = &mut state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"];
+            annotations["cma/runtime-contract"] = json!("3");
+            annotations["cma/native-runtime-request-sha256"] = json!(digest);
+            annotations["cma/spec-sha256"] = json!("tampered");
+        }
+        assert!(
+            matches!(predecessor(&fixture).await, Err(crate::AdapterError::Rejected(message))
+            if message == "Sandbox identity conflicts with its creation request")
+        );
+        fixture.no_writes();
+        {
+            let mut state = fixture.fixture.state.lock().unwrap();
+            state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"]["cma/spec-sha256"] =
+                json!(fingerprint);
+        }
+        let observed = predecessor(&fixture).await.unwrap();
+        assert_eq!(observed.request_sha256, digest);
+        assert_eq!(observed.journal_recovery, policy.unwrap_or_default());
+        fixture.no_writes();
+
+        let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let admission = RetainedStartupPolicyUpgrade {
+            operation_id: "retained-policy-operation",
+            predecessor: &observed,
+            target_image: &image,
+            successor_generation: 2,
+            journal_recovery: false,
+        };
+        let next = historical
+            .retained_startup_policy_successor(&image, 2, false)
+            .unwrap();
+        fixture
+            .fixture
+            .state
+            .lock()
+            .unwrap()
+            .lose
+            .push(format!("PATCH {MEMBER}"));
+        assert!(dispatch(&fixture, &admission).await.is_err());
+        {
+            let mut state = fixture.fixture.state.lock().unwrap();
+            let patch = format!("PATCH {MEMBER}");
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|(call, _)| call == &patch)
+                    .count(),
+                1
+            );
+            let member = state.rows.get_mut(MEMBER).unwrap();
+            let annotations = &member["metadata"]["annotations"];
+            assert_eq!(
+                annotations["cma/runtime-contract"],
+                crate::RUNTIME_CONTRACT_VERSION
+            );
+            assert_eq!(
+                annotations["cma/native-runtime-request-sha256"],
+                provider_request_digest(&next).unwrap()
+            );
+            assert_eq!(
+                annotations["cma/spec-sha256"],
+                next.metadata["cma/spec-sha256"]
+            );
+            assert!(!next.env.contains_key(hosted::JOURNAL_RECOVERY));
+            member["metadata"]["resourceVersion"] = json!("42");
+            state.calls.clear();
+        }
+        dispatch(&fixture, &admission).await.unwrap();
+        fixture.no_writes();
+    }
+}
+
 #[tokio::test]
 async fn retained_policy_upgrade_rejects_a_changed_predecessor_version() {
     let fixture = Resume::new().await;
@@ -85,7 +232,7 @@ async fn retained_policy_upgrade_replays_an_exact_lost_ack_after_version_advance
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(proof["version"], 2);
+        assert_eq!(proof["version"], 3);
         assert_eq!(
             proof["retained_policy"]["operation_id"],
             admission.operation_id

@@ -199,6 +199,27 @@ impl RuntimeAdoptionRequest {
     }
 }
 
+/// Physical transition authorized by a recorded lifecycle operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeTransitionAction {
+    Suspend,
+    Resume,
+}
+
+/// Original provider write preconditions. Persist this permit before dispatch
+/// and reuse its resource version on every attempt for this operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeTransitionPermit {
+    pub runtime: RuntimeHandle,
+    pub generation: u64,
+    pub controller_uid: String,
+    pub resource_version: String,
+    pub operation_id: String,
+    pub action: RuntimeTransitionAction,
+}
+
 /// Complete non-secret identity observed for one provider runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

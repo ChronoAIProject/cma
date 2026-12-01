@@ -16,6 +16,7 @@ use std::borrow::Cow;
 pub(crate) const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED";
 const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
+const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
 
 impl RuntimeProvisionRequest {
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
@@ -48,6 +49,54 @@ impl HostedDeployment {
 }
 
 impl ProviderSandboxRequest {
+    /// Recover the exact previous request from the persisted request digest.
+    /// Contract 3 wrote three distinct journal-policy representations.
+    pub(crate) fn retained_predecessor_for_digest(
+        &self,
+        recorded_contract: Option<&str>,
+        digest: &str,
+    ) -> crate::Result<Self> {
+        let identity = provider_request_identity(self)?;
+        if matches!(
+            identity.runtime_contract.as_str(),
+            HISTORICAL_RUNTIME_CONTRACT | RUNTIME_CONTRACT_VERSION
+        ) && recorded_contract.is_none_or(|contract| contract == identity.runtime_contract)
+            && crate::provider_request_digest(self)? == digest
+        {
+            return Ok(self.clone());
+        }
+
+        if recorded_contract.is_none_or(|contract| contract == HISTORICAL_RUNTIME_CONTRACT) {
+            let mut historical = self.clone();
+            historical.metadata.insert(
+                RUNTIME_CONTRACT_METADATA.into(),
+                HISTORICAL_RUNTIME_CONTRACT.into(),
+            );
+            historical
+                .env
+                .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
+            for policy in [None, Some("false"), Some("true")] {
+                match policy {
+                    Some(policy) => historical
+                        .env
+                        .insert(JOURNAL_RECOVERY.into(), policy.into()),
+                    None => historical.env.remove(JOURNAL_RECOVERY),
+                };
+                historical.metadata.remove(SPEC_FINGERPRINT_METADATA);
+                let fingerprint = provider_request_fingerprint(&historical)?;
+                historical
+                    .metadata
+                    .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
+                if crate::provider_request_digest(&historical)? == digest {
+                    return Ok(historical);
+                }
+            }
+        }
+        Err(AdapterError::Rejected(
+            "retained startup policy predecessor differs from its recorded request".into(),
+        ))
+    }
+
     /// Render an admitted retained successor from the frozen predecessor.
     /// The caller supplies the exact reserved generation and release image.
     /// Contract 4 recovers from retained state without the historical policy flag.
@@ -173,6 +222,36 @@ mod tests {
             predecessor
                 .metadata
                 .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
+
+            let digest = crate::provider_request_digest(&predecessor).unwrap();
+            let mut current = predecessor.clone();
+            current.metadata.insert(
+                RUNTIME_CONTRACT_METADATA.into(),
+                RUNTIME_CONTRACT_VERSION.into(),
+            );
+            current
+                .env
+                .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
+            current.env.remove(JOURNAL_RECOVERY);
+            assert_eq!(
+                current
+                    .retained_predecessor_for_digest(Some("3"), &digest)
+                    .unwrap(),
+                predecessor
+            );
+            assert_eq!(
+                current
+                    .retained_predecessor_for_digest(None, &digest)
+                    .unwrap(),
+                predecessor
+            );
+            assert!(current
+                .retained_predecessor_for_digest(Some(RUNTIME_CONTRACT_VERSION), &digest)
+                .is_err());
+            current.env.insert("TERM".into(), "dumb".into());
+            assert!(current
+                .retained_predecessor_for_digest(None, &digest)
+                .is_err());
 
             let successor = predecessor
                 .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
