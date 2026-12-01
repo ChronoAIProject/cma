@@ -68,3 +68,69 @@ pub(super) async fn wait_for_custody_loss(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipError, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+
+    #[tokio::test(start_paused = true)]
+    async fn diagnostic_renewal_conflict_keeps_execution_origin_and_stale_worker_fenced() {
+        let coordinator = OwnershipCoordinator::register(
+            Arc::new(MemoryOwnershipStore::default()),
+            Member {
+                instance_id: "renewal-member".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 1,
+            },
+        )
+        .await
+        .unwrap();
+        let lease = ActiveOpLease::successor(
+            None,
+            "renewal-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "renewal-member".into(),
+            1_000,
+        )
+        .unwrap();
+        let claim = LifecycleLeaseClaim {
+            resource: LifecycleResource::Sandbox,
+            resource_id: "renewal-sandbox".into(),
+            status: "reviving".into(),
+            lease,
+        };
+        let registration = coordinator.track_lifecycle_lease(claim.clone()).unwrap();
+        let lost = wait_for_custody_loss(Some(&registration), &|| 1_000);
+        tokio::pin!(lost);
+        assert!(futures_util::poll!(&mut lost).is_pending());
+
+        let mut successor = claim.clone();
+        successor.lease = claim
+            .lease
+            .reacquire_expired(claim.lease.lease_until_ms)
+            .unwrap();
+        let current = coordinator
+            .track_lifecycle_lease(successor.clone())
+            .unwrap();
+        lost.await;
+        assert!(registration.subscribe().borrow().is_none());
+        assert!(matches!(
+            coordinator.track_lifecycle_lease(claim.clone()),
+            Err(OwnershipError::Stale)
+        ));
+        assert_eq!(*current.subscribe().borrow(), Some(successor.clone()));
+        assert_eq!(successor.lease.deadline_at_ms, claim.lease.deadline_at_ms);
+        assert_eq!(
+            successor.lease.effect_keys(claim.resource_id.clone()),
+            claim.lease.effect_keys(claim.resource_id),
+        );
+    }
+}
