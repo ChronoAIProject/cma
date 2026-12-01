@@ -11,8 +11,6 @@ async fn terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
 async fn deletion_after_rejected_creation_compensates_durable_intent() {
     crate::sandbox::agent_worker_tests::cleanup_cases::exercise_deletion_after_rejected_creation_compensates_durable_intent().await;
 }
-use mongodb::bson::Document;
-
 impl Fixture {
     pub(super) async fn request(
         &self,
