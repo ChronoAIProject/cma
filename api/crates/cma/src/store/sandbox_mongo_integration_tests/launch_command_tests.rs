@@ -1,12 +1,14 @@
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use std::sync::Arc;
 
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     SandboxLaunchCommand, SandboxLaunchCommandDisposition, SandboxLaunchCommandResult,
     SandboxLaunchCommandStore,
 };
 use layer2_core::sandbox::{
-    RuntimeBinding, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxReviveCause,
+    ProvisioningExecution, RuntimeBinding, SandboxCheckpointRef, SandboxLifecycleOperation,
+    SandboxReviveCause,
 };
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
@@ -19,7 +21,8 @@ const BOUND_AT: &str = "2026-09-05T00:00:30Z";
 async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     let (client, name) = database("launch_repair").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let failed = admit_failed(&store, "atomic", "launch-atomic").await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let failed = admit_failed(&store, "atomic", "launch-atomic", true).await;
 
     let results = futures_util::future::join_all((0..16).map(|_| {
         let store = store.clone();
@@ -61,7 +64,21 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     assert_eq!(stored.origin, failed.origin);
     assert_eq!(stored.credential, failed.credential);
     assert_eq!(stored.runtime, failed.runtime);
-    assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(stored.lifecycle.home, failed.lifecycle.home);
+    assert_eq!(stored.work.execution, failed.work.execution);
+    let lease = stored
+        .operation_lease()
+        .expect("repair must publish a lease");
+    assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let predecessor = failed.operation_lease().map_or(0, |lease| lease.op_fence);
+    assert_eq!(lease.op_fence, predecessor + 1);
+    let admitted_at =
+        lease.lease_until_ms - i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+    assert_eq!(
+        lease.deadline_at_ms - admitted_at,
+        i64::try_from(MajorOpKind::ProvisionSandbox.hard_deadline().as_millis()).unwrap()
+    );
     let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!((events[0].seq, events[1].seq), (1, 2));
@@ -72,24 +89,35 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
             to: SandboxStatus::Provisioning,
         }
     );
-    assert_eq!(
-        replacement.due_sandbox_work(MINUTE, 10).await.unwrap(),
-        vec![failed.id.clone()]
-    );
-    let claimed = replacement
-        .claim_sandbox_work(
-            &failed.id,
-            "launch-repair-worker",
-            MINUTE.into(),
-            work_lease_deadline(),
-        )
+    let shard = layer2_core::sandbox_shard_id(failed.id.as_str());
+    let view = store
+        .sandbox_admission_routing()
+        .unwrap()
+        .snapshot(tokio::time::Instant::now())
+        .unwrap();
+    let scope = view.work_scope().unwrap();
+    assert_eq!(lease.owner_member, scope.member_instance_id);
+    assert!(scope.buckets.contains(&shard));
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let due = replacement
+        .due_sandbox_operations(&scope, now_ms, None, 10)
+        .await
+        .unwrap();
+    let [candidate] = due.candidates.as_slice() else {
+        panic!("the admitted Launch repair must be visible in its member bucket");
+    };
+    assert!(scope.accepts(candidate));
+    assert_eq!(candidate.id, failed.id);
+    assert!(due.next.is_none());
+    let observed = replacement
+        .read_admitted_sandbox_operation(&failed.id, shard)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.status, SandboxStatus::Provisioning);
-    assert_eq!(claimed.work.step, stored.work.step);
-    assert_eq!(claimed.credential, stored.credential);
-    assert_eq!(claimed.runtime, failed.runtime);
+    assert_eq!(&observed.lease, lease);
+    assert!(observed.owner_epoch > 0);
+    assert_eq!(observed.runtime_generation, 1);
+    assert_eq!(observed.attempt, 0);
     client.database(&name).drop().await.unwrap();
 }
 
@@ -98,7 +126,8 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
 async fn repair_rejections_do_not_mutate_state_or_append_events() {
     let (client, name) = database("launch_repair_reject").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let failed = admit_failed(&store, "reject", "launch-reject").await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let failed = admit_failed(&store, "reject", "launch-reject", false).await;
     let events = store.sandbox_events(&failed.id, 0, 10).await.unwrap();
 
     assert_eq!(
@@ -125,7 +154,19 @@ async fn repair_rejections_do_not_mutate_state_or_append_events() {
         SandboxLaunchCommandResult::OriginMismatch
     );
 
-    let invalid = admit_failed(&store, "state", "launch-state").await;
+    assert_eq!(
+        store
+            .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+                failed.id.clone(),
+                failed.owner.clone(),
+                "launch-reject".into(),
+                MINUTE.into(),
+            ))
+            .await
+            .unwrap(),
+        SandboxLaunchCommandResult::NotEligible(failed.clone())
+    );
+    let invalid = admit_failed(&store, "state", "launch-state", true).await;
     let mut wrong_state = invalid.clone();
     wrong_state.failure.as_mut().unwrap().detail = "calendar".into();
     wrong_state.revision += 1;
@@ -267,10 +308,16 @@ async fn launch_revive_persists_trigger_cause_and_honors_reuse_origin_mode() {
     client.database(&name).drop().await.unwrap();
 }
 
-async fn admit_failed(store: &MongoSandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
+async fn admit_failed(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    launch_id: &str,
+    scoped_home: bool,
+) -> Sandbox {
     let fresh = fresh_launch_sandbox(suffix, launch_id);
-    admit(store, fresh.clone()).await;
-    let mut failed = fresh;
+    let id = fresh.id.clone();
+    admit(store, fresh).await;
+    let mut failed = store.get_sandbox(&id).await.unwrap().unwrap();
     failed.status = SandboxStatus::Failed;
     failed.failure = Some(TypedFailure {
         class: "service_not_granted".into(),
@@ -284,7 +331,17 @@ async fn admit_failed(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
-    failed.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
+    failed.work = SandboxWorkState::settled(MINUTE.into());
+    if scoped_home {
+        let home = native_home(&failed.id);
+        let pool = &home.native_pool.as_ref().unwrap().request.pool;
+        let runtime = failed.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.runtime_version.clone_from(&pool.spec.image.uri);
+        failed.lifecycle.home = Some(Box::new(home));
+        failed.work.execution = Some(ProvisioningExecution::default());
+    }
     failed.updated_at = MINUTE.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();
