@@ -141,6 +141,7 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
+#[allow(dead_code, reason = "used by the in-memory Agent startup worker")]
 #[derive(Clone)]
 pub(super) struct MemoryAgentStartup {
     pub lease: ActiveOpLease,
