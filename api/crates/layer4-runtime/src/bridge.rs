@@ -371,12 +371,10 @@ async fn terminate_process_session(session: Option<i32>, _bridge: &Bridge) -> Re
     let Some(session) = session else {
         return Err("agent process has no process-session identifier".into());
     };
-    signal_session(session, libc::SIGTERM)?;
-    if wait_until_gone(session).await {
+    if signal_session_and_wait(session, libc::SIGTERM).await? {
         return Ok(());
     }
-    signal_session(session, libc::SIGKILL)?;
-    if wait_until_gone(session).await {
+    if signal_session_and_wait(session, libc::SIGKILL).await? {
         Ok(())
     } else {
         Err("agent process session did not terminate".into())
@@ -395,15 +393,17 @@ async fn wait_until_gone(session: i32) -> bool {
 }
 
 #[cfg(all(test, unix))]
-fn signal_session(session: i32, signal: i32) -> Result<(), String> {
+async fn signal_session_and_wait(session: i32, signal: i32) -> Result<bool, String> {
     if unsafe { libc::kill(-session, signal) } == 0 {
-        return Ok(());
+        return Ok(wait_until_gone(session).await);
     }
     let error = std::io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ESRCH) {
-        Ok(())
-    } else {
-        Err(format!("signal agent process session {session}: {error}"))
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(wait_until_gone(session).await),
+        // macOS can return EPERM for a group containing only an unreaped child.
+        #[cfg(target_os = "macos")]
+        Some(libc::EPERM) if wait_until_gone(session).await => Ok(true),
+        _ => Err(format!("signal agent process session {session}: {error}")),
     }
 }
 
@@ -412,7 +412,37 @@ fn session_exists(session: i32) -> bool {
     if unsafe { libc::kill(-session, 0) } == 0 {
         return true;
     }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn fixture_teardown_waits_for_an_exited_process_group_to_be_reaped() {
+    use std::os::unix::process::CommandExt as _;
+
+    let mut child = std::process::Command::new("/usr/bin/true")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let session = i32::try_from(child.id()).unwrap();
+    let mut status = std::mem::MaybeUninit::uninit();
+    let exited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id(),
+            status.as_mut_ptr(),
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(exited, 0, "{}", std::io::Error::last_os_error());
+
+    let (gone, status) = tokio::join!(
+        biased;
+        signal_session_and_wait(session, libc::SIGTERM),
+        async { child.wait().unwrap() },
+    );
+    assert!(status.success());
+    assert!(gone.unwrap());
 }
 
 #[cfg(all(test, not(unix)))]
