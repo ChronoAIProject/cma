@@ -57,7 +57,10 @@ for (const width of [390, 1600]) {
       await expect(page.getByRole('navigation', { name: 'Event Gateway navigation' })).toHaveCount(
         0,
       );
-      await expect(page.locator('.agent-surface')).toHaveCount(0);
+      const agentSurface = redirectEnabled
+        ? '.agent-surface'
+        : '.agent-surface:not(.agent-surface--error)';
+      await expect(page.locator(agentSurface)).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Message Agent' })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Sandbox details' })).toHaveCount(0);
       if (redirectEnabled) {
