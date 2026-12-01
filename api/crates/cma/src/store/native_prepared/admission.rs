@@ -313,6 +313,7 @@ pub(in crate::store) async fn claim_ready(
         .claim(&mut projected, authorized_version, at)
         .map_err(domain)?;
     projected.profile = ownership.sandbox.clone();
+    projected.work.prepared_installation_digest = record.payload.installed_request_sha256.clone();
     projected
         .validate()
         .map_err(|e| domain(SandboxStoreError::Corrupt(e.to_string())))?;

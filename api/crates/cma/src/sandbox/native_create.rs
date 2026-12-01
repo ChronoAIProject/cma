@@ -1,4 +1,4 @@
-//! Phase B of cold Sandbox creation under the admitted operation lease.
+//! Phase B of Sandbox creation under the admitted operation lease.
 
 use std::time::{Duration, SystemTime};
 
@@ -6,10 +6,14 @@ use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority, WarmSandbox};
 use layer2_core::WorkspaceId;
-use layer3_adapter::wire::v4::{BootstrapRuntimeResponse, WorkspacePlan};
-use layer3_adapter::{AdapterError, RuntimeProvisionRequest, WorkspaceSource};
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimeResponse, PrepareAgentResourcesResponse, WorkspacePlan,
+};
+use layer3_adapter::{
+    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, WorkspaceSource,
+};
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::support::{adapter_failure, credential_failure, funding_failure};
@@ -23,6 +27,13 @@ pub(in crate::sandbox) struct ColdCreateReceipt {
     pub(in crate::sandbox) credential: SandboxCredentialAuthority,
     pub(in crate::sandbox) bootstrap: BootstrapRuntimeResponse,
     pub(in crate::sandbox) workspace: ColdWorkspaceSeed,
+}
+
+pub(in crate::sandbox) struct PreparedCreateReceipt {
+    pub(in crate::sandbox) parent: Sandbox,
+    pub(in crate::sandbox) reserved: WarmSandbox,
+    pub(in crate::sandbox) credential: SandboxCredentialAuthority,
+    pub(in crate::sandbox) resources: PrepareAgentResourcesResponse,
 }
 
 /// The Workspace identity and configuration captured during Sandbox admission.
@@ -77,6 +88,99 @@ impl ColdWorkspaceSeed {
 }
 
 impl SandboxWorker {
+    pub(in crate::sandbox) async fn execute_prepared_create(
+        &self,
+        store: &MongoSandboxStore,
+        credentials: &ManagedSandboxCredentials,
+        custody: &MongoSandboxCredentialStore,
+        ctx: &OperationContext,
+    ) -> Result<PreparedCreateReceipt, PhaseBError> {
+        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
+        let parent = store
+            .read_executing_create(ctx)
+            .await
+            .map_err(|_| retry(ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
+        let reserved = store
+            .consumed_native_prepared_for_sandbox(&parent.id)
+            .await
+            .map_err(|_| retry(ctx))?
+            .ok_or(PhaseBError::Fatal)?;
+        let binding = parent.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
+        let handle = RuntimeHandle::new(&binding.runtime_id);
+        let spec = sandbox_spec(&parent, &self.config.deployment_id)
+            .map_err(|error| provider_failure(ctx, error))?;
+        let adoption = RuntimeAdoptionRequest::new(ctx.runtime_generation, handle.clone(), spec)
+            .with_expected_image(&binding.runtime_version);
+        let adapter = self.dependencies.adapter.as_ref();
+        let observed = adapter
+            .inspect_runtime(&adoption)
+            .await
+            .map_err(|error| provider_failure(ctx, error))?
+            .ok_or_else(|| retry(ctx))?;
+        crate::sandbox::runtime_attachment::validate_bound_inspection(
+            &parent,
+            ctx.runtime_generation,
+            &observed,
+        )
+        .map_err(|error| provider_failure(ctx, error))?;
+        if !observed
+            .status
+            .as_ref()
+            .is_some_and(|status| status.installation_ready && !status.restore_pending)
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        let material = credentials
+            .issue_for_create(custody, &parent, ctx, SystemTime::now())
+            .await
+            .map_err(|error| {
+                if credential_failure(error).is_retryable() {
+                    retry(ctx)
+                } else {
+                    PhaseBError::Fatal
+                }
+            })?;
+        let current = store
+            .read_executing_create(ctx)
+            .await
+            .map_err(|_| retry(ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
+        if current.revision != parent.revision || current.runtime != parent.runtime {
+            return Err(retry(ctx));
+        }
+        let authority = material.authority.clone();
+        let credential = super::initial_runtime::bootstrap_credential(&current, material)
+            .map_err(|error| provider_failure(ctx, error))?;
+        let request = crate::sandbox::native_prepared::prepared_create_request(
+            &current, &reserved, ctx, credential,
+        )
+        .map_err(|error| provider_failure(ctx, error))?;
+        let resources = adapter
+            .prepare_agent_resources(&handle, &request)
+            .await
+            .map_err(|error| provider_failure(ctx, error))?;
+        if resources.authority_fence != request.authority_fence
+            || resources.receipt.rt_op_id != request.request.rt_op_id
+            || resources.receipt.resources.agent_id != request.request.resources.agent_id
+            || resources.receipt.resources.base_commit != request.request.resources.base
+            || resources.receipt.conversation_id != request.request.conversation_id
+            || resources.receipt.output_stream_id.is_nil()
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        Ok(PreparedCreateReceipt {
+            parent: current,
+            reserved,
+            credential: authority,
+            resources,
+        })
+    }
+
     pub(in crate::sandbox) async fn execute_cold_create(
         &self,
         store: &MongoSandboxStore,
@@ -226,21 +330,12 @@ impl SandboxWorker {
     ) -> Result<RuntimeProvisionRequest, PhaseBError> {
         let mut spec = sandbox_spec(parent, &self.config.deployment_id)
             .map_err(|error| provider_failure(ctx, error))?;
-        let admitted = self
-            .dependencies
-            .store
-            .admitted_runtime_release(parent)
+        let (released, version) = self
+            .initial_runtime_release(parent, &spec, ctx.runtime_generation)
             .await
             .map_err(|_| retry(ctx))?;
-        let released = super::initial_runtime::managed_desktop_creation_release(parent)
-            .or(admitted)
-            .or_else(|| self.config.release());
-        if parent.lifecycle.home.is_some() && spec.runtime_image.is_none() {
-            // A claim has to pin its image before provider dispatch can be replayed.
-            return Err(PhaseBError::Fatal);
-        }
         if spec.runtime_image.is_none() {
-            spec.runtime_image = Some(self.config.default_version(released.as_ref()));
+            spec.runtime_image = Some(version);
         }
         let mut request = RuntimeProvisionRequest::new(ctx.runtime_generation, spec)
             .with_native_allocation_key(DeterministicKeyTree::runtime_allocation_name(

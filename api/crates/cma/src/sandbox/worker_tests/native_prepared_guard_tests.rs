@@ -47,6 +47,71 @@ fn guarded_errors() -> [AdapterError; 4] {
 }
 
 #[tokio::test]
+async fn prepared_startup_preserves_the_original_conversation_across_takeover() {
+    use crate::sandbox::native_prepared::prepared_create_request;
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::DeterministicKeyTree;
+    use layer3_adapter::wire::v4::CredentialPlan;
+
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let pools = pools(&harness, &[]);
+    let (mut prepared, _) = completed(&harness, &pools).await;
+    let mut parent = harness.stored(&prepared.id).await;
+    parent.runtime = prepared.runtime.clone();
+    parent.profile = prepared.plan.profile.clone();
+    parent.lifecycle.home = prepared.home.clone();
+    parent.work.prepared_installation_digest = prepared.installed_request_sha256.clone();
+    prepared.state = WarmSandboxState::Claimed;
+    let mut ctx = OperationContext {
+        resource: OperationResource::Sandbox,
+        sandbox_id: parent.id.clone(),
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-create".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "original".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim: None,
+            controller: None,
+        },
+    };
+    let credential = CredentialPlan {
+        value: layer3_adapter::RuntimeCredential::new("fixture-key"),
+        custody_generation: Some(1),
+        github_route: None,
+    };
+    let original = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    let original_agent = &prepared.workspaces[0].agents[0];
+    assert_eq!(
+        original.request.resources.agent_id.as_str(),
+        original_agent.id.as_str()
+    );
+    assert_eq!(
+        original.request.conversation_id.to_string(),
+        original_agent.conversation_id.as_deref().unwrap()
+    );
+    ctx.lease = ctx.lease.take_over("successor".into(), 6_000).unwrap();
+    ctx.owner_epoch += 1;
+    let successor = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    assert_eq!(original.authority_fence + 1, successor.authority_fence);
+    assert_eq!(original.request, successor.request);
+    assert_eq!(original.provenance, successor.provenance);
+
+    parent.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
+    assert!(prepared_create_request(&parent, &prepared, &ctx, credential).is_err());
+}
+
+#[tokio::test]
 async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);

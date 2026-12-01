@@ -1,5 +1,6 @@
 //! Credential-free native preparation. Persist every returned state before its next effect.
 
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProvider, ModelAccess, WorkspaceLocation};
 use layer2_core::sandbox::{RuntimeBinding, SandboxHome, WarmSandbox, WarmSandboxState};
 use layer3_adapter::{
@@ -14,6 +15,7 @@ mod refill;
 mod worker;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
+pub(super) use hierarchy::prepared_create_request;
 pub(crate) use worker::NativePreparedWorker;
 
 /// The durable caller owns target bounds, leases, retries, and publication.
@@ -118,9 +120,10 @@ async fn prepare_step_inner(
             .as_ref()
             .and_then(|home| home.attachment())
             .map(Box::new);
-        let handle = adapter
-            .provision_runtime(&RuntimeProvisionRequest::new(1, spec.clone()))
-            .await?;
+        let request = RuntimeProvisionRequest::new(1, spec.clone()).with_native_allocation_key(
+            DeterministicKeyTree::runtime_allocation_name(record.id.as_str()),
+        );
+        let handle = adapter.provision_runtime(&request).await?;
         let status =
             super::runtime_attachment::provisioned_runtime_status(adapter, &spec, &handle, 1)
                 .await?

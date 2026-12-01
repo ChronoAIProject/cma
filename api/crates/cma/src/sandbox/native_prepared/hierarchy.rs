@@ -1,12 +1,126 @@
 //! Stable runtime request identities survive transfer to the owned hierarchy.
 
-use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
+use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
+use layer3_adapter::codex::{render_agent_home, render_launch, CodexConfig};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, CredentialPlan, MutationProvenance,
+    PrepareAgentResourcesPayload, PrepareAgentResourcesRequest, RuntimeIdentity, WorktreeTarget,
+};
 use layer3_adapter::{
     AgentHomeRequest, AgentOpenRequest, RuntimeHandle, SandboxAdapter, WorkspaceRequest,
     WorkspaceSetupRequest, WorkspaceSource, WorktreeRequest,
 };
 
 use super::rejected;
+
+pub(in crate::sandbox) fn prepared_create_request(
+    parent: &Sandbox,
+    prepared: &WarmSandbox,
+    ctx: &OperationContext,
+    credential: CredentialPlan,
+) -> layer3_adapter::Result<PrepareAgentResourcesRequest> {
+    let invalid = || rejected("prepared adoption requires the admitted hierarchy and runtime");
+    if ctx.resource != OperationResource::Sandbox
+        || ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+        || ctx.lease.phase != OpExecPhase::Executing
+        || parent.status != SandboxStatus::Provisioning
+        || ctx.sandbox_id != parent.id
+        || prepared.id != parent.id
+        || prepared.state != WarmSandboxState::Claimed
+        || prepared.home != parent.lifecycle.home
+        || prepared.installed_request_sha256.is_none()
+        || prepared.installed_request_sha256 != parent.work.prepared_installation_digest
+        || credential.custody_generation != Some(1)
+    {
+        return Err(invalid());
+    }
+    super::validate_plan(prepared)?;
+    let [workspace] = prepared.workspaces.as_slice() else {
+        return Err(invalid());
+    };
+    let [agent] = workspace.agents.as_slice() else {
+        return Err(invalid());
+    };
+    let conversation = agent.conversation_id.as_ref().ok_or_else(invalid)?;
+    let runtime = parent.runtime.as_ref().ok_or_else(invalid)?;
+    let retained = prepared.runtime.as_ref().ok_or_else(invalid)?;
+    if !workspace.is_ready()
+        || runtime.provision_generation != Some(ctx.runtime_generation)
+        || runtime.runtime_id != retained.runtime_id
+        || runtime.provision_generation != retained.provision_generation
+        || runtime.runtime_version != retained.runtime_version
+        || runtime.boot_id != retained.boot_id
+    {
+        return Err(invalid());
+    }
+    let boot_id = runtime
+        .boot_id
+        .clone()
+        .filter(|_| runtime.valid_boot_id())
+        .ok_or_else(invalid)?;
+    let home = prepared
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(invalid)?;
+    let profile = &prepared.plan.workspaces[0].agents[0].content;
+    let options = super::super::runtime_mapping::profile_runtime_options(
+        profile,
+        &parent.profile.content,
+        &agent.id,
+        "/home/cma/workspace/.worktrees/wt-1",
+    );
+    let op_id = ctx
+        .keys()
+        .supervisor_operation_key("prepare_agent_resources")
+        .to_string();
+    let home_plan = render_agent_home(
+        &AgentHomeRequest::new(
+            op_id.clone(),
+            options.clone(),
+            profile.system_prompt.clone(),
+            vec![],
+        ),
+        &CodexConfig::default(),
+    )?;
+    let process = render_launch(&AgentOpenRequest::new(op_id.clone(), options, None))?;
+    Ok(PrepareAgentResourcesRequest::new_v4(
+        ctx.lease.op_fence,
+        PrepareAgentResourcesPayload {
+            rt_op_id: op_id,
+            credential,
+            resources: AgentResourcePlan {
+                agent_id: home_plan.agent_id,
+                worktree: WorktreeTarget {
+                    workspace: "workspace".into(),
+                    name: "wt-1".into(),
+                },
+                base: workspace.resolved_commit.clone().ok_or_else(invalid)?,
+                files: home_plan.files,
+                symlinks: home_plan.symlinks,
+                skills: home_plan.skills,
+            },
+            conversation_id: layer3_adapter::ConversationId::new(conversation.as_str()),
+            launch: AgentProcessPlan {
+                program: process.program,
+                args: process.args,
+                env: process.env,
+            },
+        },
+        MutationProvenance {
+            originating_fence: ctx.lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: parent.id.to_string(),
+                generation: ctx.runtime_generation,
+                home_identity: home.identity()?,
+                boot_id,
+            },
+            workspace_id: Some(workspace.id.to_string()),
+        },
+    ))
+}
 
 pub(super) async fn prepare_step(
     adapter: &dyn SandboxAdapter,

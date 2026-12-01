@@ -20,6 +20,7 @@ use crate::store::outbox_debts::{
     DebtResource, DebtWriter, GuardOutcome, GuardRef, HomeTarget, Op1RollbackAuthority,
     Op1SuccessAuthority, Origin, OwnerSlotReleaseOrigin, PendingIntent, WriterError,
 };
+use crate::store::released_runtimes::pin_first_dispatch;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
@@ -139,6 +140,11 @@ pub(in crate::store) async fn insert_create_with_guard(
     };
     if allocation_id.is_empty() {
         return Err(invalid());
+    }
+    if lease.op_kind == MajorOpKind::ProvisionSandbox {
+        let mut image_pin = Document::new();
+        pin_first_dispatch(store, &parent, sandbox, &mut image_pin).map_err(ApplyError::Domain)?;
+        parent.extend(image_pin);
     }
 
     parent.extend(doc! {
