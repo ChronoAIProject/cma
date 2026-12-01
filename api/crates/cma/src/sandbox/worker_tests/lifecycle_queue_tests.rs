@@ -278,10 +278,12 @@ pub(super) mod b3_mongo_contracts {
     }
 
     #[derive(Default)]
-    struct RetainedRuntimeObservation {
+    pub(in crate::sandbox::worker_tests) struct RetainedRuntimeObservation {
         checking_absence: tokio::sync::Notify,
         compute_absent: tokio::sync::Notify,
         suspend_calls: std::sync::atomic::AtomicUsize,
+        reopen_calls: std::sync::atomic::AtomicUsize,
+        pub(in crate::sandbox::worker_tests) runtime_status_reads: std::sync::atomic::AtomicUsize,
         cancellation_boot: std::sync::Mutex<Option<String>>,
         fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
         absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
@@ -297,6 +299,21 @@ pub(super) mod b3_mongo_contracts {
     impl RetainedRuntimeObservation {
         fn confirm_compute_absence(&self) {
             self.compute_absent.notify_one();
+        }
+
+        pub(in crate::sandbox::worker_tests) fn observing_reopen(
+            observed: layer3_adapter::RuntimeStatus,
+            image: String,
+        ) -> Self {
+            Self {
+                reopen_runtime: Some(observed),
+                expected_resume_image: Some(image),
+                ..Default::default()
+            }
+        }
+
+        pub(in crate::sandbox::worker_tests) fn reopen_calls(&self) -> usize {
+            self.reopen_calls.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         fn suspend_calls(&self) -> usize {
@@ -351,6 +368,8 @@ pub(super) mod b3_mongo_contracts {
                 RestoreAndReopenBatchResponse,
             };
 
+            self.reopen_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *self.received_credential_generation.lock().unwrap() =
                 request.request.credential.custody_generation;
             self.received_credentials
@@ -393,6 +412,8 @@ pub(super) mod b3_mongo_contracts {
             &self,
             _: &RuntimeHandle,
         ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+            self.runtime_status_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(self
                 .reopen_runtime
                 .clone()
@@ -615,11 +636,10 @@ pub(super) mod b3_mongo_contracts {
             "agent_processes": 0,
         }))
         .unwrap();
-        let adapter = Arc::new(RetainedRuntimeObservation {
-            reopen_runtime: Some(runtime),
-            expected_resume_image: Some(recorded.runtime_version.clone()),
-            ..Default::default()
-        });
+        let adapter = Arc::new(RetainedRuntimeObservation::observing_reopen(
+            runtime,
+            recorded.runtime_version.clone(),
+        ));
         let worker = retained_worker(store.clone(), adapter.clone()).await;
         let effects = RetainedSandboxEffects {
             worker: Arc::downgrade(&worker),
@@ -642,6 +662,7 @@ pub(super) mod b3_mongo_contracts {
         let binding = active.runtime.as_ref().unwrap();
         assert_eq!(binding.runtime_version, recorded.runtime_version);
         assert_eq!(binding.boot_id.as_ref(), Some(&boot_id));
+        assert_eq!(adapter.reopen_calls(), 1);
         assert_eq!(
             *adapter.received_credential_generation.lock().unwrap(),
             active

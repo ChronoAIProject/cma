@@ -220,6 +220,9 @@ impl SandboxWorker {
             .map_err(|_| retry())?
             .ok_or(PhaseBError::CustodyLost)?;
         let sandbox = &inputs.sandbox;
+        if super::unpublished_recovery::retained_revive_has_restore_pin(sandbox, ctx) {
+            return Err(retry());
+        }
         let source = sandbox
             .lifecycle
             .suspended_runtime

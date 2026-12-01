@@ -359,6 +359,14 @@ impl RetainedReviveRollback {
     }
 }
 
+pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
+    sandbox
+        .lifecycle
+        .home_restore
+        .as_ref()
+        .is_some_and(|restore| restore.receipt.is_none() || restore.operation_id == ctx.lease.op_id)
+}
+
 impl SandboxWorker {
     /// Fence the original resume and confirm that the exact retained
     /// predecessor or attempted successor has no surviving compute.
@@ -374,6 +382,7 @@ impl SandboxWorker {
             || ctx.lease.phase != OpExecPhase::FencingRollback
             || sandbox.status != SandboxStatus::Reviving
             || ctx.runtime_generation != sandbox.lifecycle.runtime_generation_high_water
+            || retained_revive_has_restore_pin(sandbox, ctx)
         {
             return Ok(None);
         }
