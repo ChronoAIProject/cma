@@ -116,6 +116,31 @@ async fn v4_hosted_lower_fence_refuses_cached_receipt() {
 }
 
 #[tokio::test]
+async fn v4_hosted_receiver_refuses_bootstrap_workspace_and_replays_the_source_error() {
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    backend.refuse_next_workspace_initialization("workspace-id", "repository_ref_not_found");
+    let handle = adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "bootstrap-refusal".into(),
+            ..SandboxSpec::default()
+        })
+        .await
+        .unwrap();
+    let receiver = state::runtime_identity(&backend.runtimes.lock().await[&handle]).unwrap();
+    let mut request = bootstrap_request(&receiver, "bootstrap-source-refusal");
+    let first = adapter.bootstrap_runtime(&handle, &request).await;
+    assert_eq!(
+        first,
+        Err(AdapterError::Rejected("repository_ref_not_found".into()))
+    );
+    request.authority_fence = 4;
+    assert_eq!(adapter.bootstrap_runtime(&handle, &request).await, first);
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert!(snapshot.workspaces.is_empty());
+    assert!(!snapshot.credential_delivered);
+}
+
+#[tokio::test]
 async fn v4_hosted_invalid_bootstrap_publishes_no_workspace_or_credential() {
     let (adapter, backend, handle, receiver) = fixture().await;
     let mut request = bootstrap_request(&receiver, "fixture-invalid-bootstrap");

@@ -18,7 +18,7 @@ use crate::hosted::update_relay::UpdateRelay;
 use crate::{AdapterError, ConversationUpdate, RuntimeOutputSource};
 
 const STARTUP_BYTES: usize = 8 * 1024 * 1024;
-const HEADER_BYTES: usize = 24;
+pub(super) const HEADER_BYTES: usize = 24;
 
 #[path = "acp_output_memory.rs"]
 mod memory;
@@ -110,6 +110,13 @@ impl ReliableOutput {
             durable_progress: super::progress::ProgressSender::new(0, policy)?,
             session_storage: None,
         })
+    }
+
+    pub(super) fn set_acknowledged_prefix(&mut self, prefix: Option<u64>) {
+        if let Some(prefix) = prefix {
+            self.last_received = Some(prefix);
+            self.durable_progress.send_replace(prefix);
+        }
     }
 }
 

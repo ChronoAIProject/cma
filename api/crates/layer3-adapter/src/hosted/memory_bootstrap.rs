@@ -82,6 +82,7 @@ pub(super) fn publish_credential(runtime: &mut MemoryRuntime, credential: &Crede
 pub(super) fn bootstrap(
     runtime: &mut MemoryRuntime,
     request: &BootstrapRuntimePayload,
+    refuse_source: impl FnOnce() -> crate::Result<()>,
 ) -> crate::Result<BootstrapRuntimeReceipt> {
     validate_replacement(runtime, &request.credential)?;
     validate_commands(&request.install)?;
@@ -100,7 +101,9 @@ pub(super) fn bootstrap(
                 AdapterError::OperationIdentityConflict("bootstrap workspace was superseded".into())
             })?
     } else {
-        workspace::plan(runtime, &request.default_workspace)?
+        let workspace = workspace::plan(runtime, &request.default_workspace)?;
+        refuse_source()?;
+        workspace
     };
     let install_commands = successful_commands(&request.install.commands);
     // Publish both readiness and the directory only after all stages succeed.
