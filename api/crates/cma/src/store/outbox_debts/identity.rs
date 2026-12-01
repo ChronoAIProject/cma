@@ -182,7 +182,7 @@ pub(super) fn validate_migrated_home(
         string(request, "volume_id")?;
         if !matches!(home.get("receipt"), Some(Bson::Null)) {
             storage_reference = optional_document(home, "receipt")?
-                .map(|receipt| string(receipt, "storage_reference"))
+                .map(|receipt| migrated_home_reference(request, receipt))
                 .transpose()?;
         }
     }
@@ -205,6 +205,42 @@ pub(super) fn validate_migrated_home(
         }
     }
     Ok(())
+}
+
+fn migrated_home_reference<'a>(
+    request: &Document,
+    receipt: &'a Document,
+) -> Result<&'a str, WriterError> {
+    for field in ["volume_id", "sandbox_id"] {
+        if receipt.contains_key(field) && string(receipt, field)? != string(request, field)? {
+            return Err(WriterError::Invalid("historical home receipt identity"));
+        }
+    }
+    if receipt.contains_key("storage_generation") {
+        string(receipt, "storage_generation")?;
+    }
+    // Some historical receipts retain only the storage reference. Compare the
+    // digest and native authority when the receipt records them.
+    let has_digest = receipt.contains_key("request_sha256");
+    let has_native_authority = receipt
+        .get("native_authority")
+        .is_some_and(|value| *value != Bson::Null);
+    if has_digest || has_native_authority {
+        let request: layer3_adapter::HomeVolumeRequest = super::decode(request)?;
+        request
+            .validate()
+            .map_err(|_| WriterError::Invalid("historical home request"))?;
+        if has_digest && string(receipt, "request_sha256")? != request.computed_sha256() {
+            return Err(WriterError::Invalid("historical home receipt digest"));
+        }
+        if has_native_authority {
+            let authority: layer3_adapter::HomeVolumeReceipt = super::decode(receipt)?;
+            authority
+                .validate_for(&request)
+                .map_err(|_| WriterError::Invalid("historical native home authority"))?;
+        }
+    }
+    string(receipt, "storage_reference")
 }
 
 pub(super) fn digest(value: &str) -> bool {
