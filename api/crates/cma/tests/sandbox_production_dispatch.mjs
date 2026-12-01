@@ -8,6 +8,8 @@ import {pathToFileURL} from 'node:url';
 
 // Run this against a stamped CMA executable and two releases of the same
 // disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
+// The fixture's OAuth provider must authorize a disposable owner and return
+// renewable credentials when CMA exchanges the authorization code.
 const trace = 'cma_sandbox_dispatch';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hexSha = /^[a-f0-9]{64}$/;
@@ -56,50 +58,103 @@ async function until(read, accepted, label, interval = 250, timeout = 180000) {
   throw Error(label + ' did not complete');
 }
 
-function start(binary, env, rows) {
-  const child = spawn(binary, [], {
+function start(binary, env, output, args = []) {
+  const child = spawn(binary, args, {
     env: {...env, RUST_LOG: 'warn,' + trace + '=debug'},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const state = {child, exited: false, issues: []};
-  child.once('error', () => {state.exited = true;});
+  const state = {child, exited: false, closed: false, code: null};
+  child.once('error', () => {
+    state.exited = true;
+    output.issues.push(Error('could not launch or signal composed CMA'));
+  });
   child.once('exit', () => {state.exited = true;});
+  // The ChildProcess close event follows exit and both stdio streams closing.
+  child.once('close', code => {
+    state.code = code;
+    state.closed = true;
+  });
   for (const stream of [child.stdout, child.stderr]) {
-    createInterface({input: stream}).on('line', line => {
-      try {
-        assert(!line.includes('Sandbox operation handlers are unregistered'),
-          'the serving Sandbox scheduler has no operation handlers');
-        const evidence = parseWitness(line);
-        if (evidence) rows.push(evidence);
-      } catch (error) {
-        state.issues.push(error);
-      }
-    });
+    createInterface({input: stream, crlfDelay: Infinity})
+      .on('error', () => output.issues.push(Error('could not drain CMA output')))
+      .on('line', line => {
+        try {
+          for (const failure of ['Sandbox operation handlers are unregistered',
+            'Sandbox lease renewal is unregistered', 'sandbox lifecycle sweep failed',
+            'sandbox lifecycle sweep terminated unexpectedly', 'sandbox scheduler drain timed out']) {
+            assert(!line.includes(failure), failure);
+          }
+          const evidence = parseWitness(line);
+          if (evidence) output.rows.push(evidence);
+        } catch (error) {
+          output.issues.push(error);
+        }
+      });
   }
   return state;
 }
 
 async function stop(state) {
-  if (!state || state.exited) return;
-  state.child.kill('SIGTERM');
+  if (!state || state.closed) return;
+  if (!state.exited) state.child.kill('SIGTERM');
   try {
-    await until(() => state.exited, Boolean, 'CMA shutdown', 100, 35000);
+    await until(() => state.closed, Boolean, 'CMA shutdown and output drain', 50, 35000);
   } catch (error) {
-    state.child.kill('SIGKILL');
+    if (!state.exited) state.child.kill('SIGKILL');
+    state.child.stdout.destroy();
+    state.child.stderr.destroy();
     throw error;
   }
 }
 
+function assertDispatchHealthy(output) {
+  if (output.issues.length) throw output.issues[0];
+}
+
 function fixtureEnvironment(initial, updated) {
   for (const env of [initial, updated]) {
-    assert.equal(env.CHRONO_AUTH_MODE, 'trusted', 'use the dedicated test owner');
+    assert.equal(env.CHRONO_AUTH_MODE, 'provider', 'enable the disposable identity provider');
+    assert.equal(env.CHRONO_AGENT_MANAGER_REPLICAS_ENABLED, 'true', 'enable replicated CMA');
     assert.match(env.CHRONO_SERVER_BIND, /^127\.0\.0\.1:[0-9]+$/);
     assert.match(env.CHRONO_MONGODB_DATABASE, /^s1_dispatch_[a-z0-9_]+$/);
   }
-  for (const key of ['CHRONO_MONGODB_URI', 'CHRONO_MONGODB_DATABASE',
-    'CHRONO_TRUSTED_SUBJECT', 'CHRONO_SERVER_BIND']) {
-    assert(initial[key] && initial[key] === updated[key], 'fixture identity changed');
+  for (const key of ['CHRONO_MONGODB_URI', 'CHRONO_MONGODB_DATABASE', 'CHRONO_SERVER_BIND',
+    'CHRONO_SERVER_PUBLIC_URL', 'CHRONO_AUTH_ENCRYPTION_KEY', 'CHRONO_NYXID_BASE_URL',
+    'CHRONO_NYXID_PUBLIC_URL', 'CHRONO_NYXID_CLIENT_ID', 'CHRONO_NYXID_CLIENT_SECRET']) {
+    assert(initial[key] && initial[key] === updated[key], key + ' is missing or changed');
   }
+}
+
+function responseCookie(response, prefix) {
+  const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0])
+    .find(value => value.startsWith(prefix));
+  assert(cookie, 'CMA did not issue the expected owner login cookie');
+  return cookie;
+}
+
+async function ownerLogin(send, publicOrigin, env) {
+  const login = await send('/auth/login', {redirect: 'manual'});
+  assert.equal(login.status, 303, 'CMA did not start the owner login');
+  const loginLocation = login.headers.get('location');
+  assert(loginLocation && URL.canParse(loginLocation), 'CMA did not provide an authorization URL');
+  const authorize = new URL(loginLocation);
+  const providerOrigins = [env.CHRONO_NYXID_BASE_URL, env.CHRONO_NYXID_PUBLIC_URL]
+    .map(value => new URL(value).origin);
+  assert(providerOrigins.includes(authorize.origin), 'CMA selected a different identity provider');
+  const approved = await fetch(authorize, {redirect: 'manual', signal: AbortSignal.timeout(5000)});
+  assert([302, 303].includes(approved.status), 'fixture provider did not authorize the owner');
+  const callbackLocation = approved.headers.get('location');
+  assert(callbackLocation && URL.canParse(callbackLocation), 'provider did not supply a callback URL');
+  const callback = new URL(callbackLocation);
+  const state = authorize.searchParams.get('state');
+  assert(callback.origin === publicOrigin.origin && callback.pathname === '/auth/callback'
+    && state && callback.searchParams.get('state') === state && callback.searchParams.has('code'),
+    'provider returned a different or incomplete owner login callback');
+  const session = await send(callback.pathname + callback.search, {
+    redirect: 'manual', headers: {Cookie: responseCookie(login, 'cma_login_')},
+  });
+  assert.equal(session.status, 303, 'CMA did not complete the owner login');
+  return responseCookie(session, 'cma_session=');
 }
 
 async function run(fixture) {
@@ -113,17 +168,27 @@ async function run(fixture) {
   assert.equal(stamp.source_sha, sha, 'CMA executable candidate differs');
   assert(typeof target === 'string' && target.length > 0, 'image target required');
   const base = 'http://' + initial.CHRONO_SERVER_BIND;
-  const rows = [];
+  const publicOrigin = new URL(initial.CHRONO_SERVER_PUBLIC_URL);
+  const output = {rows: [], issues: []};
   const operations = [];
-  let process;
+  let serving;
+  let ownerCookie;
   let sandboxPath;
-  const headers = () => ({'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json'});
+  let sandboxHash;
+
+  function send(path, options = {}) {
+    assert(!serving.exited, 'composed CMA exited');
+    return fetch(base + path, {
+      redirect: 'error', signal: AbortSignal.timeout(5000), ...options,
+      headers: {Host: publicOrigin.host, ...options.headers},
+    });
+  }
 
   async function request(path, status, method = 'GET', body) {
-    assert(!process.exited, 'composed CMA exited');
-    if (process.issues.length) throw process.issues[0];
-    const response = await fetch(base + path, {
-      method, headers: headers(), signal: AbortSignal.timeout(5000),
+    const response = await send(path, {
+      method,
+      headers: {'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json',
+        Origin: publicOrigin.origin, ...(ownerCookie && {Cookie: ownerCookie})},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
     assert.equal(response.status, status, method + ' returned unexpected status');
@@ -132,7 +197,8 @@ async function run(fixture) {
 
   async function ready() {
     await until(async () => {
-      assert(!process.exited, 'composed CMA exited before readiness');
+      assert(!serving.exited, 'composed CMA exited before readiness');
+      assertDispatchHealthy(output);
       return fetch(base + '/readyz', {signal: AbortSignal.timeout(2000)})
         .then(response => response.status === 200, () => false);
     }, Boolean, 'serving generation');
@@ -141,8 +207,9 @@ async function run(fixture) {
   }
 
   try {
-    process = start(binary, initial, rows);
+    serving = start(binary, initial, output);
     await ready();
+    ownerCookie = await ownerLogin(send, publicOrigin, initial);
     const admitted = await request('/api/v1/agents', 202, 'POST',
       {...createBody, name: 's1-dispatch-' + randomUUID()});
     assert(typeof admitted.id === 'string' && admitted.id.length > 0);
@@ -157,11 +224,11 @@ async function run(fixture) {
     const agent = await request(agentPath, 200);
     assert(typeof agent.sandbox?.id === 'string' && agent.sandbox.id.length > 0);
     sandboxPath = '/api/v1/sandboxes/' + encodeURIComponent(agent.sandbox.id);
-    const sandboxHash = digest(agent.sandbox.id);
+    sandboxHash = digest(agent.sandbox.id);
     const witness = kind => until(() => {
-      assert(!process.exited, 'composed CMA exited during dispatch');
-      if (process.issues.length) throw process.issues[0];
-      return matchOperation(rows, kind, sandboxHash);
+      assert(!serving.exited, 'composed CMA exited during dispatch');
+      assertDispatchHealthy(output);
+      return matchOperation(output.rows, kind, sandboxHash);
     }, Boolean, kind + ' with matching receiver custody');
     const status = expected => until(() => request(sandboxPath, 200),
       detail => detail.sandbox?.status === expected, expected);
@@ -176,8 +243,10 @@ async function run(fixture) {
     await status('active');
     operations.push(await witness('ReviveSandbox'));
 
-    await stop(process);
-    process = start(binary, updated, rows);
+    await stop(serving);
+    assertDispatchHealthy(output);
+    assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
+    serving = start(binary, updated, output);
     await ready();
     const selected = (await status('active')).sandbox.runtime_update;
     assert.equal(selected?.latest_version, target, 'qualified image target changed');
@@ -193,24 +262,77 @@ async function run(fixture) {
         && detail.sandbox.runtime_update?.current_version === target;
     }, 'Image Update');
     operations.push(await witness('UpdateSandboxImage'));
-    for (const operation of operations) {
-      assert.deepEqual(matchOperation(rows, operation.kind, sandboxHash), operation);
-    }
-    assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
-    assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
-      'successive requests did not advance the Sandbox fence');
   } finally {
     try {
-      if (sandboxPath && process && !process.exited) await request(sandboxPath, 202, 'DELETE');
+      if (sandboxPath && !serving?.exited) await request(sandboxPath, 202, 'DELETE');
     } finally {
-      await stop(process);
+      await stop(serving);
+      assertDispatchHealthy(output);
     }
   }
-  console.log(JSON.stringify({candidate: sha, operations}));
+  assert.equal(serving.code, 0, 'updated CMA generation failed to shut down cleanly');
+  for (const operation of operations) {
+    assert.deepEqual(matchOperation(output.rows, operation.kind, sandboxHash), operation);
+  }
+  assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
+  assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
+    'successive requests did not advance the Sandbox fence');
+  console.log(JSON.stringify({candidate: sha, replicated: true, operations}));
+}
+
+async function testOutputDrain() {
+  const {test} = await import('node:test');
+  const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
+    + ' operation_sha256=' + digest('fixture-operation')
+    + ' op_fence=1 receiver_epoch=1 runtime_generation=1';
+  const witnessLine = event => trace + ': Sandbox operation dispatch event=' + event + ' ' + identity;
+  const ready = witnessLine('custody_confirmed');
+  const dispatchError = 'Sandbox operation handlers are unregistered';
+  const launch = (output, stream, finalLine) => start(process.execPath, {}, output, ['-e', `
+    const keepalive = setInterval(() => {}, 1000);
+    process.on('SIGTERM', () => {
+      clearInterval(keepalive);
+      if (process.argv[3]) process[process.argv[2]].write(process.argv[3]);
+    });
+    console.log(process.argv[1]);
+  `, ready, stream, finalLine]);
+  async function collect(output, stream, finalLine, count) {
+    const child = launch(output, stream, finalLine);
+    try {
+      await until(() => output.rows.length, length => length >= count, 'fixture child ready', 10, 5000);
+    } finally {
+      await stop(child);
+    }
+    assert.equal(child.code, 0);
+  }
+
+  for (const stream of ['stdout', 'stderr']) {
+    for (const generation of [1, 2]) {
+      test(`retains the last ${stream} dispatch error from generation ${generation}`, async () => {
+        const output = {rows: [], issues: []};
+        await collect(output, stream, generation === 1 ? dispatchError : '', 1);
+        await collect(output, stream, generation === 2 ? dispatchError : '', 2);
+        assert.throws(() => assertDispatchHealthy(output), /handlers are unregistered/);
+      });
+    }
+  }
+  test('rejects a duplicate terminal delivered during shutdown', async () => {
+    const output = {rows: [], issues: []};
+    const terminal = witnessLine('terminal_applied');
+    await collect(output, 'stdout', terminal, 1);
+    assert(matchOperation(output.rows, 'PauseSandbox', digest('fixture-sandbox')));
+    await collect(output, 'stdout', terminal, 3);
+    assert.throws(() => matchOperation(output.rows, 'PauseSandbox', digest('fixture-sandbox')),
+      /applied more than once/);
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = process.argv[2];
   assert(config, 'provide the isolated CMA fixture configuration');
-  await run(JSON.parse(readFileSync(config, 'utf8')));
+  if (config === '--self-test') {
+    await testOutputDrain();
+  } else {
+    await run(JSON.parse(readFileSync(config, 'utf8')));
+  }
 }
