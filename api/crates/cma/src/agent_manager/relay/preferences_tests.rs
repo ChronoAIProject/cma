@@ -319,19 +319,12 @@ async fn preferences_system_prompt_retains_idle_runtime_and_parent_guards() {
                         parent.revision += 1;
                         parent.status = SandboxStatus::Paused;
                         parent.runtime = None;
-                        parent.lifecycle.checkpoints.latest = Some(
-                            layer2_core::sandbox::SandboxCheckpointRef::seal(
-                                &layer3_adapter::CheckpointReceipt {
-                                    epoch: 1,
-                                    object_reference: "preferences-fixture-checkpoint".into(),
-                                    sha256: "a".repeat(64),
-                                    writers: layer3_adapter::WriterState::Resumed,
-                                },
-                                &[],
-                                parent.created_at.clone(),
-                            )
-                            .unwrap(),
-                        );
+                        assert!(parent
+                            .lifecycle
+                            .home
+                            .as_ref()
+                            .and_then(|home| home.attachment())
+                            .is_some());
                         store.save_sandbox(revision, parent).await.unwrap();
                     }
                 }

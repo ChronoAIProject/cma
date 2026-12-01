@@ -1,10 +1,9 @@
 use super::ring_tests::{admit_started, complete_effect};
 use super::tests::{add, close, remove, Fixture};
 use super::*;
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{Record, Status, Subject};
-use layer3_adapter::{
-    wire::AgentCloseReceipt, AgentCloseRequest, AgentSlot, WorktreeRemoveReceipt,
-};
+use layer3_adapter::{AgentCloseRequest, AgentSlot, WorktreeRemoveReceipt};
 
 fn close_named(name: &str) -> Operation {
     Operation::close_agent(&AgentCloseRequest::new(
@@ -12,11 +11,11 @@ fn close_named(name: &str) -> Operation {
         AgentSlot::new(name),
     ))
 }
-fn receipt(operation: &Operation) -> AgentCloseReceipt {
+fn receipt(operation: &Operation) -> HistoricalAgentRemoval {
     let Subject::CloseAgent { agent_id } = &operation.subject else {
         panic!("close")
     };
-    AgentCloseReceipt {
+    HistoricalAgentRemoval {
         operation_id: operation.operation_id.clone(),
         request_sha256: operation.request_sha256.clone(),
         agent_id: AgentSlot::new(agent_id),
@@ -63,7 +62,7 @@ async fn admission_start_outcome_and_exact_replay_are_distinct_durable_boundarie
     ledger.admit(2, vec![close()]).await.unwrap();
     let replay = ledger.begin(close()).await.unwrap();
     assert_eq!(
-        replay.record.receipt::<AgentCloseReceipt>().unwrap(),
+        replay.record.receipt::<HistoricalAgentRemoval>().unwrap(),
         receipt(&close())
     );
     let failed = Record::started(&fixture.config, &close())
@@ -248,7 +247,7 @@ async fn outstanding_admission_1025_preserves_pending_rows_and_exact_replay() {
     let replay = ledger.begin(close()).await.unwrap();
     assert!(!replay.new);
     assert_eq!(
-        replay.record.receipt::<AgentCloseReceipt>().unwrap(),
+        replay.record.receipt::<HistoricalAgentRemoval>().unwrap(),
         receipt(&close())
     );
     let first = ledger.begin(close_named("entry-0")).await.unwrap();

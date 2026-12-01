@@ -1,5 +1,6 @@
 use layer2_core::sandbox::agent_io::{CommandLane, CommandLedgerError};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::{doc, Bson, Document};
 
 use super::super::sandbox_mongo::{record_bson, require_version, signed, DOCUMENT_SCHEMA_VERSION};
