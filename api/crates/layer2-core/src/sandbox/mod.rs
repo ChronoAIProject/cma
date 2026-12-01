@@ -315,7 +315,7 @@ pub use agent_runtime::{
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
-    AgentCleanupDebt, AgentWorkLease, AgentWorkReceipt, AgentWorkState, AgentWorkStep,
+    AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState, AgentWorkStep,
     ResolvedAgentSkill,
 };
 pub use background_checkpoint::{
@@ -428,7 +428,7 @@ pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
+pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use worktree::Worktree;
 pub use {error::SandboxModelError, execution::ProvisioningExecution};
 pub use {pending_approvals::PendingAgentApprovals, provision::*};

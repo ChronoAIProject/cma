@@ -407,13 +407,13 @@ impl Agent {
             .work
             .receipts
             .iter()
-            .filter(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            .filter(|receipt| receipt.effect == super::AgentEffect::OpenConversation)
             .map(|receipt| receipt.operation_id.as_str())
             .chain(
                 self.work
                     .cleanup_debt
                     .iter()
-                    .filter(|debt| debt.step == AgentWorkStep::OpenConversation)
+                    .filter(|debt| debt.is_open())
                     .map(|debt| debt.operation_id.as_str()),
             );
         let invalid = || SandboxModelError::invalid_value("agent.work.open_process");

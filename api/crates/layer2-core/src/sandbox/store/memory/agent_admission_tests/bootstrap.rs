@@ -15,7 +15,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::pending(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let reference = crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
@@ -28,7 +28,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     parent.work = SandboxWorkState::settled(NOW.into());
     parent.hydrate_operation_lease(ActiveOpLease::successor(
         None,
-        "bootstrap-one".into(),
+        format!("create:{}", parent.id),
         MajorOpKind::ProvisionSandbox,
         "bootstrap-worker".into(),
         (crate::seconds_from_rfc3339(NOW).unwrap() * 1000)

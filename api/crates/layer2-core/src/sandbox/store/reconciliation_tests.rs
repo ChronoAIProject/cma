@@ -91,18 +91,16 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         let evidence = [(pending.clone(), pending.conversation.last_seq)];
         assert!(
             matches!(
-                apply_sandbox_runtime_loss(&parent, &evidence, &request, unexpected_successor)
-                    .unwrap(),
+                apply_sandbox_runtime_loss(&parent, &evidence, &request).unwrap(),
                 SandboxRuntimeLossApplication::Persist(_)
             ),
             "{phase:?}"
         );
 
         let mut external_debt = pending.clone();
-        // A persisted historical command debt is an external obligation, even
-        // when the native runtime itself is gone.
+        // Unsettled process closure remains an external obligation until finality is proved.
         external_debt.work.cleanup_debt.push(serde_json::from_value(serde_json::json!({
-            "step": "dispatch_first_message", "operation_id": "first-msg", "request_sha256": "c".repeat(64),
+            "step": "close_process", "operation_id": "close-process", "request_sha256": "c".repeat(64),
         })).unwrap());
         assert_eq!(
             precheck_agent_recovery(&parent, &external_debt, &request).unwrap(),
@@ -209,24 +207,14 @@ fn sandbox_precheck_matches_full_application_for_every_row_refusal() {
             _ => {}
         }
         let precheck = precheck_sandbox_runtime_loss(&row, &request);
-        let full = apply_sandbox_runtime_loss(&row, &[], &request, |kind, operation_id| {
-            assert_eq!(case, "eligible");
-            assert_eq!(kind, MajorOpKind::ReviveSandbox);
-            ActiveOpLease::successor(
-                row.operation_lease(),
-                operation_id.to_owned(),
-                kind,
-                "fixture-recovery".into(),
-                i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
-            )
-        });
+        let full = apply_sandbox_runtime_loss(&row, &[], &request);
         if case == "eligible" {
             let Ok(SandboxRuntimeLossApplication::Persist(mutation)) = &full else {
-                panic!("retained home recovery must publish a numbered successor");
+                panic!("retained home recovery must be admitted");
             };
-            let lease = mutation.sandbox.in_flight_operation().unwrap();
-            assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-            assert_eq!(lease.owner_member, "fixture-recovery");
+            assert_eq!(mutation.sandbox.status, SandboxStatus::Reviving);
+            assert_eq!(mutation.sandbox.lifecycle.home, row.lifecycle.home);
+            assert!(mutation.sandbox.runtime.is_none());
             assert_eq!(
                 mutation
                     .sandbox
@@ -283,7 +271,7 @@ fn agent_precheck_matches_full_application_without_changing_head_error_precedenc
             .iter()
             .map(|a| (a.clone(), a.conversation.last_seq))
             .collect::<Vec<_>>();
-        let full = apply_sandbox_runtime_loss(&row, &evidence, &request, unexpected_successor);
+        let full = apply_sandbox_runtime_loss(&row, &evidence, &request);
         match precheck {
             Ok(Some(expected)) => assert!(
                 matches!(full, Ok(SandboxRuntimeLossApplication::Complete(actual)) if actual == expected),
@@ -299,11 +287,7 @@ fn agent_precheck_matches_full_application_without_changing_head_error_precedenc
     let mut newer = agent("agt_check", "conversation", 1);
     newer.updated_at = "2099-01-01T00:00:00Z".into();
     assert!(matches!(
-        apply_sandbox_runtime_loss(&row, &[(newer, 99)], &request, unexpected_successor),
+        apply_sandbox_runtime_loss(&row, &[(newer, 99)], &request),
         Err(SandboxStoreError::SequenceConflict)
     ));
-}
-
-fn unexpected_successor(kind: MajorOpKind, operation_id: &str) -> Option<ActiveOpLease> {
-    panic!("unexpected recovery lease for {kind:?}: {operation_id}");
 }

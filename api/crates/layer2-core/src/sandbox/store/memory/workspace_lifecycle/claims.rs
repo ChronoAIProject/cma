@@ -22,7 +22,7 @@ impl InMemorySandboxStore {
         if expected.is_some_and(|expected| expected != current)
             || parent.owner != current.owner
             || parent.retirement_archive_pending()
-            || !current.work.is_due(now)
+            || !current.operation_is_due(now)
             || parent.lifecycle.checkpoint_capture.is_some()
             || (parent.defers_lifecycle_workspace(current)
                 && !current.profile_bootstrap_is_ready(parent))
@@ -38,11 +38,7 @@ impl InMemorySandboxStore {
         let mut effect = match state.workspace_effects.get(id) {
             Some(effect) if effect.lease.op_kind == kind => effect.clone(),
             None if kind == MajorOpKind::CreateWorkspace
-                && current.work.is_unclaimed_initial_prepare()
-                && current.work.next_fence == 1
-                && current.work.attempts == 0
-                && current.work.prepare_recovery.is_none()
-                && current.resolved_commit.is_none() =>
+                && current.is_unclaimed_initial_prepare() =>
             {
                 let mut effect = WorkspaceEffectState::admitted(None, current, kind, now_ms)?;
                 effect.lease =
@@ -64,8 +60,7 @@ impl InMemorySandboxStore {
         }
         let expires_at = lease_expires_at.min(operation_expiry(&effect.lease)?);
         claimed
-            .work
-            .claim(holder.to_string(), now, expires_at)
+            .claim_work(holder.to_string(), now, expires_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         claimed.revision = claimed
             .revision
