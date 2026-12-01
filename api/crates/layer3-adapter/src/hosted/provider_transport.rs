@@ -7,7 +7,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::acp::{Bridge, OpenedBridge, Socket, MAX_FRAME_BYTES};
-use super::checkpoint_store::{CheckpointArchiveStore, CheckpointArchiveStoreFactory};
+#[cfg(test)]
+use super::checkpoint_store::CheckpointArchiveStore;
+use super::checkpoint_store::CheckpointArchiveStoreFactory;
 use super::provider_endpoint::{NativeRuntimeIdentity, RuntimeEndpoint};
 use super::{control_correlation, HostedAgentOpenSettings};
 use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
@@ -80,6 +82,7 @@ struct TransportState {
 struct BoundRuntime {
     sandbox_id: String,
     request_sha256: Option<String>,
+    #[cfg(test)]
     store: Option<Arc<dyn CheckpointArchiveStore>>,
 }
 

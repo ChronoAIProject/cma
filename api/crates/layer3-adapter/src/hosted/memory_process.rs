@@ -6,6 +6,7 @@ use crate::wire::v4::{
     PurgeAgentSlotPayload, PurgeAgentSlotReceipt, ReopenAgent, Reopened,
 };
 use crate::{AdapterError, AgentSlot, ConversationId};
+use uuid::Uuid;
 
 pub(super) fn open(
     runtime: &mut MemoryRuntime,
@@ -13,11 +14,12 @@ pub(super) fn open(
 ) -> crate::Result<OpenAgentCompleteReceipt> {
     super::state::require_credential(runtime)?;
     validate_launch(&request.launch)?;
-    let resources = super::mutations::plan_resources(runtime, &request.resources)?;
+    let resources =
+        super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
     let conversation_id =
         ConversationId::new(format!("conversation-{}", resources.agent_id.as_str()));
     super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
-    publish_process(runtime, &resources, &conversation_id);
+    publish_process(runtime, &request.rt_op_id, &resources, &conversation_id);
     Ok(OpenAgentCompleteReceipt {
         rt_op_id: request.rt_op_id.clone(),
         resources,
@@ -32,37 +34,57 @@ pub(super) fn adopt_prepared(
     super::bootstrap::validate_replacement(runtime, &request.credential)?;
     validate_launch(&request.launch)?;
     validate_conversation(&request.conversation_id)?;
-    let resources = super::mutations::expected_resources(runtime, &request.resources)?;
     let target = &request.resources.worktree;
+    let mismatch = || {
+        AdapterError::OperationIdentityConflict(
+            "prepared agent resources or conversation differ from the retained identity".into(),
+        )
+    };
+    let stored = runtime
+        .worktrees
+        .get(&(target.workspace.clone(), target.name.clone()))
+        .ok_or_else(mismatch)?;
+    let worktree_operation =
+        super::super::agent_resources::worktree_branch_operation(&target.name, &stored.branch)
+            .ok_or_else(mismatch)?;
+    let resources =
+        super::mutations::expected_resources(runtime, &request.resources, worktree_operation)?;
     if !runtime.installation_ready
-        || runtime
-            .worktrees
-            .get(&(target.workspace.clone(), target.name.clone()))
-            != Some(&resources)
+        || stored != &resources
         || !runtime.homes.contains_key(&resources.agent_id)
         || runtime.restored_conversations.get(&resources.agent_id) != Some(&request.conversation_id)
     {
-        return Err(AdapterError::OperationIdentityConflict(
-            "prepared agent resources or conversation differ from the retained identity".into(),
-        ));
+        return Err(mismatch());
     }
     super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
-    if runtime
+    let output_stream_id = if let Some(agent) = runtime
         .agents
         .get(&resources.agent_id)
-        .is_none_or(|agent| !agent.running)
+        .filter(|agent| agent.running)
     {
-        publish_process(runtime, &resources, &request.conversation_id);
-    }
+        agent.output_stream_id
+    } else {
+        publish_process(
+            runtime,
+            &request.rt_op_id,
+            &resources,
+            &request.conversation_id,
+        )
+    };
     super::bootstrap::publish_credential(runtime, &request.credential);
     Ok(PrepareAgentResourcesReceipt {
         rt_op_id: request.rt_op_id.clone(),
         resources,
         conversation_id: request.conversation_id.clone(),
+        output_stream_id,
     })
 }
 
-pub(super) fn reopen(runtime: &mut MemoryRuntime, agent: &ReopenAgent) -> crate::Result<Reopened> {
+pub(super) fn reopen(
+    runtime: &mut MemoryRuntime,
+    rt_op_id: &str,
+    agent: &ReopenAgent,
+) -> crate::Result<Reopened> {
     super::state::require_credential(runtime)?;
     validate_launch(&agent.launch)?;
     validate_conversation(&agent.conversation_id)?;
@@ -92,7 +114,7 @@ pub(super) fn reopen(runtime: &mut MemoryRuntime, agent: &ReopenAgent) -> crate:
             "agent slot is already live".into(),
         ));
     }
-    publish_process(runtime, &resource, &agent.conversation_id);
+    publish_process(runtime, rt_op_id, &resource, &agent.conversation_id);
     Ok(Reopened {
         agent_id: agent.agent_id.clone(),
         conversation_id: agent.conversation_id.clone(),
@@ -101,9 +123,17 @@ pub(super) fn reopen(runtime: &mut MemoryRuntime, agent: &ReopenAgent) -> crate:
 
 fn publish_process(
     runtime: &mut MemoryRuntime,
+    rt_op_id: &str,
     resources: &PreparedAgentResources,
     conversation: &ConversationId,
-) {
+) -> Uuid {
+    let stream_name = format!(
+        "{}\0{}\0{}",
+        runtime.boot_id,
+        rt_op_id,
+        resources.agent_id.as_str()
+    );
+    let output_stream_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, stream_name.as_bytes());
     runtime
         .restored_conversations
         .insert(resources.agent_id.clone(), conversation.clone());
@@ -111,11 +141,13 @@ fn publish_process(
         resources.agent_id.clone(),
         MemoryAgent {
             conversation_id: conversation.clone(),
+            output_stream_id,
             running: true,
             connection_fence: 0,
             updates: tokio::sync::mpsc::channel(1).0,
         },
     );
+    output_stream_id
 }
 
 pub(super) fn purge_request(

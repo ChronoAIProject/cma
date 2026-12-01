@@ -185,7 +185,7 @@ pub(super) async fn open(
 #[tokio::test]
 async fn v4_hosted_reopen_keeps_per_agent_results() {
     let (adapter, backend, handle, receiver) = fixture().await;
-    adapter
+    let bootstrap = adapter
         .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
         .await
         .unwrap();
@@ -218,7 +218,18 @@ async fn v4_hosted_reopen_keeps_per_agent_results() {
         RestoreAndReopenBatchPayload {
             rt_op_id: state::digest(b"fixture-reopen"),
             credential: credential(),
-            pending_dir_tombstones: vec![],
+            pending_dir_tombstones: vec![
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: "retired-workspace-id".into(),
+                    path: bootstrap.receipt.default_workspace.path,
+                },
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: state::digest(b"fixture-old-worktree"),
+                    path: first.cwd.clone(),
+                },
+            ],
             agents: vec![first.clone(), broken.clone(), third.clone()],
         },
     );
@@ -251,6 +262,61 @@ async fn v4_hosted_reopen_keeps_per_agent_results() {
         Some(&third.conversation_id)
     );
     assert_eq!(snapshot.homes.len(), 3);
+    assert_eq!(snapshot.workspaces["main"].workspace_id, "workspace-id");
+    assert_eq!(snapshot.worktrees.len(), 3);
+}
+
+#[tokio::test]
+async fn v4_hosted_tombstones_require_the_retained_home_before_removing_a_directory() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+        .await
+        .unwrap();
+    let workspace = bootstrap.receipt.default_workspace;
+    let original = RetainedDirectoryTombstone {
+        home_identity: receiver.home_identity.clone(),
+        incarnation_id: workspace.workspace_id.clone(),
+        path: workspace.path,
+    };
+    let foreign = RetainedDirectoryTombstone {
+        home_identity: "foreign-home".into(),
+        ..original.clone()
+    };
+    let request = |fence, key: &[u8], tombstones| {
+        envelope(
+            &receiver,
+            None,
+            fence,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: state::digest(key),
+                credential: credential(),
+                pending_dir_tombstones: tombstones,
+                agents: vec![],
+            },
+        )
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    assert!(matches!(
+        adapter
+            .restore_and_reopen_batch(
+                &handle,
+                &request(4, b"foreign-tombstone", vec![original.clone(), foreign]),
+            )
+            .await,
+        Err(AdapterError::Rejected(message)) if message.contains("another retained home")
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    adapter
+        .restore_and_reopen_batch(&handle, &request(5, b"valid-tombstone", vec![original]))
+        .await
+        .unwrap();
+    assert!(backend
+        .snapshot(&handle)
+        .await
+        .unwrap()
+        .workspaces
+        .is_empty());
 }
 
 #[tokio::test]
@@ -261,6 +327,8 @@ async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
         .await
         .unwrap();
     let (seeded, resources) = open(&adapter, &handle, &receiver, "prepared").await;
+    let seeded_stream =
+        backend.runtimes.lock().await[&handle].agents[&seeded.agent_id].output_stream_id;
     let mut request = envelope(
         &receiver,
         Some("workspace-id"),
@@ -280,6 +348,8 @@ async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
     assert_eq!(adopted.receipt.conversation_id, seeded.conversation_id);
     assert_eq!(adopted.receipt.resources.worktree_path, seeded.cwd);
     assert_eq!(adopted.receipt.resources.home, seeded.home);
+    assert!(!adopted.receipt.output_stream_id.is_nil());
+    assert_eq!(adopted.receipt.output_stream_id, seeded_stream);
     request.authority_fence += 1;
     let replay = adapter
         .prepare_agent_resources(&handle, &request)
@@ -430,7 +500,14 @@ async fn profile_upgrade_uses_archive_identity_after_provider_drops_display_name
                 install,
             },
         );
+        let original = request.clone();
+        backend.record_install_skill_requests();
+        backend.lose_next_lifecycle_response(&handle, &request.request.rt_op_id);
         let result = adapter.install_skill(&handle, &request).await;
+        assert_eq!(
+            backend.install_skill_requests(),
+            [(handle.clone(), original.clone())]
+        );
         if mismatch.is_some() {
             assert!(matches!(
                 result,
@@ -441,15 +518,23 @@ async fn profile_upgrade_uses_archive_identity_after_provider_drops_display_name
                 home
             );
         } else {
-            let initial =
-                result.expect("display names do not change the installed archive identity");
+            assert!(matches!(result, Err(AdapterError::Unavailable(_))));
             assert_eq!(
                 backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
                 vec![skill("1.1")]
             );
             request.authority_fence = 3;
             let replay = adapter.install_skill(&handle, &request).await.unwrap();
-            assert_eq!(replay.receipt, initial.receipt);
+            assert_eq!(replay.authority_fence, 3);
+            assert_eq!(replay.receipt.rt_op_id, original.request.rt_op_id);
+            assert_eq!(
+                replay.receipt.installed,
+                crate::AgentSkillInstallReceipt::from_request(&original.request.install)
+            );
+            assert_eq!(
+                backend.install_skill_requests(),
+                [(handle.clone(), original), (handle.clone(), request)],
+            );
             assert_eq!(
                 backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
                 vec![skill("1.1")]

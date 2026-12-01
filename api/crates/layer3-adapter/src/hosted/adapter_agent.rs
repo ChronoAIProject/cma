@@ -23,6 +23,7 @@ pub(super) async fn open_complete(
         &state.home_directory,
         &request.request.resources,
         &response.receipt.resources,
+        Some(&request.request.rt_op_id),
     )?;
     if !valid_conversation(&response.receipt.conversation_id) {
         return Err(AdapterError::Rejected(

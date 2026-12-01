@@ -18,6 +18,7 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
     let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
     let plan = request.request.resources;
     let slot = plan.agent_id.as_str();
+    let branch = format!("cma/{}-{}", plan.worktree.name, request.request.rt_op_id);
     FencedReceipt::new(
         request.authority_fence,
         OpenAgentCompleteReceipt {
@@ -28,7 +29,7 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
                     "/home/cma/{}/.worktrees/{}",
                     plan.worktree.workspace, plan.worktree.name
                 ),
-                branch: format!("cma/{}", plan.worktree.name),
+                branch,
                 base_commit: if super::super::super::super::reply::valid_git_commit(&plan.base) {
                     plan.base
                 } else {
