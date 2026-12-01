@@ -13,6 +13,8 @@ mod activity_tests;
 #[cfg(test)]
 pub(crate) mod binding_tests;
 mod bindings;
+mod cancel;
+pub(crate) mod command_review;
 mod control_receipt;
 pub(crate) mod controls;
 mod conversation;
@@ -195,12 +197,24 @@ pub fn router(state: ResponsesV2State) -> Router {
         )
         .route("/api/v2/responses/{response_id}", get(routes::retrieve))
         .route(
+            "/api/v2/responses/{response_id}/cancel",
+            post(cancel::refuse).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
+        )
+        .route(
             "/api/v2/responses/{response_id}/retained-output",
             get(routes::retained_output::read),
         )
         .route(
             "/api/v2/responses/{response_id}/output",
             get(routes::output::output_page),
+        )
+        .route(
+            "/api/v2/agents/{agent_id}/command-reviews",
+            get(command_review::list).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
         )
         .route("/api/v2/commands/{command_id}", get(controls::status))
         .route(CONTROL_RECEIPT_PATH, post(control_receipt::lookup))
@@ -241,6 +255,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             routes::create_alias,
             input_receipt::lookup,
             routes::retrieve,
+            cancel::refuse,
             routes::output::output_page,
             routes::retained_output::read,
             routes::replay,
@@ -249,6 +264,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             control_receipt::lookup,
             interruption::submit,
             controls::status,
+            command_review::list,
             queued_cancellation::observe,
             queued_cancellation::submit,
             queued_input::list,

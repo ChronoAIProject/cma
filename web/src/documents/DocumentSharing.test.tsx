@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { DocumentSharing } from './DocumentSharing';
@@ -48,6 +49,23 @@ async function choose(input: HTMLElement) {
 }
 
 describe('Document share recipient selection', () => {
+  it('announces an unresolved recipient and keeps the keyboard user in the search', async () => {
+    const { input, submit, grant, search } = setup();
+    search.mockResolvedValue([]);
+    const user = userEvent.setup();
+    await waitFor(() => expect(input).toBeEnabled());
+    const status = screen.getByRole('status');
+    await user.click(input);
+    await user.type(input, 'missing@example.test');
+    await waitFor(() => expect(status).toHaveTextContent('No matching people.'));
+    await user.keyboard('{Enter}');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('missing@example.test');
+    expect(submit).toBeDisabled();
+    expect(grant).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBe(status);
+  });
+
   it.each([1, 255])('can select an exact %i-character subject without a name', async (length) => {
     const { input, submit, grant, search } = setup();
     const subject = 'Q'.repeat(length);
@@ -138,5 +156,84 @@ describe('Document share recipient selection', () => {
     expect(grant.mock.calls[1]?.slice(0, 3)).toEqual(grant.mock.calls[0]?.slice(0, 3));
     expect(grant.mock.calls[1]?.[3].idempotencyKey).toBe(grant.mock.calls[0]?.[3].idempotencyKey);
     expect(onUpdated).toHaveBeenCalledWith({ ...document, revision: 4 });
+  });
+});
+
+describe('Document share revocation', () => {
+  const link = { id: 'link', permission: 'read' as const, created_at: document.created_at };
+  const grant = { subject: 'Person-A', permission: 'read' as const };
+  const next = { ...document, revision: 4 };
+
+  function mount() {
+    const client = {
+      shares: vi.fn().mockResolvedValue([grant]),
+      links: vi.fn().mockResolvedValue([link]),
+      read: vi.fn().mockResolvedValue(next),
+      revoke: vi.fn().mockResolvedValue(next),
+      revokeLink: vi.fn().mockResolvedValue(next),
+      shareRecipients: vi.fn().mockResolvedValue([]),
+    };
+    const onUpdated = vi.fn();
+    render(
+      <DocumentSharing
+        client={client as unknown as DocumentsClient}
+        document={document}
+        open
+        onUpdated={onUpdated}
+        onClose={vi.fn()}
+      />,
+    );
+    return { client, onUpdated };
+  }
+
+  it('keeps the last confirmed person grant after 503 and replays the original revoke', async () => {
+    const { client, onUpdated } = mount();
+    const people = screen.getByRole('list', { name: 'People with access' });
+    client.revoke.mockRejectedValueOnce(new DocumentError('Unavailable', 503));
+    fireEvent.click(await within(people).findByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Revocation has not been confirmed');
+    expect(people).toHaveTextContent(grant.subject);
+    expect(onUpdated).not.toHaveBeenCalled();
+    client.shares.mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry change' }));
+    await waitFor(() => expect(people.querySelectorAll('li')).toHaveLength(0));
+    expect(client.revoke.mock.calls[0]?.slice(0, 3)).toEqual([document.id, grant.subject, 3]);
+    expect(client.revoke.mock.calls[1]?.slice(0, 3)).toEqual(
+      client.revoke.mock.calls[0]?.slice(0, 3),
+    );
+    expect(client.revoke.mock.calls[1]?.[3].idempotencyKey).toBe(
+      client.revoke.mock.calls[0]?.[3].idempotencyKey,
+    );
+    expect(onUpdated).toHaveBeenCalledWith(next);
+  });
+
+  it('reconciles an already-revoked link through the server inventory', async () => {
+    const { client, onUpdated } = mount();
+    const links = screen.getByRole('list', { name: 'Active share links' });
+    client.revokeLink.mockRejectedValueOnce(new DocumentError('Not found', 404));
+    const revoke = await within(links).findByRole('button', { name: 'Revoke' });
+    client.links.mockResolvedValue([]);
+    fireEvent.click(revoke);
+    expect(await screen.findByText('This share is no longer active.')).toBeVisible();
+    expect(within(links).queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+    expect(client.read).toHaveBeenCalledTimes(2);
+    expect(client.revokeLink).toHaveBeenCalledTimes(1);
+    expect(onUpdated).toHaveBeenCalledWith(next);
+  });
+
+  it('retains the link and a refresh action when a refusal cannot be reconciled', async () => {
+    const { client, onUpdated } = mount();
+    const links = screen.getByRole('list', { name: 'Active share links' });
+    client.revokeLink.mockRejectedValueOnce(new DocumentError('Not found', 404));
+    const revoke = await within(links).findByRole('button', { name: 'Revoke' });
+    client.read.mockRejectedValueOnce(new DocumentError('Unavailable', 503));
+    fireEvent.click(revoke);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refresh access to check the grant');
+    expect(revoke).toBeDisabled();
+    expect(onUpdated).not.toHaveBeenCalled();
+    client.links.mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh access' }));
+    expect(await screen.findByText('This share is no longer active.')).toBeVisible();
+    expect(client.revokeLink).toHaveBeenCalledTimes(1);
   });
 });

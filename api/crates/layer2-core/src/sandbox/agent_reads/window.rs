@@ -91,7 +91,8 @@ impl AgentReadService {
                     .ok_or_else(|| corrupt("authorized event snapshot has no Agent"))?;
                 header(&agent)
             })
-            .await;
+            .await
+            .inspect_err(diagnostics::failed);
         self.validate_event_stream(authorization).await?;
         result
     }

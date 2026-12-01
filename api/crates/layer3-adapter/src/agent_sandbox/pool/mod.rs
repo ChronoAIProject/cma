@@ -9,7 +9,11 @@ mod cleanup_inventory;
 mod cold_retirement;
 mod control;
 mod discovery;
+mod dispatch_audit;
 mod drain;
+mod drain_observation;
+#[cfg(test)]
+mod drain_observation_tests;
 mod home;
 mod home_origin;
 mod metric_controller;
@@ -40,7 +44,7 @@ pub use target_fence::NativePoolTarget;
 pub(crate) mod runtime_upgrade;
 
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::DynamicObject,
     core::{ApiResource, GroupVersionKind},
     Api, Client, ResourceExt,
 };
@@ -50,10 +54,19 @@ use crate::{HomeVolumePolicy, Result};
 
 pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
+mod cold_audit;
+mod cold_audit_inventory;
+mod cold_mutation;
+pub use cold_audit::{ColdPoolAuditEvidence, ColdPoolAuditProof};
+pub use cold_mutation::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
 pub use cold_retirement::ColdPoolHold;
 pub use control::{
     ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
     NativePoolRetirement,
+};
+pub use dispatch_audit::{
+    verify_native_pool_dispatch_result, NativePoolAuditMode, NativePoolAuditRequest,
+    NativePoolDispatchMarker, DISPATCH_MARKER_ANNOTATION,
 };
 pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
@@ -67,6 +80,9 @@ pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
 pub(super) const API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
+const API_GROUP: &str = "extensions.agents.x-k8s.io";
+const POOL_RESOURCE: &str = "sandboxwarmpools";
+const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
@@ -91,7 +107,7 @@ impl AgentSandboxPools {
             resource(
                 client.clone(),
                 &config.namespace,
-                "extensions.agents.x-k8s.io",
+                API_GROUP,
                 "v1beta1",
                 kind,
                 plural,
@@ -99,8 +115,8 @@ impl AgentSandboxPools {
         };
         Self {
             admission: None,
-            templates: extensions("SandboxTemplate", "sandboxtemplates"),
-            pools: extensions("SandboxWarmPool", "sandboxwarmpools"),
+            templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
+            pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
             seeds: resource(
                 client.clone(),
@@ -159,7 +175,7 @@ impl AgentSandboxPools {
         let permit = self
             .reserve_target(&model::digest(&self.config, spec)?)
             .await?;
-        let mut outcome = admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
         let result = self
             .configure_target(spec, replicas, &desired_template, &mut outcome)
             .await;
@@ -283,8 +299,7 @@ async fn create_observed(
     desired: &DynamicObject,
     outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
-    let response = api.create(&PostParams::default(), desired).await;
-    outcome.observe_write(&response);
+    let response = outcome.create(api, desired).await?;
     let actual = match response {
         Ok(actual) => actual,
         Err(error) => {

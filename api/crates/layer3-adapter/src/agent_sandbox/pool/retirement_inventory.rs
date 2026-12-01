@@ -8,11 +8,11 @@ use kube::{api::DynamicObject, ResourceExt};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct RetirementInventory {
-    claims: Vec<DynamicObject>,
-    members: Vec<DynamicObject>,
-    pods: Vec<DynamicObject>,
-    volumes: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
-    pools: Vec<DynamicObject>,
+    pub(super) claims: Vec<DynamicObject>,
+    pub(super) members: Vec<DynamicObject>,
+    pub(super) pods: Vec<DynamicObject>,
+    pub(super) volumes: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
+    pub(super) pools: Vec<DynamicObject>,
 }
 
 impl AgentSandboxPools {
@@ -239,7 +239,7 @@ fn origin(home: &HomeVolumeAttachment) -> Result<&NativePoolHomeOrigin> {
         .ok_or_else(|| rejected("native retirement home authority is absent"))
 }
 
-fn recorded_claim_pool(
+pub(super) fn recorded_claim_pool(
     claim: &DynamicObject,
     binding: &NativePoolBinding,
     deployment: &str,
@@ -307,7 +307,7 @@ pub(super) fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBi
         })
 }
 
-fn dependent_capacity<K: kube::Resource>(
+pub(super) fn dependent_capacity<K: kube::Resource>(
     resource: &K,
     members: &[DynamicObject],
     retained: &BTreeMap<String, DynamicObject>,

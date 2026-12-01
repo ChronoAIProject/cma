@@ -8,6 +8,8 @@ mod http_tests;
 mod ordinary_parent;
 #[path = "request_budget_tests/settlement_tests.rs"]
 mod settlement_tests;
+#[path = "request_budget_tests/v2_parent.rs"]
+mod v2_parent;
 
 pub(in crate::store) async fn completed(
     client: &Client,
@@ -68,7 +70,7 @@ async fn completed_without_finality(
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

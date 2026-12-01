@@ -354,3 +354,69 @@ fn cpu_display_uses_two_minutes_while_integral_uses_exact_deltas() {
     assert_eq!(totals[0].latest, Some(1.));
     assert_eq!(totals[0].observed_at, Some(120.));
 }
+
+#[test]
+fn row_lifecycle_is_response_only_optional_and_strictly_typed() {
+    let measurement = |metric| Measurement::project(&Aggregate::default(), metric, 1000, true, 0.);
+    let mut row = Row {
+        sandbox_id: "sbx_00000000000000000000000000000001".into(),
+        name: "Sandbox".into(),
+        owner: Owner {
+            subject: "owner".into(),
+            display_name: None,
+        },
+        status: "rotating".into(),
+        lifecycle: None,
+        runtime_version: Some("v2".into()),
+        agent_count: 1,
+        last_activity_at: Some(900),
+        allocation: Capacity::default(),
+        allocated_period: AllocatedPeriod::default(),
+        measured: Measured {
+            cpu: measurement(Metric::Cpu),
+            memory: measurement(Metric::Memory),
+            disk: measurement(Metric::Disk),
+        },
+        billing: Billing::default(),
+        shared_sandbox_usage: false,
+    };
+    let persisted = serde_json::to_value(&row).unwrap();
+    assert!(persisted.get("lifecycle").is_none());
+    let decoded_legacy: Row = serde_json::from_value(persisted).unwrap();
+    assert_eq!(decoded_legacy.lifecycle, None);
+
+    row.lifecycle = Some(UsageMetricLifecycle {
+        availability: UsageLifecycleAvailability::Authoritative,
+        status: Some("rotating".into()),
+        operation_purpose: Some("image_rotation".into()),
+        parked_runtime_update: Some(true),
+    });
+    let parked = serde_json::to_value(&row).unwrap();
+    assert_eq!(
+        parked["lifecycle"],
+        serde_json::json!({
+            "availability": "authoritative",
+            "status": "rotating",
+            "operation_purpose": "image_rotation",
+            "parked_runtime_update": true
+        })
+    );
+    assert_eq!(serde_json::from_value::<Row>(parked).unwrap(), row);
+
+    row.lifecycle = Some(UsageMetricLifecycle::unavailable());
+    let unavailable = serde_json::to_value(&row).unwrap();
+    assert_eq!(
+        unavailable["lifecycle"],
+        serde_json::json!({"availability": "unavailable"})
+    );
+    assert_eq!(serde_json::from_value::<Row>(unavailable).unwrap(), row);
+
+    assert!(
+        serde_json::from_value::<UsageMetricLifecycle>(serde_json::json!({
+            "availability": "authoritative",
+            "result": {"state": "failed"}
+        }))
+        .is_err()
+    );
+    assert_eq!(ALGORITHM_VERSION, 1);
+}

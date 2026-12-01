@@ -63,7 +63,9 @@ pub(super) async fn run(
     let mode = if create { Mode::Reserve } else { Mode::Lookup };
     Ok(match execute(store, request, mode).await? {
         TargetedControlInspection::Existing(existing) => Some(*existing),
-        TargetedControlInspection::Missing | TargetedControlInspection::NotAdmitted => None,
+        TargetedControlInspection::Missing
+        | TargetedControlInspection::MissingAfterOutputAdvance
+        | TargetedControlInspection::NotAdmitted => None,
     })
 }
 
@@ -146,9 +148,9 @@ async fn execute(
             CommitOutcome::Committed => {
                 let outcome = match &result {
                     TargetedControlInspection::NotAdmitted => "not_admitted",
-                    TargetedControlInspection::Existing(_) | TargetedControlInspection::Missing => {
-                        "committed"
-                    }
+                    TargetedControlInspection::Existing(_)
+                    | TargetedControlInspection::Missing
+                    | TargetedControlInspection::MissingAfterOutputAdvance => "committed",
                 };
                 record_outcome(outcome, attempt);
                 return Ok(result);

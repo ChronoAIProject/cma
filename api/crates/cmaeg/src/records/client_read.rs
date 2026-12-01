@@ -197,6 +197,46 @@ impl RecordClient {
         Ok(body.items)
     }
 
+    pub(crate) async fn list_discovery(
+        &self,
+        owner: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DiscoveryHead>, RecordError> {
+        self.list_discovery_observed(owner, after, limit)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) async fn list_discovery_observed(
+        &self,
+        owner: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DiscoveryHead>, ReadFailure> {
+        self.check_thread_fence_transport()?;
+        self.check_media_continuation_transport()?;
+        if let Some(db) = &self.database {
+            return db
+                .for_kind(self.record_kind)
+                .list_discovery(owner, after, limit)
+                .await
+                .map_err(|error| ReadFailure::new(error, ReadClass::MongoRead));
+        }
+        self.list_observed(owner, after, limit).await.map(|heads| {
+            heads
+                .into_iter()
+                .map(|head| {
+                    #[cfg(test)]
+                    let is_replica = self.replica_discovery_ids.contains(&head.record_id);
+                    #[cfg(not(test))]
+                    let is_replica = false;
+                    DiscoveryHead { head, is_replica }
+                })
+                .collect()
+        })
+    }
+
     async fn read_bearer(&self) -> Result<Secret, ReadFailure> {
         self.service_token.bearer().await.map_err(|error| {
             ReadFailure::new(

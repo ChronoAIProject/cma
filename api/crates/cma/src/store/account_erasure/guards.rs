@@ -45,7 +45,7 @@ pub(super) async fn preflight(
     targets: &[Target<'_>],
     contexts: &[Context],
     now: &str,
-    options: Options,
+    options: Options<'_>,
     billing_checked: bool,
     batch: &mut Batch,
 ) -> Result<(), Error> {
@@ -140,10 +140,10 @@ pub(super) fn sandbox_filter(
     now: &str,
 ) -> Result<Document, Error> {
     let mut clauses = vec![];
-    for row in contexts
+    for (context, row) in contexts
         .iter()
-        .flat_map(|context| &context.sandboxes)
-        .filter(|row| row.get("_id").is_some_and(|id| ids.contains(id)))
+        .flat_map(|context| context.sandboxes.iter().map(move |row| (context, row)))
+        .filter(|(_, row)| row.get("_id").is_some_and(|id| ids.contains(id)))
     {
         let sandbox = super::super::sandboxes::read_sandbox(row)
             .map_err(|_| Error::InvalidRecord("sandboxes"))?;
@@ -152,18 +152,47 @@ pub(super) fn sandbox_filter(
         {
             continue;
         }
-        // The exact lease that passed the same parsed-instant check above must
-        // still be present. String ordering is never a time comparison.
-        let lease = super::context::value(row, "record.work.lease")
-            .cloned()
-            .unwrap_or(Bson::Null);
-        clauses.push(doc! {"_id":sandbox.id.as_str(),"owner":sandbox.owner.as_str(),"revision":row.get("revision").cloned().ok_or(Error::InvalidRecord("sandboxes"))?,"record.revision":i64::try_from(sandbox.revision).map_err(|_|Error::InvalidRecord("sandboxes"))?,"status":"retired","record.status":"retired","record.work.lease":{"$eq":lease}});
+        let mut filter = retired_sandbox_fence(row, &sandbox)?;
+        if let Some(claim) = &context.sandbox_claim {
+            filter.insert(
+                super::sandbox_claims::FIELD,
+                super::sandbox_claims::exact(claim),
+            );
+        } else {
+            filter = super::sandbox_claims::without_claim(filter);
+        }
+        clauses.push(filter);
     }
     Ok(if clauses.is_empty() {
         doc! {"_id":{"$in":[]}}
     } else {
         doc! {"_id":{"$in":ids},"$or":clauses}
     })
+}
+
+pub(super) fn retired_sandbox_fence(
+    row: &Document,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> Result<Document, Error> {
+    // Match the exact lease whose expiry passed the parsed-instant check.
+    let lease = super::context::value(row, "record.work.lease")
+        .cloned()
+        .unwrap_or(Bson::Null);
+    let revision = row
+        .get("revision")
+        .cloned()
+        .ok_or(Error::InvalidRecord("sandboxes"))?;
+    let record_revision =
+        i64::try_from(sandbox.revision).map_err(|_| Error::InvalidRecord("sandboxes"))?;
+    Ok(super::super::sandbox_quarantine::exclude(doc! {
+        "_id": sandbox.id.as_str(),
+        "owner": sandbox.owner.as_str(),
+        "revision": revision,
+        "record.revision": record_revision,
+        "status": "retired",
+        "record.status": "retired",
+        "record.work.lease": {"$eq": lease},
+    }))
 }
 pub(super) fn billing_filter(rows: &[Document], ids: &[Bson]) -> Document {
     let clauses: Vec<_> = rows

@@ -1,6 +1,9 @@
 //! The allocation writer and collector serialize on one configuration document.
 use layer3_adapter::{
-    agent_sandbox::{NativePoolAdmissionFence, NativePoolAllocation, NativePoolBinding},
+    agent_sandbox::{
+        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode,
+        NativePoolAuditRequest, NativePoolBinding,
+    },
     AdapterError, HomeVolumeScope,
 };
 use mongodb::{
@@ -9,20 +12,23 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
+mod dispatch_audit;
+
 use super::{
     commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
-    settings::SETTINGS, start_transaction, transaction_terminal::GuardedTerminal as _,
-    CommitOutcome,
+    settings::SETTINGS, transaction_terminal::GuardedTerminal as _, CommitOutcome,
 };
 
 const KIND: &str = "native_pool_admission";
 mod allocation_retry;
+mod session;
 
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
     database: Database,
     scope: HomeVolumeScope,
     deployment: String,
+    audit_recording: Option<dispatch_audit::Recording>,
 }
 
 struct Intent {
@@ -82,6 +88,7 @@ impl MongoNativePoolAdmission {
             database: database.clone(),
             scope,
             deployment: deployment.into(),
+            audit_recording: None,
         })
     }
 
@@ -115,19 +122,6 @@ impl MongoNativePoolAdmission {
             gate,
             prefix: format!("{KIND}:dispatch:{identity}"),
         })
-    }
-
-    pub(super) async fn session(&self) -> layer3_adapter::Result<ClientSession> {
-        let mut session = self
-            .database
-            .client()
-            .start_session()
-            .await
-            .map_err(|_| unavailable())?;
-        start_transaction(&mut session)
-            .await
-            .map_err(|_| unavailable())?;
-        Ok(session)
     }
 
     /// The target row itself holds retirement once this transaction commits.
@@ -180,11 +174,18 @@ impl MongoNativePoolAdmission {
             "$setOnInsert": {"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open"},
             "$inc":{"active":1_i64},
         }).upsert(true).session(&mut *session).await.map_err(RegisterError::Gate)?;
+        let mut row = doc! {
+            "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+            "kind":KIND, "gate":&intent.gate,"state":"dispatched",
+        };
+        let history = self
+            .new_audit_history()
+            .map_err(|error| RegisterError::Permit(MongoError::custom(error)))?;
+        if let Some(history) = history {
+            row.insert("dispatch_audit", history);
+        }
         self.rows
-            .insert_one(doc! {
-                "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                "kind":KIND, "gate":&intent.gate,"state":"dispatched",
-            })
+            .insert_one(row)
             .session(session)
             .await
             .map_err(RegisterError::Permit)?;
@@ -223,12 +224,27 @@ impl MongoNativePoolAdmission {
         permit: &str,
         session: &mut ClientSession,
     ) -> layer3_adapter::Result<()> {
-        let row = self.rows.find_one_and_delete(doc! {
-            "_id":permit,"kind":KIND,"state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        }).session(&mut *session).await.map_err(|_| unavailable())?;
+        let mut filter = dispatch_audit::dispatched(permit);
+        filter.extend(dispatch_audit::ready_for_settlement());
+        let row = self
+            .rows
+            .find_one_and_delete(filter)
+            .session(&mut *session)
+            .await
+            .map_err(|_| unavailable())?;
         if let Some(row) = row {
             self.decrement(row.get_str("gate").map_err(|_| invalid())?, 1, session)
                 .await?;
+        } else if self
+            .rows
+            .find_one(dispatch_audit::dispatched(permit))
+            .projection(doc! {"_id":1})
+            .session(session)
+            .await
+            .map_err(|_| unavailable())?
+            .is_some()
+        {
+            return Err(invalid());
         }
         Ok(())
     }
@@ -264,6 +280,41 @@ impl MongoNativePoolAdmission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for MongoNativePoolAdmission {
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        self.audit_recording
+            .as_ref()
+            .map(|recording| recording.mode)
+    }
+
+    async fn append_dispatch_audit(
+        &self,
+        permit: &str,
+        writer: &str,
+        request: &NativePoolAuditRequest,
+    ) -> layer3_adapter::Result<()> {
+        self.record_audit_request(permit, writer, request).await
+    }
+
+    async fn finish_dispatch_send(
+        &self,
+        permit: &str,
+        writer: &str,
+        audit_id: &str,
+        sequence: i64,
+    ) -> layer3_adapter::Result<()> {
+        self.finish_audit_send(permit, writer, audit_id, sequence)
+            .await
+    }
+
+    async fn seal_dispatch_audit(
+        &self,
+        permit: &str,
+        writer: &str,
+        sequence: i64,
+    ) -> layer3_adapter::Result<()> {
+        self.seal_audit_history(permit, writer, sequence).await
+    }
+
     async fn reserve(
         &self,
         allocation: &NativePoolAllocation<'_>,
@@ -285,10 +336,11 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
         permit: &str,
         binding: &NativePoolBinding,
     ) -> layer3_adapter::Result<()> {
-        let result = self.rows.update_one(doc! {
-            "_id":permit,"kind":KIND,"gate":self.gate(&binding.config_sha256)?,
-            "state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        }, doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
+        let mut filter = dispatch_audit::dispatched(permit);
+        filter.insert("gate", self.gate(&binding.config_sha256)?);
+        filter.extend(dispatch_audit::ready_for_settlement());
+        let result = self.rows.update_one(filter,
+            doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
             .await.map_err(|_| unavailable())?;
         if result.matched_count != 1 {
             return Err(invalid());

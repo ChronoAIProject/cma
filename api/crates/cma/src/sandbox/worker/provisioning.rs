@@ -40,7 +40,7 @@ impl SandboxWorker {
             now
         };
         let mut timing = super::provision_timing::ProvisionTiming::new();
-        if let Some(failure) = self.prepare_sandbox_home(&mut sandbox, now).await? {
+        if let Some(failure) = self.prepare_sandbox_home(&mut sandbox, now, None).await? {
             return self
                 .handle_provision_failure(sandbox, failure, now, started)
                 .await;

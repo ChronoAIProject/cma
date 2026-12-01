@@ -108,7 +108,7 @@ pub(super) struct NativeHttpResponse {
     pub status: http::StatusCode,
     pub bytes: Vec<u8>,
     pub content_type: Option<http::HeaderValue>,
-    pub desktop_failed: bool,
+    pub desktop_state: Option<&'static str>,
     lease: NativeLease,
 }
 
@@ -340,6 +340,8 @@ impl ProviderHostedControlTransport {
         limit: usize,
         mut lease: NativeLease,
     ) -> crate::Result<NativeHttpResponse> {
+        let is_challenge = method == http::Method::POST
+            && url.path().ends_with("/runtime/desktop/ownership/challenge");
         let (name, token) = self.auth_header(endpoint);
         let mut token = http::HeaderValue::from_str(token).map_err(|_| {
             NativeHttpObservation::record_origin(SettlementFailure::Invalid);
@@ -382,6 +384,9 @@ impl ProviderHostedControlTransport {
         // One attempt to this fenced Pod. An ambiguous response must never cause
         // an implicit second mutation, or rediscovery/replay on a replacement Pod.
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_request_started());
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_started();
+        }
         let response = lease
             .connection
             .as_mut()
@@ -395,18 +400,26 @@ impl ProviderHostedControlTransport {
                 unavailable("runtime HTTP exchange over Kubernetes failed")
             })?;
         let status = response.status();
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_response(
+                status,
+                response.headers(),
+            );
+        }
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
         if !status.is_success() {
-            let desktop_failed = status == http::StatusCode::SERVICE_UNAVAILABLE
-                && crate::desktop_ownership::wire::is_failed_desktop_header(response.headers());
-            // A server may echo request credentials in an error body. Only status
-            // and the exact desktop failure header participate in classification;
-            // never return the body to logs.
+            let desktop_state = if status == http::StatusCode::SERVICE_UNAVAILABLE {
+                crate::desktop_ownership::wire::desktop_refusal_state(response.headers())
+            } else {
+                None
+            };
+            // An error body may echo request credentials. Keep only the bounded
+            // status and desktop state for refusal classification.
             return Ok(NativeHttpResponse {
                 status,
                 bytes: Vec::new(),
                 content_type: None,
-                desktop_failed,
+                desktop_state,
                 lease,
             });
         }
@@ -447,7 +460,7 @@ impl ProviderHostedControlTransport {
             status,
             bytes,
             content_type,
-            desktop_failed: false,
+            desktop_state: None,
             lease,
         })
     }

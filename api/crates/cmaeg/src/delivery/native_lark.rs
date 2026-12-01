@@ -1,7 +1,7 @@
 //! Text and bounded media replies through the retained app/chat, with durable confirmed target receipts.
 use super::{
     intents::{DeliveryOutcome, IntentReceipt},
-    render::{LiteralText, Renderer},
+    render::{LarkText, Renderer},
     send::{unsupported, SendContext, SendEffects, Sender},
 };
 use crate::{
@@ -34,7 +34,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         let ReplyAddress::NativeLark(reply) = &event.reply else {
             return (unsupported(), effects);
         };
@@ -69,7 +69,7 @@ impl Sender {
         let Some(consumer) = ctx.channel.consumer(event.consumer.as_ref()) else {
             return (rejected("native_lark_consumer_unavailable"), effects);
         };
-        let (parts, rendering) = LiteralText.render(message, &Capabilities::native_lark());
+        let (parts, rendering) = LarkText.render(message, &Capabilities::native_lark());
         let editable = !media && !sticker && parts.len() == 1;
         let mut result = IntentReceipt {
             message_parts: vec![],
@@ -256,6 +256,7 @@ impl Sender {
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(id.clone());
                     if first.is_none() {
                         first = Some(id);
                         retained = Some(receipt);

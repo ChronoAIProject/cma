@@ -1,10 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { setup } from './channel-setup.fixture';
 import { registerRedesignChannelCases } from './redesign-channel.cases';
+import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
+import { registerChannelDefaultTargetsCases } from './channel-default-targets.cases';
 
 registerRedesignChannelCases();
+registerChannelActivityAccessibilityCases();
 registerChannelAdmissionCases();
+registerChannelDefaultTargetsCases();
 
 async function completeRequiredFields(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Validation draft');

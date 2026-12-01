@@ -83,6 +83,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_ownership_retry_hints(config.features.ownership_retry_hints_enabled)
             .with_renewable_work(config.agent_manager_replicas.is_some())
             .with_workspace_authority_retry(config.features.workspace_authority_retry)
+            .with_workspace_renewal_fence_reuse(config.features.workspace_renewal_fence_reuse)
             .with_title_effect_custody(config.agent_manager_replicas.is_some())
             .with_global_sandbox_limit(config.global_sandbox_limit)
             .with_public_owner_sandbox_limit(config.public_owner_sandbox_limit)
@@ -102,7 +103,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)
-            .with_sandbox_agent_projection(config.features.sandbox_agent_projection)
+            .with_runtime_policy(config.runtime_policy())
             .with_sandbox_snapshot_reads(config.features.sandbox_snapshot_reads)
             .with_sandbox_batched_reads(config.features.sandbox_batched_reads)
             .with_bounded_response_reads(config.features.bounded_response_reads)
@@ -153,6 +154,10 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
                     config.runtime.migration.enabled,
                 ),
         );
+    }
+    if config.features.pace_idle_agent_discovery {
+        Arc::make_mut(&mut stores.sandbox_model).agent_command_admitted =
+            Some(Arc::new(tokio::sync::Notify::new()));
     }
     Arc::make_mut(&mut stores.agent_lifecycle).global_sandbox_limit = config.global_sandbox_limit;
     Ok(Arc::new(

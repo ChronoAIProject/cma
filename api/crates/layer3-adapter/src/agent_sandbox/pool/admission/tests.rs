@@ -2,11 +2,11 @@ use super::super::{
     fixture::{prefix, Fixture},
     selection_read_tests,
     tests::{request, spec},
-    NativePoolTarget,
+    NativePoolDispatchMarker, NativePoolTarget,
 };
 use super::*;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
 
@@ -16,6 +16,11 @@ pub(in crate::agent_sandbox::pool) struct Admission {
     completions: Mutex<Vec<bool>>,
     released: Mutex<Vec<String>>,
     target_attempts: AtomicUsize,
+    audit_enabled: AtomicBool,
+    marker_enabled: AtomicBool,
+    markers: Mutex<Vec<NativePoolDispatchMarker>>,
+    reject_audit_append: AtomicBool,
+    audit_steps: Mutex<Vec<(String, String)>>,
 }
 
 impl Admission {
@@ -26,6 +31,55 @@ impl Admission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for Admission {
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        self.audit_enabled.load(Ordering::Relaxed).then(|| {
+            if self.marker_enabled.load(Ordering::Relaxed) {
+                NativePoolAuditMode::Marker
+            } else {
+                NativePoolAuditMode::Audit
+            }
+        })
+    }
+
+    async fn append_dispatch_audit(
+        &self,
+        _: &str,
+        _: &str,
+        request: &NativePoolAuditRequest,
+    ) -> Result<()> {
+        if self.reject_audit_append.load(Ordering::Relaxed) {
+            return Err(crate::AdapterError::Unavailable(
+                "fixture append unavailable".into(),
+            ));
+        }
+        assert!(!request.name.is_empty());
+        assert_eq!(request.request_digest.len(), 64);
+        if let Some(marker) = &request.marker {
+            assert_ne!(request.audit_id, marker.id);
+            self.markers.lock().unwrap().push(marker.clone());
+        }
+        self.audit_steps
+            .lock()
+            .unwrap()
+            .push(("append".into(), request.audit_id.clone()));
+        Ok(())
+    }
+
+    async fn finish_dispatch_send(&self, _: &str, _: &str, audit_id: &str, _: i64) -> Result<()> {
+        self.audit_steps
+            .lock()
+            .unwrap()
+            .push(("finished".into(), audit_id.into()));
+        Ok(())
+    }
+
+    async fn seal_dispatch_audit(&self, _: &str, _: &str, sequence: i64) -> Result<()> {
+        self.audit_steps
+            .lock()
+            .unwrap()
+            .push(("sealed".into(), sequence.to_string()));
+        Ok(())
+    }
     async fn reserve(&self, _: &NativePoolAllocation<'_>) -> Result<String> {
         if *self.blocked.lock().unwrap() {
             return Err(crate::AdapterError::Unavailable("held".into()));
@@ -62,6 +116,82 @@ impl NativePoolAdmissionFence for Admission {
     async fn retirement_closed(&self, _: &NativePoolBinding) -> Result<bool> {
         Ok(*self.blocked.lock().unwrap())
     }
+}
+
+mod markers;
+
+fn auditable_client(fixture: &Fixture, admission: &Arc<Admission>) -> AgentSandboxPools {
+    let inner = fixture.kubernetes.clone();
+    let recorded = admission.clone();
+    let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+        if matches!(*request.method(), http::Method::POST | http::Method::PATCH) {
+            let audit_id = request.headers()["audit-id"].to_str().unwrap();
+            recorded
+                .audit_steps
+                .lock()
+                .unwrap()
+                .push(("wire".into(), audit_id.into()));
+        }
+        let inner = inner.clone();
+        async move { inner.send(request).await }
+    });
+    let mut pools = AgentSandboxPools::new(
+        kube::Client::new(service, "cma-test"),
+        fixture.client.config.clone(),
+    );
+    admission.audit_enabled.store(true, Ordering::Relaxed);
+    pools.set_admission(admission.clone());
+    pools
+}
+
+#[tokio::test]
+async fn dispatch_audit_records_before_wire_and_seals_a_lost_response() {
+    let fixture = Fixture::new().await;
+    let admission = Arc::new(Admission::default());
+    let pools = auditable_client(&fixture, &admission);
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .timeout_after_write
+        .push(format!("POST {}/sandboxtemplates", prefix()));
+    pools.configure(&spec(), 0).await.unwrap();
+    let steps = admission.audit_steps.lock().unwrap();
+    assert_eq!(steps.len(), 7);
+    for mutation in steps[..6].chunks_exact(3) {
+        let id = &mutation[0].1;
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert_eq!(
+            mutation,
+            [
+                ("append".into(), id.clone()),
+                ("wire".into(), id.clone()),
+                ("finished".into(), id.clone())
+            ]
+        );
+    }
+    assert_ne!(steps[0].1, steps[3].1);
+    assert_eq!(steps[6], ("sealed".into(), "2".into()));
+    assert!(admission.released().is_empty());
+    assert!(admission.markers.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unavailable_dispatch_audit_append_never_reaches_provider() {
+    let fixture = Fixture::new().await;
+    let admission = Arc::new(Admission::default());
+    let pools = auditable_client(&fixture, &admission);
+    admission.reject_audit_append.store(true, Ordering::Relaxed);
+    assert!(pools.configure(&spec(), 0).await.is_err());
+    assert!(admission.audit_steps.lock().unwrap().is_empty());
+    assert!(admission.released().is_empty());
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
 }
 
 #[tokio::test]

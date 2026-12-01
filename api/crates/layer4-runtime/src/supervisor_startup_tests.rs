@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use layer3_adapter::desktop_ownership::wire::{
-    DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER,
+    DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
 };
 use layer3_adapter::{wire::RequestFrame, wire::ResponseFrame, RuntimeStatusRequest};
 use tokio::time::Instant;
@@ -97,6 +97,21 @@ async fn machine_disabled_starts_without_a_desktop_or_probe() {
         .unwrap();
     assert!(supervisor.desktop_process.is_none());
     assert_eq!(supervisor.desktop_state(), None);
+
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt as _;
+
+    let response = crate::link::router(supervisor)
+        .oneshot(Request::get("/ready").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({ "status": "ready", "phase": "provisioned" })
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -269,6 +284,7 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
         panic!("expected RuntimeStatus while desktop is still starting");
     };
     assert_eq!(status.sandbox_id, supervisor.config.sandbox_id);
+    assert_eq!(readyz["boot_id"], status.boot_id);
 
     let challenge = DesktopChallengeRequest {
         sandbox_id: supervisor.config.sandbox_id.clone(),
@@ -285,6 +301,10 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
     // Agent Manager acquires the durable claim after receiving a challenge.
     assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+    assert_eq!(
+        response.headers()[DESKTOP_STATE_HEADER],
+        DESKTOP_STATE_STARTING
+    );
 
     // /runtime/desktop refuses with retryable 503 + Retry-After until ready.
     let refused = tokio_tungstenite::connect_async(format!("ws://{address}/runtime/desktop"))

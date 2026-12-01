@@ -364,6 +364,33 @@ async fn control_exchange_classifies_exact_terminal_desktop_failure_only() {
 }
 
 #[tokio::test]
+async fn unavailable_readiness_response_cannot_report_a_terminal_display() {
+    let listener = listener().await;
+    let address = listener.local_addr().unwrap();
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        "http://unused.invalid",
+        uuid::Uuid::new_v4().to_string(),
+    ))
+    .unwrap();
+    let capture = captured(&transport, &format!("http://{address}")).await;
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let raw = request_text(read_request(&mut stream).await);
+        assert!(raw.starts_with("GET /readyz "));
+        stream.write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n"
+        ).await.unwrap();
+    });
+    assert!(matches!(
+        capture
+            .readiness(&transport, Some("expected-boot"), None)
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn open_fenced_revokes_after_handshake_failure_and_marks_released_only_when_acknowledged() {
     for (terminal, revoke_ok) in [(false, true), (true, true), (true, false)] {
         let listener = listener().await;

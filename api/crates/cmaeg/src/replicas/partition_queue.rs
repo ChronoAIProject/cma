@@ -124,7 +124,10 @@ impl Partitions {
                 )?,
             ];
             match self.store.batch(&writes).await {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    self.notify_discovery();
+                    return Ok(());
+                }
                 Err(Error::Busy) => continue,
                 Err(error) => return Err(error),
             }
@@ -186,8 +189,11 @@ impl Partitions {
             ];
             match self.store.batch(&writes).await {
                 Ok(_) => {
-                    self.forget(lease)?;
-                    return Ok(());
+                    let forgotten = self.forget(lease);
+                    if !head.queue.is_empty() {
+                        self.notify_discovery();
+                    }
+                    return forgotten;
                 }
                 Err(Error::Busy) => continue,
                 Err(error) => return Err(error),
@@ -207,6 +213,11 @@ impl crate::ingress::routing_store::AdmissionQueue for Partitions {
     fn index_deployment(&self) -> Option<&str> {
         Some(&self.membership.deployment)
     }
+
+    fn notify_repair(&self) {
+        Partitions::notify_repair(self);
+    }
+
     fn enqueue<'a>(
         &'a self,
         plan: &'a AdmittedPlan,

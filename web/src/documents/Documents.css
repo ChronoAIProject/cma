@@ -209,6 +209,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.document-sharing__list > .document-sharing__link > span {
+  flex-basis: 100%;
+  white-space: normal;
+}
 .document-sharing__link > input {
   flex-basis: 100%;
 }

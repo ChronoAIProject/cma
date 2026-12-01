@@ -16,6 +16,7 @@ use super::sandbox_mongo::{
 
 pub(super) mod audit;
 pub(super) mod binding;
+pub(super) mod command_review;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -77,6 +78,23 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
+impl MongoSandboxStore {
+    pub(super) fn notify_agent_command_admitted(&self) {
+        if let Some(wake) = &self.agent_command_admitted {
+            wake.notify_one();
+        }
+    }
+}
+
+pub(super) fn command_requires_review(
+    command: &AdmittedAgentCommand,
+    row: &mongodb::bson::Document,
+) -> bool {
+    !command.status.is_terminal()
+        && command.work.dispatch.is_some()
+        && reconcile_park::requires_review(row)
+}
+
 #[async_trait::async_trait]
 impl AgentCommandStore for MongoSandboxStore {
     async fn reserve_interrupting_message(
@@ -87,6 +105,12 @@ impl AgentCommandStore for MongoSandboxStore {
         let mut observation =
             crate::telemetry::work::Admission::new("reserve_interrupting_message");
         let result = interrupting_message::run(self, request).await;
+        if result
+            .as_ref()
+            .is_ok_and(|accepted| !accepted.message.status.is_terminal())
+        {
+            self.notify_agent_command_admitted();
+        }
         observation.result(&result);
         result
     }
@@ -146,6 +170,12 @@ impl AgentCommandStore for MongoSandboxStore {
                 .ok_or(CommandLedgerError::Corrupt)
         }
         .await;
+        if result
+            .as_ref()
+            .is_ok_and(|accepted| !accepted.record.status.is_terminal())
+        {
+            self.notify_agent_command_admitted();
+        }
         observation.result(&result);
         result
     }
@@ -274,6 +304,7 @@ impl AgentCommandStore for MongoSandboxStore {
                 _ => None,
             };
             let mut retries = retry::CommandAdmissionRetries::new(request.authority_deadline);
+            let mut transient_abort = false;
             while retries.next().await {
                 request.require_current_authority()?;
                 let mut session = self
@@ -294,6 +325,9 @@ impl AgentCommandStore for MongoSandboxStore {
                             abort_with_acknowledgment(&mut session)
                                 .await
                                 .map_err(|_| CommandLedgerError::Unavailable)?;
+                            tracing::info!(agent_hash = %request.admission_agent_hash(),
+                                transaction_disposition = "precommit_abort_acknowledged",
+                                "Command admission transaction refused");
                             return Err(CommandLedgerError::KnownAborted);
                         }
                         let _ = session.abort_guarded().await;
@@ -302,6 +336,11 @@ impl AgentCommandStore for MongoSandboxStore {
                     Err(ApplyError::Driver(error)) => {
                         let _ = session.abort_guarded().await;
                         if is_confirmed_body_retry(&error) {
+                            transient_abort = true;
+                            tracing::info!(agent_hash = %request.admission_agent_hash(),
+                                driver_code = super::member_write_diagnostics::driver_code(&error),
+                                transaction_disposition = "body_retry",
+                                "Command admission transaction refused");
                             continue;
                         }
                         return Err(CommandLedgerError::Unavailable);
@@ -313,18 +352,43 @@ impl AgentCommandStore for MongoSandboxStore {
                 }
                 match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(result),
-                    CommitOutcome::Retry(_) => continue,
+                    CommitOutcome::Retry(error) => {
+                        transient_abort = true;
+                        tracing::info!(agent_hash = %request.admission_agent_hash(),
+                            driver_code = super::member_write_diagnostics::driver_code(&error),
+                            transaction_disposition = "commit_retry",
+                            "Command admission transaction refused");
+                        continue;
+                    }
                     // Nothing has executed. Never acknowledge an unconfirmed
                     // reservation or discard its permanent idempotency identity.
-                    CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
+                    outcome @ (CommitOutcome::Unknown(_) | CommitOutcome::Failed(_)) => {
+                        tracing::info!(agent_hash = %request.admission_agent_hash(),
+                            transaction_disposition = if matches!(outcome, CommitOutcome::Unknown(_)) {
+                                "commit_unknown"
+                            } else {
+                                "commit_failed"
+                            },
+                            "Command admission transaction refused");
                         return Err(CommandLedgerError::Unavailable);
                     }
                 }
             }
-            Err(CommandLedgerError::Conflict)
+            Err(if transient_abort
+                && request.binding.is_none()
+                && request.envelope.continuation.is_none()
+                && matches!(request.envelope.command, layer2_core::sandbox::agent_io::AgentCommand::Message { .. })
+            {
+                CommandLedgerError::Unavailable
+            } else {
+                CommandLedgerError::Conflict
+            })
         }
         .await;
         observation.reservation(&result);
+        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+            self.notify_agent_command_admitted();
+        }
         result
     }
 
@@ -353,12 +417,20 @@ impl AgentCommandStore for MongoSandboxStore {
         row.as_ref()
             .map(|row| {
                 let command = records::read(row)?;
-                let needs_review = !command.status.is_terminal()
-                    && command.work.dispatch.is_some()
-                    && reconcile_park::requires_review(row);
+                let needs_review = command_requires_review(&command, row);
                 Ok((command, needs_review))
             })
             .transpose()
+    }
+
+    async fn command_review_page(
+        &self,
+        agent: &layer2_core::AgentId,
+        owner: &layer2_core::SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        command_review::page(self, agent, owner, after, limit).await
     }
 
     async fn response_source_matches(

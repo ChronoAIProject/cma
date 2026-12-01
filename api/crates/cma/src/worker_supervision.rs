@@ -37,6 +37,8 @@ impl Workers {
                 ("agent_stale_turn_reconciliation", false),
                 ("agent_turn_timeout", true),
                 ("native_warm_pools", false),
+                ("runtime_switch_refresh", false),
+                ("runtime_switch_activity", false),
                 #[cfg(test)]
                 ("home_backup_expiry", false),
             ]
@@ -251,6 +253,13 @@ pub(crate) async fn discover<T, E>(
     tokio::time::timeout(DISCOVERY_DEADLINE, read)
         .await
         .unwrap_or(Err(timeout_error))
+}
+
+pub(crate) fn idle_discovery_ticker() -> tokio::time::Interval {
+    let period = std::time::Duration::from_secs(5);
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    ticker
 }
 
 /// `run` must contain only cancellation-safe scheduling awaits. All effectful

@@ -103,6 +103,9 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest eg run \
   -E 'package(=cmaeg) and test(=worker_credentials::mongo::integration_tests::worker_history_cross_client_visibility_append_only_grants_and_cutover_barrier)' \
   --run-ignored only --test-threads 1
+# Exercise the startup authority read and quarantine against persisted BSON.
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=serve_storage::tests::writer_floor_quarantine_distinguishes_absence_and_preserves_corrupt_records)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(=channels::create_cleanup_tests::retirement_at_the_record_limit_preserves_tracked_worker_credentials)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
@@ -144,13 +147,15 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 # Explicit selection keeps replica delivery tests environmental in normal unit
 # runs while requiring their real authenticated Mongo execution in this gate.
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=turns::routed::recovery_tests::provider_outcome::live_scope_loss_after_provider_start_counts_one_refused_attempt)'
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::replica_tool_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::replica_legacy_tool_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::compatibility_mongo_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_relay::mongo_tests::)'
+  -E 'package(=cmaeg) and kind(lib) and (test(~turns::routed::tool_relay::mongo_tests::) or test(~turns::routed::stream_relay::mongo_tests::))'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_effects::mongo_)'
 

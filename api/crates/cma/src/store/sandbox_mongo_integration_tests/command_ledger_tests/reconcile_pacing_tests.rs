@@ -134,7 +134,7 @@ async fn publish_terminal(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            terminal,
+            &terminal,
             layer2_core::now_rfc3339(),
         )
         .await

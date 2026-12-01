@@ -40,6 +40,7 @@ export const RelayPlatformCapabilitySchema = object({
 export type RelayPlatformCapability = Output<typeof RelayPlatformCapabilitySchema>;
 export const RelayAuthoringCapabilitiesSchema = object({
   custom_durable_execution_enabled: optional(nullable(boolean)),
+  routed_custom_sync_enabled: optional(nullable(boolean)),
   response_recovery_providers: optional(nullable(array(text))),
   native_telegram_message_events_enabled: optional(nullable(boolean)),
   native_telegram_member_joins_enabled: optional(nullable(boolean)),

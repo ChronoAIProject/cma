@@ -44,6 +44,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(super::super::admin::admission::document());
     document.merge(super::admin_runtime::AdminRuntimeApi::openapi());
     document.merge(super::super::admin::spend::document());
+    document.merge(super::super::admin::runtime_switches::document());
     document.merge(super::super::account_deletion::document());
     document.merge(super::super::legal_consent::document());
     document.merge(super::super::privacy_export::document());
@@ -70,6 +71,18 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(crate::responses::document());
     document.merge(crate::agui::document());
     document.merge(crate::agent_v2::document());
+    document.merge(crate::rest::repository_connection_facts::document());
+    document
+        .extensions
+        .get_or_insert_with(Default::default)
+        .insert(
+            "x-cma-browser-repository-access-projection".into(),
+            serde_json::json!({
+                "method": "POST",
+                "path": "/auth/connections/repository-access",
+                "schema": {"$ref": "#/components/schemas/RepositoryAccessProjection"}
+            }),
+        );
     super::identity::secure_operations(&mut document);
     capacity::describe(&mut document);
     document

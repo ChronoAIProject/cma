@@ -63,7 +63,7 @@ pub(crate) fn runtime_capabilities(capabilities: AdapterCapabilities) -> Runtime
     )
 }
 
-pub(super) fn sandbox_spec(
+pub(crate) fn sandbox_spec(
     sandbox: &Sandbox,
     deployment_id: &str,
 ) -> layer3_adapter::Result<SandboxSpec> {

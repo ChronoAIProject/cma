@@ -132,6 +132,13 @@ export function operatorClient() {
         target_replicas: body.target_replicas,
         revision: body.expected_revision + 1,
       })),
+    reconcileWarmPool: vi
+      .fn<OperatorClient['admin']['reconcileWarmPool']>()
+      .mockImplementation(async (id, body) => ({
+        ...warmPool,
+        id,
+        revision: body.expected_revision,
+      })),
     listSandboxes: vi
       .fn<OperatorClient['admin']['listSandboxes']>()
       .mockResolvedValue({ items: [sandboxRow], next: null }),

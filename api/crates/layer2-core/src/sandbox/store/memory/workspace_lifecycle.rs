@@ -160,10 +160,19 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         let parent = state
             .sandboxes
             .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::NotFound)?;
+            .ok_or(SandboxStoreError::SandboxNotReady)?;
+        if parent.owner != *owner {
+            return Err(SandboxStoreError::SandboxNotReady);
+        }
+        if matches!(
+            parent.status,
+            SandboxStatus::Paused | SandboxStatus::Pausing
+        ) {
+            return Err(SandboxStoreError::WorkspaceRemovalSandboxPaused);
+        }
         if parent.lifecycle.checkpoint_capture.is_some() || parent.status == SandboxStatus::Rotating
         {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::SandboxNotReady);
         }
         if state.agents.values().any(|agent| {
             agent.workspace_id == current.id

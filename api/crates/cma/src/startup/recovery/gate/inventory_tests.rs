@@ -7,8 +7,10 @@ use axum::{
 use tokio::sync::Notify;
 use tokio::time::{advance, sleep};
 
+const AGENTS_PATH: &str = "/api/v1/agents";
 const PROVENANCE_PATH: &str = "/api/v1/agents/provenance";
 const SANDBOX_PATH: &str = "/api/v1/sandboxes";
+const AGENTS_PAGE: &str = "/api/v1/agents?limit=50";
 const PROVENANCE_PAGE: &str = "/api/v1/agents/provenance?limit=50";
 const SANDBOX_PAGE: &str = "/api/v1/sandboxes?limit=100&exclude_retired=true";
 
@@ -51,11 +53,54 @@ impl Fixture {
 }
 
 async fn assert_unavailable(response: Response, reason: &str) {
+    assert_unavailable_for(&Method::GET, response, reason).await;
+}
+
+async fn assert_unavailable_for(method: &Method, response: Response, reason: &str) {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[RETRY_AFTER], "1");
     let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["reason"], reason);
+    if *method == Method::HEAD {
+        assert!(bytes.is_empty());
+    } else {
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["reason"], reason);
+    }
+}
+
+#[test]
+fn inventory_route_matches_only_exact_inventory_get_and_head_paths() {
+    let route_for = |method: Method, uri: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        inventory::route(&request)
+    };
+    for (method, uri, expected) in [
+        (Method::GET, AGENTS_PATH, Some(AGENTS_PATH)),
+        (Method::HEAD, AGENTS_PATH, Some(AGENTS_PATH)),
+        (Method::GET, AGENTS_PAGE, Some(AGENTS_PATH)),
+        (Method::HEAD, AGENTS_PAGE, Some(AGENTS_PATH)),
+        (Method::GET, PROVENANCE_PATH, Some(PROVENANCE_PATH)),
+        (Method::HEAD, PROVENANCE_PAGE, Some(PROVENANCE_PATH)),
+        (Method::GET, SANDBOX_PATH, Some(SANDBOX_PATH)),
+        (Method::HEAD, SANDBOX_PAGE, Some(SANDBOX_PATH)),
+        (Method::POST, AGENTS_PATH, None),
+        (Method::DELETE, AGENTS_PATH, None),
+        (Method::GET, "/api/v1/agents/", None),
+        (Method::GET, "/api/v1/agents/agt_1", None),
+        (Method::HEAD, "/api/v1/agents/agt_1", None),
+        (Method::GET, "/api/v1/agents/agt_1/events", None),
+        (Method::GET, "/api/v1/agents/provenance-other", None),
+        (Method::GET, "/api/v1/agents/provenance/extra", None),
+        (Method::POST, PROVENANCE_PATH, None),
+        (Method::POST, SANDBOX_PATH, None),
+        (Method::GET, "/api/v1/sandboxes/sbx_1", None),
+    ] {
+        assert_eq!(route_for(method.clone(), uri), expected, "{method} {uri}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -66,10 +111,20 @@ async fn healthy_inventory_get_and_head_reach_headers_after_4_2_seconds() {
     };
     let fixture = Fixture::new(
         Router::new()
+            .route(AGENTS_PATH, get(slow_inventory))
             .route(PROVENANCE_PATH, get(slow_inventory))
             .route(SANDBOX_PATH, get(slow_inventory)),
     );
-    for path in [PROVENANCE_PAGE, SANDBOX_PAGE] {
+    for path in [
+        AGENTS_PATH,
+        AGENTS_PAGE,
+        PROVENANCE_PAGE,
+        SANDBOX_PATH,
+        SANDBOX_PAGE,
+        "/api/v1/sandboxes?status=retired&limit=100",
+        "/api/v1/sandboxes?limit=1&cursor=sbx_fixture",
+        "/api/v1/sandboxes?status=active&limit=1",
+    ] {
         for method in [Method::GET, Method::HEAD] {
             let started = Instant::now();
             fixture.dependency.checked(started, true);
@@ -96,21 +151,22 @@ async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_
     let lookup = layer1_public::rest::creation_outcomes::LOOKUP_PATH;
     let fixture = Fixture::new(
         Router::new()
-            .route("/api/v1/agents", any(slow))
+            .route(AGENTS_PATH, any(slow))
             .route(SANDBOX_PATH, any(slow))
             .route("/api/v1/sandboxes/{id}", get(slow))
             .route("/api/v1/agents/{id}", get(slow))
+            .route("/api/v1/agents/{id}/events", get(slow))
             .route("/api/v1/agent-lifecycle/{id}", get(slow))
             .route(lookup, any(slow))
             .route(PROVENANCE_PATH, any(slow)),
     );
     for (method, path) in [
-        (Method::GET, "/api/v1/agents"),
-        (Method::HEAD, "/api/v1/agents"),
+        (Method::GET, "/api/v1/agents/agt_1"),
+        (Method::HEAD, "/api/v1/agents/agt_1"),
         (Method::GET, "/api/v1/agents/example"),
         (Method::GET, "/api/v1/agents/provenance-other"),
         (Method::GET, "/api/v1/agent-lifecycle/example"),
-        (Method::POST, "/api/v1/agents"),
+        (Method::POST, AGENTS_PATH),
         (Method::POST, lookup),
     ] {
         let started = Instant::now();
@@ -126,6 +182,8 @@ async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_
         .await
         .unwrap();
     for (method, path) in [
+        (Method::DELETE, AGENTS_PATH),
+        (Method::GET, "/api/v1/agents/agt_1/events"),
         (Method::POST, PROVENANCE_PAGE),
         (Method::POST, SANDBOX_PATH),
         (Method::GET, "/api/v1/sandboxes/example"),
@@ -140,105 +198,124 @@ async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_
 
 #[tokio::test(start_paused = true)]
 async fn deadline_wins_at_eight_seconds_even_when_handler_is_ready() {
-    let fixture = Fixture::new(Router::new().route(
-        PROVENANCE_PATH,
-        get(|| async {
-            sleep(Duration::from_secs(8)).await;
-            StatusCode::OK
-        }),
-    ));
-    let started = Instant::now();
-    let mut response = Box::pin(fixture.request(Method::GET, PROVENANCE_PAGE));
-    assert!(futures_util::poll!(&mut response).is_pending());
-    tokio::task::yield_now().await;
-    advance(Duration::from_secs(4)).await;
-    fixture.dependency.checked(Instant::now(), true);
-    advance(Duration::from_secs(4)).await;
-    tokio::task::yield_now().await;
-    assert_eq!(fixture.gate.inventory.available_permits(), 16);
-    assert_unavailable(response.await, "deadline").await;
-    assert_eq!(started.elapsed(), Duration::from_secs(8));
+    let at_deadline = || async {
+        sleep(Duration::from_secs(8)).await;
+        StatusCode::OK
+    };
+    let fixture = Fixture::new(
+        Router::new()
+            .route(AGENTS_PATH, get(at_deadline))
+            .route(PROVENANCE_PATH, get(at_deadline)),
+    );
+    for (method, path) in [
+        (Method::GET, AGENTS_PAGE),
+        (Method::HEAD, AGENTS_PATH),
+        (Method::GET, PROVENANCE_PAGE),
+    ] {
+        let started = Instant::now();
+        fixture.dependency.checked(started, true);
+        let mut response = Box::pin(fixture.request(method.clone(), path));
+        assert!(futures_util::poll!(&mut response).is_pending());
+        tokio::task::yield_now().await;
+        advance(Duration::from_secs(4)).await;
+        fixture.dependency.checked(Instant::now(), true);
+        advance(Duration::from_secs(4)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(fixture.gate.inventory.available_permits(), 16);
+        assert_unavailable_for(&method, response.await, "deadline").await;
+        assert_eq!(started.elapsed(), Duration::from_secs(8));
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn stalled_provenance_keeps_both_slots_and_generation_custody_after_timeout() {
-    let complete = Arc::new(Notify::new());
-    let handler = complete.clone();
-    let fixture = Fixture::new(Router::new().route(
-        PROVENANCE_PATH,
-        get(move || async move {
-            handler.notified().await;
-            StatusCode::OK
-        }),
-    ));
-    let started = Instant::now();
-    let mut response = Box::pin(fixture.request(Method::GET, PROVENANCE_PAGE));
-    assert!(futures_util::poll!(&mut response).is_pending());
-    advance(Duration::from_secs(4)).await;
-    fixture.dependency.checked(Instant::now(), true);
-    assert_unavailable(response.await, "deadline").await;
-    assert_eq!(started.elapsed(), Duration::from_secs(8));
-    assert_eq!(fixture.gate.inventory.available_permits(), 15);
-    assert_eq!(fixture.gate.bounded.available_permits(), 63);
-    fixture.gate.withdraw();
-    assert!(fixture.generation.join(Instant::now()).await.is_err());
-    complete.notify_one();
-    fixture
-        .generation
-        .join(Instant::now() + Duration::from_millis(10))
-        .await
-        .unwrap();
-    assert_eq!(fixture.gate.inventory.available_permits(), 16);
-    assert_eq!(fixture.gate.bounded.available_permits(), 64);
+async fn stalled_inventory_keeps_both_slots_and_generation_custody_after_timeout() {
+    for (route, page) in [
+        (AGENTS_PATH, AGENTS_PAGE),
+        (PROVENANCE_PATH, PROVENANCE_PAGE),
+    ] {
+        let complete = Arc::new(Notify::new());
+        let handler = complete.clone();
+        let fixture = Fixture::new(Router::new().route(
+            route,
+            get(move || async move {
+                handler.notified().await;
+                StatusCode::OK
+            }),
+        ));
+        let started = Instant::now();
+        let mut response = Box::pin(fixture.request(Method::GET, page));
+        assert!(futures_util::poll!(&mut response).is_pending());
+        advance(Duration::from_secs(4)).await;
+        fixture.dependency.checked(Instant::now(), true);
+        assert_unavailable(response.await, "deadline").await;
+        assert_eq!(started.elapsed(), Duration::from_secs(8));
+        assert_eq!(fixture.gate.inventory.available_permits(), 15);
+        assert_eq!(fixture.gate.bounded.available_permits(), 63);
+        fixture.gate.withdraw();
+        assert!(fixture.generation.join(Instant::now()).await.is_err());
+        complete.notify_one();
+        fixture
+            .generation
+            .join(Instant::now() + Duration::from_millis(10))
+            .await
+            .unwrap();
+        assert_eq!(fixture.gate.inventory.available_permits(), 16);
+        assert_eq!(fixture.gate.bounded.available_permits(), 64);
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn extended_wait_refuses_loss_expiry_drain_and_a_healthy_successor() {
-    for reason in ["store", "expiry", "draining", "startup"] {
-        let fixture = Fixture::new(Router::new().route(
-            PROVENANCE_PATH,
-            get(|| async {
-                sleep(Duration::from_secs(7)).await;
-                StatusCode::OK
-            }),
-        ));
-        let mut response = Box::pin(fixture.request(Method::GET, PROVENANCE_PAGE));
-        assert!(futures_util::poll!(&mut response).is_pending());
-        advance(Duration::from_secs(2)).await;
-        assert!(futures_util::poll!(&mut response).is_pending());
-        let mut limit = Duration::from_millis(100);
-        let expected = match reason {
-            "store" => {
-                fixture.dependency.connectivity_lost();
-                "store"
-            }
-            "expiry" => {
-                limit = Duration::from_secs(3);
-                "store"
-            }
-            "draining" => {
-                fixture.gate.close();
-                "draining"
-            }
-            _ => {
-                fixture.gate.withdraw();
-                let successor = Generation::new(
-                    Router::new().route(PROVENANCE_PATH, get(|| async { StatusCode::OK })),
-                    None,
-                    None,
-                    Some(fixture.dependency.clone()),
-                );
-                assert!(fixture.gate.publish(successor));
-                assert_eq!(
-                    fixture.request(Method::GET, PROVENANCE_PAGE).await.status(),
+    for (route, page) in [
+        (AGENTS_PATH, AGENTS_PAGE),
+        (PROVENANCE_PATH, PROVENANCE_PAGE),
+    ] {
+        for reason in ["store", "expiry", "draining", "startup"] {
+            let fixture = Fixture::new(Router::new().route(
+                route,
+                get(|| async {
+                    sleep(Duration::from_secs(7)).await;
                     StatusCode::OK
-                );
-                "startup"
-            }
-        };
-        let changed = Instant::now();
-        assert_unavailable(response.await, expected).await;
-        assert!(changed.elapsed() <= limit);
+                }),
+            ));
+            let mut response = Box::pin(fixture.request(Method::GET, page));
+            assert!(futures_util::poll!(&mut response).is_pending());
+            advance(Duration::from_secs(2)).await;
+            assert!(futures_util::poll!(&mut response).is_pending());
+            let mut limit = Duration::from_millis(100);
+            let expected = match reason {
+                "store" => {
+                    fixture.dependency.connectivity_lost();
+                    "store"
+                }
+                "expiry" => {
+                    limit = Duration::from_secs(3);
+                    "store"
+                }
+                "draining" => {
+                    fixture.gate.close();
+                    "draining"
+                }
+                _ => {
+                    fixture.gate.withdraw();
+                    let successor = Generation::new(
+                        Router::new().route(route, get(|| async { StatusCode::OK })),
+                        None,
+                        None,
+                        Some(fixture.dependency.clone()),
+                    );
+                    assert!(fixture.gate.publish(successor));
+                    assert_eq!(
+                        fixture.request(Method::GET, page).await.status(),
+                        StatusCode::OK
+                    );
+                    "startup"
+                }
+            };
+            let changed = Instant::now();
+            assert_unavailable(response.await, expected).await;
+            assert!(changed.elapsed() <= limit);
+        }
     }
 }
 
@@ -258,11 +335,15 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
     });
     let fixture = Fixture::new(
         Router::new()
+            .route(
+                AGENTS_PATH,
+                held_inventory.clone().post(|| async { StatusCode::OK }),
+            )
             .route(PROVENANCE_PATH, held_inventory.clone())
             .route(SANDBOX_PATH, held_inventory)
-            .route("/api/v1/agents", get(|| async { StatusCode::OK })),
+            .route("/api/v1/agents/{id}", get(|| async { StatusCode::OK })),
     );
-    let mut responses: Vec<_> = [PROVENANCE_PAGE, SANDBOX_PAGE]
+    let mut responses: Vec<_> = [AGENTS_PAGE, PROVENANCE_PAGE, SANDBOX_PAGE]
         .into_iter()
         .cycle()
         .take(inventory::REQUEST_LIMIT)
@@ -279,19 +360,25 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
     drop(responses);
     assert_eq!(fixture.gate.inventory.available_permits(), 0);
     assert_eq!(fixture.gate.bounded.available_permits(), 48);
-    assert_unavailable(
-        fixture.request(Method::GET, PROVENANCE_PAGE).await,
-        "capacity",
-    )
-    .await;
-    assert_unavailable(fixture.request(Method::GET, SANDBOX_PAGE).await, "capacity").await;
-    assert_eq!(
-        fixture
-            .request(Method::GET, "/api/v1/agents")
-            .await
-            .status(),
-        StatusCode::OK
-    );
+    for (method, path) in [
+        (Method::GET, AGENTS_PAGE),
+        (Method::HEAD, AGENTS_PATH),
+        (Method::GET, PROVENANCE_PAGE),
+        (Method::GET, SANDBOX_PAGE),
+    ] {
+        assert_unavailable_for(
+            &method,
+            fixture.request(method.clone(), path).await,
+            "capacity",
+        )
+        .await;
+    }
+    for (method, path) in [
+        (Method::POST, AGENTS_PATH),
+        (Method::GET, "/api/v1/agents/agt_1"),
+    ] {
+        assert_eq!(fixture.request(method, path).await.status(), StatusCode::OK);
+    }
     fixture.gate.withdraw();
     assert!(fixture.generation.join(Instant::now()).await.is_err());
     complete.notify_waiters();

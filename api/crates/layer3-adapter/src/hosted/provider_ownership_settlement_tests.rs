@@ -45,6 +45,7 @@ async fn response(
         assert!(request.contains("/manager-ownership/revoke"));
         count.fetch_add(1, Ordering::SeqCst);
         stream.write_all(&bytes).await.unwrap();
+        stream.shutdown().await.unwrap();
     });
     (receiver, calls, server)
 }
@@ -118,7 +119,7 @@ async fn connection_refusal_and_deadline_recover_on_the_same_receiver() {
 }
 
 #[tokio::test]
-async fn unclassified_reply_loss_remains_fatal() {
+async fn connection_closed_without_reply_is_transient() {
     let authority = TestAuthority::new(3);
     let (receiver, calls, server) = response(vec![], &authority).await;
     let outcome = ReceiverSettlementWatch::default();
@@ -126,9 +127,9 @@ async fn unclassified_reply_loss_remains_fatal() {
         receiver
             .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
             .await,
-        Err(Failure::Unclassified)
+        Err(Failure::Unavailable)
     );
-    assert_eq!(outcome.terminal(), Some(Failure::Unclassified));
+    assert!(outcome.terminal().is_none());
     server.await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

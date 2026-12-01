@@ -7,6 +7,56 @@ pub(in super::super) struct RetirementProbePause {
 }
 
 impl NativeBackend {
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn observe_terminating(
+        &self,
+        sandbox: &Sandbox,
+    ) {
+        let binding = sandbox.runtime.as_ref().unwrap();
+        let mut row = self.row.lock().await;
+        assert!(row.is_none());
+        *row = Some(Row {
+            request: ProviderSandboxRequest {
+                image: layer3_adapter::provider::ProviderImage {
+                    uri: binding.runtime_version.clone(),
+                },
+                entrypoint: Vec::new(),
+                env: Default::default(),
+                resource_limits: Default::default(),
+                timeout: None,
+                metadata: Default::default(),
+                volumes: Vec::new(),
+                funded_until: None,
+            },
+            pod: None,
+            observation: RuntimeObservation {
+                sandbox_id: sandbox.id.to_string(),
+                generation: binding.provision_generation.unwrap(),
+                handle: RuntimeHandle::new(&binding.runtime_id),
+                image_sha256: "a".repeat(43),
+                spec_fingerprint: "b".repeat(43),
+                runtime_contract: "fixture".into(),
+                lifecycle: layer3_adapter::RuntimeLifecycle {
+                    state: "terminating".into(),
+                    reason: None,
+                },
+            },
+        });
+    }
+
+    pub(super) fn retirement_preflight(
+        &self,
+        request: &RequestFrame,
+    ) -> layer3_adapter::Result<()> {
+        if matches!(request, RequestFrame::RuntimeStatus(_))
+            && self.fail_retirement_status_preflight.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "runtime assignment retired during inspection".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn retirement_exchange(
         &self,
         handle: &RuntimeHandle,
@@ -34,7 +84,7 @@ impl NativeBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         owner: &layer3_adapter::owner_protocol::TransportOwner,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RetirementPod>> {
+    ) -> layer3_adapter::Result<layer3_adapter::RetirementReceiverProbe> {
         let receiver = layer3_adapter::receiver_failure::RetirementReceiver {
             runtime: handle.clone(),
             owner: owner.clone(),
@@ -44,10 +94,15 @@ impl NativeBackend {
                 restart_count: None,
             },
         };
-        Ok(self
+        use layer3_adapter::RetirementReceiverProbe;
+        if self
             .challenge_retirement_fixture(handle, request, &receiver)
             .await?
-            .then_some(receiver.pod))
+        {
+            Ok(RetirementReceiverProbe::Unreachable(receiver.pod))
+        } else {
+            Ok(RetirementReceiverProbe::Reachable(receiver.pod))
+        }
     }
 
     pub(super) fn check_retirement_fixture_pod(

@@ -124,7 +124,7 @@ async fn revived_worker_delivers_each_queued_message_once_then_publishes_active(
             &agent.id,
             dispatched.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             rfc3339_at(queue_at + Duration::from_secs(1)),
         )
         .await

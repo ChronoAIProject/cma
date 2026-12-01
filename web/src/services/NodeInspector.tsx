@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ConfigurationSections,
   OpenProducerConfiguration,
@@ -10,20 +10,31 @@ import { ChannelToolsets } from './ChannelToolsets';
 import type { Channel } from './ChannelEditor';
 import { ChannelEndpoints } from './ChannelEndpoints';
 import { Modal } from '../ui/Modal';
+import { AdmissionSummary } from './channelForm/AdmissionSummary';
+import { isMessageSource } from './channelForm/SourceAdmissionFields';
 import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import {
-  admissionSummary,
   channelNodes,
   consumerConfig,
   list,
   object,
   platformName,
+  producerScope,
   routing,
   selectionKey,
   text,
   words,
   type ChannelSelection,
 } from './channelTopology';
+
+// Match the breakpoint that switches configuration navigation to a row.
+const horizontalNavigationQuery = '(max-width: 720px)';
+const horizontalNavigation = () => window.matchMedia(horizontalNavigationQuery).matches;
+const subscribeHorizontalNavigation = (notify: () => void) => {
+  const query = window.matchMedia(horizontalNavigationQuery);
+  query.addEventListener('change', notify);
+  return () => query.removeEventListener('change', notify);
+};
 
 type Fact = readonly [string, ReactNode];
 function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -54,13 +65,8 @@ function ProducerFacts({ channel, index }: { readonly channel: Channel; readonly
           : source.type === 'whatsapp'
             ? { whatsapp_webhook_url: channel.endpoints.whatsapp_webhook_url }
             : { nyxid_callback_url: channel.endpoints.nyxid_callback_url };
-  const admission = object(source.admission);
-  const facts: Fact[] = [
-    [
-      'Access policy',
-      source.type === 'custom' ? words(object(source.auth).type) : admissionSummary(admission),
-    ],
-  ];
+  const facts: Fact[] = [];
+  if (source.type === 'custom') facts.push(['Access policy', words(object(source.auth).type)]);
   if (source.type === 'discord') {
     facts.push(['Connection', 'Direct Discord bot']);
     if (channel.native_discord_activation)
@@ -97,17 +103,17 @@ function ProducerFacts({ channel, index }: { readonly channel: Channel; readonly
     );
   if (source.bot_username) facts.push(['Bot username', text(source.bot_username)]);
   if (source.bot_id) facts.push(['Bot identity', text(source.bot_id)]);
-  if (admission.type === 'allowlist')
-    facts.push(['Allowed senders', readableList(admission.sender_ids)]);
-  if (admission.type === 'scoped')
-    facts.push(
-      ['Sender rule', words(object(admission.senders).type)],
-      ['Chat rule', words(object(admission.chats).type)],
-      ['Group rule', words(admission.groups)],
-    );
   return (
     <>
-      <Facts facts={facts} />
+      {isMessageSource(source.type) ? (
+        <AdmissionSummary
+          key={producerScope(channel, index)}
+          admission={source.admission}
+          version={channel.version}
+          connected={source.type === 'telegram' && Boolean(channel.definition.connection_ref)}
+        />
+      ) : null}
+      {facts.length ? <Facts facts={facts} /> : null}
       {source.type !== 'discord' ? <ChannelEndpoints endpoints={endpoints} /> : null}
     </>
   );
@@ -174,6 +180,11 @@ export function NodeInspector({
   const panel = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const navButtons = useRef(new Map<string, HTMLButtonElement>());
+  const horizontal = useSyncExternalStore(
+    subscribeHorizontalNavigation,
+    horizontalNavigation,
+    () => false,
+  );
   const { sections: settings, register } = useConfigurationSections();
   const [activeSection, setActiveSection] = useState(`${id}-${initialSection}`);
   const requestedSection = useRef<string | undefined>(`${id}-${initialSection}`);
@@ -237,7 +248,8 @@ export function NodeInspector({
     containerRef: navRef,
     itemsRef: navButtons,
     activeKey: activeSection,
-    enabled: open,
+    // Observing the desktop sidebar participates in unrelated layout deliveries.
+    enabled: open && horizontal,
     layoutKey: navigationIds,
   });
   useEffect(() => {

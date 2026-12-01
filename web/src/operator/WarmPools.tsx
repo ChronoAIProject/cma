@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WarmPoolList, WarmPoolView } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { focusLostToDocument } from '../ui/focus';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
@@ -11,20 +12,44 @@ import { WarmPoolCreate } from './WarmPoolCreate';
 import { WarmPoolRuntime } from './WarmPoolRuntime';
 import './WarmPools.css';
 
+function isCurrentRuntimePool(list: WarmPoolList, pool: WarmPoolView): boolean {
+  const image = pool.machine === true ? list.machine_image : list.default_image;
+  return pool.current_runtime ?? (pool.image === image && !pool.retirement_status);
+}
+
+function warmPoolRefreshSummary(list: WarmPoolList): string {
+  const active = list.items.filter((pool) => isCurrentRuntimePool(list, pool)).length;
+  const previous = list.items.length - active;
+  return list.available
+    ? `Warm pools updated (${active} active, ${previous} previous).`
+    : `Warm pools updated (${active} active, ${previous} previous; capacity unavailable).`;
+}
+
 export function WarmPools({ client }: { readonly client: OperatorClient }) {
   const [data, setData] = useState<WarmPoolList>();
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(true);
   const [reload, setReload] = useState(0);
+  const [refreshStatus, setRefreshStatus] = useState('');
   const mutation = useRef(0);
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const explicitRefresh = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
     const before = mutation.current;
     client.admin.listWarmPools({ signal: controller.signal }).then(
       (value) => {
         if (!controller.signal.aborted) {
-          if (before === mutation.current) setData(value);
-          else setReload((value) => value + 1);
+          if (before === mutation.current) {
+            setData(value);
+            if (explicitRefresh.current) {
+              explicitRefresh.current = false;
+              setRefreshStatus(warmPoolRefreshSummary(value));
+            }
+          } else {
+            setReload((value) => value + 1);
+          }
           setFailure(undefined);
           setBusy(false);
         }
@@ -32,12 +57,23 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
       (error: unknown) => {
         if (!controller.signal.aborted) {
           setFailure(operatorFailure(error));
+          if (explicitRefresh.current) {
+            explicitRefresh.current = false;
+            setRefreshStatus('Warm pools refresh failed.');
+          }
           setBusy(false);
         }
       },
     );
     return () => controller.abort();
   }, [client, reload]);
+  useLayoutEffect(() => {
+    if (busy || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (focusLostToDocument()) {
+      refreshButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') setReload((value) => value + 1);
@@ -55,7 +91,6 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
               ? current.items.map((item) =>
                   item.id === pool.id
                     ? {
-                        ...item,
                         ...pool,
                         current_runtime: pool.current_runtime ?? item.current_runtime,
                       }
@@ -75,9 +110,15 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
           </p>
         </div>
         <Button
+          ref={refreshButtonRef}
           disabled={busy}
           icon={<IconRefreshOutline16 />}
           onClick={() => {
+            if (document.activeElement === refreshButtonRef.current) {
+              restoreFocus.current = true;
+            }
+            explicitRefresh.current = true;
+            setRefreshStatus('Refreshing warm pools…');
             setBusy(true);
             setReload((value) => value + 1);
           }}
@@ -85,6 +126,9 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
           Refresh pools
         </Button>
       </header>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {refreshStatus}
+      </p>
       <FailureNotice failure={failure} />
       {/* A refresh keeps the tables in place; only a first read reserves their rows. */}
       {busy && data === undefined ? <SkeletonRows label="Loading warm pools" /> : null}

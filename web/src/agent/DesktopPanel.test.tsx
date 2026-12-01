@@ -91,6 +91,46 @@ it('attaches the prepared stream once with input disabled, then reconnects norma
   view.unmount();
 });
 
+it('waits for readiness after a prepared socket is refused', async () => {
+  vi.useFakeTimers();
+  stubDesktopSockets();
+  const preparation = { context: {}, owner: 'alice' };
+  prepareDesktop(preparation.context, 'agt_starting', preparation.owner)?.handoff();
+  desktopSocket().fail();
+
+  const sdk = createClient({ baseUrl: 'https://fixture.invalid' });
+  const discover = vi
+    .spyOn(sdk.agents, 'desktop')
+    .mockRejectedValueOnce(
+      new ApiError(503, 'Display starting', 'desktop_starting', undefined, 1_000),
+    )
+    .mockResolvedValue({ websocket_url: '/api/v1/agents/agt_starting/desktop/ws' });
+  const view = render(
+    <CmaClientProvider client={agentClient({ resourceViews: sdk })}>
+      <DesktopPanel
+        runtimeReady
+        agentId="agt_starting"
+        running={false}
+        onClose={vi.fn()}
+        preparation={preparation}
+      />
+    </CmaClientProvider>,
+  );
+
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(discover).toHaveBeenCalledTimes(1);
+  expect(connections).toHaveLength(0);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(discover).toHaveBeenCalledTimes(2);
+  expect(connections).toHaveLength(1);
+  expect(connectionAt(0).url).toContain('/agents/agt_starting/desktop/ws');
+  act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.getByRole('status')).toHaveTextContent('Connected');
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 function connectionAt(index: number): Connection {
   const connection = connections[index];
   if (!connection) throw new Error(`Missing desktop connection ${index}`);
