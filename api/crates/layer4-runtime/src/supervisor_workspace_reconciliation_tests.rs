@@ -1,11 +1,12 @@
 use axum::http::StatusCode;
 use layer3_adapter::wire::v4::{
-    MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchResponse,
-    INITIALIZE_WORKSPACE_PATH, REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+    CredentialPlan, MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchPayload,
+    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, INITIALIZE_WORKSPACE_PATH,
+    REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use super::workspace_removal_tests::{error_code, WorkspaceFixture};
 use crate::config::RuntimeConfig;
@@ -16,12 +17,12 @@ use crate::writer_fence::SupervisorBoundary;
 async fn provision(name: &str) -> WorkspaceFixture {
     let fixture = WorkspaceFixture::new(name, SupervisorBoundary::default()).await;
     fixture.bootstrap().await;
-    fixture.initialize(2, 'b', "target-id", "target").await;
+    fixture.initialize(2, 'b', "target_id", "target").await;
     fixture
 }
 
 fn old_removal() -> WorkspaceRemoveRequest {
-    WorkspaceRemoveRequest::new("workspace:target-id:remove:v1", "target-id", "target")
+    WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target")
 }
 
 fn begin(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
@@ -40,27 +41,43 @@ fn begin(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
     .unwrap()
 }
 
-fn tombstone(fixture: &WorkspaceFixture, incarnation: &str, path: &std::path::Path) -> Value {
-    json!({"home_identity": fixture.config.home_identity, "incarnation_id":incarnation, "path":path})
+fn tombstone(
+    fixture: &WorkspaceFixture,
+    incarnation: &str,
+    path: &Path,
+) -> RetainedDirectoryTombstone {
+    RetainedDirectoryTombstone {
+        home_identity: fixture.config.home_identity.clone().unwrap(),
+        incarnation_id: incarnation.into(),
+        path: path.to_str().unwrap().into(),
+    }
 }
 
 fn restore_request(
     fixture: &WorkspaceFixture,
     fence: u64,
     key: char,
-    tombstones: Vec<Value>,
+    tombstones: Vec<RetainedDirectoryTombstone>,
 ) -> Value {
-    fixture.request(
-        fence,
-        None,
-        json!({
-            "rt_op_id":key.to_string().repeat(64), "credential":{"value":"fixture-only","custody_generation":1},
-            "pending_dir_tombstones":tombstones, "agents":[]
-        }),
-    )
+    let payload = RestoreAndReopenBatchPayload {
+        rt_op_id: key.to_string().repeat(64),
+        credential: CredentialPlan {
+            value: "fixture-only".into(),
+            custody_generation: Some(1),
+            github_route: None,
+        },
+        pending_dir_tombstones: tombstones,
+        agents: Vec::new(),
+    };
+    fixture.request(fence, None, serde_json::to_value(payload).unwrap())
 }
 
-async fn restore(fixture: &WorkspaceFixture, fence: u64, key: char, tombstones: Vec<Value>) {
+async fn restore(
+    fixture: &WorkspaceFixture,
+    fence: u64,
+    key: char,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+) {
     let response: RestoreAndReopenBatchResponse = fixture
         .receipt(
             RESTORE_AND_REOPEN_BATCH_PATH,
@@ -104,14 +121,14 @@ async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_ca
         &fixture,
         4,
         'd',
-        vec![tombstone(&fixture, "target-id", &target)],
+        vec![tombstone(&fixture, "target_id", &target)],
     )
     .await;
     assert!(!target.exists());
     let (status, body) = fixture
         .post(
             INITIALIZE_WORKSPACE_PATH,
-            fixture.initialize_request(2, 'b', "target-id", "target"),
+            fixture.initialize_request(2, 'b', "target_id", "target"),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -133,7 +150,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
     let first: RemoveWorkspaceResponse = fixture
         .receipt(REMOVE_WORKSPACE_PATH, removal.clone())
         .await;
-    fixture.initialize(3, 'd', "successor-id", "target").await;
+    fixture.initialize(3, 'd', "successor_id", "target").await;
     let target = fixture.config.home.join("target");
     std::fs::write(target.join("successor"), b"never delete").unwrap();
 
@@ -143,7 +160,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
         &fixture,
         4,
         'e',
-        vec![tombstone(&fixture, "target-id", &target)],
+        vec![tombstone(&fixture, "target_id", &target)],
     )
     .await;
     assert_eq!(
@@ -152,7 +169,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
     );
     assert_eq!(
         std::fs::read_to_string(target.join(".git/info/cma-workspace-id")).unwrap(),
-        "successor-id"
+        "successor_id"
     );
 }
 
@@ -241,10 +258,10 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
         let mut fixture =
             WorkspaceFixture::new("reconcile-active-agent", SupervisorBoundary::default()).await;
         fixture.bootstrap().await;
-        let target = fixture.initialize(2, 'b', "target-id", "target").await;
+        let target = fixture.initialize(2, 'b', "target_id", "target").await;
         fixture.open(3, 'c', &target, "agent-target").await;
         let path = fixture.config.home.join("target");
-        let markers = vec![tombstone(&fixture, "target-id", &path)];
+        let markers = vec![tombstone(&fixture, "target_id", &path)];
 
         if restart {
             // An absent in-memory bridge does not settle the durable slot.
@@ -260,7 +277,7 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
             assert!(fixture.supervisor().bridge("agent-target").await.is_none());
             let error = fixture
                 .supervisor()
-                .ensure_historical_workspace_removal_idle("target-id", "target")
+                .ensure_historical_workspace_removal_idle("target_id", "target")
                 .await
                 .unwrap_err();
             assert_eq!(error.code, "workspace_agent_open");
@@ -337,7 +354,7 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
                     .unwrap();
             }
             "staged" => {
-                std::fs::create_dir_all(config.home.join(".cma/preparing/target-id")).unwrap()
+                std::fs::create_dir_all(config.home.join(".cma/preparing/target_id")).unwrap()
             }
             "quarantine-link" => {
                 std::fs::create_dir_all(config.home.join(".cma")).unwrap();
@@ -347,15 +364,21 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
         }
         if matches!(mode, "staged" | "quarantine-link") {
             assert!(matches!(begin(config), WorkspaceBegin::New(_)));
-            fixture.supervisor().recover_journals().await.unwrap();
-            let WorkspaceBegin::Failed(error) = begin(config) else {
-                panic!("{mode} must settle the exact historical removal as refused");
-            };
+            let error = fixture.supervisor().recover_journals().await.unwrap_err();
+            assert_eq!(error.code, "workspace_cleanup_unconfirmed");
+            assert!(error.retryable && matches!(begin(config), WorkspaceBegin::Started(_)));
             let expected = match mode {
                 "staged" => "workspace_incarnation_ambiguous",
                 _ => "workspace_removal_path_unsafe",
             };
-            assert_eq!(error.code, expected);
+            let cause = crate::workspace_removal_paths::inspect_location(
+                &config.home,
+                "target_id",
+                "target",
+            )
+            .unwrap_err();
+            assert_eq!(cause.code, expected);
+            assert_eq!(error.detail, cause.detail);
             assert_eq!(std::fs::read(&target_sentinel).unwrap(), b"original target");
         } else {
             let (status, body) = fixture
@@ -374,32 +397,35 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home() {
-    let original = WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
-    original.bootstrap().await;
-    let target = original.initialize(2, 'b', "target-id", "target").await;
-    original.open(3, 'c', &target, "agent-target").await;
-    original.stop(4, 'd', &target, "agent-target").await;
-    let source = &original.config;
+    let mut replacement =
+        WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
+    replacement.bootstrap().await;
+    let target = replacement.initialize(2, 'b', "target_id", "target").await;
+    replacement.open(3, 'c', &target, "agent-target").await;
+    replacement.stop(4, 'd', &target, "agent-target").await;
+    let original_boot = replacement.supervisor().boot_id().to_owned();
+    let source = replacement.config.clone();
     let retained = source.home.join("retained-sibling");
     std::fs::create_dir(&retained).unwrap();
     std::fs::write(retained.join("history"), b"retain me").unwrap();
     let archive =
         crate::checkpoint_archive::seal(&source.home, &source.checkpoint_root, &[]).unwrap();
-    let _: RemoveWorkspaceResponse = original
+    let _: RemoveWorkspaceResponse = replacement
         .receipt(
             REMOVE_WORKSPACE_PATH,
-            original.removal(5, 'e', &["agent-target"]),
+            replacement.removal(5, 'e', &["agent-target"]),
         )
         .await;
 
-    let replacement =
-        WorkspaceFixture::at_generation("reconcile-replacement", 2, SupervisorBoundary::default())
-            .await;
-    replacement.bootstrap().await;
-    let config = &replacement.config;
-    let unpacked = config.checkpoint_root.join("captured-home");
+    // The retained Slot and Git records refer to the original absolute Home path.
+    let unpacked = source.checkpoint_root.join("captured-home");
     crate::checkpoint_archive::extract(&archive.path, &archive.sha256, &source.home, &unpacked)
         .unwrap();
+    replacement.replace_without_old_journal().await;
+    replacement.bootstrap().await;
+    let config = &replacement.config;
+    assert_eq!(config.home, source.home);
+    assert_ne!(config.state_root, source.state_root);
     for path in ["target", "retained-sibling", ".cma/agents/agent-target"] {
         let destination = config.home.join(path);
         std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -409,17 +435,14 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
     let agent_home = config.agent_home("agent-target");
     assert!(target.exists());
     assert!(agent_home.exists());
-    assert_ne!(
-        replacement.supervisor().boot_id(),
-        original.supervisor().boot_id()
-    );
+    assert_ne!(replacement.supervisor().boot_id(), original_boot);
     assert_eq!(config.generation, source.generation + 1);
     restore(
         &replacement,
         2,
         'b',
         vec![
-            tombstone(&replacement, "target-id", &target),
+            tombstone(&replacement, "target_id", &target),
             tombstone(&replacement, "agent-target", &agent_home),
         ],
     )

@@ -433,15 +433,6 @@ fn is_write_conflict(error: &mongodb::error::Error) -> bool {
     }
 }
 
-pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
-    match resource {
-        LifecycleResource::Sandbox => super::super::sandbox_mongo::SANDBOXES,
-        LifecycleResource::Workspace => super::super::sandbox_mongo::WORKSPACES,
-        LifecycleResource::Agent => super::super::sandbox_mongo::AGENTS,
-        LifecycleResource::Outbox => "outbox_debts",
-    }
-}
-
 pub(super) fn lifecycle_set_filter<'a>(
     resource: LifecycleResource,
     claims: impl Iterator<Item = &'a LifecycleLeaseClaim>,

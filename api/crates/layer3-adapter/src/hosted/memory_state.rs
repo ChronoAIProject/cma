@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
-use super::{InMemoryHostedBackend, MemoryRuntime};
+use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
     BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
-    RotateCredentialRequest,
+    ReopenAgent, RotateCredentialRequest,
 };
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
@@ -194,6 +195,22 @@ impl InMemoryHostedBackend {
             .unwrap_or_default()
     }
 
+    /// Record subsequent restore and workspace initialization requests in backend entry order.
+    /// Restore requests contain credentials and should only be recorded in tests.
+    #[doc(hidden)]
+    pub fn record_workspace_recovery_requests(&self) {
+        self.workspace_recovery_requests
+            .get_or_init(WorkspaceRecoveryRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn workspace_recovery_requests(&self) -> Vec<(RuntimeHandle, HostedMutation)> {
+        self.workspace_recovery_requests
+            .get()
+            .map(|requests| requests.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
     /// Suppress delivery once when this runtime successfully applies the mutation.
     #[doc(hidden)]
     pub fn lose_next_lifecycle_response(&self, handle: &RuntimeHandle, rt_op_id: &str) {
@@ -274,10 +291,17 @@ pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
 
 pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
     if let Some(authority) = crate::owner_protocol::current_authority() {
-        if slot.is_some_and(|slot| authority.owner().agent_id != slot.as_str()) {
+        if slot.is_none_or(|slot| authority.owner().agent_id != slot.as_str()) {
             return Err(AdapterError::AccessRevoked);
         }
         authority.check().await?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_current_authority() -> crate::Result<()> {
+    if crate::owner_protocol::current_authority().is_some_and(|authority| !authority.is_current()) {
+        return Err(AdapterError::AccessRevoked);
     }
     Ok(())
 }
@@ -322,6 +346,44 @@ pub(super) fn safe_identity(value: &str) -> bool {
     value.len() <= 64 && !value.starts_with('.') && safe_name(value)
 }
 
+pub(super) fn validate_reopen_batch(
+    runtime: &MemoryRuntime,
+    agents: &[ReopenAgent],
+) -> crate::Result<()> {
+    const MAX_AGENT_SLOTS: usize = 16;
+    if agents.len() > MAX_AGENT_SLOTS {
+        return Err(AdapterError::Rejected(
+            "retained batch exceeds the runtime slot limit".into(),
+        ));
+    }
+    let mut slots = BTreeSet::new();
+    let home = Path::new(runtime_home(runtime));
+    for agent in agents {
+        let valid_worktree = Path::new(&agent.cwd)
+            .strip_prefix(home)
+            .is_ok_and(|relative| {
+                let parts: Vec<_> = relative
+                    .iter()
+                    .filter_map(std::ffi::OsStr::to_str)
+                    .collect();
+                matches!(parts.as_slice(), [workspace, ".worktrees", name]
+                if safe_identity(workspace) && safe_identity(name))
+            });
+        if !safe_identity(agent.agent_id.as_str())
+            || !slots.insert(&agent.agent_id)
+            || agent.conversation_id.0.is_empty()
+            || Path::new(&agent.home)
+                != Path::new(&super::process::expected_home(runtime, &agent.agent_id))
+            || !valid_worktree
+        {
+            return Err(AdapterError::Rejected(
+                "invalid or duplicated retained agent identity".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
@@ -338,13 +400,6 @@ pub(super) fn fingerprint(value: &impl Serialize) -> crate::Result<String> {
 pub(super) fn digest(bytes: &[u8]) -> String {
     let bytes = Sha256::digest(bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-pub(super) fn channel(conversation_id: Option<String>) -> crate::ConversationChannel {
-    crate::ConversationChannel {
-        input: crate::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
-        conversation_id,
-    }
 }
 
 pub(super) fn inspect(
@@ -413,57 +468,4 @@ pub(super) fn runtime_identity(
         home_identity,
         boot_id: runtime.boot_id.clone(),
     })
-}
-
-#[cfg(test)]
-mod attachment_tests {
-    use super::super::lifecycle_tests;
-    use crate::{AdapterError, SandboxAdapter};
-    use tokio::sync::mpsc;
-
-    #[tokio::test]
-    async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
-        let (adapter, backend, handle, receiver) = lifecycle_tests::fixture().await;
-        adapter
-            .bootstrap_runtime(
-                &handle,
-                &lifecycle_tests::bootstrap_request(&receiver, "fixture-attach"),
-            )
-            .await
-            .unwrap();
-        let (opened, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "first").await;
-        let (sibling, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "sibling").await;
-        let (updates, _receiver) = mpsc::channel(1);
-        let conversation_id = opened.conversation_id.0.as_ref();
-        let attach = |working_directory| {
-            crate::AgentOpenRequest::new(
-                "fixture-attach-first",
-                crate::RuntimeOptions {
-                    working_directory,
-                    home_directory: opened.home.clone(),
-                    slot: opened.agent_id.clone(),
-                    ..Default::default()
-                },
-                Some(conversation_id.to_owned()),
-            )
-        };
-        assert!(matches!(
-            adapter
-                .reconnect_agent(
-                    &handle,
-                    2,
-                    &attach(sibling.cwd),
-                    conversation_id,
-                    updates.clone()
-                )
-                .await,
-            Err(AdapterError::Rejected(_))
-        ));
-        let channel = adapter
-            .reconnect_agent(&handle, 2, &attach(opened.cwd), conversation_id, updates)
-            .await
-            .unwrap();
-        assert_eq!(channel.conversation_id.as_deref(), Some(conversation_id));
-        assert_eq!(backend.snapshot(&handle).await.unwrap().agents.len(), 2);
-    }
 }

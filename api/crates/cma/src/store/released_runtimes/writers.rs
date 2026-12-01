@@ -22,7 +22,7 @@ pub(crate) struct BootWriter {
 pub(crate) struct ResolverLease {
     pub(crate) lane: ReleasedLane,
     holder: String,
-    epoch: String,
+    generation: i64,
 }
 
 #[derive(Deserialize)]
@@ -168,12 +168,17 @@ impl MongoReleasedRuntimes {
         lane: ReleasedLane,
     ) -> Result<Option<ResolverLease>, SandboxStoreError> {
         let holder = writer.incarnation.to_string();
-        let epoch = uuid::Uuid::new_v4().to_string();
         let leader = format!("leaders.{}", lane_key(lane));
+        let generation_path = format!("${leader}.generation");
         let mut fields = doc! {};
-        fields.insert(&leader, doc! {
-            "holder": &holder, "epoch": &epoch, "expires_at": {"$add": ["$$NOW", RESOLVER_LEASE_MS]},
-        });
+        fields.insert(
+            &leader,
+            doc! {
+                "holder": &holder,
+                "generation": {"$add": [{"$ifNull": [&generation_path, 0_i64]}, 1_i64]},
+                "expires_at": {"$add": ["$$NOW", RESOLVER_LEASE_MS]},
+            },
+        );
         let now = self.server_now().await?;
         let mut missing = doc! {};
         missing.insert(&leader, doc! {"$exists": false});
@@ -188,18 +193,43 @@ impl MongoReleasedRuntimes {
             "_id": self.coordination_id(),
             "document_schema_version": SCHEMA_VERSION,
             "$or": [missing, expired, own],
+            // A historical UUID epoch has no generation. Only that shape
+            // starts the numeric counter. Existing generations must advance.
+            "$expr": {"$or": [
+                {"$eq": [{"$type": &generation_path}, "missing"]},
+                {"$and": [
+                    {"$eq": [{"$type": &generation_path}, "long"]},
+                    {"$gt": [&generation_path, 0_i64]},
+                    {"$lt": [&generation_path, i64::MAX]},
+                ]},
+            ]},
         };
         let updated = self
             .coordination()
-            .find_one_and_update(filter, vec![doc! {"$set": fields}])
+            .find_one_and_update(
+                filter,
+                vec![
+                    doc! {"$set": fields},
+                    doc! {"$unset": format!("{leader}.epoch")},
+                ],
+            )
             .return_document(ReturnDocument::After)
             .await
             .map_err(unavailable)?;
-        Ok(updated.map(|_| ResolverLease {
-            lane,
-            holder,
-            epoch,
-        }))
+        updated
+            .map(|row| {
+                let generation = row
+                    .get_document("leaders")
+                    .and_then(|leaders| leaders.get_document(lane_key(lane)))
+                    .and_then(|leader| leader.get_i64("generation"))
+                    .map_err(corrupt)?;
+                Ok(ResolverLease {
+                    lane,
+                    holder,
+                    generation,
+                })
+            })
+            .transpose()
     }
 
     pub(crate) async fn fence_writers(
@@ -212,10 +242,14 @@ impl MongoReleasedRuntimes {
         let mut filter =
             doc! {"_id": self.coordination_id(), "document_schema_version": SCHEMA_VERSION};
         filter.insert(format!("{leader}.holder"), &lease.holder);
-        filter.insert(format!("{leader}.epoch"), &lease.epoch);
+        filter.insert(format!("{leader}.generation"), lease.generation);
         filter.insert(
             "$expr",
-            doc! {"$gt": [format!("${leader}.expires_at"), "$$NOW"]},
+            doc! {"$and": [
+                {"$eq": [{"$type": format!("${leader}.generation")}, "long"]},
+                {"$eq": [format!("${leader}.generation"), lease.generation]},
+                {"$gt": [format!("${leader}.expires_at"), "$$NOW"]},
+            ]},
         );
         let coordination = self
             .coordination()

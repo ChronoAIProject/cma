@@ -1,76 +1,70 @@
 //! Contract-4 workspace preparation. The bound operation owns the staging
 //! checkpoint and only its admitted publisher can expose the finished checkout.
-use std::fs::{self, OpenOptions};
-use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
-    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace,
+    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
 };
 use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use super::checked_checkout;
+pub(crate) use super::validate_staging_request as validate;
+use super::{checked_checkout, discard_unconfirmed, staging_digest};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::{command, fs_durability, paths, workspace_source};
+pub(crate) use crate::workspace_removal_intent::{can_discard_without_setup_join, discard};
+use crate::workspace_removal_intent::{read_cleanup, DiscardRecord, StagingIntent};
+use crate::{fs_durability, workspace_source};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Checkpoint {
-    request_sha256: String,
-    operation: InitializeWorkspaceCheckpoint,
+pub(crate) struct Checkpoint {
+    pub(crate) request_sha256: String,
+    pub(crate) operation: InitializeWorkspaceCheckpoint,
     source_commit: Option<String>,
     device: u64,
     inode: u64,
-    setup_running: bool,
+    pub(crate) setup_running: bool,
     commands: Vec<CommandReceipt>,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Intent {
-    rt_op_id: String,
-    request_sha256: String,
 }
 
 pub(crate) struct Stage {
     home: PathBuf,
     directory: PathBuf,
-    workspace_id: String,
-    name: String,
+    plan: WorkspacePlan,
     checkpoint: Checkpoint,
 }
 
-/// Caller holds the authoritative workspace name/operation guard. A recovering
-/// caller must establish that no old setup process is still writing before
-/// moving an ambiguous staging directory to trash.
+#[cfg(test)]
 pub(crate) async fn prepare(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
 ) -> Result<Stage> {
+    use crate::command::{run_shell_commands, CommandLimits};
+
     prepare_with(config, payload, |cwd| async move {
         let plan = &payload.setup;
-        let limits = command::CommandLimits::install(
+        let limits = CommandLimits::install(
             plan.timeout_seconds,
             plan.total_timeout_seconds,
             plan.output_limit_bytes,
         )?;
-        command::run_shell_commands(&plan.commands, &cwd, &config.process_env, limits).await
+        run_shell_commands(&plan.commands, &cwd, &config.process_env, limits).await
     })
     .await
 }
 
+/// Caller holds the authoritative workspace name and operation guard.
 pub(crate) async fn prepare_with<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
     run_setup: impl FnOnce(PathBuf) -> F,
 ) -> Result<Stage> {
     let mut stage = prepare_checkpoint(config, payload).await?;
-    stage.setup(config, run_setup).await?;
+    stage.setup(config, &payload.setup, run_setup).await?;
     Ok(stage)
 }
 
@@ -87,50 +81,81 @@ pub(super) async fn prepare_checkpoint(
     ensure_directory(&config.home, &directory)?;
     let checkout_root = directory.join("checkout");
     ensure_directory(&config.home, &checkout_root)?;
-    let request_sha256 = digest(payload)?;
+    let request_sha256 = staging_digest(payload)?;
     let intent_path = directory.join("intent.json");
-    let intent = Intent {
+    let intent = StagingIntent {
         rt_op_id: payload.rt_op_id.clone(),
         request_sha256: request_sha256.clone(),
+        tracks_setup: true,
     };
-    let prior_intent = read_json::<Intent>(&intent_path)?;
-    if prior_intent.as_ref().is_some_and(|prior| prior != &intent) {
-        return Err(invalid("staging intent belongs to a different request"));
+    let prior_intent = read_cleanup::<StagingIntent>(&intent_path)?;
+    if prior_intent
+        .as_ref()
+        .is_some_and(|prior| !prior.matches(&payload.rt_op_id, &request_sha256))
+    {
+        return Err(discard_unconfirmed(
+            "staging intent belongs to another request",
+        ));
     }
     let checkout = checkout_root.join(&plan.name);
     let published = config.home.join(&plan.name);
     let record = directory.join("stage.json");
+    let discard = read_cleanup::<DiscardRecord>(&directory.join("discarded.json"))?;
+    let setup_started = read_cleanup::<StagingIntent>(&directory.join("setup-started.json"))?;
     if prior_intent.is_none() {
-        require_absent(&checkout)?;
-        require_absent(&published)?;
-        require_absent(&record)?;
-        require_absent(&directory.join("discarded.json"))?;
+        if exists(&checkout)?
+            || exists(&published)?
+            || exists(&record)?
+            || discard.is_some()
+            || setup_started.is_some()
+        {
+            return Err(discard_unconfirmed("staging intent is missing"));
+        }
         persist(&intent_path, &intent)?;
     }
-    if let Some(discarded) = read_json::<Intent>(&directory.join("discarded.json"))? {
-        if discarded != intent {
-            return Err(invalid(
-                "workspace discard evidence belongs to another request",
-            ));
+    if let Some(discarded) = discard {
+        if !discarded.matches(&intent) {
+            return Err(discard_unconfirmed("discard record is foreign"));
         }
         return Err(RuntimeError::rejected(
             "workspace_setup_indeterminate",
             "workspace staging was discarded after an uncertain or failed effect",
         ));
     }
-    let checkpoint = match read_json::<Checkpoint>(&record)? {
+    if setup_started
+        .as_ref()
+        .is_some_and(|saved| !saved.matches(&intent.rt_op_id, &request_sha256))
+    {
+        return Err(discard_unconfirmed("workspace setup evidence is foreign"));
+    }
+    let checkpoint = match read_cleanup::<Checkpoint>(&record)? {
         Some(checkpoint) => {
             if checkpoint.request_sha256 != request_sha256
                 || checkpoint.operation.rt_op_id != payload.rt_op_id
             {
-                return Err(invalid(
+                return Err(discard_unconfirmed(
                     "staging belongs to a different operation or request",
                 ));
             }
-            checkpoint.validate(&payload.setup)?;
+            checkpoint
+                .validate(&payload.setup)
+                .map_err(|error| discard_unconfirmed(error.detail))?;
+            if setup_started.is_some()
+                && checkpoint.operation.stage == InitializeWorkspaceStage::Cloned
+            {
+                return Err(setup_indeterminate());
+            }
             checkpoint
         }
         None => {
+            if setup_started.is_some()
+                || (!payload.setup.commands.is_empty()
+                    && prior_intent
+                        .as_ref()
+                        .is_some_and(|prior| !prior.tracks_setup))
+            {
+                return Err(setup_indeterminate());
+            }
             require_absent(&published)?;
             let request = WorkspaceRequest::with_clone_depth(
                 &payload.rt_op_id,
@@ -141,9 +166,6 @@ pub(super) async fn prepare_checkpoint(
             )
             .with_repository_connection(plan.repository_connection_id.clone());
             let receipt = if exists(&checkout)? {
-                if prior_intent.is_none() {
-                    return Err(invalid("workspace checkout lacks its original intent"));
-                }
                 workspace_source::inspect_prepared(&checkout_root, config.allow_local_git, &request)
                     .await?
                     .ok_or_else(|| invalid("workspace clone completion is unproved"))?
@@ -178,74 +200,25 @@ pub(super) async fn prepare_checkpoint(
     Ok(Stage {
         home: config.home.clone(),
         directory,
-        workspace_id: plan.workspace_id.clone(),
-        name: plan.name.clone(),
+        plan: plan.clone(),
         checkpoint,
     })
 }
 
-/// Call after the workspace's clone/setup writers have been joined and while
-/// still holding the mutation's workspace guard. The durable intent remains
-/// available to refuse ambiguous setup replays.
-pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePayload) -> Result<()> {
-    validate(payload)?;
-    let directory = config.home.join(".cma/staging").join(&payload.rt_op_id);
-    if !exists(&directory)? {
-        return Ok(());
-    }
-    for path in [
-        config.home.join(".cma"),
-        config.home.join(".cma/staging"),
-        directory.clone(),
-    ] {
-        ensure_directory(&config.home, &path)?;
-    }
-    let intent = read_json::<Intent>(&directory.join("intent.json"))?
-        .ok_or_else(|| invalid("staging intent is missing"))?;
-    if intent.rt_op_id != payload.rt_op_id || intent.request_sha256 != digest(payload)? {
-        return Err(invalid("staging intent belongs to a different request"));
-    }
-    let checkout_root = directory.join("checkout");
-    ensure_directory(&config.home, &checkout_root)?;
-    let checkout = checkout_root.join(&payload.workspace.name);
-    let checkout_exists = exists(&checkout)?;
-    if let Some(checkpoint) = read_json::<Checkpoint>(&directory.join("stage.json"))? {
-        checkpoint.validate(&payload.setup)?;
-        if checkpoint.request_sha256 != intent.request_sha256
-            || checkpoint.operation.rt_op_id != intent.rt_op_id
-            || checkpoint.operation.stage == InitializeWorkspaceStage::Published
-            || (!checkout_exists && exists(&config.home.join(&payload.workspace.name))?)
-        {
-            return Err(invalid(
-                "cannot discard a foreign or published workspace checkpoint",
-            ));
-        }
-        if checkout_exists {
-            let current = checked_checkout(&checkout, &payload.workspace.workspace_id)?;
-            if current.dev() != checkpoint.device || current.ino() != checkpoint.inode {
-                return Err(invalid(
-                    "workspace directory identity changed before discard",
-                ));
-            }
-        }
-    }
-    // The refusal survives a crash after the move.
-    persist(&directory.join("discarded.json"), &intent)?;
-    if !checkout_exists {
-        return Ok(());
-    }
-    let owned = super::trash::OwnedPath::capture(&config.home, &checkout)?;
-    super::trash::atomic_move_to_trash(&config.home, &owned, &payload.rt_op_id)?;
-    Ok(())
+fn setup_indeterminate() -> RuntimeError {
+    RuntimeError::rejected(
+        "workspace_setup_indeterminate",
+        "workspace setup completion is unproved",
+    )
 }
 
 impl Stage {
     fn checkout(&self) -> PathBuf {
-        self.directory.join("checkout").join(&self.name)
+        self.directory.join("checkout").join(&self.plan.name)
     }
 
     fn published(&self) -> PathBuf {
-        self.home.join(&self.name)
+        self.home.join(&self.plan.name)
     }
 
     fn save(&self) -> Result<()> {
@@ -253,7 +226,8 @@ impl Stage {
     }
 
     fn owns(&self, path: &Path) -> Result<()> {
-        let metadata = checked_checkout(path, &self.workspace_id)?;
+        let metadata =
+            super::checked_staged_checkout(path, &self.plan, &self.checkpoint.source_commit)?;
         if (metadata.dev(), metadata.ino()) != (self.checkpoint.device, self.checkpoint.inode)
             || fs_durability::mount_identity(path).map_err(io_error)?
                 != fs_durability::mount_identity(&self.home).map_err(io_error)?
@@ -266,6 +240,7 @@ impl Stage {
     async fn setup<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
         &mut self,
         config: &RuntimeConfig,
+        plan: &CommandPlan,
         run_setup: impl FnOnce(PathBuf) -> F,
     ) -> Result<()> {
         let checkout = self.checkout();
@@ -304,6 +279,14 @@ impl Stage {
         }
         // Persist before executing arbitrary commands. An interrupted setup
         // cannot be replayed automatically, even if the script looks complete.
+        if !plan.commands.is_empty() {
+            let intent = StagingIntent {
+                rt_op_id: self.checkpoint.operation.rt_op_id.clone(),
+                request_sha256: self.checkpoint.request_sha256.clone(),
+                tracks_setup: true,
+            };
+            persist(&self.directory.join("setup-started.json"), &intent)?;
+        }
         self.checkpoint.setup_running = true;
         self.save()?;
         self.checkpoint.commands = run_setup(checkout.clone()).await?;
@@ -345,8 +328,8 @@ impl Stage {
         Ok(InitializeWorkspaceReceipt {
             rt_op_id: self.checkpoint.operation.rt_op_id,
             workspace: PublishedWorkspace {
-                workspace_id: self.workspace_id,
-                name: self.name,
+                workspace_id: self.plan.workspace_id,
+                name: self.plan.name,
                 path: published.to_string_lossy().into_owned(),
                 resolved_commit: self.checkpoint.operation.resolved_commit,
                 source_commit: self.checkpoint.source_commit,
@@ -357,7 +340,11 @@ impl Stage {
 }
 
 impl Checkpoint {
-    fn validate(&self, plan: &CommandPlan) -> Result<()> {
+    pub(crate) fn identity(&self) -> (u64, u64) {
+        (self.device, self.inode)
+    }
+
+    pub(crate) fn validate(&self, plan: &CommandPlan) -> Result<()> {
         let hex = |id: &str, length: usize| {
             id.len() == length && id.bytes().all(|b| b.is_ascii_hexdigit())
         };
@@ -391,34 +378,7 @@ impl Checkpoint {
     }
 }
 
-pub(crate) fn validate(payload: &InitializeWorkspacePayload) -> Result<()> {
-    let id = &payload.rt_op_id;
-    if id.len() != 64
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(invalid("workspace operation ID is invalid"));
-    }
-    paths::safe_component(&payload.workspace.workspace_id, "workspace ID")?;
-    paths::safe_component(&payload.workspace.name, "workspace name")?;
-    workspace_source::validate_clone_depth(payload.workspace.clone_depth)?;
-    command::validate_commands(&payload.setup.commands)?;
-    command::CommandLimits::install(
-        payload.setup.timeout_seconds,
-        payload.setup.total_timeout_seconds,
-        payload.setup.output_limit_bytes,
-    )?;
-    Ok(())
-}
-
-fn digest(payload: &InitializeWorkspacePayload) -> Result<String> {
-    let bytes =
-        serde_json::to_vec(payload).map_err(|_| invalid("workspace request cannot be encoded"))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
-fn ensure_directory(home: &Path, path: &Path) -> Result<()> {
+pub(crate) fn ensure_directory(home: &Path, path: &Path) -> Result<()> {
     let home_metadata = fs::symlink_metadata(home).map_err(io_error)?;
     if !home_metadata.is_dir() {
         return Err(invalid("workspace home is unsafe"));
@@ -437,7 +397,7 @@ fn ensure_directory(home: &Path, path: &Path) -> Result<()> {
     fs_durability::sync_parent(path).map_err(io_error)
 }
 
-fn exists(path: &Path) -> Result<bool> {
+pub(crate) fn exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -451,31 +411,6 @@ fn require_absent(path: &Path) -> Result<()> {
     } else {
         Ok(())
     }
-}
-
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_error(error)),
-    };
-    if !file.metadata().map_err(io_error)?.is_file() {
-        return Err(invalid("workspace checkpoint is unsafe"));
-    }
-    let mut bytes = Vec::new();
-    file.take(1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io_error)?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(invalid("workspace checkpoint is oversized"));
-    }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid("workspace checkpoint is invalid"))
 }
 
 fn persist(path: &Path, checkpoint: &impl Serialize) -> Result<()> {

@@ -53,6 +53,57 @@ fn analyze(fixture: &Fixture) -> Result<validation::Analysis> {
 }
 
 #[test]
+fn historical_order_uses_selected_source_times_after_reopening_the_seal() {
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, SystemTime};
+
+    let fixture = fixture();
+    let started = Record::started(&fixture.config, &add()).unwrap();
+    let canonical = journal(&fixture.config, &started);
+    let failure = RuntimeError::rejected("effect_failed", "effect failed");
+    let replacement = canonical.with_file_name(".mutation-journal-1.tmp");
+    write(
+        &replacement,
+        &started.failed(&failure, false).unwrap().encode().unwrap(),
+    );
+    let removal = journal(
+        &fixture.config,
+        &Record::started(&fixture.config, &remove())
+            .unwrap()
+            .failed(&failure, false)
+            .unwrap(),
+    );
+    for (path, seconds) in [(&canonical, 100), (&removal, 200), (&replacement, 300)] {
+        File::open(path)
+            .unwrap()
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+            )
+            .unwrap();
+    }
+    let path = fixture.root.join("plan");
+    let summary = plan::create(&fixture.config, &path).unwrap();
+    let digest = summary["plan_sha256"].as_str().unwrap();
+    std::fs::remove_dir_all(&fixture.config.state_root).unwrap();
+
+    let (plan, analysis) = sealed::open(&fixture.config, &path, digest).unwrap();
+    let order: Vec<_> = analysis
+        .retained_journals(&plan.inventory)
+        .unwrap()
+        .into_iter()
+        .map(|(scope, index)| (scope, plan.inventory.entries[index].name.as_str()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (0, removal.file_name().unwrap().to_str().unwrap()),
+            (0, ".mutation-journal-1.tmp")
+        ]
+    );
+}
+
+#[test]
 fn validates_all_records_before_folding_thousands_of_fences() {
     let fixture = fixture();
     for fence in 1..=4097 {
@@ -225,7 +276,7 @@ fn preserves_completed_and_indeterminate_receipts_in_historical_process_scopes()
         let started = Record::started(&scoped, &operation).unwrap();
         let record = if generation == 2 {
             started
-                .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: operation.operation_id.clone(),
                     request_sha256: operation.request_sha256.clone(),
                     agent_id: AgentSlot::new("agent"),

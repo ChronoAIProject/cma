@@ -4,8 +4,11 @@ use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, ClientSession, Collection};
 use std::future::Future;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+
+use crate::agent_manager::shard_router::DispatchRouting;
 
 mod handles;
 mod open_reply_loss;
@@ -74,9 +77,8 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
-    pub(crate) retirement_stop_wake_enabled: bool,
+    sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(crate) missing_runtime_stop_enabled: bool,
-    pub(super) retirement_wake_subjects: Collection<Document>,
     pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
@@ -205,6 +207,24 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn install_sandbox_admission_routing(
+        &self,
+        routing: DispatchRouting,
+    ) -> Result<(), &'static str> {
+        self.sandbox_admission_routing
+            .set(routing)
+            .map_err(|_| "Sandbox admission routing is already installed")
+    }
+
+    pub(crate) fn sandbox_admission_routing(&self) -> Option<&DispatchRouting> {
+        self.sandbox_admission_routing.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_sandbox_admission_routing_fixture(&self) -> Result<(), &'static str> {
+        self.install_sandbox_admission_routing(DispatchRouting::fixture())
+    }
+
     pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self
@@ -324,11 +344,6 @@ impl MongoSandboxStore {
         store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
-        store
-            .sandbox_admissions
-            .create_index(super::retirement_wake::due_index())
-            .await
-            .map_err(|error| unavailable("retirement wake index", error))?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
         super::sandbox_usage::ensure_indexes(&store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;

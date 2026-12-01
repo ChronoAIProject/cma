@@ -51,3 +51,24 @@ fn stop_requires_exact_slot_and_physical_process_zero() {
     ));
     assert!(validate_mutation(&request, &wrong_operation).is_err());
 }
+
+#[test]
+fn contract_four_decoders_refuse_retired_archive_operations() {
+    for tag in [
+        "checkpoint",
+        "checkpoint_for_teardown",
+        "resume_checkpoint_writers",
+        "bootstrap_restore",
+        "restore",
+    ] {
+        let frame = serde_json::json!({ "t": tag, "d": {} });
+        for error in [
+            serde_json::from_value::<crate::wire::RequestFrame>(frame.clone()).unwrap_err(),
+            serde_json::from_value::<v4::ControlRequest>(frame).unwrap_err(),
+        ] {
+            assert!(error
+                .to_string()
+                .contains(&format!("unknown variant `{tag}`")));
+        }
+    }
+}

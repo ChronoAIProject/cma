@@ -158,19 +158,35 @@ async fn ownership_retry_hint_never_blocks_real_stop_admission_or_its_worker_cla
             .unwrap();
         assert_eq!(observed.write().await, HintWriteResult::Stale);
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
-        let stopped = authority
-            .run(store.claim_agent_work(
-                &agent.id,
-                "stop-worker",
-                layer2_core::rfc3339_at(now),
-                layer2_core::rfc3339_at(now + Duration::from_secs(600)),
-            ))
+        let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+        let scope = layer2_core::agent_ownership::WorkScope {
+            member_instance_id: &authority.token.instance_id,
+            protocol: authority.token.protocol,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let due = store
+            .due_scoped_agent_controls(&scope, now, 10, &Default::default())
+            .await
+            .unwrap();
+        let [candidate] = due.as_slice() else {
+            panic!("the admitted Stop must remain discoverable despite the retry hint");
+        };
+        assert_eq!(candidate.id, agent.id);
+        let (stopped, _, _, _, lease, status, owner_epoch) = authority
+            .run(store.claim_scoped_agent_control(&scope, candidate, now))
             .await
             .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
-        assert_eq!(stopped.work.step, AgentWorkStep::FenceInteraction);
+        assert_eq!(status, AgentStatus::Stopping);
+        assert_eq!(
+            lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+        );
+        assert_eq!(lease.owner_member, authority.token.instance_id);
+        assert_eq!(owner_epoch, authority.token.epoch);
         assert_eq!(
             store
                 .agents

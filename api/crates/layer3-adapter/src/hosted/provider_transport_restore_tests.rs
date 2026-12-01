@@ -2,14 +2,24 @@ use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeReceipt, BootstrapRuntimeRequest, CommandPlan,
-    CredentialPlan, PublishedWorkspace, WorkspacePlan,
+    CredentialPlan, MutationProvenance, PublishedWorkspace, RuntimeIdentity, WorkspacePlan,
 };
+
+pub(super) fn retained_provenance() -> MutationProvenance {
+    MutationProvenance {
+        originating_fence: 7,
+        runtime: RuntimeIdentity {
+            sandbox_id: "logical-sandbox".into(),
+            generation: 1,
+            home_identity: "a".repeat(43),
+            boot_id: "c".repeat(32),
+        },
+        workspace_id: None,
+    }
+}
 
 #[tokio::test]
 async fn bootstrap_admits_exact_identity_without_archive_access() {
-    let (open, _) = super::super::open::open_fixture();
-    let mut provenance = open.provenance.unwrap();
-    provenance.workspace_id = None;
     let request = FencedRequest::new_v4(
         7,
         BootstrapRuntimePayload {
@@ -33,7 +43,7 @@ async fn bootstrap_admits_exact_identity_without_archive_access() {
                 repository_connection_id: None,
             },
         },
-        provenance,
+        retained_provenance(),
     );
     let receipt = FencedReceipt::new(
         7,
@@ -63,7 +73,8 @@ async fn bootstrap_admits_exact_identity_without_archive_access() {
             .unwrap(),
         HostedMutationReceipt::Bootstrap(receipt)
     );
-    provider.await.unwrap();
+    let provider = request_text(provider.await.unwrap());
+    assert!(provider.starts_with("GET /v1/sandboxes/runtime-1/endpoints/9090?"));
     let wire = request_text(runtime.await.unwrap());
     let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with("POST /proxy/3001/runtime/bootstrap HTTP/1.1"));

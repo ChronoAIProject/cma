@@ -4,7 +4,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkLeaseGrant, WORK_RENEW_SECONDS,
 };
-use layer2_core::sandbox::{SandboxStatus, Workspace, WorkspaceWorkStep};
+use layer2_core::sandbox::{lifecycle::MajorOpKind, SandboxStatus, Workspace};
 use mongodb::{bson::doc, options::ReadConcern};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -26,10 +26,8 @@ pub(super) async fn grant(
 ) -> Result<Option<WorkLeaseGrant>, SandboxStoreError> {
     let deadline = if short
         && store.workspace_authority_retry
-        && matches!(
-            claimed.work.step,
-            WorkspaceWorkStep::Prepare | WorkspaceWorkStep::Setup
-        ) {
+        && claimed.operation_kind() == Some(MajorOpKind::CreateWorkspace)
+    {
         workspace_deadline(claimed)?
             .map(|until| until.min(Instant::now() + Duration::from_secs(WORK_RENEW_SECONDS)))
     } else {
@@ -100,7 +98,7 @@ async fn grant_once(
                         observe_renewal(store, claimed, &until.expires_at).await;
                     tracing::warn!(
                         workspace_id = %claimed.id,
-                        step = ?claimed.work.step,
+                        operation_kind = ?claimed.operation_kind(),
                         durable_target_observed,
                         "Workspace renewal commit remained unknown"
                     );

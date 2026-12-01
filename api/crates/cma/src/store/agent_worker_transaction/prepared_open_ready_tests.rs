@@ -9,7 +9,7 @@ use layer2_core::sandbox::AgentStatus;
 
 mod commit_acknowledgement;
 mod snapshot;
-
+mod startup;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
@@ -42,6 +42,10 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         .unwrap()
         .candidates
         .is_empty());
+    crate::store::agent_failure_pacing::assert_bad_startup_row_does_not_hide_next(
+        &store, &agent, &scope, now,
+    )
+    .await;
     let page = store.due_in(&scope, now, None, 1, filter).await.unwrap();
     assert_eq!(page.candidates.len(), 1);
     let candidate = &page.candidates[0];
@@ -75,8 +79,9 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         claim.first_command.as_ref().unwrap().envelope.command_id,
         command_id
     );
-    let proof = snapshot::startup_ready_proof(&claim);
+    let proof = startup::startup_ready_proof(&store, &claim).await;
     let at = layer2_core::rfc3339_at(now);
+    startup::assert_startup_ready_refusals(&store, &claim, &proof, &at).await;
     let publish = |claim| store.publish_startup_ready(claim, &proof, &at);
     let mut wrong_epoch = claim.clone();
     wrong_epoch.receiver_epoch = Some(2);
@@ -122,6 +127,7 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         .unwrap();
     assert_eq!(command.get_str("status").ok(), Some("queued"));
     assert_eq!(command.get_i64("startup_release_fence").ok(), Some(1));
+    startup::assert_malformed_startup_release(&store, &claim, &proof, &at).await;
     use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
     let command_now = std::time::SystemTime::now();
     let advanced = store
@@ -288,17 +294,16 @@ async fn prepared_open_ready_is_atomic_and_restart_keeps_fresh_connection_pendin
     let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     let ready = restarted.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(ready, done.agent);
-    assert_eq!(ready.work.step, AgentWorkStep::PublishConnection);
-    let request = AgentConnectionRecoveryCandidate::from_agent(&ready)
-        .unwrap()
-        .restart_request(done.appended_at.clone());
-    assert_eq!(
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&ready).unwrap();
+    assert!(candidate.recovery_eligible);
+    assert!(matches!(
         restarted
-            .schedule_agent_connection_recovery(request)
+            .admit_connection_retry(&candidate, std::time::SystemTime::now())
             .await
             .unwrap(),
-        layer2_core::sandbox::store::AgentConnectionRecoveryOutcome::AlreadyScheduled
-    );
+        crate::store::agent_failure_pacing::ConnectionRetryAdmission::Due(_)
+    ));
+    assert_eq!(restarted.get_agent(&agent.id).await.unwrap(), Some(ready));
     assert!(!restarted
         .commit_prepared_agent_open_ready(done.clone(), observed)
         .await

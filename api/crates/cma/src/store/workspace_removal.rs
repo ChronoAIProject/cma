@@ -7,7 +7,7 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -45,39 +45,15 @@ pub(super) fn removal_tombstones(
     workspace: &Workspace,
     children: &RemovalChildren,
 ) -> Result<Vec<IncarnationPath>, ApplyError> {
-    let mut paths = vec![IncarnationPath {
-        incarnation_id: workspace.id.to_string(),
-        path: workspace.path.clone(),
-    }];
-    let corrupt = || {
-        ApplyError::Domain(SandboxStoreError::Corrupt(
-            "Workspace child directory differs from its admitted identity".into(),
-        ))
-    };
-    for worktree in children.worktrees.values() {
-        if worktree
-            .name
-            .strip_prefix("wt-")
-            .and_then(|number| number.parse::<u64>().ok())
-            .is_none_or(|number| number == 0)
-            || worktree.path != format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        {
-            return Err(corrupt());
-        }
-        // The Workspace rename carries its exact descendant checkout and
-        // Worktree metadata. Only directories outside it need their own proof.
-    }
-    for agent in &children.agents {
-        let slot = agent.id.as_str();
-        if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
-            return Err(corrupt());
-        }
-        paths.push(IncarnationPath {
-            incarnation_id: agent.id.to_string(),
-            path: format!("/home/cma/.cma/agents/{slot}"),
-        });
-    }
-    Ok(paths)
+    Ok(workspace
+        .removal_directory_paths(&children.agents, children.worktrees.values())
+        .map_err(ApplyError::Domain)?
+        .into_iter()
+        .map(|(incarnation_id, path)| IncarnationPath {
+            incarnation_id,
+            path,
+        })
+        .collect())
 }
 
 impl MongoSandboxStore {
@@ -424,9 +400,7 @@ pub(super) async fn apply_removal(
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::Remove, now.to_string());
+    workspace.work.reset_schedule(now.to_string());
     let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(
@@ -451,7 +425,7 @@ pub(super) async fn apply_removal(
         id.as_str(),
         mongodb::bson::serialize_to_document(&lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        doc! {"$set": fields, "$unset": {"workspace_effect_target": ""}},
+        doc! {"$set": fields, "$unset": {"workspace_effect_target": "", "workspace_operation_claim": ""}},
     )
     .await
     .map_err(tombstone_guard_error)?

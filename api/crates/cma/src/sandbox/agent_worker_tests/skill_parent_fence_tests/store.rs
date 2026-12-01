@@ -178,6 +178,14 @@ impl ProbeStore {
                         AgentStatus::Stopped,
                         "actual cleanup must finish before Delete admission"
                     );
+                    assert!(
+                        self.inner
+                            .read_owner_stop_acknowledgement(&stopped)
+                            .await
+                            .unwrap()
+                            .is_some(),
+                        "Delete must follow the guarded Stop acknowledgement"
+                    );
                     self.inner
                         .schedule_agent_delete(AgentDeleteRequest {
                             target: AgentControlTarget::from(&stopped),
@@ -221,12 +229,6 @@ impl AgentWorkerStore for ProbeStore {
         page: &PageRequest,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         self.inner.live_agent_connections(page).await
-    }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
     }
     async fn due_agent_work(
         &self,

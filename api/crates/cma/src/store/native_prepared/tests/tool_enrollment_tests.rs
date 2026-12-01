@@ -40,7 +40,7 @@ async fn ordinary_agent_in_prepared_sandbox_enrolls_own_access_tools_without_bor
             operation_id: "additional-lifecycle".into(),
         };
         input.creation_key = format!("lifecycle:{}", content_digest(&input.origin).unwrap());
-        let mut child = store
+        let child = store
             .admit_agent(input)
             .await
             .unwrap()
@@ -50,18 +50,8 @@ async fn ordinary_agent_in_prepared_sandbox_enrolls_own_access_tools_without_bor
         assert_ne!(child.id, original.id);
         assert_ne!(child.worktree_id, original.worktree_id);
         assert!(child.work.warm_conversation_id.is_none());
-        child.work.step = AgentWorkStep::OpenConversation;
-        child.work.next_fence = 2;
-        child.work.lease = Some(AgentWorkLease {
-            holder: "additional-worker".into(),
-            fence: 1,
-            expires_at: expiry,
-        });
-        child.revision += 1;
-        store
-            .save_agent(child.revision - 1, child.clone())
-            .await
-            .unwrap();
+        let child =
+            open_ready_fixture::seed_startup_custody(&store, &child, "additional-worker", 1).await;
         let snapshot = store.agent_provenance_snapshot(&child.id).await.unwrap();
         let child_open = open(
             &child,
@@ -82,11 +72,7 @@ async fn ordinary_agent_in_prepared_sandbox_enrolls_own_access_tools_without_bor
         )
         .unwrap();
         let original_binding = source
-            .resolve(
-                &runtime,
-                &original_open,
-                original.work.lease.as_ref().unwrap().fence,
-            )
+            .resolve(&runtime, &original_open, original.operation_fence())
             .await
             .unwrap()
             .unwrap();

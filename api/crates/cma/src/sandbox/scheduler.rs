@@ -63,23 +63,7 @@ impl SandboxSweep for RoutedSweep<WorkspaceWorker> {
     }
 }
 
-#[async_trait::async_trait]
-impl SandboxSweep for crate::store::MongoSandboxStore {
-    async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
-        self.run_retirement_wake(now).await
-    }
-}
-
 impl SandboxScheduler {
-    pub(crate) fn for_retirement_wakes(store: Arc<crate::store::MongoSandboxStore>) -> Self {
-        Self {
-            admitted: Arc::clone(&store.retirement_wake_admitted),
-            worker: store,
-            sweep_interval: DEFAULT_SWEEP_INTERVAL,
-            concurrent_sweeps: 1,
-        }
-    }
-
     pub(crate) fn for_capacity_recovery(worker: Arc<CapacityRecoverySweep>) -> Self {
         Self {
             worker,

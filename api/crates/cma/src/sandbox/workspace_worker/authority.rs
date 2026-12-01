@@ -86,7 +86,7 @@ impl WorkspaceWorker {
                     tracing::warn!(
                         workspace_id = %workspace.id,
                         sandbox_id = %workspace.sandbox_id,
-                        step = ?workspace.work.step,
+                        workspace_status = ?workspace.status,
                         claim_fence = workspace.work.lease.as_ref().map(|lease| lease.fence),
                         parent_fence,
                         execution_started = executing.load(Ordering::Relaxed),

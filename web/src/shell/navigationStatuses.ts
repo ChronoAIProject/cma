@@ -6,12 +6,12 @@ export type NavigationView = 'agent' | 'sandbox';
 const sandboxFilters = [
   'active',
   'provisioning',
-  'installing',
+
   'pausing',
   'paused',
   'reviving',
   'rotating',
-  'credential_rotating',
+
   'failed',
 ] as const;
 

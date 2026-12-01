@@ -1,6 +1,8 @@
 //! Keyed replay after the supervisor's full admission/recovery validation.
 //! This removes a redundant record scan, not the bounded global integrity gates.
-use super::{corrupt, ensure_exact, io, records, validation, Operation, Record, Subject};
+use super::{
+    corrupt, ensure_exact, io, records, validation, Operation, Record, Subject, MAX_JOURNAL_ENTRIES,
+};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
@@ -13,14 +15,6 @@ pub(super) fn find(config: &RuntimeConfig, operation: &Operation) -> Result<Opti
     )
 }
 
-pub(super) fn find_by_id(
-    config: &RuntimeConfig,
-    operation_id: &str,
-    subject: &Subject,
-) -> Result<Option<Record>> {
-    read(config, operation_id, subject, None)
-}
-
 pub(super) fn find_for_proof(
     config: &RuntimeConfig,
     operation_id: &str,
@@ -28,11 +22,7 @@ pub(super) fn find_for_proof(
 ) -> Result<Option<Record>> {
     let mut count = 0;
     for root in crate::mutation_scope::roots(config)? {
-        if io::has_replacements(
-            &root,
-            &mut count,
-            crate::mutation_recovery::journal_limit(config),
-        )? {
+        if io::has_replacements(&root, &mut count, MAX_JOURNAL_ENTRIES)? {
             return Err(crate::failure::RuntimeError::unavailable(
                 "agent_process_close_journal_unsettled",
                 "Agent Close proof is unavailable while journal replacements are pending",
@@ -53,11 +43,7 @@ fn read(
         // V1 permits replacement names without the operation key in their name.
         // Any replacement therefore needs the original full reconciliation;
         // returning early could leave the one physical write slot occupied.
-        if io::has_replacements(
-            &root,
-            &mut count,
-            crate::mutation_recovery::journal_limit(config),
-        )? {
+        if io::has_replacements(&root, &mut count, MAX_JOURNAL_ENTRIES)? {
             let record = records(config)?
                 .into_iter()
                 .find(|record| record.operation_id == operation_id);

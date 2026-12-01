@@ -15,7 +15,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "account_deletions",
     "account_deletion_events",
     LIFECYCLE_MIGRATION_LEDGER,
-    cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
+    cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS,
     retained_consents::COLLECTION,
     super::migrations::measured_custody::COLLECTION,
     super::migrations::measured_batches::COLLECTION,
@@ -234,7 +234,7 @@ pub(super) const MEASURED_MANIFEST_ACTIONS: &[&str] = &["find", "insert", "updat
 pub(super) const MEASURED_CUSTODY_ACTIONS: &[&str] = &["find", "insert", "listIndexes"];
 const MIGRATION_COLLECTION: &str = "agent_manager_migrations";
 const MIGRATION_ACTIONS: &[&str] = &["find", "insert", "update", "createCollection"];
-const LIFECYCLE_MIGRATION_LEDGER: &str = cma_service_migrations::lifecycle_v2::LEDGER;
+const LIFECYCLE_MIGRATION_LEDGER: &str = cma_service_migrations::atomic_lifecycle::LEDGER;
 // Existing AM stores initialize their own indexes and schemas at startup.
 // These privileges confer no access to EG/IM (or legacy gateway) collections.
 const ACTIONS: &[&str] = &[

@@ -377,7 +377,7 @@ fn validate_queue_completion_set(
             || agent.conversation.active_turn.is_some()
             || blocking_operation(agent)
             || !first_message_is_terminal(agent)
-            || agent.work.step.is_pending()
+            || !agent.work.is_settled()
             || agent.work.lease.is_some()
             || agent.requested_stop_reason.is_some()
             || !queue_settled
@@ -440,7 +440,7 @@ fn validate_final_publication_agents(
                 && !blocking_operation(agent)
                 && first_message_is_terminal(agent)
                 && agent.conversation.queued_messages.is_empty()
-                && !agent.work.step.is_pending()
+                && agent.work.is_settled()
                 && agent.work.lease.is_none()
                 && agent.requested_stop_reason.is_none()
         });

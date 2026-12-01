@@ -5,8 +5,7 @@ use super::{
 };
 use crate::sandbox::conversation_fold::{fold_update, FoldedConversationUpdate};
 use crate::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus, AgentWorkStep,
-    TypedFailure,
+    Agent, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus, TypedFailure,
 };
 use layer3_adapter::{ConversationUpdate, PromptIdentity};
 
@@ -69,12 +68,7 @@ impl AgentConversationCapacitySettlement {
         ) || current.failure.is_some()
             || current.requested_stop_reason.is_some()
             || current.work.cleanup_not_before.is_some()
-            || !matches!(
-                current.work.step,
-                AgentWorkStep::None
-                    | AgentWorkStep::PublishConnection
-                    | AgentWorkStep::DispatchFirstMessage
-            )
+            || !current.work.is_settled()
             || previous
                 .as_ref()
                 .is_some_and(|value| !value.matches(&current) && !value.assembly.is_empty())
@@ -196,10 +190,7 @@ impl AgentConversationCapacitySettlement {
         mutation.agent.failure = Some(failure);
         // Exact Agent CAS fences an in-flight connection/first-input publisher.
         // Its native identity, dispatch evidence, receipts and debt stay intact.
-        mutation
-            .agent
-            .work
-            .schedule(AgentWorkStep::None, at.clone());
+        mutation.agent.work.settle(at.clone());
         let Some(AgentLogKind::StatusChanged { from, to }) = mutation.agent_logs.last_mut() else {
             return Err(SandboxStoreError::Conflict);
         };

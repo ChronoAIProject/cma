@@ -32,7 +32,7 @@ pub(in crate::hosted) fn bootstrap_request(
     )
 }
 
-fn credential() -> CredentialPlan {
+pub(in crate::hosted) fn credential() -> CredentialPlan {
     CredentialPlan {
         value: RuntimeCredential::new("fixture-runtime-credential"),
         custody_generation: Some(1),
@@ -40,7 +40,7 @@ fn credential() -> CredentialPlan {
     }
 }
 
-fn envelope<T>(
+pub(in crate::hosted) fn envelope<T>(
     receiver: &RuntimeIdentity,
     workspace_id: Option<&str>,
     fence: u64,
@@ -116,6 +116,31 @@ async fn v4_hosted_lower_fence_refuses_cached_receipt() {
 }
 
 #[tokio::test]
+async fn v4_hosted_receiver_refuses_bootstrap_workspace_and_replays_the_source_error() {
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    backend.refuse_next_workspace_initialization("workspace-id", "repository_ref_not_found");
+    let handle = adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "bootstrap-refusal".into(),
+            ..SandboxSpec::default()
+        })
+        .await
+        .unwrap();
+    let receiver = state::runtime_identity(&backend.runtimes.lock().await[&handle]).unwrap();
+    let mut request = bootstrap_request(&receiver, "bootstrap-source-refusal");
+    let first = adapter.bootstrap_runtime(&handle, &request).await;
+    assert_eq!(
+        first,
+        Err(AdapterError::Rejected("repository_ref_not_found".into()))
+    );
+    request.authority_fence = 4;
+    assert_eq!(adapter.bootstrap_runtime(&handle, &request).await, first);
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert!(snapshot.workspaces.is_empty());
+    assert!(!snapshot.credential_delivered);
+}
+
+#[tokio::test]
 async fn v4_hosted_invalid_bootstrap_publishes_no_workspace_or_credential() {
     let (adapter, backend, handle, receiver) = fixture().await;
     let mut request = bootstrap_request(&receiver, "fixture-invalid-bootstrap");
@@ -137,12 +162,10 @@ fn launch() -> AgentProcessPlan {
     }
 }
 
-pub(super) async fn open(
-    adapter: &CodexAdapter,
-    handle: &RuntimeHandle,
+pub(in crate::hosted) fn open_request(
     receiver: &RuntimeIdentity,
     slot: &str,
-) -> (ReopenAgent, AgentResourcePlan) {
+) -> OpenAgentCompleteRequest {
     let resources = AgentResourcePlan {
         agent_id: AgentSlot::new(slot),
         worktree: WorktreeTarget {
@@ -154,17 +177,25 @@ pub(super) async fn open(
         symlinks: vec![],
         skills: vec![],
     };
-    let launch = launch();
-    let request = envelope(
+    envelope(
         receiver,
         Some("workspace-id"),
         1,
         OpenAgentCompletePayload {
             rt_op_id: state::digest(format!("fixture-open-{slot}").as_bytes()),
-            resources: resources.clone(),
-            launch: launch.clone(),
+            resources,
+            launch: launch(),
         },
-    );
+    )
+}
+
+pub(in crate::hosted) async fn open(
+    adapter: &CodexAdapter,
+    handle: &RuntimeHandle,
+    receiver: &RuntimeIdentity,
+    slot: &str,
+) -> (ReopenAgent, AgentResourcePlan) {
+    let request = open_request(receiver, slot);
     let opened = adapter.open_agent_complete(handle, &request).await.unwrap();
     assert_eq!(
         opened,
@@ -176,10 +207,143 @@ pub(super) async fn open(
             conversation_id: opened.receipt.conversation_id,
             cwd: opened.receipt.resources.worktree_path,
             home: opened.receipt.resources.home,
-            launch,
+            launch: request.request.launch,
         },
-        resources,
+        request.request.resources,
     )
+}
+
+#[tokio::test]
+async fn v4_hosted_agent_authority_applies_only_to_its_current_slot() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority as _};
+
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = bootstrap_request(&receiver, "fixture-owner-scope");
+    let owner = TestAuthority::new(1);
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.bootstrap_runtime(&handle, &bootstrap)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    let workspace = envelope(
+        &receiver,
+        None,
+        1,
+        InitializeWorkspacePayload {
+            rt_op_id: state::digest(b"fixture-owner-workspace"),
+            workspace: WorkspacePlan {
+                workspace_id: "second-id".into(),
+                name: "second".into(),
+                ..bootstrap.request.default_workspace.clone()
+            },
+            setup: bootstrap.request.install,
+        },
+    );
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.initialize_workspace(&handle, &workspace)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+    let unrelated = open_request(&receiver, "agent-2");
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.open_agent_complete(&handle, &unrelated)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+
+    let mut matching = open_request(&receiver, "agent-1");
+    for epoch in [1, 2] {
+        let queued_owner = TestAuthority::new(epoch);
+        let lock = backend.runtimes.lock().await;
+        let mut queued = Box::pin(scope(
+            queued_owner.clone(),
+            adapter.open_agent_complete(&handle, &matching),
+        ));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        queued_owner.revoke();
+        drop(lock);
+        assert_eq!(queued.await, Err(AdapterError::AccessRevoked));
+        let before = backend.snapshot(&handle).await.unwrap();
+        assert_eq!(before.agents.len(), usize::from(epoch == 2));
+        let attached = scope(
+            TestAuthority::new(epoch + 1),
+            adapter.open_agent_complete(&handle, &matching),
+        )
+        .await
+        .unwrap();
+        assert_eq!(attached.authority_fence, matching.authority_fence);
+        matching.authority_fence += 1;
+    }
+}
+
+#[tokio::test]
+async fn v4_hosted_purge_requires_the_slots_recorded_worktree() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-purge"))
+        .await
+        .unwrap();
+    let (first, resources) = open(&adapter, &handle, &receiver, "first").await;
+    let (sibling, sibling_resources) = open(&adapter, &handle, &receiver, "sibling").await;
+    let make_purge = |slot, fence, worktree| {
+        envelope(
+            &receiver,
+            Some("workspace-id"),
+            fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: state::digest(&fence.to_be_bytes()),
+                slot,
+                worktree,
+            },
+        )
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    let nonexistent = WorktreeTarget {
+        name: "nonexistent".into(),
+        ..resources.worktree.clone()
+    };
+    for (fence, wrong) in [(2, nonexistent), (3, sibling_resources.worktree)] {
+        let request = make_purge(first.agent_id.clone(), fence, Some(wrong));
+        assert!(matches!(
+            adapter.purge_agent_slot(&handle, &request).await,
+            Err(AdapterError::OperationIdentityConflict(_))
+        ));
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    }
+    let exact = make_purge(first.agent_id.clone(), 4, Some(resources.worktree));
+    adapter.purge_agent_slot(&handle, &exact).await.unwrap();
+    let without_hint = make_purge(sibling.agent_id.clone(), 5, None);
+    adapter
+        .purge_agent_slot(&handle, &without_hint)
+        .await
+        .unwrap();
+    let after = backend.snapshot(&handle).await.unwrap();
+    assert!(after.worktrees.is_empty() && after.homes.is_empty() && after.agents.is_empty());
+    let remove = envelope(
+        &receiver,
+        None,
+        1,
+        RemoveWorkspacePayload {
+            rt_op_id: state::digest(b"remove-prepurged-workspace"),
+            workspace_id: "workspace-id".into(),
+            name: "main".into(),
+            agent_slots: vec![first.agent_id, sibling.agent_id],
+        },
+    );
+    adapter.remove_workspace(&handle, &remove).await.unwrap();
 }
 
 #[tokio::test]
@@ -291,281 +455,4 @@ async fn v4_hosted_reopen_keeps_per_agent_results() {
     assert_eq!(snapshot.homes.len(), 3);
     assert_eq!(snapshot.workspaces["main"].workspace_id, "workspace-id");
     assert_eq!(snapshot.worktrees.len(), 3);
-}
-
-#[tokio::test]
-async fn v4_hosted_tombstones_require_the_retained_home_before_removing_a_directory() {
-    let (adapter, backend, handle, receiver) = fixture().await;
-    let bootstrap = adapter
-        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
-        .await
-        .unwrap();
-    let workspace = bootstrap.receipt.default_workspace;
-    let original = RetainedDirectoryTombstone {
-        home_identity: receiver.home_identity.clone(),
-        incarnation_id: workspace.workspace_id.clone(),
-        path: workspace.path,
-    };
-    let foreign = RetainedDirectoryTombstone {
-        home_identity: "foreign-home".into(),
-        ..original.clone()
-    };
-    let request = |fence, key: &[u8], tombstones| {
-        envelope(
-            &receiver,
-            None,
-            fence,
-            RestoreAndReopenBatchPayload {
-                rt_op_id: state::digest(key),
-                credential: credential(),
-                pending_dir_tombstones: tombstones,
-                agents: vec![],
-            },
-        )
-    };
-    let before = backend.snapshot(&handle).await.unwrap();
-    assert!(matches!(
-        adapter
-            .restore_and_reopen_batch(
-                &handle,
-                &request(4, b"foreign-tombstone", vec![original.clone(), foreign]),
-            )
-            .await,
-        Err(AdapterError::Rejected(message)) if message.contains("another retained home")
-    ));
-    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
-    adapter
-        .restore_and_reopen_batch(&handle, &request(5, b"valid-tombstone", vec![original]))
-        .await
-        .unwrap();
-    assert!(backend
-        .snapshot(&handle)
-        .await
-        .unwrap()
-        .workspaces
-        .is_empty());
-}
-
-#[tokio::test]
-async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
-    let (adapter, backend, handle, receiver) = fixture().await;
-    adapter
-        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-prime"))
-        .await
-        .unwrap();
-    let (seeded, resources) = open(&adapter, &handle, &receiver, "prepared").await;
-    let seeded_stream =
-        backend.runtimes.lock().await[&handle].agents[&seeded.agent_id].output_stream_id;
-    let mut request = envelope(
-        &receiver,
-        Some("workspace-id"),
-        4,
-        PrepareAgentResourcesPayload {
-            rt_op_id: state::digest(b"fixture-adopt-prep"),
-            credential: credential(),
-            resources,
-            conversation_id: seeded.conversation_id.clone(),
-            launch: seeded.launch,
-        },
-    );
-    let adopted = adapter
-        .prepare_agent_resources(&handle, &request)
-        .await
-        .unwrap();
-    assert_eq!(adopted.receipt.conversation_id, seeded.conversation_id);
-    assert_eq!(adopted.receipt.resources.worktree_path, seeded.cwd);
-    assert_eq!(adopted.receipt.resources.home, seeded.home);
-    assert!(!adopted.receipt.output_stream_id.is_nil());
-    assert_eq!(adopted.receipt.output_stream_id, seeded_stream);
-    request.authority_fence += 1;
-    let replay = adapter
-        .prepare_agent_resources(&handle, &request)
-        .await
-        .unwrap();
-    assert_eq!(replay.receipt, adopted.receipt);
-    assert_eq!(replay.authority_fence, request.authority_fence);
-
-    request.authority_fence += 1;
-    request.provenance.as_mut().unwrap().originating_fence = request.authority_fence;
-    request.request.rt_op_id = state::digest(b"fixture-other-adoption");
-    request.request.conversation_id = ConversationId::new("another-session");
-    assert!(matches!(
-        adapter.prepare_agent_resources(&handle, &request).await,
-        Err(AdapterError::OperationIdentityConflict(_))
-    ));
-    assert_eq!(
-        backend.snapshot(&handle).await.unwrap().agents,
-        BTreeMap::from([(seeded.agent_id, seeded.conversation_id)])
-    );
-}
-
-#[tokio::test]
-async fn v4_hosted_workspace_replay_cannot_remove_a_replacement_lineage() {
-    let (adapter, backend, handle, receiver) = fixture().await;
-    let original = bootstrap_request(&receiver, "fixture-workspace-original");
-    adapter.bootstrap_runtime(&handle, &original).await.unwrap();
-    let (agent, _) = open(&adapter, &handle, &receiver, "child").await;
-    let mut remove = envelope(
-        &receiver,
-        None,
-        2,
-        RemoveWorkspacePayload {
-            rt_op_id: state::digest(b"fixture-workspace-remove"),
-            workspace_id: original.request.default_workspace.workspace_id.clone(),
-            name: original.request.default_workspace.name.clone(),
-            agent_slots: vec![agent.agent_id],
-        },
-    );
-    let removed = adapter.remove_workspace(&handle, &remove).await.unwrap();
-    let snapshot = backend.snapshot(&handle).await.unwrap();
-    assert!(snapshot.workspaces.is_empty());
-    assert!(snapshot.agents.is_empty());
-    assert!(snapshot.worktrees.is_empty());
-    assert!(snapshot.homes.is_empty());
-
-    let mut replacement = original.request.default_workspace;
-    replacement.workspace_id = "replacement-workspace-id".into();
-    let setup = CommandPlan {
-        commands: vec![],
-        ..original.request.install
-    };
-    let added = adapter
-        .initialize_workspace(
-            &handle,
-            &envelope(
-                &receiver,
-                None,
-                1,
-                InitializeWorkspacePayload {
-                    rt_op_id: state::digest(b"fixture-workspace-recreate"),
-                    workspace: replacement.clone(),
-                    setup,
-                },
-            ),
-        )
-        .await
-        .unwrap();
-
-    remove.authority_fence += 1;
-    assert_eq!(
-        adapter
-            .remove_workspace(&handle, &remove)
-            .await
-            .unwrap()
-            .receipt,
-        removed.receipt
-    );
-    remove.authority_fence += 1;
-    remove.provenance.as_mut().unwrap().originating_fence = remove.authority_fence;
-    remove.request.rt_op_id = state::digest(b"fixture-workspace-delayed");
-    assert!(matches!(
-        adapter.remove_workspace(&handle, &remove).await,
-        Err(AdapterError::OperationIdentityConflict(_))
-    ));
-    assert_eq!(
-        backend.snapshot(&handle).await.unwrap().workspaces,
-        BTreeMap::from([(replacement.name.clone(), added.receipt.workspace)])
-    );
-}
-
-#[tokio::test]
-async fn profile_upgrade_uses_archive_identity_after_provider_drops_display_name() {
-    fn skill(version: &str) -> crate::AgentSkill {
-        crate::AgentSkill {
-            id: "research".into(),
-            name: Some("Research".into()),
-            version: Some(version.into()),
-            archive_sha256: "a".repeat(64),
-            source_url: "https://skills.example/archive".into(),
-        }
-    }
-
-    for mismatch in [None, Some("id"), Some("version"), Some("digest")] {
-        let (adapter, backend, handle, receiver) = fixture().await;
-        adapter
-            .bootstrap_runtime(
-                &handle,
-                &bootstrap_request(&receiver, "fixture-skill-bootstrap"),
-            )
-            .await
-            .unwrap();
-        let (opened, _) = open(&adapter, &handle, &receiver, "skill-slot").await;
-        let mut installed = skill("1.0");
-        installed.name = None;
-        let home = {
-            let mut runtimes = backend.runtimes.lock().await;
-            let home = runtimes
-                .get_mut(&handle)
-                .unwrap()
-                .homes
-                .get_mut(&opened.agent_id)
-                .unwrap();
-            home.skills = vec![installed];
-            home.clone()
-        };
-        let mut previous = skill("1.0");
-        match mismatch {
-            Some("id") => previous.id = "different".into(),
-            Some("version") => previous.version = Some("9.0".into()),
-            Some("digest") => previous.archive_sha256 = "c".repeat(64),
-            None => {}
-            _ => unreachable!(),
-        }
-        let install = crate::AgentSkillInstallRequest::upgrade(
-            opened.agent_id.clone(),
-            skill("1.1"),
-            previous,
-            None,
-            1,
-        );
-        let mut request = envelope(
-            &receiver,
-            Some("workspace-id"),
-            2,
-            InstallSkillPayload {
-                rt_op_id: state::digest(b"fixture-upgrade"),
-                install,
-            },
-        );
-        let original = request.clone();
-        backend.record_install_skill_requests();
-        backend.lose_next_lifecycle_response(&handle, &request.request.rt_op_id);
-        let result = adapter.install_skill(&handle, &request).await;
-        assert_eq!(
-            backend.install_skill_requests(),
-            [(handle.clone(), original.clone())]
-        );
-        if mismatch.is_some() {
-            assert!(matches!(
-                result,
-                Err(AdapterError::OperationIdentityConflict(_))
-            ));
-            assert_eq!(
-                backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id],
-                home
-            );
-        } else {
-            assert!(matches!(result, Err(AdapterError::Unavailable(_))));
-            assert_eq!(
-                backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
-                vec![skill("1.1")]
-            );
-            request.authority_fence = 3;
-            let replay = adapter.install_skill(&handle, &request).await.unwrap();
-            assert_eq!(replay.authority_fence, 3);
-            assert_eq!(replay.receipt.rt_op_id, original.request.rt_op_id);
-            assert_eq!(
-                replay.receipt.installed,
-                crate::AgentSkillInstallReceipt::from_request(&original.request.install)
-            );
-            assert_eq!(
-                backend.install_skill_requests(),
-                [(handle.clone(), original), (handle.clone(), request)],
-            );
-            assert_eq!(
-                backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
-                vec![skill("1.1")]
-            );
-        }
-    }
 }

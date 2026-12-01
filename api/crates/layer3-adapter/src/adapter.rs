@@ -8,7 +8,8 @@ mod validation;
 use crate::{
     wire::v4, AdapterCapabilities, AgentOpenRequest, AgentSlot, ConversationChannel,
     ConversationUpdate, ResourceReading, Result, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeObservation, RuntimeProvisionRequest, SandboxSpec,
+    RuntimeObservation, RuntimeProvisionRequest, RuntimeTransitionAction, RuntimeTransitionPermit,
+    SandboxSpec,
 };
 use validation::{require_admitted_context, unsupported};
 /// Drives the complete lifecycle of one sandbox and the agents inside it.
@@ -101,6 +102,40 @@ pub trait SandboxAdapter: Send + Sync {
     }
     async fn verify_suspended_runtime(&self, _request: &RuntimeAdoptionRequest) -> Result<()> {
         Err(unsupported("runtime suspension observation is unavailable"))
+    }
+    /// Capture the provider version before persisting dispatch authority.
+    async fn prepare_runtime_transition(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _operation_id: &str,
+        _action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        Err(unsupported("runtime transition permits are unavailable"))
+    }
+    /// Suspend the exact runtime using the recorded dispatch permit.
+    async fn suspend_runtime_with_permit(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        Err(unsupported("permitted runtime suspension is unavailable"))
+    }
+    /// Resume the exact runtime using the recorded dispatch permit.
+    async fn resume_runtime_with_permit(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _next: &RuntimeProvisionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        Err(unsupported("permitted runtime resumption is unavailable"))
+    }
+    /// Invalidate the recorded provider version before checking physical state.
+    async fn fence_runtime_transition(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        Err(unsupported("runtime transition fencing is unavailable"))
     }
     /// Optional startup policy control for an admitted retained home.
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
@@ -256,6 +291,14 @@ pub trait SandboxAdapter: Send + Sync {
         _request: &v4::BootstrapRuntimeRequest,
     ) -> Result<v4::BootstrapRuntimeResponse> {
         Err(unsupported("runtime bootstrap is unavailable"))
+    }
+
+    async fn bootstrap_prepared_runtime(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &v4::BootstrapPreparedRuntimeRequest,
+    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
+        Err(unsupported("prepared runtime bootstrap is unavailable"))
     }
 
     async fn initialize_workspace(

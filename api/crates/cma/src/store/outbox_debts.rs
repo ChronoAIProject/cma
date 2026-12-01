@@ -5,7 +5,7 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId,
     SubjectId, WorkspaceId,

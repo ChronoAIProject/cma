@@ -1,99 +1,16 @@
-use async_trait::async_trait;
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::SystemTime;
-
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{AgentId, SandboxId};
+use crate::ids::AgentId;
 use crate::sandbox::agent_io::AdmissionReceipt;
 use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
-};
+use crate::sandbox::{Agent, AgentLogKind, Sandbox, SandboxEventKind, Workspace, Worktree};
+use async_trait::async_trait;
+use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-/// Advisory discovery for runtime-dependent background steps. A directed
-/// probe remains discoverable even when its Sandbox is hidden in ordinary work.
-#[derive(Clone, Copy, Default)]
-pub enum StartupWorkFilter<'a> {
-    #[default]
-    All,
-    Exclude(&'a BTreeSet<SandboxId>),
-    Probe(&'a SandboxId),
-}
-
-impl StartupWorkFilter<'_> {
-    pub const STEPS: [AgentWorkStep; 6] = [
-        AgentWorkStep::InstallSkill,
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-    ];
-
-    pub fn can_hold(agent: &Agent) -> bool {
-        // An unreconciled lease or cleanup debt can represent an effect that
-        // has already started. Keep these and explicit controls eligible.
-        Self::STEPS.contains(&agent.work.step)
-            && agent.work.lease.is_none()
-            && agent.work.cleanup_debt.is_empty()
-    }
-
-    pub fn includes(self, agent: &Agent) -> bool {
-        match self {
-            Self::All => true,
-            Self::Exclude(sandboxes) => {
-                !sandboxes.contains(&agent.sandbox_id) || !Self::can_hold(agent)
-            }
-            Self::Probe(sandbox_id) => &agent.sandbox_id == sandbox_id && Self::can_hold(agent),
-        }
-    }
-}
-
-/// Identifies the pending task associated with a local acquisition refusal.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PendingAgentWork {
-    pub step: AgentWorkStep,
-    pub status: AgentStatus,
-    pub ready_at: String,
-    pub attempts: u32,
-    pub next_fence: u64,
-    pub control_revision: Option<u64>,
-}
-
-impl PendingAgentWork {
-    pub fn from_agent(agent: &Agent) -> Option<Self> {
-        let work = &agent.work;
-        work.step.is_pending().then(|| Self {
-            step: work.step,
-            status: agent.status,
-            ready_at: work.ready_at.clone(),
-            attempts: work.attempts,
-            next_fence: work.next_fence,
-            control_revision: (!AgentWorkStep::RECEIVER_PACED.contains(&work.step))
-                .then_some(agent.revision),
-        })
-    }
-}
-
-/// Advisory filters applied to current work before the discovery result limit.
-#[derive(Clone, Copy)]
-pub struct AgentWorkDiscovery<'a> {
-    pub receiver_holds: &'a BTreeSet<AgentId>,
-    pub startup: StartupWorkFilter<'a>,
-    pub acquisition_cooldowns: Option<&'a BTreeMap<AgentId, PendingAgentWork>>,
-}
-
-impl<'a> AgentWorkDiscovery<'a> {
-    pub fn new(receiver_holds: &'a BTreeSet<AgentId>, startup: StartupWorkFilter<'a>) -> Self {
-        Self {
-            receiver_holds,
-            startup,
-            acquisition_cooldowns: None,
-        }
-    }
-}
+mod discovery;
+pub use discovery::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
 
 #[derive(Debug, Clone)]
 pub struct VersionedWorktree {
@@ -115,11 +32,7 @@ pub struct AgentWorkMutation {
 }
 
 mod connection_recovery;
-pub use connection_recovery::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest,
-};
+pub use connection_recovery::AgentConnectionRecoveryCandidate;
 
 /// Work admission and authority observed before a failed read-only attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +57,8 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
+pub(super) use super::memory::MemoryAgentStartup;
+
 /// Original startup custody and hierarchy read in the claim transaction.
 #[derive(Debug, Clone)]
 pub struct AgentStartupClaim {
@@ -164,6 +79,7 @@ pub struct AgentStartupClaim {
 pub struct AgentStartupReady {
     pub agent_id: AgentId,
     pub effect_key: String,
+    pub open_request_sha256: String,
     pub authority_fence: u64,
     pub runtime_generation: u64,
     pub conversation_id: String,
@@ -182,10 +98,9 @@ pub enum AgentStartupPublication {
     Superseded,
 }
 
-/// Durable agent work discovery, lease fencing, and atomic publication.
+/// Durable Agent work discovery and fenced publication.
 #[async_trait]
 pub trait AgentWorkerStore: Send + Sync {
-    /// Discover due startup work under one placement revision.
     async fn due_in(
         &self,
         _scope: &WorkScope<'_>,
@@ -198,8 +113,6 @@ pub trait AgentWorkerStore: Send + Sync {
             "scoped startup discovery is unsupported",
         ))
     }
-
-    /// Claim a startup operation only under current placement and durable custody.
     async fn claim_in(
         &self,
         _scope: &WorkScope<'_>,
@@ -209,8 +122,30 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
         Err(SandboxStoreError::InvalidTransaction("scoped startup claim is unsupported").into())
     }
+    async fn due_skills_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _now: SystemTime,
+        _limit: u16,
+        _receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped skill discovery is unsupported",
+        ))
+    }
 
-    /// Observe live startup custody, or renew the exact supplied incumbent.
+    async fn claim_skill_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<AgentId>,
+        _now: SystemTime,
+        _lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped skill claim is unsupported",
+        ))
+    }
+
     async fn startup_custody(
         &self,
         _claim: &AgentStartupClaim,
@@ -218,8 +153,7 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
-
-    /// Atomically publish a verified startup and release its original command.
+    /// Publish a verified startup and release its original command atomically.
     async fn publish_startup_ready(
         &self,
         _claim: &AgentStartupClaim,
@@ -365,22 +299,6 @@ pub trait AgentWorkerStore: Send + Sync {
         ))
     }
 
-    async fn schedule_agent_connection_recovery_in(
-        &self,
-        _scope: &WorkScope<'_>,
-        _candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
-        _request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        Err(SandboxStoreError::InvalidTransaction(
-            "scoped recovery admission is unsupported",
-        ))
-    }
-
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError>;
-
     async fn due_agent_work(
         &self,
         now: &str,
@@ -434,6 +352,7 @@ pub trait AgentWorkerStore: Send + Sync {
         &self,
         _owner: &crate::agent_ownership::OwnershipToken,
         _claimed: &Agent,
+        _lease: &ActiveOpLease,
         _binding: &crate::sandbox::RuntimeBinding,
         _failure: crate::agent_ownership::OwnershipFailure,
     ) -> Result<bool, SandboxStoreError> {
@@ -444,6 +363,7 @@ pub trait AgentWorkerStore: Send + Sync {
     async fn confirm_agent_inspection(
         &self,
         _claimed: &Agent,
+        _lease: &ActiveOpLease,
         _binding: &crate::sandbox::RuntimeBinding,
     ) -> Result<(), SandboxStoreError> {
         Ok(())

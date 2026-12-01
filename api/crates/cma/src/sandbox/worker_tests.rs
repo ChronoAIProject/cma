@@ -9,6 +9,7 @@ use layer2_core::profiles::{
     SandboxProfile, SandboxProfileContent, SandboxProfileRef, WorkspaceLocation, WorkspaceProfile,
     WorkspaceProfileContent, WorkspaceProfileRef,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     PageRequest, SandboxEventStore as _, SandboxLifecycleCommand,
     SandboxLifecycleCommandStore as _, SandboxStore as _, SandboxStoreError,
@@ -17,7 +18,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     AgentOperationService, CreateSandbox, DurableAgentUpdateRecorder, InMemorySandboxStore,
     Sandbox, SandboxEventKind, SandboxOrigin, SandboxPolicy, SandboxPolicySource,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxService, SandboxStatus, SandboxWorkStep,
+    SandboxReviveCause, SandboxRotationIdentity, SandboxService, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{
     rfc3339_at, seconds_from_rfc3339, Authorization, Caller, Capability, SandboxId,
@@ -70,6 +71,7 @@ mod retirement_checkpoint_tests;
 #[path = "worker_tests/reviewer_boundary_diagnostics.rs"]
 mod reviewer_boundary_diagnostics;
 mod runtime_attachment_tests;
+pub(crate) use runtime_attachment_tests::fenced_rollback::exercise_scoped_sandbox_discovery_after_lost_wake;
 mod startup_hold_tests;
 mod warmup_tests;
 mod warmup_transfer_tests;
@@ -80,6 +82,18 @@ mod workspace_prepare_recovery_tests;
 mod workspace_retired_parent_tests;
 
 const PROFILE_TIME: &str = "2026-09-05T00:00:00Z";
+
+fn settle_fixture_sandbox_work(ready_at: String, sandbox: &mut Sandbox) {
+    let work = &sandbox.work;
+    sandbox.work = SandboxWorkState {
+        authority_protocol: work.authority_protocol,
+        execution: work.execution,
+        prepared_installation_digest: work.prepared_installation_digest.clone(),
+        retirement_credential_recovery: work.retirement_credential_recovery,
+        next_fence: work.next_fence,
+        ..SandboxWorkState::settled(ready_at)
+    };
+}
 
 fn runtime_image() -> String {
     CodexSandboxSpec::default().deployment.image.uri
@@ -128,7 +142,6 @@ pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;
 mod base_creation;
 mod base_credential_rotation;
-mod base_failures;
 mod base_lease;
 mod base_retirement;
 mod retirement_credentials_tests;

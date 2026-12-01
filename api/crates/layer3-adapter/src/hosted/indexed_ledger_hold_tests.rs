@@ -2,7 +2,7 @@ use super::{provider_http::runtime_failure, reply::failure_error};
 use crate::wire::{WireFailure, WireOperation};
 use crate::AdapterError;
 
-const PAIRS: [(&str, &str); 5] = [
+const PAIRS: [(&str, &str); 8] = [
     (
         "mutation_ledger_storage_hold",
         "runtime mutation ledger storage requires verification",
@@ -23,6 +23,18 @@ const PAIRS: [(&str, &str); 5] = [
         "mutation_ledger_import_held",
         "imported runtime mutation ledger requires reviewed release authority",
     ),
+    (
+        "mutation_authority_corrupt",
+        "runtime mutation authority contains too many records",
+    ),
+    (
+        "mutation_authority_corrupt",
+        "mutation authority contains too many records",
+    ),
+    (
+        "mutation_journal_corrupt",
+        "runtime mutation journal contains too many entries",
+    ),
 ];
 fn failure(code: &str, detail: &str, retryable: bool) -> WireFailure {
     WireFailure {
@@ -38,7 +50,9 @@ fn exact_indexed_holds_keep_pending_work_and_never_imply_runtime_loss_or_quota()
         for retryable in [false, true] {
             for decode in [failure_error, runtime_failure] {
                 let error = decode(failure(code, detail, retryable)).context("cleanup");
-                assert!(matches!(error, AdapterError::RuntimeLedgerHold(_)));
+                assert!(
+                    matches!(&error, AdapterError::RuntimeLedgerHold(detail) if detail.starts_with("cleanup: "))
+                );
                 assert!(!error.is_runtime_loss());
                 assert!(!matches!(error, AdapterError::AtCapacity(_)));
             }
@@ -59,6 +73,10 @@ fn corrupt_or_near_match_failures_are_not_misclassified_as_indexed_holds() {
                 assert!(matches!(
                     decode(failure(&code, &detail, false)),
                     AdapterError::Rejected(_)
+                ));
+                assert!(matches!(
+                    decode(failure(&code, &detail, true)),
+                    AdapterError::Unavailable(_)
                 ));
             }
         }

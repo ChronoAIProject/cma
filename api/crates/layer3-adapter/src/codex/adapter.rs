@@ -1,5 +1,8 @@
 use super::*;
-use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
+use crate::{
+    desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
+};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -9,7 +12,6 @@ impl SandboxAdapter for CodexAdapter {
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
     }
-
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.hosted.startup_binding_headroom(handles)
     }
@@ -128,6 +130,42 @@ impl SandboxAdapter for CodexAdapter {
     async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
         self.hosted.verify_suspended_runtime(request).await
     }
+    async fn prepare_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.hosted
+            .prepare_runtime_transition(request, operation_id, action)
+            .await
+    }
+    async fn suspend_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.hosted
+            .suspend_runtime_with_permit(request, permit)
+            .await
+    }
+    async fn resume_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        next: &RuntimeProvisionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        self.hosted
+            .resume_runtime_with_permit(request, next, permit)
+            .await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.hosted.fence_runtime_transition(request, permit).await
+    }
     async fn resume_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -205,7 +243,15 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::BootstrapRuntimeResponse> {
         SandboxAdapter::bootstrap_runtime(&self.hosted, handle, request).await
     }
-
+    async fn bootstrap_prepared_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::BootstrapPreparedRuntimeRequest,
+    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
+        self.hosted
+            .bootstrap_prepared_runtime(handle, request)
+            .await
+    }
     async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -213,7 +259,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::InitializeWorkspaceResponse> {
         SandboxAdapter::initialize_workspace(&self.hosted, handle, request).await
     }
-
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -221,7 +266,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::RemoveWorkspaceResponse> {
         SandboxAdapter::remove_workspace(&self.hosted, handle, request).await
     }
-
     async fn open_agent_complete(
         &self,
         handle: &RuntimeHandle,
@@ -229,7 +273,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::OpenAgentCompleteResponse> {
         SandboxAdapter::open_agent_complete(&self.hosted, handle, request).await
     }
-
     async fn purge_agent_slot(
         &self,
         handle: &RuntimeHandle,
@@ -237,7 +280,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::PurgeAgentSlotResponse> {
         SandboxAdapter::purge_agent_slot(&self.hosted, handle, request).await
     }
-
     async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
@@ -245,7 +287,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::RestoreAndReopenBatchResponse> {
         SandboxAdapter::restore_and_reopen_batch(&self.hosted, handle, request).await
     }
-
     async fn prepare_agent_resources(
         &self,
         handle: &RuntimeHandle,
@@ -294,7 +335,6 @@ impl SandboxAdapter for CodexAdapter {
         }
         Ok(response)
     }
-
     async fn rotate_credential(
         &self,
         handle: &RuntimeHandle,
@@ -447,12 +487,9 @@ async fn checked_prepared_adoption(
         || resources.agent_id != plan.agent_id
         || resources.home != home
         || resources.worktree_path != worktree
-        || resources.branch != format!("cma/{}", plan.worktree.name)
+        || !matches_worktree_branch(&plan.worktree.name, &resources.branch)
         || !matches!(resources.base_commit.len(), 40 | 64)
-        || !resources
-            .base_commit
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !is_lower_hex(&resources.base_commit)
     {
         return Err(crate::AdapterError::Rejected(
             "runtime returned mismatched prepared Agent adoption evidence".into(),

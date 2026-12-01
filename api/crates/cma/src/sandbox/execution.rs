@@ -1,12 +1,19 @@
 //! Dispatch admitted Sandbox operations from their persisted kind and phase.
 
+use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::{OwnershipCoordinator, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
+use std::sync::{Arc, Mutex};
 
 use super::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     PhaseBError, QuiescenceProof, RollbackCause, TimeoutPersistence,
 };
+
+#[path = "execution/renewal.rs"]
+mod renewal;
+use renewal::wait_for_custody_loss;
 
 pub(crate) fn persisted_sandbox_status(
     kind: MajorOpKind,
@@ -37,7 +44,12 @@ pub(crate) enum CreatePath {
 /// All effect methods receive the same immutable admission identity on replay.
 #[async_trait::async_trait]
 pub(crate) trait SandboxOperationEffects: Send + Sync {
+    fn supports_operation(&self, _operation: MajorOpKind) -> bool {
+        true
+    }
+
     type Receipt: Send;
+    type RollbackReceipt: Send;
 
     async fn create(
         &self,
@@ -58,7 +70,7 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
     async fn fence_and_confirm(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError>;
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError>;
 
     async fn commit_phase_c(
         &self,
@@ -70,12 +82,15 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
         &self,
         ctx: &OperationContext,
         proof: QuiescenceProof,
+        receipt: Self::RollbackReceipt,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
 
 pub(crate) struct SandboxOperationDispatcher<'a, E> {
     timeout: FencedTimeoutGuard<'a>,
+    now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
+    renewal: Option<(&'a OwnershipCoordinator, &'a MongoSandboxStore)>,
     effects: &'a E,
 }
 
@@ -87,8 +102,19 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     ) -> Self {
         Self {
             timeout: FencedTimeoutGuard::new(store, now_ms),
+            now_ms,
+            renewal: None,
             effects,
         }
+    }
+
+    pub(crate) fn with_renewal(
+        mut self,
+        ownership: &'a OwnershipCoordinator,
+        store: &'a MongoSandboxStore,
+    ) -> Self {
+        self.renewal = Some((ownership, store));
+        self
     }
 
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
@@ -100,7 +126,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
             )
             .into());
         }
-        persisted_sandbox_status(operation)?;
+        let status = persisted_sandbox_status(operation)?;
 
         if operation == RetireSandbox {
             return Ok(match self.effects.resume_retirement(ctx).await? {
@@ -109,27 +135,90 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                 Confirmed::Superseded => Outcome::Superseded,
             });
         }
+        let execution = if ctx.lease.phase == OpExecPhase::Executing {
+            let lease = self.track(ctx, status);
+            if self.renewal.is_some() && lease.is_none() {
+                return Ok(Outcome::Superseded);
+            }
+            lease
+        } else {
+            None
+        };
+        let tracking = Mutex::new(execution);
         self.timeout
             .run(
                 ctx,
                 async {
-                    match operation {
-                        ClaimPreparedSandbox => {
-                            self.effects.create(ctx, CreatePath::Prepared).await
+                    let lease = tracking.lock().unwrap().clone();
+                    let effect = async {
+                        match operation {
+                            ClaimPreparedSandbox => {
+                                self.effects.create(ctx, CreatePath::Prepared).await
+                            }
+                            ProvisionSandbox => self.effects.create(ctx, CreatePath::Cold).await,
+                            PauseSandbox => self.effects.pause(ctx).await,
+                            ReviveSandbox => self.effects.revive(ctx).await,
+                            UpdateSandboxImage => self.effects.update_image(ctx).await,
+                            _ => unreachable!("only timed Sandbox operations reach Phase B"),
                         }
-                        ProvisionSandbox => self.effects.create(ctx, CreatePath::Cold).await,
-                        PauseSandbox => self.effects.pause(ctx).await,
-                        ReviveSandbox => self.effects.revive(ctx).await,
-                        UpdateSandboxImage => self.effects.update_image(ctx).await,
-                        _ => unreachable!("only timed Sandbox operations reach Phase B"),
+                    };
+                    tokio::select! {
+                        biased;
+                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => {
+                            Err(PhaseBError::CustodyLost)
+                        }
+                        output = effect => {
+                            if self.current(ctx, &lease).is_none() {
+                                Err(PhaseBError::CustodyLost)
+                            } else {
+                                output
+                            }
+                        }
                     }
                 },
-                async |rollback| self.effects.fence_and_confirm(rollback).await,
-                async |receipt| self.effects.commit_phase_c(ctx, receipt).await,
-                async |proof, cause| {
+                async |rollback| {
+                    let mut rollback = rollback.clone();
+                    if let Some((_, store)) = self.renewal {
+                        let id = &rollback.sandbox_id;
+                        let shard = layer2_core::sandbox_shard_id(id.as_str());
+                        let Some(persisted) =
+                            store.read_admitted_sandbox_operation(id, shard).await?
+                        else {
+                            return Ok(None);
+                        };
+                        rollback.lease.lease_until_ms = persisted.lease.lease_until_ms;
+                        if persisted != rollback
+                            || persisted.lease.lease_until_ms <= (self.now_ms)()
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    let lease = self.track(&rollback, status);
+                    if self.renewal.is_some() && lease.is_none() {
+                        return Ok(None);
+                    }
+                    *tracking.lock().unwrap() = lease.clone();
+                    tokio::select! {
+                        biased;
+                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => Ok(None),
+                        output = self.effects.fence_and_confirm(&rollback) => output,
+                    }
+                },
+                async |receipt| {
+                    let Some(current) = self.current(ctx, &tracking.lock().unwrap()) else {
+                        return Ok(Confirmed::Superseded);
+                    };
+                    self.effects.commit_phase_c(&current, receipt).await
+                },
+                async |(proof, receipt), cause| {
                     let mut rollback = ctx.clone();
                     rollback.lease.phase = OpExecPhase::FencingRollback;
-                    self.effects.commit_phase_r(&rollback, proof, cause).await
+                    let Some(current) = self.current(&rollback, &tracking.lock().unwrap()) else {
+                        return Ok(Confirmed::Superseded);
+                    };
+                    self.effects
+                        .commit_phase_r(&current, proof, receipt, cause)
+                        .await
                 },
             )
             .await
@@ -137,16 +226,13 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
 }
 
 #[cfg(test)]
-pub(in crate::sandbox) mod tests {
+mod tests {
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{
         QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
     };
-    use crate::sandbox::worker_tests::harness::fenced_mongo::{allocation_proof, Fixture};
-    use futures_util::FutureExt as _;
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::SandboxId;
-    use mongodb::bson::doc;
     use std::sync::Mutex;
     use std::time::Duration;
 
@@ -169,6 +255,7 @@ pub(in crate::sandbox) mod tests {
                 None => Ok(()),
                 Some(PhaseBError::RetryAfter(delay)) => Err(PhaseBError::RetryAfter(*delay)),
                 Some(PhaseBError::Fatal) => Err(PhaseBError::Fatal),
+                Some(PhaseBError::CustodyLost) => Err(PhaseBError::CustodyLost),
             }
         }
     }
@@ -200,6 +287,7 @@ pub(in crate::sandbox) mod tests {
     #[async_trait::async_trait]
     impl SandboxOperationEffects for Execution {
         type Receipt = ();
+        type RollbackReceipt = u64;
 
         async fn create(
             &self,
@@ -235,7 +323,7 @@ pub(in crate::sandbox) mod tests {
         async fn fence_and_confirm(
             &self,
             ctx: &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError> {
+        ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
             self.record("r2");
             assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
             Ok(QuiescenceProof::confirm(
@@ -252,7 +340,8 @@ pub(in crate::sandbox) mod tests {
                     inventory_complete: true,
                     surviving_pods: usize::from(self.pending),
                 },
-            ))
+            )
+            .map(|proof| (proof, ctx.runtime_generation)))
         }
 
         async fn commit_phase_c(
@@ -269,9 +358,11 @@ pub(in crate::sandbox) mod tests {
             &self,
             ctx: &OperationContext,
             proof: QuiescenceProof,
+            generation: Self::RollbackReceipt,
             _: RollbackCause,
         ) -> Result<Confirmed<()>, SandboxStoreError> {
             assert!(proof.matches(ctx));
+            assert_eq!(generation, ctx.runtime_generation);
             self.record("r3");
             Ok(Confirmed::Applied(()))
         }
@@ -363,7 +454,7 @@ pub(in crate::sandbox) mod tests {
     }
 
     #[tokio::test]
-    async fn retry_does_not_extend_the_deadline() {
+    async fn dispatcher_separates_retry_failure_and_custody_loss() {
         let op = operation(MajorOpKind::ReviveSandbox);
         for (error, expected, steps) in [
             (
@@ -376,6 +467,7 @@ pub(in crate::sandbox) mod tests {
                 Outcome::RolledBack,
                 &["revive", "r1", "r2", "r3"],
             ),
+            (PhaseBError::CustodyLost, Outcome::Superseded, &["revive"]),
         ] {
             let execution = Execution {
                 error: Some(error),
@@ -385,108 +477,5 @@ pub(in crate::sandbox) mod tests {
             assert_eq!(dispatcher.run(&op).await.unwrap(), expected);
             assert_eq!(execution.steps.into_inner().unwrap(), steps);
         }
-    }
-
-    struct TimedOutRevive<'a> {
-        fixture: &'a Fixture,
-        surviving_pods: usize,
-    }
-
-    #[async_trait::async_trait]
-    impl SandboxOperationEffects for TimedOutRevive<'_> {
-        type Receipt = ();
-
-        async fn create(&self, _: &OperationContext, _: CreatePath) -> Result<(), PhaseBError> {
-            panic!("unexpected creation");
-        }
-        async fn pause(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("unexpected pause");
-        }
-        async fn revive(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("expired revive must not issue effects");
-        }
-        async fn update_image(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("unexpected update");
-        }
-        async fn resume_retirement(
-            &self,
-            _: &OperationContext,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            panic!("unexpected retirement");
-        }
-        async fn fence_and_confirm(
-            &self,
-            ctx: &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError> {
-            assert_eq!(
-                self.fixture.read_lease().await.phase,
-                OpExecPhase::FencingRollback
-            );
-            Ok(allocation_proof(ctx, self.surviving_pods))
-        }
-        async fn commit_phase_c(
-            &self,
-            _: &OperationContext,
-            _: (),
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            panic!("expired revive must not publish successful completion");
-        }
-        async fn commit_phase_r(
-            &self,
-            ctx: &OperationContext,
-            proof: QuiescenceProof,
-            cause: RollbackCause,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            self.fixture
-                .store
-                .sandbox_phases("reviving")
-                .commit_rollback_phase(ctx, proof, cause, doc! { "$set": { "status": "paused" } })
-                .await
-        }
-    }
-
-    pub(in crate::sandbox) async fn assert_elapsed_waits_for_pods(fixture: &Fixture) {
-        let worker = fixture.worker().await;
-        let wake = &fixture.store.sandbox_admitted;
-        let mut effects = TimedOutRevive {
-            fixture,
-            surviving_pods: 1,
-        };
-        let outcome = worker
-            .execute_admitted(&fixture.store, &fixture.ctx, &effects)
-            .await
-            .unwrap();
-        assert_eq!(outcome, Outcome::AwaitingQuiescence);
-        assert!(wake.notified().now_or_never().is_none());
-        let mut rollback = fixture.ctx.clone();
-        rollback.lease = fixture.read_lease().await;
-        assert_eq!(rollback.lease.op_fence, fixture.ctx.lease.op_fence);
-        assert_eq!(
-            rollback.lease.deadline_at_ms,
-            fixture.ctx.lease.deadline_at_ms
-        );
-        assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
-
-        effects.surviving_pods = 0;
-        let outcome = worker
-            .execute_admitted(&fixture.store, &rollback, &effects)
-            .await
-            .unwrap();
-        assert_eq!(outcome, Outcome::RolledBack);
-        assert!(wake.notified().now_or_never().is_some());
-        let row = fixture
-            .rows
-            .find_one(doc! { "_id": rollback.resource_id() })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.get_str("status").unwrap(), "paused");
-        assert_eq!(
-            row.get_document("record")
-                .unwrap()
-                .get_str("status")
-                .unwrap(),
-            "paused"
-        );
     }
 }

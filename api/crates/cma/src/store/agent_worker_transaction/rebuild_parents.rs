@@ -73,9 +73,9 @@ async fn read_or_renew_startup(
             .clone(),
     )
     .map_err(invalid_startup_custody)?;
-    if lease.op_kind != claim.lease.op_kind
-        || lease.phase != claim.lease.phase
-        || lease.deadline_at_ms != claim.lease.deadline_at_ms
+    if !super::prepared_open_ready::same_startup_operation(&lease, &claim.lease)
+        || row.get("startup_receiver_epoch")
+            != Some(&record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?)
     {
         return Ok(None);
     }
@@ -84,14 +84,7 @@ async fn read_or_renew_startup(
     else {
         return Ok(None);
     };
-    if hierarchy.sandbox_fence != claim.sandbox_fence
-        || hierarchy.workspace_fence != claim.workspace_fence
-        || hierarchy.sandbox.created_at != claim.sandbox.created_at
-        || hierarchy.sandbox.runtime != claim.sandbox.runtime
-        || hierarchy.sandbox.lifecycle.runtime_generation_high_water
-            != claim.sandbox.lifecycle.runtime_generation_high_water
-        || hierarchy.workspace.created_at != claim.workspace.created_at
-        || hierarchy.workspace.resolved_commit != claim.workspace.resolved_commit
+    if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
         || hierarchy.worktree != claim.worktree
     {
         return Ok(None);
@@ -126,12 +119,7 @@ async fn read_or_renew_startup(
     let pinned = store
         .agents
         .update_one(
-            doc! {
-                "_id": id,
-                "status": "starting",
-                "op_lease": row.get_document("op_lease").map_err(invalid_startup_custody)?,
-                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            },
+            super::prepared_open_ready::startup_write_filter(&row, claim)?,
             doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
         )
         .session(&mut *session)
@@ -194,6 +182,7 @@ fn invalid_startup_custody(error: impl std::fmt::Display) -> GuardedWriteError {
 pub(super) async fn fence(
     store: &MongoSandboxStore,
     agent: &Agent,
+    tree: &Worktree,
     mutation: &AgentWorkMutation,
     parents: &AgentWorkPublicationParents,
     scope: &mut TransactionScope<'_>,
@@ -204,14 +193,14 @@ pub(super) async fn fence(
         AgentWorkPublicationLineage::Rejected { workspace_foreign } => {
             if agent.status != AgentStatus::Starting
                 || mutation.agent.status != AgentStatus::Failed
-                || agent
-                    .work
-                    .cleanup_debt
-                    .iter()
-                    .any(|debt| debt.step == agent.work.step)
-                || !matches!(mutation.agent_logs.as_slice(),
-                    [AgentLogKind::WorkStepFailed { step, failure }]
-                    if *step == agent.work.step && failure.class == "agent_lineage_invalid")
+                || !numbered_publication(agent, mutation, MajorOpKind::StartAgent)
+                || !agent.work.cleanup_debt.is_empty()
+                || !matches!(
+                    mutation.agent_logs.as_slice(),
+                    [AgentLogKind::InitialPreparationFailed { failure, .. }]
+                        if failure.class == "agent_lineage_invalid"
+                            && mutation.agent.failure.as_ref() == Some(failure)
+                )
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
@@ -222,12 +211,13 @@ pub(super) async fn fence(
             }
         }
     };
-    let refresh_workspace_wait = agent.work.step == AgentWorkStep::WaitForWorkspace
+    let refresh_workspace_wait = parents.lineage == AgentWorkPublicationLineage::Authorized
+        && tree.base_commit.is_empty()
         && agent.has_no_runtime_effects()
-        && parents.lineage == AgentWorkPublicationLineage::Authorized
-        && (mutation.agent.work.step == AgentWorkStep::AddWorktree
-            || persistence::is_effect_free_workspace_wait_requeue(mutation));
-    let refresh_restart_ready = agent.work.step == AgentWorkStep::RestartConversation
+        && (binds_workspace(agent, tree, mutation)
+            || persistence::is_effect_free_workspace_wait_requeue(agent, mutation));
+    let refresh_restart_ready = agent.status == AgentStatus::Restarting
+        && numbered_publication(agent, mutation, MajorOpKind::RestartAgent)
         && mutation.agent.status == AgentStatus::Ready
         && parents.lineage == AgentWorkPublicationLineage::Authorized;
     for (collection, id, revision, owner, refresh) in [
@@ -262,9 +252,7 @@ pub(super) async fn fence(
             "channel_reuse_cleanup_execution": { "$exists": false },
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
         };
-        let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
-            && mutation.agent.work.step == AgentWorkStep::PublishStopped
-        {
+        let mut filter = if publishes_stop(agent, mutation) {
             crate::store::work_schema::for_collection(collection, filter)
         } else {
             filter

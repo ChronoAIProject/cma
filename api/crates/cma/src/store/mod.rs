@@ -26,7 +26,7 @@ mod agent_control_receipt;
 mod agent_control_store;
 mod agent_control_transaction;
 mod agent_conversation_store;
-mod agent_failure_pacing;
+pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
 mod cancel_output_revisions;
@@ -37,7 +37,6 @@ mod agent_log_integrity;
 mod agent_log_reads;
 pub(crate) mod agent_log_segment_reads;
 pub(crate) mod agent_log_segments;
-use agent_log_segments::startup_failure::MongoAgentStartupCustody;
 mod agent_log_store;
 pub(crate) mod agent_log_telemetry;
 mod agent_log_transcript;
@@ -50,6 +49,7 @@ mod agent_provenance;
 mod agent_provenance_backfill;
 mod agent_provenance_inventory;
 mod agent_reads;
+pub(crate) mod agent_runtime_attachment;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
@@ -202,8 +202,6 @@ pub(crate) mod request_limits;
 mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
-mod retirement_stop_wake;
-mod retirement_wake;
 mod sandbox_admission;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
@@ -244,6 +242,10 @@ mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
 mod schema;
+#[cfg(test)]
+pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
+    schema::floor_indexes::prepare_test_database(database).await;
+}
 #[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
@@ -370,7 +372,9 @@ impl MongoSandboxStore {
         self: &std::sync::Arc<Self>,
     ) -> Option<crate::sandbox::AgentStartupWrites> {
         let ownership = self.agent_ownership.clone()?;
-        let custody = std::sync::Arc::new(MongoAgentStartupCustody::new(self.clone()));
+        let custody = std::sync::Arc::new(
+            agent_log_segments::startup_failure::MongoAgentStartupCustody::new(self.clone()),
+        );
         Some(crate::sandbox::AgentStartupWrites::new(
             self.client.clone(),
             self.agents.clone(),

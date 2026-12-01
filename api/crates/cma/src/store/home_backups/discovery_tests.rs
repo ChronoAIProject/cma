@@ -29,7 +29,10 @@ pub(super) fn retained(id: &str, native: bool) -> Sandbox {
                             image: layer3_adapter::RuntimeImage {
                                 uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                                 labels: BTreeMap::from([
-                                    (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                                    (
+                                        layer3_adapter::RUNTIME_CONTRACT_LABEL.into(),
+                                        layer3_adapter::RUNTIME_CONTRACT_VERSION.into(),
+                                    ),
                                     ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                                 ]),
                             },
@@ -94,8 +97,9 @@ async fn keyset_backfill_keeps_legacy_in_denominator_and_never_mutates_sandbox()
     let original = insert(&fixture, &native).await;
     insert(&fixture, &retained("b-legacy", false)).await;
     let mut released = retained("c-released", false);
-    released.status = layer2_core::sandbox::SandboxStatus::Retiring;
-    released.work.step = layer2_core::sandbox::SandboxWorkStep::StopAgents;
+    released
+        .begin_retirement(layer2_core::now_rfc3339())
+        .unwrap();
     released.lifecycle.home.as_mut().unwrap().released = true;
     insert(&fixture, &released).await;
     let mut unbound = retained("d-unbound", false);

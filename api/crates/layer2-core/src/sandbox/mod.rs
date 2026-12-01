@@ -159,9 +159,7 @@ pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
-#[path = "lifecycle.rs"]
 mod legacy_lifecycle;
-#[path = "lifecycle_v2/mod.rs"]
 pub mod lifecycle;
 mod lifecycle_result;
 pub use lifecycle_result::{
@@ -317,7 +315,7 @@ pub use agent_runtime::{
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
-    AgentCleanupDebt, AgentWorkLease, AgentWorkReceipt, AgentWorkState, AgentWorkStep,
+    AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState,
     ResolvedAgentSkill,
 };
 pub use background_checkpoint::{
@@ -351,7 +349,8 @@ pub use credential_prerequisite::{
 };
 pub use event::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentPlanStep,
-    ExternalApprovalResolution, RecordedToolOutput, SandboxEvent, SandboxEventKind,
+    AgentPreparationStage, ExternalApprovalResolution, RecordedToolOutput, SandboxEvent,
+    SandboxEventKind,
 };
 pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
@@ -429,7 +428,7 @@ pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
+pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use worktree::Worktree;
 pub use {error::SandboxModelError, execution::ProvisioningExecution};
 pub use {pending_approvals::PendingAgentApprovals, provision::*};

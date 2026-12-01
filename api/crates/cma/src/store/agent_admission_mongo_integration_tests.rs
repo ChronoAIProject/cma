@@ -16,8 +16,8 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOrigin, Sandbox, SandboxCredentialAuthority,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::event::command::CommandEvent;
@@ -78,7 +78,7 @@ async fn c3b_admission_persists_agent_worktree_and_first_command() {
         .await
         .unwrap()
         .is_some());
-    creation_revival::assert_pending_startup_unclaimable(&store, &admission).await;
+    super::commit::assert_startup_admission_custody(&store, &admission).await;
     client.database(&database).drop().await.unwrap();
 }
 
@@ -266,7 +266,7 @@ async fn automatic_profile_admission_is_pinned_and_replayed_atomically() {
     assert!(identities.contains(&replay.creation().agent.id));
     let mut paused = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
     let revision = paused.revision;
-    paused.status = SandboxStatus::Installing;
+    paused.status = SandboxStatus::Provisioning;
     paused.revision += 1;
     reopened.save_sandbox(revision, paused).await.unwrap();
     input.creation_key.push_str("-new");
@@ -317,7 +317,7 @@ fn sandbox(suffix: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -349,7 +349,7 @@ fn sandbox(suffix: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -387,7 +387,7 @@ fn workspace(sandbox: &Sandbox, suffix: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

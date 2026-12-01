@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "workspace_prepare_recovery_snapshot_tests.rs"]
+mod snapshot_recovery;
+
 fn root(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("cma-workspace-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -136,7 +139,7 @@ async fn clone_depth_limits_the_actual_git_history() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-fn stage_request() -> layer3_adapter::wire::v4::InitializeWorkspacePayload {
+pub(crate) fn stage_request() -> layer3_adapter::wire::v4::InitializeWorkspacePayload {
     use layer3_adapter::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
     InitializeWorkspacePayload {
         rt_op_id: "a".repeat(64),
@@ -169,6 +172,7 @@ async fn v4_workspace_clone_checkpoint_skips_second_clone() {
     let prepared = staging::prepare_checkpoint(&config, &request)
         .await
         .unwrap();
+    assert!(staging::can_discard_without_setup_join(&config, &request));
     let checkout = home
         .join(".cma/staging")
         .join(&request.rt_op_id)
@@ -276,6 +280,7 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
             .code,
         "command_failed"
     );
+    assert!(!staging::can_discard_without_setup_join(&config, &request));
     assert!(!home.join("notes").exists());
     assert_eq!(
         staging::prepare(&config, &request)
@@ -363,4 +368,133 @@ async fn v4_workspace_remove_kills_children_before_rename() {
     assert!(!home.join("notes").exists());
     assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Shared authenticated v4 recovery fixture with a clean retained-home restart.
+pub(crate) struct RecoveryFixture {
+    pub config: crate::config::RuntimeConfig,
+    root: PathBuf,
+    runtime: Option<std::sync::Arc<crate::supervisor::Supervisor>>,
+    address: std::net::SocketAddr,
+    server: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl RecoveryFixture {
+    pub async fn new() -> Self {
+        let mut fixture = Self::unstarted();
+        fixture.restart().await;
+        fixture
+    }
+
+    pub fn unstarted() -> Self {
+        let name = uuid::Uuid::new_v4();
+        let root = root(&format!("recovery-{name}")).canonicalize().unwrap();
+        let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
+        config.home_identity = Some("a".repeat(43));
+        let transfer = root.join("transfer");
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_string_lossy().into_owned());
+        for path in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        Self {
+            config,
+            root,
+            runtime: None,
+            address: "127.0.0.1:0".parse().unwrap(),
+            server: None,
+        }
+    }
+
+    pub fn supervisor(&self) -> &crate::supervisor::Supervisor {
+        self.runtime.as_deref().unwrap()
+    }
+
+    pub async fn restart(&mut self) {
+        if let Some(server) = self.server.take() {
+            server.abort();
+            assert!(server.await.unwrap_err().is_cancelled());
+        }
+        let runtime = if let Some(previous) = self.runtime.take() {
+            drop(previous);
+            crate::supervisor::Supervisor::restart_after_writer_release(&self.config).await
+        } else {
+            crate::supervisor::Supervisor::start(
+                self.config.clone(),
+                crate::writer_fence::SupervisorBoundary::default(),
+            )
+            .await
+            .unwrap()
+        };
+        let auth = crate::control_auth::ControlAuth::from_token("1".repeat(64)).unwrap();
+        let router = crate::link::router(runtime.clone()).layer(
+            axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        self.address = listener.local_addr().unwrap();
+        self.server = Some(tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap()
+        }));
+        self.runtime = Some(runtime);
+    }
+
+    pub fn envelope(
+        &self,
+        fence: u64,
+        origin: u64,
+        payload: impl serde::Serialize,
+    ) -> serde_json::Value {
+        serde_json::json!({"authority_fence":fence,"request":payload,"provenance":{
+            "originating_fence":origin,"runtime":{"sandbox_id":self.config.sandbox_id,
+            "generation":self.config.generation,"home_identity":self.config.home_identity,
+            "boot_id":self.supervisor().boot_id()}}})
+    }
+
+    pub async fn post(&self, path: &str, request: &serde_json::Value) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("http://{}{path}", self.address))
+            .header("x-cma-runtime-token", "1".repeat(64))
+            .json(request)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    pub async fn bootstrap(&self) {
+        use layer3_adapter::wire::v4::BOOTSTRAP_RUNTIME_PATH;
+        let response = self.post(BOOTSTRAP_RUNTIME_PATH, &self.envelope(1, 1, serde_json::json!({
+            "rt_op_id":"b".repeat(64), "credential":{"value":"fixture-only","custody_generation":1},
+            "install":{"commands":[],"timeout_s":5,"total_timeout_s":10,"output_limit":1024},
+            "default_workspace":{"workspace_id":"default-workspace","name":"default-project","source":{"type":"init"},"clone_depth":1}
+        }))).await;
+        assert!(
+            response.status().is_success(),
+            "{}",
+            response.text().await.unwrap()
+        );
+    }
+
+    pub async fn restore_credentials(&self) {
+        use layer3_adapter::wire::v4::RESTORE_AND_REOPEN_BATCH_PATH;
+        let response = self.post(RESTORE_AND_REOPEN_BATCH_PATH, &self.envelope(2, 2, serde_json::json!({
+            "rt_op_id":"c".repeat(64),"credential":{"value":"fixture-only","custody_generation":2},
+            "pending_dir_tombstones":[],"agents":[]
+        }))).await;
+        assert!(
+            response.status().is_success(),
+            "{}",
+            response.text().await.unwrap()
+        );
+    }
+}
+
+impl Drop for RecoveryFixture {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            server.abort();
+        }
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
 }

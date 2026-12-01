@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::{
     store::{SandboxStore, SandboxStoreError, SandboxWorkerStore},
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxStatus, SandboxWorkState,
 };
 
 fn retired(id: &str) -> layer2_core::sandbox::Sandbox {
@@ -9,7 +9,7 @@ fn retired(id: &str) -> layer2_core::sandbox::Sandbox {
     sandbox.status = SandboxStatus::Retired;
     sandbox.credential.delivered = false;
     sandbox.credential.current = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::Purge, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.retired_at = Some(NOW.into());
     sandbox.purge_after = Some(NOW.into());
     sandbox

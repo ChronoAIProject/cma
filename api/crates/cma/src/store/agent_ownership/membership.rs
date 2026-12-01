@@ -1,7 +1,4 @@
-use super::{
-    renewal_batch::{lifecycle_coll, lifecycle_set_filter},
-    *,
-};
+use super::{renewal_batch::lifecycle_set_filter, *};
 use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
@@ -228,6 +225,24 @@ impl MongoAgentOwnership {
     }
 }
 
+pub(super) async fn live_remaining_ms(
+    collection: &Collection<Document>,
+    filter: Document,
+) -> Result<u64, OwnershipError> {
+    let row = collection
+        .find_one(filter)
+        .projection(doc! {
+            "_id": 0, "remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]},
+        })
+        .await
+        .map_err(unavailable)?
+        .ok_or(OwnershipError::Stale)?;
+    u64::try_from(row.get_i64("remaining_ms").map_err(invalid)?)
+        .ok()
+        .filter(|remaining| *remaining > 0)
+        .ok_or(OwnershipError::Stale)
+}
+
 fn membership_update(instance_id: &str, draining: bool) -> (Document, Vec<Document>) {
     let mut filter = doc! {
         "_id": instance_id, "protocol": i64::from(PROTOCOL_VERSION),
@@ -417,6 +432,15 @@ impl MongoAgentOwnership {
             );
         }
         Ok(())
+    }
+}
+
+pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
+    match resource {
+        LifecycleResource::Sandbox => super::super::sandbox_mongo::SANDBOXES,
+        LifecycleResource::Workspace => super::super::sandbox_mongo::WORKSPACES,
+        LifecycleResource::Agent => super::super::sandbox_mongo::AGENTS,
+        LifecycleResource::Outbox => "outbox_debts",
     }
 }
 

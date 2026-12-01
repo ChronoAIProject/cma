@@ -70,6 +70,56 @@ pub(in crate::store) async fn prepare_source(
     (temp, ArchiveStore { client, database }, request, bytes)
 }
 
+pub(in crate::store::retirement_archive::tests) async fn prepare_document_source() -> (
+    (Temp, ArchiveStore, Request, Vec<u8>),
+    std::sync::Arc<layer2_core::document_artifacts::memory::MemoryDocumentBlobs>,
+) {
+    use layer2_core::document_artifacts::{memory, CreateDocument, DocumentService};
+    use layer2_core::sandbox::store::{AgentAdmissionStore, WorkspaceStore};
+    use layer2_core::{Authorization, Caller, Capability};
+    use std::sync::Arc;
+
+    let (client, name, sandbox_store, access) =
+        crate::store::agent_access_requests::tests::approved_fixture().await;
+    let database = client.database(&name);
+    let workspace = sandbox_store
+        .get_workspace(&access.requester.creation.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut admission =
+        crate::store::agent_access_tools::fixtures::admission(&workspace, "archive-debt");
+    admission.agent_id = layer2_core::AgentId(format!("agt_{}", uuid::Uuid::new_v4().simple()));
+    let origin = admission.agent_id.to_string();
+    sandbox_store.admit_agent(admission).await.unwrap();
+    let fixture = prepare_source(
+        client,
+        database.clone(),
+        access.requester.sandbox_id.as_str(),
+    )
+    .await;
+    let documents = Arc::new(crate::document_artifacts::MongoDocumentStore::new(database));
+    let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
+    let service = DocumentService::new(documents, blobs.clone());
+    let owner = Caller::new(
+        access.requester.owner,
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    service
+        .create(
+            &owner,
+            "debt-census-source",
+            CreateDocument {
+                title: "Retained source".into(),
+                markdown: "# Retained source bytes".into(),
+                origin_agent_id: Some(origin),
+            },
+        )
+        .await
+        .unwrap();
+    (fixture, blobs)
+}
+
 // This inventory reads entire fixture collections, never the archive selector.
 // Only the independently specified owner-wide budget baseline is excluded.
 pub(super) async fn inventory(db: &Database, names: &[&str]) -> BTreeMap<String, Vec<u8>> {

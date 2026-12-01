@@ -31,9 +31,7 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    failed
-        .work
-        .schedule(SandboxWorkStep::None, failed.updated_at.clone());
+    settle_fixture_sandbox_work(failed.updated_at.clone(), &mut failed);
     let mut child = lifecycle_queue_tests::ready_agent(&active, now);
     child.status = AgentStatus::Paused;
     child.conversation.runtime_generation = binding.provision_generation;
@@ -139,9 +137,7 @@ async fn retained_recovery_absence_requires_exact_suspension_and_no_child_histor
         class: "runtime_lost".into(),
         detail: "fixture".into(),
     });
-    failed
-        .work
-        .schedule(SandboxWorkStep::None, failed.updated_at.clone());
+    settle_fixture_sandbox_work(failed.updated_at.clone(), &mut failed);
     let mut snapshot = RetainedRecoverySnapshot {
         sandbox: failed,
         agents: vec![],

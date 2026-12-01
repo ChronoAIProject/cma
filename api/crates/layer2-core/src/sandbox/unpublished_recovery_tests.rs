@@ -2,8 +2,9 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
-    AgentOperationIntent, AgentOperationRecord, AgentWorkReceipt, AgentWorkStep,
-    SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, TypedFailure,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
+    SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
@@ -25,24 +26,41 @@ mod legacy;
 #[path = "runtime_update_scoped_tests.rs"]
 mod scoped_restart;
 
+fn recovery_fixture_lease(kind: MajorOpKind) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    ActiveOpLease::successor(
+        None,
+        "unpublished-recovery-fixture".into(),
+        kind,
+        HOLDER.into(),
+        now_ms,
+    )
+    .unwrap()
+}
+
 fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
     let mut held = agent("agt_recovery", "native-original", 0);
     held.status = AgentStatus::Paused;
     held.conversation.runtime_generation = Some(1);
-    held.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", held.id),
-        request_sha256: "d".repeat(64),
-        completed_at: NOW.into(),
-    });
+    held.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", held.id),
+        "d".repeat(64),
+        NOW.into(),
+    ));
     if parked_update {
         sandbox
             .request_runtime_update("image-v2".into(), false, NOW.into())
             .unwrap();
+        let lease = recovery_fixture_lease(MajorOpKind::UpdateSandboxImage);
+        sandbox
+            .begin_image_rotation("image-v2".into(), NOW.into(), lease)
+            .unwrap();
+        // Retained recovery reads the persisted historical lineage.
         let identity = SandboxRotationIdentity::capture(&sandbox, &[held.clone()]).unwrap();
         sandbox
-            .begin_image_rotation("image-v2".into(), identity, NOW.into())
+            .lifecycle
+            .start_image_rotation(&sandbox.id, NOW.into(), "image-v2".into(), identity)
             .unwrap();
         let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
             &mut sandbox.lifecycle.operation
@@ -65,7 +83,11 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     }
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
+    if parked_update {
+        // Historical reopen evidence records a prior failed attempt.
+        sandbox.work.attempts = 1;
+    }
     let snapshot = SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![held],
@@ -180,9 +202,9 @@ fn no_current_generation_turn_or_publication_can_enter_recovery() {
             1 => agent.status = AgentStatus::Working,
             2 => agent.conversation.active_turn = Some(8),
             3 => agent.conversation.runtime_generation = Some(2),
-            4 => agent
-                .work
-                .schedule(AgentWorkStep::DispatchFirstMessage, NOW.into()),
+            4 => {
+                agent.hydrate_operation_lease(Some(recovery_fixture_lease(MajorOpKind::StartAgent)))
+            }
             5 => {
                 agent.work.lease = Some(crate::sandbox::AgentWorkLease {
                     holder: HOLDER.into(),
@@ -211,10 +233,13 @@ fn no_current_generation_turn_or_publication_can_enter_recovery() {
                 first.fence_dispatch_for(1, 1, 6, NOW.into()).unwrap();
                 agent.conversation.first_message = Some(first);
             }
-            10 => held
-                .sandbox
-                .work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into()),
+            10 => {
+                held.sandbox.status = SandboxStatus::Rotating;
+                held.sandbox
+                    .hydrate_operation_lease(Some(recovery_fixture_lease(
+                        MajorOpKind::UpdateSandboxImage,
+                    )));
+            }
             11 => held.sandbox.status = SandboxStatus::Active,
             12 => {
                 let mut stopped = agent.clone();
@@ -324,23 +349,18 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
         agents: vec![],
         agent_scope: crate::sandbox::store::SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![
-            SandboxEventKind::RuntimeRecoveryQuiesced {
-                receipt: Box::new(
-                    sandbox
-                        .lifecycle
-                        .unpublished_recovery
-                        .as_ref()
-                        .unwrap()
-                        .quiescence
-                        .clone()
-                        .unwrap(),
-                ),
-            },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
-        ],
+        events: vec![SandboxEventKind::RuntimeRecoveryQuiesced {
+            receipt: Box::new(
+                sandbox
+                    .lifecycle
+                    .unpublished_recovery
+                    .as_ref()
+                    .unwrap()
+                    .quiescence
+                    .clone()
+                    .unwrap(),
+            ),
+        }],
     };
     crate::sandbox::store::validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
     assert!(sandbox.work.lease.is_none());
@@ -437,79 +457,6 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
     );
 }
 
-#[test]
-fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending() {
-    use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-    use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
-    let mut held = snapshot(false);
-    held.agents.clear();
-    held.sandbox.failure = Some(failure("provisioning_failed"));
-    let workspace = Workspace {
-        id: crate::WorkspaceId("wks_recovery".into()),
-        sandbox_id: held.sandbox.id.clone(),
-        owner: held.sandbox.owner.clone(),
-        origin: WorkspaceOrigin::Manual,
-        profile: WorkspaceProfileSnapshot {
-            id: crate::WorkspaceProfileId("wkp_recovery".into()),
-            revision: 1,
-            digest: "a".repeat(64),
-            content: WorkspaceProfileContent {
-                location: WorkspaceLocation::Directory {
-                    name: "project".into(),
-                },
-                name: "project".into(),
-                setup_commands: vec![],
-                agent_profiles: vec![],
-            },
-        },
-        name: "project".into(),
-        path: "/home/cma/project".into(),
-        source: WorkspaceSource::Empty,
-        resolved_commit: None,
-        status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
-        next_worktree_number: 1,
-        created_at: NOW.into(),
-        ready_at: None,
-        failed: None,
-        removed_at: None,
-        revision: 1,
-    };
-    held.workspaces.push(workspace.clone());
-    let mut request = request(held.clone());
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
-    request.proof.boot_id = None;
-    request.proof.runtime_process_absent = true;
-    let after = apply_unpublished_runtime_recovery(&held, &request).unwrap();
-    assert_eq!(request.snapshot.workspaces, vec![workspace]);
-    assert!(after
-        .sandbox
-        .require_unpublished_runtime_quiescence()
-        .is_err());
-    for step in [WorkspaceWorkStep::Setup, WorkspaceWorkStep::Remove] {
-        let mut changed = held.clone();
-        changed.workspaces[0].work.step = step;
-        assert!(changed.validate().is_err());
-    }
-    held.workspaces[0]
-        .work
-        .claim(HOLDER.into(), NOW, END.into())
-        .unwrap();
-    assert!(held.validate().is_err());
-}
-
-#[test]
-fn existing_owner_revive_and_active_runtime_update_eligibility_are_unchanged() {
-    let held = snapshot(false);
-    assert!(held.sandbox.revive_eligibility().is_err());
-    let mut active = native();
-    assert!(!active.unpublished_recovery_candidate());
-    assert!(active
-        .request_runtime_update("image-v3".into(), false, NOW.into())
-        .unwrap());
-    assert_eq!(active.status, SandboxStatus::Active);
-}
-
 fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
     sandbox.recover_runtime_loss(&[], true, NOW.into()).unwrap();
@@ -530,118 +477,5 @@ fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![],
         workspaces: vec![],
-    }
-}
-
-#[test]
-fn no_agent_stalled_revival_preserves_source_and_reservation_high_water() {
-    let held = stalled_revival();
-    held.validate().unwrap();
-    assert_eq!(held.runtime_generation().unwrap(), 1);
-    assert_eq!(held.sandbox.lifecycle.runtime_generation_high_water, 2);
-    let mut request = request(held.clone());
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
-    request.proof.boot_id = None;
-    request.proof.runtime_process_absent = true;
-    let mut after = apply_unpublished_runtime_recovery(&held, &request)
-        .unwrap()
-        .sandbox;
-    assert_eq!(
-        after.lifecycle.suspended_runtime,
-        held.sandbox.lifecycle.suspended_runtime
-    );
-    assert_eq!(after.lifecycle.home, held.sandbox.lifecycle.home);
-    assert_eq!(after.retained_home_recovery().unwrap().source_generation, 1);
-    assert_eq!(after.lifecycle.runtime_generation_high_water, 2);
-    assert!(after.lifecycle.runtime_provision.is_none());
-    let receipt = quiescence(&after);
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    after
-        .complete_unpublished_runtime_quiescence(receipt, HOLDER, fence, NOW.into())
-        .unwrap();
-    let source = after.retained_home_recovery().unwrap().clone();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    after
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
-        .unwrap();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    assert_eq!(
-        after
-            .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
-            .unwrap(),
-        3
-    );
-}
-
-#[test]
-fn stalled_revival_refuses_any_agent_lease_missing_source_or_unproved_absence() {
-    let held = stalled_revival();
-    for deleted in [false, true] {
-        let mut changed = held.clone();
-        let mut child = agent("agt_never_ignore", "original", 0);
-        if deleted {
-            child.status = AgentStatus::Deleted;
-        }
-        changed.agents.push(child);
-        assert!(changed.validate().is_err());
-    }
-    let mut leased = held.clone();
-    leased
-        .sandbox
-        .work
-        .claim(HOLDER.into(), NOW, END.into())
-        .unwrap();
-    assert!(leased.validate().is_err());
-    let mut missing = held.clone();
-    missing.sandbox.lifecycle.suspended_runtime = None;
-    assert!(missing.validate().is_err());
-    let mut request = request(held.clone());
-    request.proof.boot_id = None;
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
-    request.proof.runtime_process_absent = true;
-    request.proof.runtime_generation = 2;
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
-}
-
-#[test]
-fn no_agent_receipt_transaction_rechecks_complete_agent_set() {
-    use crate::sandbox::store::{
-        validate_lifecycle_mutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
-        SandboxMutationGuard,
-    };
-    let held = stalled_revival();
-    let mut request = request(held.clone());
-    request.proof.boot_id = None;
-    request.proof.runtime_process_absent = true;
-    let mut current = apply_unpublished_runtime_recovery(&held, &request)
-        .unwrap()
-        .sandbox;
-    let fence = current.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    let receipt = quiescence(&current);
-    let mut next = current.clone();
-    next.complete_unpublished_runtime_quiescence(receipt.clone(), HOLDER, fence, NOW.into())
-        .unwrap();
-    let mutation = SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(&current),
-        sandbox: next,
-        agents: vec![],
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: NOW.into(),
-        events: vec![
-            SandboxEventKind::RuntimeRecoveryQuiesced {
-                receipt: Box::new(receipt),
-            },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
-        ],
-    };
-    validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
-    for deleted in [false, true] {
-        let mut added = agent("agt_arrived_after_admission", "old-conversation", 0);
-        if deleted {
-            added.status = AgentStatus::Deleted;
-        }
-        assert!(validate_lifecycle_mutation(&current, &[(added, 0)], &mutation).is_err());
     }
 }

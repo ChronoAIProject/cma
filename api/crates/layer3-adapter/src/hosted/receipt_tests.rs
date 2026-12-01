@@ -3,10 +3,8 @@ use std::sync::{Arc, Mutex};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use super::{
-    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
-    InMemoryHostedBackend,
-};
+use super::hosted_control_transport::{HostedMutation, HostedMutationReceipt};
+use super::{HostedAgentOpenSettings, HostedBackend, InMemoryHostedBackend};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame};
@@ -33,6 +31,8 @@ enum Corruption {
     StopSlot,
     PurgeSlot,
     RemovalIdentity,
+    RestoreIdentity,
+    RestoreOutcome,
     AuthorityFence,
 }
 
@@ -103,6 +103,18 @@ impl HostedBackend for CorruptingBackend {
                 }
                 (Corruption::RemovalIdentity, Reply::RemoveWorkspace(reply)) => {
                     reply.receipt.workspace_id.push_str("-other");
+                }
+                (Corruption::RestoreIdentity, Reply::RestoreAndReopen(reply)) => {
+                    reply.receipt.rt_op_id = operation_id("unrelated-restore");
+                }
+                (Corruption::RestoreOutcome, Reply::RestoreAndReopen(reply)) => {
+                    reply
+                        .receipt
+                        .agents
+                        .push(AgentReopenOutcome::Reopened(Reopened {
+                            agent_id: AgentSlot::new("other"),
+                            conversation_id: crate::ConversationId::new("other-conversation"),
+                        }));
                 }
                 (Corruption::AuthorityFence, Reply::OpenComplete(reply)) => {
                     reply.authority_fence += 1;
@@ -235,30 +247,7 @@ fn bootstrap_request(receiver: &RuntimeIdentity) -> BootstrapRuntimeRequest {
 }
 
 pub(super) fn open_request(receiver: &RuntimeIdentity) -> OpenAgentCompleteRequest {
-    envelope(
-        receiver,
-        1,
-        Some("workspace-id"),
-        OpenAgentCompletePayload {
-            rt_op_id: operation_id("open"),
-            resources: AgentResourcePlan {
-                agent_id: AgentSlot::new("agent-1"),
-                worktree: WorktreeTarget {
-                    workspace: "main".into(),
-                    name: "agent-1".into(),
-                },
-                base: "HEAD".into(),
-                files: vec![],
-                symlinks: vec![],
-                skills: vec![],
-            },
-            launch: AgentProcessPlan {
-                program: "fixture-agent".into(),
-                args: vec![],
-                env: Default::default(),
-            },
-        },
-    )
+    super::memory::lifecycle_tests::open_request(receiver, "agent-1")
 }
 
 pub(super) fn attachment(receipt: &OpenAgentCompleteReceipt) -> AgentOpenRequest {
@@ -347,6 +336,7 @@ async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
     adapter.stop_agent(&handle, &stop).await.unwrap();
     let stopped = backend.inner.snapshot(&handle).await.unwrap();
     assert!(stopped.homes.contains_key(&slot));
+    assert!(!stopped.agents.contains_key(&slot));
 
     let purge = envelope(
         &receiver,
@@ -379,6 +369,28 @@ async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
     *backend.next.lock().unwrap() = Some(Corruption::RemovalIdentity);
     rejected(adapter.remove_workspace(&handle, &remove).await);
     adapter.remove_workspace(&handle, &remove).await.unwrap();
+
+    let restore = envelope(
+        &receiver,
+        2,
+        None,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: operation_id("restore"),
+            credential: rotate.request.credential,
+            pending_dir_tombstones: vec![],
+            agents: vec![],
+        },
+    );
+    for corruption in [Corruption::RestoreIdentity, Corruption::RestoreOutcome] {
+        *backend.next.lock().unwrap() = Some(corruption);
+        rejected(adapter.restore_and_reopen_batch(&handle, &restore).await);
+    }
+    let receipt = adapter
+        .restore_and_reopen_batch(&handle, &restore)
+        .await
+        .unwrap();
+    assert_eq!(receipt.receipt.rt_op_id, restore.request.rt_op_id);
+    assert!(receipt.receipt.agents.is_empty());
 }
 
 #[tokio::test]
@@ -402,14 +414,56 @@ async fn higher_fence_retries_recover_lost_mutation_responses_without_duplicate_
         receipt.receipt.conversation_id
     );
     assert_eq!(published.agents.len(), 1);
+    assert_eq!(published.worktrees.len(), 1);
+    assert_eq!(published.homes.len(), 1);
     assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
 
+    open.authority_fence = 1;
+    assert_eq!(
+        adapter.open_agent_complete(&handle, &open).await,
+        Err(AdapterError::StaleFence { current_fence: 2 })
+    );
+    open.authority_fence = 2;
     open.request.launch.args.push("changed".into());
     assert!(matches!(
         adapter.open_agent_complete(&handle, &open).await,
         Err(AdapterError::OperationIdentityConflict(_))
     ));
     assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
+}
+
+#[tokio::test]
+async fn reconnect_keeps_the_durable_open_identity_and_only_attaches() {
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
+        .await
+        .unwrap();
+    let opened = adapter
+        .open_agent_complete(&handle, &open_request(&receiver))
+        .await
+        .unwrap();
+    let original = backend.inner.snapshot(&handle).await.unwrap();
+    let request = attachment(&opened.receipt);
+    let conversation: &str = opened.receipt.conversation_id.0.as_ref();
+    let (updates, _receiver) = mpsc::channel(1);
+    let channel = adapter
+        .reconnect_agent(&handle, 2, &request, conversation, updates)
+        .await
+        .unwrap();
+    assert_eq!(channel.conversation_id.as_deref(), Some(conversation));
+    for invalid in ["", " ", "conversation\n", "other-conversation"] {
+        let (updates, _receiver) = mpsc::channel(1);
+        rejected(
+            adapter
+                .reconnect_agent(&handle, 3, &request, invalid, updates)
+                .await,
+        );
+    }
+    assert!(request.resume_conversation.is_none());
+    assert!(request.has_valid_sha256());
+    assert_eq!(backend.mutations.lock().unwrap().len(), 2);
+    assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), original);
 }
 
 #[tokio::test]

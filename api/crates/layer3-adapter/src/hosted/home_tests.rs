@@ -223,6 +223,26 @@ async fn runtime_status_requires_exact_persistent_storage_and_does_not_deliver_c
 }
 
 #[tokio::test]
+async fn persistent_home_requires_the_current_runtime_contract() {
+    let mut configuration = CodexSandboxSpec::default();
+    configuration
+        .deployment
+        .image
+        .labels
+        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+    let (adapter, backend) = CodexAdapter::in_memory(configuration);
+    let adapter = adapter.with_home_volumes(Arc::new(Storage::default()));
+    assert!(matches!(
+        adapter.provision(&spec()).await,
+        Err(AdapterError::RuntimeContractMismatch(mismatch))
+            if mismatch.expected == crate::RUNTIME_CONTRACT_VERSION
+                && mismatch.found.as_deref() == Some("3")
+    ));
+    assert!(backend.requests().await.is_empty());
+    assert!(adapter.runtime_inventory().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn retained_runtime_without_github_route_support_receives_no_new_credential() {
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
     let adapter = adapter.with_home_volumes(Arc::new(Storage::default()));

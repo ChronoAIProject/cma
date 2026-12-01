@@ -1,7 +1,7 @@
 //! Replay loading and commit reconciliation for Mongo agent admission.
 
 pub(super) use super::agent_admission::binding_id;
-use super::agent_admission::exact_artifact_matches;
+use super::agent_admission::{exact_artifact_matches, find_at_snapshot};
 use crate::store::agent_log_telemetry::ScanCaller;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
@@ -11,9 +11,9 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Sandbox, SandboxEvent, Workspace};
 use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::options::ReadConcern;
-use mongodb::{ClientSession, Collection};
+use mongodb::ClientSession;
 
-use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
+use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::TransactionLogError;
 use super::agents::read_agent;
 use super::sandbox_events::read_event;
@@ -188,6 +188,11 @@ async fn load_replay_with_session(
         };
     };
     let agent = read_agent(&agent_document).map_err(LoadError::Domain)?;
+    super::agent_admission::require_replay_input(
+        admission,
+        &agent,
+        binding.as_ref().unwrap_or(&agent_document),
+    )?;
     if agent_document.contains_key("startup_command") {
         super::agent_log_segments::admission::first_message::command_witness(
             store,
@@ -336,15 +341,14 @@ fn classify_replay(
 pub(super) async fn reconcile_created(
     store: &MongoSandboxStore,
     receipt: &CreatedReceipt,
-    snapshot_time: Timestamp,
+    snapshot_time: impl Into<Option<Timestamp>>,
 ) -> Result<bool, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(snapshot_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let start = store.client.start_session().snapshot(true);
+    let mut session = match snapshot_time.into() {
+        Some(time) => start.snapshot_time(time).await,
+        None => start.await,
+    }
+    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let workspace = find_at_snapshot(
         &store.workspaces,
         doc! { "_id": receipt.workspace.id.as_str() },
@@ -404,22 +408,27 @@ pub(super) async fn reconcile_created(
     .map(super::agent_provenance::read)
     .transpose()?;
     let provenance_matches = exact_artifact_matches(provenance.as_ref(), &receipt.provenance)?;
-    let mut initial_log = None;
-    scan_complete_log_with_snapshot_session(
-        ScanCaller::UnknownCommitProof,
-        store,
-        &receipt.creation.agent.id,
-        receipt.creation.agent.conversation.last_seq,
-        &mut session,
-        |entry| {
-            if entry.seq == receipt.creation.initial_log.seq {
-                initial_log = Some(entry);
+    let initial_log = if let Some(agent) = &agent {
+        match super::agent_log_segment_reads::range_with_snapshot(
+            store,
+            agent,
+            &mut session,
+            0,
+            1,
+            true,
+        )
+        .await?
+        {
+            Some(entries) => entries.into_iter().next(),
+            None => {
+                source::legacy_initial(store, agent, &mut session, ReplayRead::UncertainSnapshot)
+                    .await
+                    .map_err(load_error)?
             }
-            Ok(())
-        },
-    )
-    .await
-    .map_err(|error| load_error(error.into()))?;
+        }
+    } else {
+        None
+    };
     let worktree_event = find_at_snapshot(
         &store.sandbox_events,
         doc! { "_id": sequence_id(
@@ -477,19 +486,6 @@ pub(super) async fn reconcile_created(
         && worktree_event_matches
         && agent_event_matches
         && revival_matches)
-}
-
-async fn find_at_snapshot(
-    collection: &Collection<Document>,
-    filter: Document,
-    session: &mut ClientSession,
-) -> Result<Option<Document>, SandboxStoreError> {
-    collection
-        .find_one(filter)
-        .read_concern(ReadConcern::snapshot())
-        .session(session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
 }
 
 fn sequence_id(id: &str, seq: u64) -> String {

@@ -1,3 +1,4 @@
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::NOW;
 use super::runtime_update_test_support::native;
 use super::store::{
@@ -5,7 +6,9 @@ use super::store::{
     SandboxMutationGuard,
 };
 use super::*;
+
 const HOLDER: &str = "runtime-update-test";
+
 const END: &str = "2026-09-05T01:00:00Z";
 
 pub(super) fn step(
@@ -33,9 +36,7 @@ pub(super) fn step(
             }
         )
     );
-    let mut events = vec![SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    }];
+    let mut events = Vec::new();
     if previous.status != value.status {
         events = vec![SandboxEventKind::StatusChanged {
             from: previous.status,
@@ -64,111 +65,186 @@ pub(super) fn step(
         events,
     };
     validate_lifecycle_mutation(&previous, &[], &mutation).unwrap();
+    let operation = value.operation_lease().cloned();
+    let followup = value.pending_followup_update().map(str::to_owned);
+    let rollback_image = value.lifecycle.rollback_image.clone();
     let bytes = serde_json::to_vec(value).unwrap();
     *value = serde_json::from_slice(&bytes).unwrap();
+    value.hydrate_operation_lease(operation);
+    value.hydrate_pending_followup_update(followup).unwrap();
+    value.lifecycle.rollback_image = rollback_image;
 }
+
+pub(super) fn image(digit: char) -> String {
+    format!(
+        "registry.example/runtime@sha256:{}",
+        digit.to_string().repeat(64)
+    )
+}
+
+pub(super) fn successor(sandbox: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
+    let at_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("operation-{}", sandbox.revision),
+        kind,
+        HOLDER.into(),
+        at_ms,
+    )
+    .unwrap()
+}
+
 pub(super) fn pause(value: &mut Sandbox) {
+    let original = value.runtime.clone();
+    let lease = successor(value, MajorOpKind::PauseSandbox);
     value
-        .begin_pause(NOW.into(), Some("Paused by you.".into()))
+        .begin_pause(NOW.into(), Some("Paused by you.".into()), lease.clone())
         .unwrap();
-    pause_to_completion(value);
+    assert_eq!(value.in_flight_operation(), Some(&lease));
+    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    value
+        .transition(SandboxStatus::Paused, NOW.into(), None)
+        .unwrap();
+    assert_eq!(
+        value.lifecycle.suspended_runtime.as_deref(),
+        original.as_ref()
+    );
+    assert_eq!(value.operation_lease(), Some(&lease));
+    assert!(value.in_flight_operation().is_none());
+    value.validate().unwrap();
 }
-fn pause_to_completion(value: &mut Sandbox) {
-    step(value, |v, f| {
-        v.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.complete_lifecycle_agent_pause(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.complete_lifecycle_runtime_suspension(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.publish_lifecycle_paused(HOLDER, f, NOW.into())
-    });
-}
+
 pub(super) fn admit(value: &mut Sandbox) {
+    let target = image('b');
+    let lease = successor(value, MajorOpKind::UpdateSandboxImage);
     value
-        .request_runtime_update("image-v2".into(), false, NOW.into())
+        .request_runtime_update(target.clone(), false, NOW.into())
         .unwrap();
-    let identity = SandboxRotationIdentity::capture(value, &[]).unwrap();
     value
-        .begin_image_rotation("image-v2".into(), identity, NOW.into())
+        .begin_image_rotation(target, NOW.into(), lease)
         .unwrap();
 }
+
 pub(super) fn provision(value: &mut Sandbox) {
-    let old = value.lifecycle.suspended_runtime.clone().unwrap();
     let home = value.lifecycle.home.clone();
-    let source = value.retained_home_recovery().unwrap().clone();
-    step(value, |v, f| {
-        v.complete_lifecycle_home_verification(&source, HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.reserve_lifecycle_runtime_generation(2, HOLDER, f, NOW.into())
-            .map(|_| ())
-    });
+    let lease = value.in_flight_operation().unwrap().clone();
+    if value.lifecycle.suspended_runtime.is_none() {
+        value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    }
+    let old = value.lifecycle.suspended_runtime.as_deref().unwrap();
+    let target = value
+        .admitted_runtime_update_target()
+        .unwrap_or(&old.runtime_version);
     let binding = RuntimeBinding {
         runtime_id: old.runtime_id.clone(),
-        runtime_version: "image-v2".into(),
-        boot_id: Some("c".repeat(32)),
-        provision_generation: Some(value.lifecycle.runtime_generation_high_water),
+        runtime_version: target.into(),
+        boot_id: Some(if old.boot_id.as_deref() == Some(&"c".repeat(32)) {
+            "d".repeat(32)
+        } else {
+            "c".repeat(32)
+        }),
+        provision_generation: Some(value.lifecycle.runtime_generation_high_water + 1),
         bound_at: NOW.into(),
     };
     let mut wrong = binding.clone();
     wrong.runtime_id = "foreign".into();
     assert!(value.validate_resumed_binding(&wrong).is_err());
     wrong = binding.clone();
-    wrong.runtime_version = "image-v3".into();
+    wrong.runtime_version = image('f');
     assert!(value.validate_resumed_binding(&wrong).is_err());
-    step(value, |v, f| {
-        v.bind_lifecycle_runtime(binding, HOLDER, f, NOW.into())
-    });
+    value.lifecycle.runtime_generation_high_water = binding.provision_generation.unwrap();
+    value.lifecycle.suspended_runtime = None;
+    value.runtime = Some(binding);
+    assert_eq!(value.in_flight_operation(), Some(&lease));
     assert_eq!(value.lifecycle.home, home);
-    assert!(value.lifecycle.suspended_runtime.is_none());
+    value.validate().unwrap();
 }
+
 fn finish(value: &mut Sandbox) {
-    step(value, |v, f| {
-        v.complete_lifecycle_credential_delivery(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.complete_lifecycle_conversation_reopen(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.complete_lifecycle_queued_message_delivery(HOLDER, f, NOW.into())
-    });
-    step(value, |v, f| {
-        v.publish_lifecycle_active(END.into(), HOLDER, f, NOW.into())
-    });
+    if value.status == SandboxStatus::Rotating {
+        let request = value
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .unwrap()
+            .request
+            .as_mut()
+            .unwrap();
+        request.completed_at = Some(NOW.into());
+        request.failure = None;
+        value.lifecycle.rollback_image = None;
+    }
+    value.lifecycle.home_recovery = None;
+    value.lifecycle.paused_notice = None;
+    value
+        .transition(SandboxStatus::Active, NOW.into(), None)
+        .unwrap();
+    value.validate().unwrap();
+}
+
+fn assert_readback(value: &Sandbox) {
+    let mut readback: Sandbox =
+        serde_json::from_slice(&serde_json::to_vec(value).unwrap()).unwrap();
+    readback.hydrate_operation_lease(value.operation_lease().cloned());
+    readback
+        .hydrate_pending_followup_update(value.pending_followup_update().map(str::to_owned))
+        .unwrap();
+    readback
+        .lifecycle
+        .rollback_image
+        .clone_from(&value.lifecycle.rollback_image);
+    assert_eq!(&readback, value);
+}
+
+fn fail_update(value: &mut Sandbox) -> ActiveOpLease {
+    let lease = value.in_flight_operation().unwrap().clone();
+    let failure = TypedFailure {
+        class: "runtime_update_failed".into(),
+        detail: "Fixture failure".into(),
+    };
+    let mut foreign = lease.clone();
+    foreign.op_id.push_str("-foreign");
+    let prior = value.clone();
+    assert!(value
+        .park_failed_runtime_update(failure.clone(), &foreign, NOW.into())
+        .is_err());
+    assert_eq!(*value, prior);
+    value
+        .park_failed_runtime_update(failure.clone(), &lease, NOW.into())
+        .unwrap();
+    assert_eq!(
+        value.runtime_update_request().unwrap().failure,
+        Some(failure)
+    );
+    let rollback = value.in_flight_operation().unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    assert_eq!(rollback.op_id, lease.op_id);
+    assert_eq!(rollback.op_fence, lease.op_fence);
+    assert_eq!(rollback.deadline_at_ms, lease.deadline_at_ms);
+    rollback.clone()
 }
 
 #[test]
 fn runtime_update_preserves_home_crd_across_all_restart_boundaries() {
     let mut value = native();
-    let before = value.clone();
+    let original = value.clone();
     admit(&mut value);
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_agent_pause(HOLDER, f, NOW.into())
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_runtime_suspension(HOLDER, f, NOW.into())
-    });
+    assert_readback(&value);
+    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
     assert_eq!(
         value.lifecycle.suspended_runtime.as_deref(),
-        before.runtime.as_ref()
+        original.runtime.as_ref()
     );
+    assert_readback(&value);
     provision(&mut value);
+    assert_readback(&value);
     finish(&mut value);
+    assert_readback(&value);
     assert_eq!(value.status, SandboxStatus::Active);
-    assert_eq!(value.lifecycle.home, before.lifecycle.home);
+    assert_eq!(value.lifecycle.home, original.lifecycle.home);
     assert_eq!(
         value.runtime.as_ref().unwrap().runtime_id,
-        before.runtime.unwrap().runtime_id
+        original.runtime.unwrap().runtime_id
     );
     assert_eq!(
         value
@@ -178,38 +254,39 @@ fn runtime_update_preserves_home_crd_across_all_restart_boundaries() {
             .as_deref(),
         Some(NOW)
     );
-    assert_eq!(value.profile, before.profile);
+    assert_eq!(value.profile, original.profile);
 }
 
 #[test]
-fn runtime_update_returns_originally_paused_sandbox_to_paused_on_same_home() {
+fn runtime_update_rollback_returns_to_paused_on_the_original_home() {
     let mut value = native();
-    pause(&mut value);
-    let before = value.clone();
+    let original = value.clone();
     admit(&mut value);
-    assert!(value
-        .retained_home_recovery()
-        .unwrap()
-        .resume_pause
-        .is_some());
-    provision(&mut value);
-    finish(&mut value);
-    assert_eq!(value.status, SandboxStatus::Pausing);
-    pause_to_completion(&mut value);
+    let rollback = fail_update(&mut value);
+    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    value
+        .transition(SandboxStatus::Paused, NOW.into(), None)
+        .unwrap();
+    value.validate().unwrap();
     assert_eq!(value.status, SandboxStatus::Paused);
-    assert_eq!(value.lifecycle.home, before.lifecycle.home);
-    assert_eq!(
-        value.retained_runtime_binding().unwrap().runtime_version,
-        "image-v2"
-    );
+    assert_eq!(value.lifecycle.home, original.lifecycle.home);
+    assert_eq!(value.retained_runtime_binding(), original.runtime.as_ref());
+    assert_eq!(value.operation_lease(), Some(&rollback));
 }
 
 #[test]
 fn runtime_update_new_owner_work_supersedes_return_to_paused_intent() {
     let mut value = native();
     pause(&mut value);
-    admit(&mut value);
+    let lease = successor(&value, MajorOpKind::ReviveSandbox);
+    value
+        .begin_revive(SandboxReviveCause::RuntimeLost, NOW.into(), lease.clone())
+        .unwrap();
+    value.lifecycle.home_recovery.as_mut().unwrap().resume_pause = Some(SandboxRecoveryPause {
+        notice: value.lifecycle.paused_notice.clone(),
+    });
     assert!(value.cancel_recovery_pause(NOW).unwrap());
+    assert_eq!(value.in_flight_operation(), Some(&lease));
     provision(&mut value);
     finish(&mut value);
     assert_eq!(value.status, SandboxStatus::Active);
@@ -219,39 +296,25 @@ fn runtime_update_new_owner_work_supersedes_return_to_paused_intent() {
 fn runtime_update_failure_retries_same_exact_phase_and_old_pinned_target() {
     let mut value = native();
     admit(&mut value);
-    let operation = value.lifecycle.operation.clone();
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    let before = value.clone();
-    let failure = TypedFailure {
-        class: "runtime_update_failed".into(),
-        detail: "Fixture failure".into(),
-    };
-    value
-        .park_failed_runtime_update(failure.clone(), HOLDER, fence, NOW.into())
-        .unwrap();
-    let mut mutation = SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(&before),
-        sandbox: value.clone(),
-        agents: vec![],
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: NOW.into(),
-        events: vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure: failure.clone(),
-        }],
-    };
-    validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
+    let original = fail_update(&mut value);
     assert_eq!(value.status, SandboxStatus::Rotating);
-    mutation.events = vec![SandboxEventKind::Failed { failure }];
-    assert!(validate_lifecycle_mutation(&before, &[], &mutation).is_err());
-    assert_eq!(value.work.step, SandboxWorkStep::None);
-    assert_eq!(value.lifecycle.operation, operation);
+    assert_eq!(
+        value.admitted_runtime_update_target(),
+        Some(image('b').as_str())
+    );
+    let parked = value.clone();
     assert!(value
-        .request_runtime_update("image-v2".into(), false, NOW.into())
-        .unwrap());
-    assert_eq!(value.lifecycle.operation, operation);
-    assert_eq!(value.work.step, SandboxWorkStep::RunLifecycleOperation);
-    assert!(value.runtime_update_request().unwrap().failure.is_none());
+        .request_runtime_update(image('b'), false, NOW.into())
+        .is_err());
+    assert_eq!(value, parked);
+    let successor = original
+        .take_over("new-holder".into(), original.lease_until_ms)
+        .unwrap();
+    assert_eq!(successor.phase, original.phase);
+    assert_eq!(successor.op_id, original.op_id);
+    assert_eq!(successor.deadline_at_ms, original.deadline_at_ms);
+    assert_eq!(successor.originating_fence(), original.originating_fence());
+    assert!(successor.op_fence > original.op_fence);
 }
 
 #[test]
@@ -260,14 +323,21 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
     admit(&mut value);
     let home = value.lifecycle.home.clone();
     let binding = value.runtime.clone();
+    let lease = value.in_flight_operation().unwrap().clone();
     value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    assert_readback(&value);
     assert_eq!(value.lifecycle.home, home);
     assert_eq!(
         value.lifecycle.suspended_runtime.as_deref(),
         binding.as_ref()
     );
-    assert!(
-        matches!(value.lifecycle.operation, Some(SandboxLifecycleOperation::ImageRotation { phase: SandboxImageRotationPhase::CheckpointVerification, ref target_runtime_version, .. }) if target_runtime_version == "image-v2")
+    assert!(value.runtime.is_none());
+    let recovery = value.in_flight_operation().unwrap();
+    assert_eq!(recovery.op_kind, lease.op_kind);
+    assert!(recovery.op_fence >= lease.op_fence);
+    assert_eq!(
+        value.admitted_runtime_update_target(),
+        Some(image('b').as_str())
     );
     assert!(value
         .runtime_update_request()
@@ -280,27 +350,19 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
 fn parked_runtime_update_can_retire_without_retrying_or_releasing_home() {
     let mut value = native();
     admit(&mut value);
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    value
-        .park_failed_runtime_update(
-            TypedFailure {
-                class: "runtime_update_failed".into(),
-                detail: "Fixture failure".into(),
-            },
-            HOLDER,
-            fence,
-            NOW.into(),
-        )
-        .unwrap();
-    assert_eq!(value.work.step, SandboxWorkStep::None);
-    assert!(value.lifecycle.operation.is_some());
+    let old = fail_update(&mut value);
     let parked = value.clone();
-    value.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&value, MajorOpKind::RetireSandbox);
+    value
+        .begin_retirement(NOW.into(), retirement.clone())
+        .unwrap();
     value.validate().unwrap();
     assert_eq!(value.status, SandboxStatus::Retiring);
-    assert_eq!(value.work.step, SandboxWorkStep::StopAgents);
+    assert_eq!(value.in_flight_operation(), Some(&retirement));
+    assert!(retirement.op_fence > old.op_fence);
     assert!(value.work.lease.is_none());
     assert!(value.lifecycle.operation.is_none());
+    assert!(!value.retirement_released_owner_slot());
     assert_eq!(value.lifecycle.home, parked.lifecycle.home);
     assert_eq!(value.runtime, parked.runtime);
     assert_eq!(
@@ -315,18 +377,35 @@ fn parked_runtime_update_can_retire_without_retrying_or_releasing_home() {
 }
 
 #[test]
-fn runtime_update_on_resume_binds_latest_and_completes_the_original_home() {
+fn runtime_update_on_resume_runs_original_then_target_on_the_original_home() {
     let mut value = native();
     pause(&mut value);
     let original = value.clone();
+    let revive = successor(&value, MajorOpKind::ReviveSandbox);
     value
-        .begin_revive_with_managed_runtime(
-            SandboxReviveCause::ExplicitRequest,
-            Some("image-v2"),
-            NOW.into(),
-        )
+        .begin_revive_with_followup_update(image('b'), NOW.into(), revive.clone())
         .unwrap();
-    assert_eq!(value.admitted_runtime_update_target(), Some("image-v2"));
+    assert_eq!(value.pending_followup_update(), Some(image('b').as_str()));
+    assert!(value.admitted_runtime_update_target().is_none());
+    provision(&mut value);
+    assert_eq!(
+        value.runtime.as_ref().unwrap().runtime_version,
+        original.retained_runtime_binding().unwrap().runtime_version
+    );
+    finish(&mut value);
+    assert_eq!(value.status, SandboxStatus::Active);
+    admit(&mut value);
+    let update = value.in_flight_operation().unwrap();
+    assert_eq!(update.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_ne!(update.op_id, revive.op_id);
+    assert!(update.op_fence > revive.op_fence);
+    assert!(value.pending_followup_update().is_none());
+    assert_eq!(
+        value.lifecycle.rollback_image.as_deref(),
+        original
+            .retained_runtime_binding()
+            .map(|runtime| runtime.runtime_version.as_str())
+    );
     provision(&mut value);
     finish(&mut value);
     assert_eq!(value.status, SandboxStatus::Active);
@@ -335,6 +414,7 @@ fn runtime_update_on_resume_binds_latest_and_completes_the_original_home() {
         value.runtime.as_ref().unwrap().runtime_id,
         original.retained_runtime_binding().unwrap().runtime_id
     );
+    assert_eq!(value.runtime.as_ref().unwrap().runtime_version, image('b'));
     assert!(value
         .runtime_update_request()
         .unwrap()
@@ -346,48 +426,31 @@ fn runtime_update_on_resume_binds_latest_and_completes_the_original_home() {
 fn runtime_update_on_resume_failure_retries_exact_phase_after_deploy_changes() {
     let mut value = native();
     pause(&mut value);
+    let revive = successor(&value, MajorOpKind::ReviveSandbox);
     value
-        .begin_revive_with_managed_runtime(
-            SandboxReviveCause::ExplicitRequest,
-            Some("image-v2"),
-            NOW.into(),
-        )
+        .begin_revive_with_followup_update(image('b'), NOW.into(), revive)
         .unwrap();
     provision(&mut value);
-    let operation = value.lifecycle.operation.clone();
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    let before = value.clone();
-    let failure = TypedFailure {
-        class: "runtime_update_failed".into(),
-        detail: "Fixture failure".into(),
-    };
-    value
-        .park_failed_runtime_update(failure.clone(), HOLDER, fence, NOW.into())
-        .unwrap();
-    validate_lifecycle_mutation(
-        &before,
-        &[],
-        &SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&before),
-            sandbox: value.clone(),
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: NOW.into(),
-            events: vec![SandboxEventKind::WorkStepFailed {
-                step: SandboxWorkStep::RunLifecycleOperation,
-                failure,
-            }],
-        },
-    )
-    .unwrap();
+    finish(&mut value);
+    admit(&mut value);
+    let rollback = fail_update(&mut value);
     assert!(value
-        .request_runtime_update("image-v3".into(), false, NOW.into())
+        .request_runtime_update(image('c'), false, NOW.into())
         .is_err());
     assert!(value
-        .request_runtime_update("image-v2".into(), false, NOW.into())
-        .unwrap());
-    assert_eq!(value.lifecycle.operation, operation);
-    finish(&mut value);
-    assert_eq!(value.status, SandboxStatus::Active);
-    assert_eq!(value.runtime.unwrap().runtime_version, "image-v2");
+        .request_runtime_update(image('b'), false, NOW.into())
+        .is_err());
+    assert_eq!(value.in_flight_operation(), Some(&rollback));
+    assert_readback(&value);
+    assert_eq!(
+        value.admitted_runtime_update_target(),
+        Some(image('b').as_str())
+    );
+    assert_eq!(
+        value.lifecycle.rollback_image.as_deref(),
+        value
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.runtime_version.as_str())
+    );
 }

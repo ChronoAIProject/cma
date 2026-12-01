@@ -1,12 +1,14 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 use crate::sandbox::store::{
     AgentMessageCheckpoint, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxWorkerStore, WorktreeStore,
 };
 use crate::sandbox::{
     AgentMessageAssembly, AgentOperationIntent, AgentOperationRecord, AgentStopReason,
-    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxModelError,
-    SandboxPausePhase, Worktree, WorktreeStatus,
+    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxLifecycleOperation,
+    SandboxModelError, SandboxPausePhase, Worktree, WorktreeStatus,
 };
 
 const HOLDER: &str = "deleted-history-update";
@@ -16,8 +18,14 @@ const END: &str = "2026-09-05T01:00:00Z";
 async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home() {
     let store = InMemorySandboxStore::default();
     let mut sandbox = crate::sandbox::runtime_update_test_support::native();
+    let pause = successor(&sandbox, MajorOpKind::PauseSandbox);
     sandbox
-        .begin_pause(NOW.into(), Some("Paused by you.".into()))
+        .begin_pause(NOW.into(), Some("Paused by you.".into()), pause)
+        .unwrap();
+    // This fixture exercises the retained phase-based history reader.
+    sandbox
+        .lifecycle
+        .start_pause(&sandbox.id, NOW.into(), Some("Paused by you.".into()))
         .unwrap();
     for phase in 0..4 {
         let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
@@ -264,9 +272,7 @@ async fn progress(
             to: next.status,
         }]
     } else {
-        vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }]
+        Vec::new()
     };
     store
         .commit_sandbox_lifecycle(SandboxLifecycleMutation {

@@ -1,12 +1,11 @@
 use super::*;
 use layer2_core::sandbox::{
-    store::{AgentRestartRequest, AgentRestartSource},
-    RuntimeBinding, SandboxHome,
+    lifecycle::MajorOpKind,
+    store::{AgentRestartRequest, AgentRestartSource, AgentRuntimeLineage},
+    AgentEffect, RuntimeBinding, SandboxHome,
 };
 use layer2_core::{Authorization, Caller, Capability, OperationClaim};
-use layer3_adapter::{
-    AgentRestartRuntime, HomeVolumePolicy, HomeVolumeReceipt, RuntimeStatusRequest,
-};
+use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::time::{Duration, SystemTime};
 
 mod cancellation;
@@ -31,7 +30,13 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     let competing = request(&stopped, &source, "second-restart", [1; 32]);
 
     let mut stale = first.clone();
-    stale.observed_process.as_mut().unwrap().runtime.boot_id = "b".repeat(32);
+    stale
+        .observed_process
+        .as_mut()
+        .unwrap()
+        .stop
+        .runtime
+        .boot_id = "b".repeat(32);
     assert_eq!(
         store.schedule_agent_restart(stale).await,
         Err(AgentControlStoreError::Conflict)
@@ -46,11 +51,14 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         (Err(AgentControlStoreError::Conflict), Ok(accepted)) => (accepted, competing),
         outcomes => panic!("one restart must win the Agent CAS: {outcomes:?}"),
     };
-    assert_eq!(accepted.source, source);
+    assert_eq!(accepted.source.as_ref(), Some(&source));
     assert_eq!(accepted.next_incarnation, 2);
     let starting = store.get_agent(&stopped.id).await.unwrap().unwrap();
-    assert_eq!(starting.status, AgentStatus::Starting);
-    assert_eq!(starting.work.step, AgentWorkStep::RestartConversation);
+    assert_eq!(starting.status, AgentStatus::Restarting);
+    let lease = starting.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.op_id, accepted.operation_id);
+    assert_eq!(lease.op_fence, starting.operation_fence());
     assert_eq!(starting.revision, stopped.revision + 1);
     assert_eq!(starting.conversation, stopped.conversation);
     assert_eq!(starting.worktree_id, stopped.worktree_id);
@@ -61,15 +69,19 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.get_str("status").unwrap(), "starting");
-    assert!(row.get_bool("work_pending").unwrap());
+    assert_eq!(row.get_str("status").unwrap(), "restarting");
+    assert_eq!(
+        mongodb::bson::deserialize_from_document::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
+            row.get_document("op_lease").unwrap().clone()
+        )
+        .unwrap(),
+        *lease
+    );
     assert!(row.get(STOP_RECEIPT_FIELD).is_none());
     assert!(read_control_receipts(&row, &starting).is_ok());
 
     let mut ready_again = starting;
-    ready_again
-        .work
-        .schedule(AgentWorkStep::None, TWO_MINUTES.into());
+    ready_again.work.settle(TWO_MINUTES.into());
     ready_again.conversation.runtime_generation = Some(2);
     ready_again
         .transition(AgentStatus::Ready, TWO_MINUTES.into(), None)
@@ -259,12 +271,11 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (stopped, source) = stopped_agent(&store).await;
-    let accepted = store
-        .schedule_agent_restart(request(&stopped, &source, "dispatch", [1; 32]))
-        .await
-        .unwrap();
     let now = SystemTime::now();
     let timestamp = layer2_core::rfc3339_at(now);
+    let mut restart = request(&stopped, &source, "dispatch", [1; 32]);
+    restart.requested_at.clone_from(&timestamp);
+    let accepted = store.schedule_agent_restart(restart).await.unwrap();
     let claimed = store
         .claim_agent_work(
             &stopped.id,
@@ -289,12 +300,11 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
         .unwrap()
         .unwrap();
 
-    let mut open = AgentOpenRequest::new(
+    let open = AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
         crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
         Some(source.conversation_id.clone()),
     );
-    open.restart_runtime = Some(source.runtime.clone());
     let dispatch = AgentRestartDispatch {
         claimed: claimed.clone(),
         work,
@@ -302,7 +312,8 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
         dispatched_at: timestamp,
     };
     let mut retargeted = dispatch.clone();
-    retargeted.open.restart_runtime.as_mut().unwrap().boot_id = "b".repeat(32);
+    retargeted.open.resume_conversation = Some("replacement-conversation".into());
+    retargeted.open.request_sha256 = retargeted.open.computed_sha256();
     assert_eq!(
         store.prepare_agent_restart_dispatch(retargeted).await,
         Err(SandboxStoreError::Conflict)
@@ -316,14 +327,18 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     let recorded = store.agent_restart_work(&armed).await.unwrap();
     assert_eq!(recorded.acceptance, accepted);
     assert_eq!(recorded.dispatched_open.as_ref(), Some(&dispatch.open));
-    assert_eq!(armed.work.step, AgentWorkStep::RestartConversation);
+    assert_eq!(armed.status, AgentStatus::Restarting);
+    let lease = armed.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.op_id, accepted.operation_id);
+    assert_eq!(Some(lease), dispatch.claimed.operation_lease());
     let [pending] = armed.work.cleanup_debt.as_slice() else {
         panic!("exact successor Open must own cleanup coverage");
     };
     assert_eq!(pending.operation_id, dispatch.open.operation_id);
     assert!(armed.work.receipts.iter().all(|receipt| !matches!(
-        receipt.step,
-        AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+        receipt.effect,
+        AgentEffect::OpenConversation | AgentEffect::CloseProcess
     )));
     assert_eq!(
         store.prepare_agent_restart_dispatch(dispatch.clone()).await,
@@ -405,23 +420,15 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
         storage_generation: "retained-generation".into(),
     })
     .unwrap();
-    let runtime = AgentRestartRuntime {
-        runtime: RuntimeStatusRequest {
-            sandbox_id: sandbox.id.to_string(),
-            generation: 1,
-            home_identity: home.attachment().unwrap().identity().unwrap(),
-        },
-        boot_id: "a".repeat(32),
-    };
     sandbox.runtime = Some(RuntimeBinding {
-        boot_id: Some(runtime.boot_id.clone()),
+        boot_id: Some("a".repeat(32)),
         runtime_id: "test-runtime".into(),
         runtime_version: "test-version".into(),
-        provision_generation: Some(runtime.runtime.generation),
+        provision_generation: Some(1),
         bound_at: requested_at.into(),
     });
     sandbox.lifecycle.home = Some(Box::new(home));
-    sandbox.lifecycle.runtime_generation_high_water = runtime.runtime.generation;
+    sandbox.lifecycle.runtime_generation_high_water = 1;
     sandbox.revision += 1;
     store
         .sandboxes
@@ -432,41 +439,39 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
         .await
         .unwrap();
 
-    let mut stopped = store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Owner,
-            requested_at: requested_at.into(),
-        })
-        .await
-        .unwrap()
-        .into_agent();
-    let open = stopped
-        .work
-        .receipts
-        .iter()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
-        .unwrap()
-        .clone();
-    let close = stopped.close_process_request().unwrap();
-    let closed = AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: close.operation_id,
-        request_sha256: close.request_sha256,
-        completed_at: stopped_at.into(),
+    stop_fixture_on_parent(store, ready, &sandbox, requested_at, stopped_at).await
+}
+
+async fn stop_fixture_on_parent(
+    store: &MongoSandboxStore,
+    ready: Agent,
+    sandbox: &Sandbox,
+    requested_at: &str,
+    stopped_at: &str,
+) -> (Agent, AgentRestartSource) {
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let runtime = AgentRuntimeLineage {
+        sandbox_id: sandbox.id.clone(),
+        generation: binding.provision_generation.unwrap(),
+        home_identity: sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap(),
+        boot_id: binding.boot_id.clone().unwrap(),
     };
-    stopped.work.receipts.push(closed.clone());
-    stopped
-        .work
-        .schedule(AgentWorkStep::None, stopped_at.into());
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            stopped_at.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    replace_agent_fixture(store, &stopped).await;
+    let stopped = retiring_runtime_capture::settle_fixture_stop(
+        store,
+        ready,
+        &runtime,
+        requested_at,
+        stopped_at,
+    )
+    .await;
     let workspace = store
         .get_workspace(&stopped.workspace_id)
         .await
@@ -479,9 +484,12 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
         .unwrap();
     let source = AgentRestartSource {
         conversation_id: stopped.conversation.conversation_id.clone().unwrap(),
-        predecessor_open: open,
-        predecessor_close: closed,
-        runtime,
+        stop: store
+            .read_owner_stop_acknowledgement(&stopped)
+            .await
+            .unwrap()
+            .unwrap()
+            .stop,
         worktree_revision: worktree.revision,
         workspace_revision: workspace.revision,
         sandbox_revision: sandbox.revision,

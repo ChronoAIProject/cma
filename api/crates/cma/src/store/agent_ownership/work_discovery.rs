@@ -1,7 +1,7 @@
 //! Scan past peers' work without starving local work or old claimed steps.
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::*;
-use layer2_core::agent_ownership::candidates;
+use layer2_core::agent_ownership::ParentPlacement;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkDiscovery, Page, PageRequest, SandboxStoreError,
     MAX_PAGE_SIZE,
@@ -140,6 +140,7 @@ impl MongoSandboxStore {
                     scope,
                     doc! {
                         "_id": 1,
+                        "sandbox_id": 1,
                         "work_lease_expires_at": 1,
                         effects::WORK_EPOCH: 1,
                         "record.work.step": 1,
@@ -202,19 +203,21 @@ impl MongoSandboxStore {
                             None
                         }
                     }
-                } else if candidates(
-                    &id,
-                    &membership,
-                    owner.map(|owner| owner.token.instance_id.as_str()),
-                )
-                .map_err(failure)?
-                .first()
-                .is_none_or(|member| member.instance_id != instance)
-                {
-                    assigned_elsewhere += 1;
-                    Some("assigned_elsewhere")
                 } else {
-                    None
+                    let parent = layer2_core::SandboxId(
+                        row.get_str("sandbox_id").map_err(failure)?.to_owned(),
+                    );
+                    let assigned = ownership
+                        .preferred_member(&parent, &membership)
+                        .map_err(failure)?;
+                    if assigned.is_some_and(|member| {
+                        member.instance_id == instance && member.can_claim(membership.now_ms)
+                    }) {
+                        None
+                    } else {
+                        assigned_elsewhere += 1;
+                        Some("assigned_elsewhere")
+                    }
                 };
                 if tracing::enabled!(target: "agent_scheduler_failure", tracing::Level::DEBUG)
                     && row

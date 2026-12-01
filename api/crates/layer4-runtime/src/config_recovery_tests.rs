@@ -5,7 +5,7 @@ use axum::{
     Router,
 };
 use layer3_adapter::{
-    runtime_bootstrap::{validate_bootstrap_receipt, validate_reopen_batch_receipt},
+    runtime_bootstrap::{validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt},
     wire::{v4::*, FencedRequest},
     WorkspaceSource,
 };
@@ -178,7 +178,7 @@ async fn v4_a6_contract_consumes_exact_ws0_types() {
     let response = post(&router, BOOTSTRAP_RUNTIME_PATH, &request).await;
     assert_eq!(response.status(), StatusCode::OK);
     let receipt: BootstrapRuntimeResponse = serde_json::from_slice(&body(response).await).unwrap();
-    validate_bootstrap_receipt(&request, &receipt).unwrap();
+    validate_bootstrap_receipt_for_home(&request, &receipt, &fixture.config.home).unwrap();
     assert_eq!(receipt.authority_fence, request.authority_fence);
     assert_eq!(receipt.receipt.rt_op_id, request.request.rt_op_id);
     assert_eq!(
@@ -233,7 +233,7 @@ async fn v4_a6_replay_checks_fence_before_effect() {
     let replay = post(&router, BOOTSTRAP_RUNTIME_PATH, &takeover).await;
     assert_eq!(replay.status(), StatusCode::OK);
     let replay: BootstrapRuntimeResponse = serde_json::from_slice(&body(replay).await).unwrap();
-    validate_bootstrap_receipt(&takeover, &replay).unwrap();
+    validate_bootstrap_receipt_for_home(&takeover, &replay, &fixture.config.home).unwrap();
     assert_eq!(replay.authority_fence, 2);
     assert_eq!(replay.receipt, initial.receipt);
 
@@ -272,7 +272,7 @@ async fn v4_a6_replays_bootstrap_after_http_cancellation() {
     let replay = post(&router, BOOTSTRAP_RUNTIME_PATH, &request).await;
     assert_eq!(replay.status(), StatusCode::OK);
     let receipt: BootstrapRuntimeResponse = serde_json::from_slice(&body(replay).await).unwrap();
-    validate_bootstrap_receipt(&request, &receipt).unwrap();
+    validate_bootstrap_receipt_for_home(&request, &receipt, &fixture.config.home).unwrap();
     assert_eq!(receipt.authority_fence, request.authority_fence);
     assert_eq!(receipt.receipt.rt_op_id, request.request.rt_op_id);
     assert!(fixture.config.home.join("default-project").is_dir());

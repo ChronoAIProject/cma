@@ -30,8 +30,8 @@ fn ready_to_suspend() -> Sandbox {
         native_authority: None,
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
-        storage_reference: "original-pvc".into(),
-        storage_generation: "pvc-uid".into(),
+        storage_reference: "original-volume".into(),
+        storage_generation: "storage-uid".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));
@@ -88,9 +88,7 @@ fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publicat
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     };
     validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
     let mut forged = mutation;

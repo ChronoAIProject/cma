@@ -1,5 +1,8 @@
-use super::{rejected, NativePoolClaim, Result};
-use crate::HomeVolumeRequest;
+use super::pod_policy::policy_digest;
+use super::{
+    rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
+};
+use crate::{HomeVolumeRequest, RuntimeImage};
 use serde::{Deserialize, Serialize};
 
 /// Physical identities frozen on the Claim and Sandbox before runtime admission.
@@ -14,6 +17,15 @@ pub struct NativePoolHomeOrigin {
 }
 
 impl NativePoolHomeOrigin {
+    /// Assemble the recorded identities for an already verified native home.
+    pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
+        Self {
+            claim,
+            sandbox_uid: sandbox_identity,
+            pvc_uid: storage_identity,
+        }
+    }
+
     pub fn validate_for(
         &self,
         namespace: &str,
@@ -22,8 +34,7 @@ impl NativePoolHomeOrigin {
     ) -> Result<()> {
         self.claim.request.validate()?;
         let pool = &self.claim.request.pool;
-        let config_sha256 =
-            super::model::policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
+        let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
         let claim_name = claim_name(
             controller,
             &request.sandbox_id,
@@ -56,6 +67,53 @@ impl NativePoolHomeOrigin {
     }
 }
 
+pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
+    use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
+
+    if image
+        .labels
+        .get(crate::RUNTIME_CONTRACT_LABEL)
+        .map(String::as_str)
+        != Some("3")
+    {
+        return admit_pool_image(image);
+    }
+    if image
+        .labels
+        .get(RUNTIME_BOOTSTRAP_LABEL)
+        .map(String::as_str)
+        != Some("1")
+    {
+        return Err(rejected(
+            "recorded image does not support runtime pool assignment",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
+    spec.validate()?;
+    pool_digest(config, spec)
+}
+
+pub(super) fn recorded_digest(
+    config: &AgentSandboxConfig,
+    spec: &NativePoolSpec,
+) -> Result<String> {
+    spec.validate_with(validate_recorded_image)?;
+    pool_digest(config, spec)
+}
+
+fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
+    config.validate()?;
+    policy_digest(
+        &config.namespace,
+        &config.deployment,
+        &NativePoolPodPolicy::from(config),
+        spec,
+    )
+}
+
 pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
     let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
     Ok(format!("cma-claim-{}", &digest[..48]))
@@ -64,6 +122,8 @@ pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_sandbox::pool::{fixture, model, tests as pool_tests};
+    use kube::ResourceExt;
 
     #[test]
     fn native_claim_key_preserves_historical_name_and_generation() {
@@ -75,5 +135,99 @@ mod tests {
         assert_eq!(name, claim_name("fixture", "sbx_one", 1).unwrap());
         assert_ne!(name, claim_name("fixture", sandbox_id, 2).unwrap());
         assert!(allocation_sandbox_id("sbx-sbx_other", "sbx_one").is_err());
+    }
+
+    #[test]
+    fn recorded_contract_three_requires_original_bootstrap_and_full_home_layout() {
+        use crate::runtime_bootstrap::{RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL};
+
+        let mut spec = pool_tests::spec();
+        spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
+        spec.home.template_name.clear();
+        spec.home.template_generation.clear();
+        spec.image
+            .labels
+            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+        spec.image
+            .labels
+            .insert(RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into());
+        spec.validate_with(validate_recorded_image).unwrap();
+        for label in [RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL] {
+            let mut invalid = spec.clone();
+            invalid.image.labels.remove(label);
+            assert!(invalid.validate_with(validate_recorded_image).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn recorded_contract_three_claim_replays_without_admitting_a_replacement() {
+        let fixture = fixture::Fixture::new().await;
+        let config = &fixture.client.config;
+        let mut spec = pool_tests::spec();
+        spec.image
+            .labels
+            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+        let policy = NativePoolPodPolicy::from(config);
+        let original_digest =
+            policy_digest(&config.namespace, &config.deployment, &policy, &spec).unwrap();
+        assert!(matches!(
+            model::digest(config, &spec),
+            Err(crate::AdapterError::RuntimeContractMismatch(_))
+        ));
+        let template = model::template(config, &spec).unwrap();
+        assert_eq!(
+            template
+                .data
+                .pointer("/spec/podTemplate/spec/containers/0/image")
+                .and_then(serde_json::Value::as_str),
+            Some(spec.image.uri.as_str())
+        );
+        assert_eq!(
+            template.annotations().get(super::super::DIGEST_ANNOTATION),
+            Some(&original_digest)
+        );
+        let request = pool_tests::request(super::super::NativePoolBinding {
+            name: model::pool_name(&original_digest),
+            uid: "original-pool".into(),
+            template_name: template.name_any(),
+            template_uid: "original-template".into(),
+            config_sha256: original_digest,
+            pod_policy: policy,
+            spec,
+        });
+        assert!(matches!(
+            fixture.client.claim(&request).await,
+            Err(crate::AdapterError::RuntimeContractMismatch(_))
+        ));
+
+        let mut claim = model::claim(config, &request).unwrap();
+        claim.metadata.uid = Some("original-claim".into());
+        claim.metadata.resource_version = Some("7".into());
+        claim.data["status"] = serde_json::json!({"sandbox":{"name":"original-member"}});
+        let recorded = super::super::claims::receipt(&request, &claim).unwrap();
+        fixture.state.lock().unwrap().rows.insert(
+            format!("{}/sandboxclaims/{}", fixture::prefix(), recorded.name),
+            serde_json::to_value(claim).unwrap(),
+        );
+        let origin = NativePoolHomeOrigin::new(
+            recorded.clone(),
+            "original-controller".into(),
+            "original-pvc".into(),
+        );
+        origin
+            .validate_for(&config.namespace, &config.deployment, &request.home)
+            .unwrap();
+        assert_eq!(
+            fixture.client.observe_claim(&recorded).await.unwrap(),
+            recorded
+        );
+        assert_eq!(fixture.client.claim(&request).await.unwrap(), recorded);
+        assert!(fixture
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|(call, _)| call.starts_with("GET ")));
     }
 }

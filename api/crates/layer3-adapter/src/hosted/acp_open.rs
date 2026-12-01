@@ -399,15 +399,15 @@ impl Bridge {
                 conversation: Mutex::new(ConversationState::default(), ingress.as_ref())?,
                 output: output_stream
                     .map(|stream| {
-                        let output = output::ReliableOutput::new(
+                        let mut output = output::ReliableOutput::new(
                             stream,
                             acknowledgements,
                             settings.bounded_raw_output,
                             json_pools,
                             aggregate,
                             ingress.as_ref(),
-                        )?
-                        .with_acknowledged_prefix(acknowledged_prefix);
+                        )?;
+                        output.set_acknowledged_prefix(acknowledged_prefix);
                         Mutex::new(output, ingress.as_ref()).map_err(AdapterError::from)
                     })
                     .transpose()?,

@@ -100,11 +100,10 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
     let provider_task = super::open_tests::serve_endpoint_twice(provider, endpoint);
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_bounded_raw_output(enabled)
     .with_retained_json(json);

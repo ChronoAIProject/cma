@@ -16,12 +16,11 @@ use mongodb::{
 
 impl CaptureStore {
     pub(crate) async fn project_one(&self, id: &str, now: u64) -> Result<bool, SandboxStoreError> {
-        let ids = payload::Ids::new();
         for attempt in 0..TRANSACTION_ATTEMPTS {
             retry_delay(attempt).await;
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
-            let projected = match self.project_in(&mut session, id, now, &ids).await {
+            let projected = match self.project_in(&mut session, id, now).await {
                 Ok(projected) => projected,
                 Err(error) => {
                     let _ = session.abort_guarded().await;
@@ -52,7 +51,6 @@ impl CaptureStore {
         session: &mut ClientSession,
         id: &str,
         now: u64,
-        ids: &payload::Ids,
     ) -> Result<bool, TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
         let Some(document) = self
@@ -112,15 +110,16 @@ impl CaptureStore {
         .map_err(|_| Domain(corrupt()))?;
         let batch = layer2_core::sandbox_usage_evidence::project(&capture.source, cursor)
             .map_err(|_| Domain(corrupt()))?;
+        let part = (cursor / 60 - capture.source.started_at / 60)
+            / layer2_core::sandbox_usage_evidence::MAX_FACTS as u64;
+        let ids = payload::Ids::for_window(&stream, &capture, part, &batch.facts);
         if stream.sequence == 0 {
             let event = payload::opening(&stream, &capture, &ids.opening, now).map_err(Domain)?;
             self.append(session, &mut stream, &capture, -1, &event)
                 .await?;
         }
-        let part = (cursor / 60 - capture.source.started_at / 60)
-            / layer2_core::sandbox_usage_evidence::MAX_FACTS as u64;
         let event =
-            payload::usage(&stream, &capture, &batch.facts, ids, part, now).map_err(Domain)?;
+            payload::usage(&stream, &capture, &batch.facts, &ids, part, now).map_err(Domain)?;
         let facts = batch.facts.iter().zip(&ids.facts).map(|(fact, fact_id)| {
             Ok(doc! {
                 "_id":fact_id, "document_schema_version":1_i64,"stream_id":&stream.id,

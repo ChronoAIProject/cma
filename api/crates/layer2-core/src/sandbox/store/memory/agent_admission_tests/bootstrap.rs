@@ -1,10 +1,9 @@
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};
 use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{
-    AgentWorkMutation, AgentWorkerStore, VersionedWorktree, WorktreeStore,
-};
-use crate::sandbox::{AgentLogKind, AgentWorkStep};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore, WorktreeStore};
+use crate::sandbox::WorktreeStatus;
 
 async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     let store = ready_store(2).await;
@@ -14,7 +13,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let reference = crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
@@ -24,7 +23,16 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         operation_id: "bootstrap-one".into(),
     };
     parent.status = SandboxStatus::Provisioning;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
+    parent.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        format!("create:{}", parent.id),
+        MajorOpKind::ProvisionSandbox,
+        "bootstrap-worker".into(),
+        (crate::seconds_from_rfc3339(NOW).unwrap() * 1000)
+            .try_into()
+            .unwrap(),
+    ));
     parent.profile.content.workspace_profiles = vec![reference];
     drop(state);
     let mut request = admission("unused");
@@ -53,7 +61,7 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
             != matches!(right, AgentAdmissionResult::Created(_))
     );
     let creation = left.creation();
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     assert!(creation.agent.conversation.conversation_id.is_none());
     let parent = store
@@ -133,98 +141,142 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
     }
 }
 
-fn binding_mutation(
-    current: &crate::sandbox::Agent,
-    worktree: &crate::sandbox::Worktree,
-    commit: &str,
-) -> AgentWorkMutation {
-    let mut next = current.clone();
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    next.work
-        .advance("worker", fence, AgentWorkStep::AddWorktree, NOW.into())
-        .unwrap();
-    next.revision += 1;
-    next.conversation.last_seq += 1;
-    let mut bound = worktree.clone();
-    bound.revision += 1;
-    bound.base_commit = commit.into();
-    AgentWorkMutation {
-        expected_agent_revision: current.revision,
-        holder: "worker".into(),
-        fence,
-        agent: next,
-        worktree: Some(VersionedWorktree {
-            expected_revision: worktree.revision,
-            worktree: bound,
-        }),
-        appended_at: NOW.into(),
-        sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::WaitForWorkspace,
-        }],
-    }
-}
-
 #[tokio::test]
 async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_fenced_publication()
 {
+    use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use std::time::SystemTime;
     let (store, request) = pending().await;
     let creation = created(store.admit_agent(request).await.unwrap());
-    let current = store
-        .claim_agent_work(
-            &creation.agent.id,
-            "worker",
-            NOW.into(),
-            "2026-09-05T00:01:00Z".into(),
-        )
+    let agent = &creation.agent;
+    let shard = crate::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: shard,
+        placement_revision: scope.placement_revision,
+    };
+    let now = SystemTime::now();
+    assert!(store
+        .claim_in(&scope, &candidate, now, None)
         .await
+        .map_err(|err| err.store_error)
         .unwrap()
-        .unwrap();
-    let accepted = binding_mutation(&current, &creation.worktree, &"a".repeat(40));
-    assert_eq!(
-        store.commit_agent_work(accepted.clone()).await,
-        Err(SandboxStoreError::Conflict)
-    );
+        .is_none());
+    let base = "a".repeat(40);
     {
         let mut state = store.lock();
-        let parent = state.sandboxes.get_mut(&current.sandbox_id).unwrap();
+        let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
         parent.status = SandboxStatus::Active;
+        super::super::startup_commands::bind_fixture_runtime(parent);
         parent.credential.delivered = true;
-        let workspace = state.workspaces.get_mut(&current.workspace_id).unwrap();
+        let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
-        workspace.resolved_commit = Some("b".repeat(40));
+        workspace.resolved_commit = Some(base.clone());
+        state
+            .worktrees
+            .get_mut(&creation.worktree.id)
+            .unwrap()
+            .owner = SubjectId::new("other");
     }
-    assert_eq!(
-        store.commit_agent_work(accepted.clone()).await,
-        Err(SandboxStoreError::Conflict)
-    );
+    assert!(store
+        .claim_in(&scope, &candidate, now, None)
+        .await
+        .map_err(|err| err.store_error)
+        .unwrap()
+        .is_none());
     store
         .lock()
-        .workspaces
-        .get_mut(&current.workspace_id)
+        .worktrees
+        .get_mut(&creation.worktree.id)
         .unwrap()
-        .resolved_commit = Some("a".repeat(40));
-    let mut forged = accepted.clone();
-    forged.worktree.as_mut().unwrap().worktree.owner = SubjectId::new("other");
-    assert_eq!(
-        store.commit_agent_work(forged).await,
-        Err(SandboxStoreError::Conflict)
+        .owner = agent.owner.clone();
+    let authority = super::super::startup_commands::tests::fixture_authority(
+        &agent.id,
+        scope.member_instance_id,
     );
-    store.commit_agent_work(accepted.clone()).await.unwrap();
-    assert_eq!(
-        store.commit_agent_work(accepted).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let agent = store.get_agent(&current.id).await.unwrap().unwrap();
-    let worktree = store
-        .get_worktree(&agent.worktree_id)
+    authority
+        .run(async {
+            let claim = store
+                .claim_in(&scope, &candidate, now, None)
+                .await
+                .map_err(|err| err.store_error)
+                .unwrap()
+                .unwrap();
+            assert_eq!(claim.worktree.base_commit, base);
+            assert_eq!(claim.receiver_epoch, Some(11));
+            use AgentStartupPublication::{Committed, Replayed, Superseded};
+            let lease = store.startup_custody(&claim, None).await.unwrap().unwrap();
+            let mut wrong_epoch = claim.clone();
+            wrong_epoch.receiver_epoch = Some(12);
+            let renewal = store
+                .startup_custody(&wrong_epoch, Some(&lease))
+                .await
+                .unwrap();
+            assert!(renewal.is_none());
+            let proof = super::super::startup_commands::fixture_startup_proof(&store, &claim);
+            let mut wrong_digest = proof.clone();
+            wrong_digest.open_request_sha256 = "0".repeat(64);
+            let at = crate::rfc3339_at(now);
+            let reject_wrong_proofs = || async {
+                for (claim, proof) in [(&wrong_epoch, &proof), (&claim, &wrong_digest)] {
+                    let result = store
+                        .publish_startup_ready(claim, proof, &at)
+                        .await
+                        .unwrap();
+                    assert_eq!(result, Superseded);
+                }
+            };
+            reject_wrong_proofs().await;
+            assert_eq!(
+                store.startup_custody(&claim, None).await.unwrap(),
+                Some(lease)
+            );
+            assert!(store.lock().agent_startup[&agent.id].publication.is_none());
+            let publish = || store.publish_startup_ready(&claim, &proof, &at);
+            let mut forged = proof.clone();
+            forged.worktree_base_commit = "b".repeat(40);
+            assert!(matches!(
+                store.publish_startup_ready(&claim, &forged, &at).await,
+                Err(SandboxStoreError::InvalidTransaction(_))
+            ));
+            let set_base = |base| {
+                let mut state = store.lock();
+                let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+                workspace.resolved_commit = Some(base);
+            };
+            set_base(forged.worktree_base_commit);
+            assert_eq!(publish().await.unwrap(), Superseded);
+            set_base(base.clone());
+            assert_eq!(publish().await.unwrap(), Committed);
+            let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+            let worktree = store
+                .get_worktree(&agent.worktree_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(publish().await.unwrap(), Replayed);
+            assert_eq!(
+                store.get_agent(&agent.id).await.unwrap(),
+                Some(ready.clone())
+            );
+            let replayed_tree = store.get_worktree(&agent.worktree_id).await.unwrap();
+            assert_eq!(replayed_tree.as_ref(), Some(&worktree));
+            assert_eq!(ready.status, AgentStatus::Ready);
+            assert_eq!(worktree.status, WorktreeStatus::Ready);
+            assert_eq!(worktree.base_commit, base);
+            assert!(ready.work.receipts.is_empty());
+            assert!(ready.work.cleanup_debt.is_empty());
+            reject_wrong_proofs().await;
+        })
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(agent.work.step, AgentWorkStep::AddWorktree);
-    assert_eq!(worktree.base_commit, "a".repeat(40));
-    assert!(agent.work.receipts.is_empty());
-    assert!(agent.work.cleanup_debt.is_empty());
 }
 
 async fn reservation(
@@ -343,10 +395,10 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
         let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
-        state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Installing;
+        state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     let parent = store
         .get_sandbox(&creation.agent.sandbox_id)
@@ -370,25 +422,26 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
     let (store, _) = pending().await;
     let id = workspace().id;
     let original = store.get_workspace(&id).await.unwrap().unwrap();
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
+    assert_eq!(
         store
-            .lock()
-            .sandboxes
-            .get_mut(&sandbox(2).id)
-            .unwrap()
-            .status = status;
-        assert!(store
-            .claim_workspace_work(
-                &id,
-                "workspace-worker",
-                NOW.into(),
-                "2026-09-05T00:01:00Z".into()
-            )
+            .get_sandbox(&sandbox(2).id)
             .await
             .unwrap()
-            .is_none());
-        assert_eq!(store.get_workspace(&id).await.unwrap().unwrap(), original);
-    }
+            .unwrap()
+            .status,
+        SandboxStatus::Provisioning
+    );
+    assert!(store
+        .claim_workspace_work(
+            &id,
+            "workspace-worker",
+            NOW.into(),
+            "2026-09-05T00:01:00Z".into()
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.get_workspace(&id).await.unwrap().unwrap(), original);
     {
         let mut state = store.lock();
         let parent = state.sandboxes.get_mut(&sandbox(2).id).unwrap();
@@ -411,7 +464,12 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    assert!(claimed
+        .work
+        .lease
+        .as_ref()
+        .is_some_and(|lease| lease.holder == "workspace-worker"));
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, original.revision + 1);
     assert!(claimed.failed.is_none());

@@ -1,163 +1,310 @@
-//! Startup-only overlap; all authority and cleanup barriers remain in order.
-use super::{provider_error, SandboxReconciler};
-use crate::startup_timing::{observe, Phase};
-use layer2_core::sandbox::SandboxStoreError;
-use std::time::SystemTime;
+//! Binding recovery runs under lifecycle worker supervision.
+
+use super::authority::StartupCheckpoint;
+use super::binding_holds::observation::{BindingObservation, Publication};
+use super::{corrupt, SandboxReconciler};
+use crate::agent_manager::shard_router::DispatchRouting;
+use layer2_core::{
+    agent_ownership::{ScopedCursor, WorkScope},
+    sandbox::{
+        lifecycle::ActiveOpLease,
+        store::{Page, PageRequest},
+        Sandbox, SandboxStoreError,
+    },
+    sandbox_shard_id, SandboxId,
+};
+use mongodb::{bson::Document, Collection};
+use std::{future::Future, time::Duration};
+use tokio::{sync::watch, time::Instant};
 
 #[path = "reconciliation_startup_batch.rs"]
-mod batch;
+pub(super) mod batch;
 #[path = "reconciliation_startup_binding.rs"]
 mod binding;
 #[path = "reconciliation_startup_targets.rs"]
-mod targets;
+pub(super) mod targets;
 
 const BINDING_CONCURRENCY: usize = 8;
+const PAGE_SIZE: u16 = 32;
+const PAGE_ADMISSION: Duration = Duration::from_secs(8);
+const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
+pub(super) const STORE_STEP: Duration = Duration::from_secs(5);
+
+pub(super) async fn bound_store_step<T>(
+    budget: Duration,
+    name: &'static str,
+    operation: impl Future<Output = Result<T, SandboxStoreError>>,
+) -> Result<T, SandboxStoreError> {
+    tokio::time::timeout(budget, operation)
+        .await
+        .map_err(|_| SandboxStoreError::Unavailable(format!("{name} deadline exceeded")))?
+}
+
+#[async_trait::async_trait]
+pub(super) trait ScopedBindingStore: Send + Sync {
+    /// Capture the admitted operation before starting provider inspection.
+    async fn observed_lease(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError>;
+
+    /// Fence membership and confirm the transaction before returning Published.
+    async fn publish_binding(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: BindingObservation<'_>,
+    ) -> Result<Publication, SandboxStoreError>;
+
+    fn wake_sandbox(&self, id: &SandboxId);
+}
+
+pub(super) enum StartupPage {
+    Settled { next: Option<ScopedCursor<String>> },
+    Retry,
+    AuthorityLost,
+}
 
 impl SandboxReconciler {
-    /// General/reused callers without exclusive ownership keep the old serial path.
-    #[cfg(test)]
-    pub(crate) async fn initialize(&self, now: SystemTime) -> Result<(), SandboxStoreError> {
-        self.initialize_with_exclusion(now, false, &|| false).await
-    }
-
-    /// Whether a binding hold currently protects this Sandbox.
-    #[cfg(test)]
-    pub(crate) fn binding_held(&self, id: &str) -> bool {
-        self.binding_holds.contains(id)
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn initialize_before_workers(
+    pub(super) async fn advance_startup_recovery(
         &self,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.initialize_before_workers_until(now, || false).await
-    }
-
-    /// Composition excludes other assignment-cache writers until this returns:
-    /// runtime/preparation workers and HTTP execution admission follow this barrier.
-    /// Durable authority can still change; its CAS/fresh reads remain mandatory.
-    /// The headroom snapshot is not a reservation.
-    pub(crate) async fn initialize_before_workers_until(
-        &self,
-        now: SystemTime,
-        stopping: impl Fn() -> bool,
-    ) -> Result<(), SandboxStoreError> {
-        self.initialize_with_exclusion(now, true, &stopping).await
-    }
-
-    pub(crate) fn startup_binding_schedule(
-        &self,
-        authority: &std::collections::BTreeMap<
-            layer2_core::SandboxId,
-            layer2_core::sandbox::Sandbox,
-        >,
-        inventory: &[layer3_adapter::RuntimeObservation],
-        exclusive: bool,
-    ) -> (usize, &'static str) {
-        if exclusive {
-            match targets::independent(authority.values(), inventory) {
-                Ok(handles) => match self.adapter.startup_binding_headroom(&handles) {
-                    Some(headroom) if headroom >= authority.len() => (BINDING_CONCURRENCY, "none"),
-                    Some(_) => (1, "capacity_limited"),
-                    None => (1, "capacity_unknown"),
-                },
-                Err(reason) => (1, reason),
+        routing: &DispatchRouting,
+        publisher: &dyn ScopedBindingStore,
+        members: &Collection<Document>,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let Some(view) = routing.snapshot(Instant::now()) else {
+            return Ok(StartupPage::AuthorityLost);
+        };
+        let Some(scope) = view.work_scope() else {
+            return Ok(StartupPage::AuthorityLost);
+        };
+        if !scope_is_current(routing, &scope, shutdown) {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        let position = bound_store_step(
+            STORE_STEP,
+            "startup checkpoint read",
+            StartupCheckpoint::load(members, &scope),
+        )
+        .await?;
+        if !scope_is_current(routing, &scope, shutdown) {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        let after = match &position {
+            StartupCheckpoint::Beginning => None,
+            StartupCheckpoint::After(cursor) => Some(cursor),
+            StartupCheckpoint::Complete => return Ok(StartupPage::Settled { next: None }),
+        };
+        let page = self
+            .recover_binding_page(routing, &scope, after, publisher, shutdown)
+            .await?;
+        if let StartupPage::Settled { next } = &page {
+            if !scope_is_current(routing, &scope, shutdown) {
+                return Ok(StartupPage::AuthorityLost);
             }
-        } else {
-            (1, "nonexclusive_context")
+            bound_store_step(
+                STORE_STEP,
+                "startup checkpoint publication",
+                StartupCheckpoint::advance(members, &scope, after, next.as_ref()),
+            )
+            .await?;
+            if !scope_is_current(routing, &scope, shutdown) {
+                return Ok(StartupPage::AuthorityLost);
+            }
         }
+        Ok(page)
     }
 
-    async fn initialize_with_exclusion(
+    /// Run one bounded page. The supervisor records its next cursor only on
+    /// settlement and retains the current cursor on failure or interrupted drain.
+    pub(super) async fn recover_binding_page(
         &self,
-        now: SystemTime,
-        exclusive: bool,
-        stopping: &impl Fn() -> bool,
-    ) -> Result<(), SandboxStoreError> {
-        if stopping() {
-            return Ok(());
+        routing: &DispatchRouting,
+        scope: &WorkScope<'_>,
+        after: Option<&ScopedCursor<String>>,
+        publisher: &dyn ScopedBindingStore,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let current = || scope_is_current(routing, scope, shutdown);
+        if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
+            return Ok(StartupPage::AuthorityLost);
         }
-        let inventory = observe(
-            "runtime_inventory",
-            self.adapter.runtime_inventory(),
-            |rows| Some(rows.len()),
+        let request = ScopedCursor {
+            placement_revision: scope.placement_revision,
+            after: PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?,
+        };
+        self.settle_discovered_binding_page(
+            scope,
+            &request.after,
+            self.store.sandbox_runtime_authority_in(scope, &request),
+            publisher,
+            &current,
         )
         .await
-        .map_err(provider_error)?;
-        if stopping() {
-            return Ok(());
+    }
+
+    async fn settle_discovered_binding_page(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &PageRequest,
+        discover: impl Future<Output = Result<Page<Sandbox>, SandboxStoreError>>,
+        publisher: &dyn ScopedBindingStore,
+        current: &(impl Fn() -> bool + Sync),
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let page = bound_store_step(PAGE_DISCOVERY, "startup binding discovery", discover).await?;
+        if !current() {
+            return Ok(StartupPage::AuthorityLost);
         }
-        let authority = observe("durable_authority", self.authority(), |rows| {
-            Some(rows.len())
-        })
-        .await?;
-        let (limit, fallback) = self.startup_binding_schedule(&authority, &inventory, exclusive);
-        let phase = Phase::new("binding_reconciliation");
-        let report = batch::run(authority.values(), limit, stopping, |sandbox| {
-            self.reconcile_startup_binding(sandbox, &inventory, now)
-        })
-        .await;
-        let outcome = if report.error.is_some() {
-            "error"
-        } else {
-            "ok"
+        validate_page(scope, request, &page)?;
+        let limit = match targets::independent(page.items.iter(), &[]) {
+            Ok(handles)
+                if self
+                    .adapter
+                    .startup_binding_headroom(&handles)
+                    .is_some_and(|capacity| capacity >= handles.len()) =>
+            {
+                BINDING_CONCURRENCY
+            }
+            _ => 1,
         };
-        tracing::info!(
-            target: "cma_startup",
-            parent: None,
-            phase = "binding_reconciliation",
-            configured_concurrency = BINDING_CONCURRENCY,
-            effective_concurrency = limit,
-            fallback,
-            binding_count = authority.len(),
+        let _holds_report = self.binding_holds.report_on_drop();
+        let admit_until = Instant::now() + PAGE_ADMISSION;
+        let report = batch::run(
+            page.items.iter(),
+            limit,
+            || !current() || Instant::now() >= admit_until,
+            |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, current),
+        )
+        .await;
+        tracing::debug!(
+            placement_revision = scope.placement_revision,
             started = report.started,
             settled = report.settled,
             deferred = report.deferred,
-            active_peak = report.peak,
-            outcome,
-            "API startup binding batch settled"
+            peak = report.peak,
+            "scoped binding page processed"
         );
-        phase.finish(outcome, Some(report.settled));
+        if !current() {
+            return Ok(StartupPage::AuthorityLost);
+        }
         if let Some(error) = report.error {
             return Err(error);
         }
-        if stopping() {
-            return Ok(());
+        if report.deferred != 0 || (report.settled_prefix == 0 && !page.items.is_empty()) {
+            return Ok(StartupPage::Retry);
         }
-        if report.deferred > 0 {
-            // Startup cleanup does not consult binding holds. Leave every
-            // cleanup phase to the fresh, hold-aware background sweep when
-            // even one binding remains unresolved; a conflict grants no
-            // authority to reclaim its runtime, native Claim or home.
-            tracing::warn!(target: "cma_startup", parent: None,
-                deferred_bindings = report.deferred,
-                "API startup cleanup deferred until held bindings reconcile");
-            return Ok(());
+        let after = if report.settled_prefix < page.items.len() {
+            Some(page.items[report.settled_prefix - 1].id.to_string())
+        } else {
+            page.next
+        };
+        Ok(StartupPage::Settled {
+            next: after.map(|after| ScopedCursor {
+                placement_revision: scope.placement_revision,
+                after,
+            }),
+        })
+    }
+}
+
+pub(super) fn scope_is_current(
+    routing: &DispatchRouting,
+    scope: &WorkScope<'_>,
+    shutdown: &watch::Receiver<bool>,
+) -> bool {
+    !*shutdown.borrow()
+        && routing.snapshot(Instant::now()).is_some_and(|view| {
+            view.work_scope()
+                .is_some_and(|active| same_scope(scope, &active))
+        })
+}
+
+fn same_scope(left: &WorkScope<'_>, right: &WorkScope<'_>) -> bool {
+    left.member_instance_id == right.member_instance_id
+        && left.protocol == right.protocol
+        && left.placement_revision == right.placement_revision
+        && left.buckets == right.buckets
+}
+
+fn validate_page(
+    scope: &WorkScope<'_>,
+    request: &PageRequest,
+    page: &Page<Sandbox>,
+) -> Result<(), SandboxStoreError> {
+    let mut previous = request.cursor.as_deref();
+    for sandbox in &page.items {
+        let id = sandbox.id.as_str();
+        if previous.is_some_and(|previous| previous >= id)
+            || scope.buckets.binary_search(&sandbox_shard_id(id)).is_err()
+        {
+            return Err(corrupt(
+                "startup binding page disagrees with its current shard scope",
+            ));
         }
-        observe(
-            "orphan_reconciliation",
-            async {
-                for observation in &inventory {
-                    if stopping() {
-                        break;
-                    }
-                    self.reconcile_runtime(observation).await?;
-                }
-                Ok::<_, SandboxStoreError>(())
-            },
-            |_| Some(inventory.len()),
-        )
-        .await?;
-        if stopping() {
-            return Ok(());
-        }
-        observe(
-            "home_reconciliation",
-            self.reconcile_homes(stopping),
-            |counts| Some(counts.0 + counts.1),
-        )
-        .await
-        .map(|_| ())
+        sandbox
+            .validate()
+            .map_err(|error| corrupt(&error.to_string()))?;
+        previous = Some(id);
+    }
+    if page.items.len() > usize::from(request.limit)
+        || page
+            .next
+            .as_deref()
+            .is_some_and(|next| page.items.is_empty() || previous != Some(next))
+    {
+        return Err(corrupt("startup binding page did not advance completely"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod b6b_mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn home_inventory_spans_attempts_and_exposes_only_a_complete_set() {
+        super::targets::mongo_fixture::multi_route_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues() {
+        super::targets::mongo_fixture::held_home_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_only_rank_zero_accepts_fresh_complete_global_home_inventory() {
+        super::targets::mongo_fixture::leader_change_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn shutdown_joins_started_bindings_without_admitting_more() {
+        super::batch::tests::mongo_fixture::exercise_startup_page(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_startup_yields_pages_after_readiness_and_revalidates_epoch() {
+        super::batch::tests::mongo_fixture::exercise_startup_page(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_mongo_stale_binding_observation_cannot_replace_current_home() {
+        super::super::authority::binding_fixture::exercise_binding_publication(true, false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_standalone_publishes_under_the_sandbox_fence_without_a_member() {
+        super::super::authority::binding_fixture::exercise_binding_publication(false, false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_ambiguous_binding_commit_is_confirmed_from_mongo() {
+        super::super::authority::binding_fixture::exercise_binding_publication(true, true).await;
     }
 }

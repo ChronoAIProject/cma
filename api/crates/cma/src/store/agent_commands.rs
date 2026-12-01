@@ -13,6 +13,7 @@ use super::sandbox_mongo::MongoSandboxStore;
 pub(super) mod audit;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -24,15 +25,20 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
+#[cfg(test)]
+mod retry_tests;
+mod startup;
+#[cfg(test)]
+mod startup_tests;
 pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
 #[cfg(test)]
 pub(super) use records::document as command_document;
-pub(super) use records::ensure_indexes;
 pub(super) use records::read as read_command;
 
 #[derive(Debug)]
@@ -75,6 +81,45 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
 }
 
 impl MongoSandboxStore {
+    async fn reserve_command_with_sandbox_fence(
+        &self,
+        request: CommandReservation,
+        sandbox_fence: Option<u64>,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        let mut observation = crate::telemetry::work::Admission::new("reserve_command");
+        let result = async {
+            request.require_non_channel()?;
+            request.validate()?;
+            if self
+                .fleet_log_activation
+                .selected(&request.envelope.agent_id)
+                && matches!(
+                    request.envelope.command,
+                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+                )
+            {
+                request.require_current_authority()?;
+                self.prepare_fleet_log(&request.envelope.agent_id).await;
+            }
+            // Local period-row writers are scheduled for the whole retry loop
+            // (concurrency rule 5); the guard drops with this block, before
+            // the admission telemetry below is recorded.
+            let _platform = match request.envelope.command {
+                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
+                    self.platform_write_guard().await
+                }
+                _ => None,
+            };
+            retry::reserve_command(self, &request, sandbox_fence).await
+        }
+        .await;
+        observation.reservation(&result);
+        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+            self.notify_agent_command_admitted();
+        }
+        result
+    }
+
     pub(super) fn notify_agent_command_admitted(&self) {
         if let Some(wake) = &self.agent_command_admitted {
             wake.notify_one();
@@ -280,38 +325,16 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        let mut observation = crate::telemetry::work::Admission::new("reserve_command");
-        let result = async {
-            request.require_non_channel()?;
-            request.validate()?;
-            if self
-                .fleet_log_activation
-                .selected(&request.envelope.agent_id)
-                && matches!(
-                    request.envelope.command,
-                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-                )
-            {
-                request.require_current_authority()?;
-                self.prepare_fleet_log(&request.envelope.agent_id).await;
-            }
-            // Local period-row writers are scheduled for the whole retry loop
-            // (concurrency rule 5); the guard drops with this block, before
-            // the admission telemetry below is recorded.
-            let _platform = match request.envelope.command {
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
-                    self.platform_write_guard().await
-                }
-                _ => None,
-            };
-            retry::reserve_command(self, &request).await
-        }
-        .await;
-        observation.reservation(&result);
-        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
-            self.notify_agent_command_admitted();
-        }
-        result
+        self.reserve_command_with_sandbox_fence(request, None).await
+    }
+
+    async fn reserve_command_at_sandbox_fence(
+        &self,
+        request: CommandReservation,
+        expected_fence: u64,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_command_with_sandbox_fence(request, Some(expected_fence))
+            .await
     }
 
     async fn get_command(
@@ -373,7 +396,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry};
+    use super::{lane_records, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -393,19 +416,37 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c4_turn_replay_owns_one_debit() {
-        retry::exercise_replay_race().await;
+        retry_tests::exercise_replay_race().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn captured_sandbox_fence_guards_only_fresh_admission() {
+        retry_tests::exercise_sandbox_fenced_admission().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c4_paused_turns_share_revive_and_settle_on_timeout() {
+        retry_tests::exercise_revive_release(true).await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn revive_release_matches_the_original_operation() {
-        retry::exercise_revive_release().await;
+        retry_tests::exercise_revive_release(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cancelled_pause_releases_only_its_parked_messages() {
+        retry_tests::exercise_cancelled_pause_release().await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn successor_startup_cannot_release_a_predecessor_prompt() {
-        lane_records::exercise_startup_release().await;
+        startup_tests::exercise_startup_release().await;
     }
 
     #[tokio::test]

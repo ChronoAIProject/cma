@@ -1,4 +1,28 @@
 use super::*;
+use crate::hosted::HostedMutation;
+use crate::wire::v4::{MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity};
+use crate::wire::FencedRequest;
+
+fn purge_mutation(slot: &str) -> HostedMutation {
+    HostedMutation::PurgeSlot(FencedRequest::new_v4(
+        3,
+        PurgeAgentSlotPayload {
+            rt_op_id: "a".repeat(64),
+            slot: crate::AgentSlot::new(slot),
+            worktree: None,
+        },
+        MutationProvenance {
+            originating_fence: 3,
+            runtime: RuntimeIdentity {
+                sandbox_id: "fixture-sandbox".into(),
+                generation: 1,
+                home_identity: "b".repeat(43),
+                boot_id: "c".repeat(32),
+            },
+            workspace_id: None,
+        },
+    ))
+}
 
 #[test]
 fn proxy_prefix_and_configured_schemes_are_preserved() {
@@ -21,14 +45,11 @@ fn proxy_prefix_and_configured_schemes_are_preserved() {
         "runtime.example:9443/proxy/9090",
     )
     .unwrap();
-    let purge = crate::hosted::HostedMutation::PurgeSlot(crate::wire::FencedRequest::new(
-        3,
-        crate::wire::v4::PurgeAgentSlotPayload {
-            rt_op_id: "a".repeat(64),
-            slot: crate::AgentSlot::new("agent-1"),
-            worktree: None,
-        },
-    ));
+    let purge = purge_mutation("agent-1");
+    assert_eq!(
+        plain.v4_mutation(&purge).unwrap().as_str(),
+        "http://runtime.example/proxy/9090/runtime/agents/agent-1/purge"
+    );
     assert_eq!(
         secure.v4_mutation(&purge).unwrap().as_str(),
         "https://runtime.example:9443/proxy/9090/runtime/agents/agent-1/purge"
@@ -51,14 +72,7 @@ fn proxy_prefix_and_configured_schemes_are_preserved() {
 fn purge_path_refuses_slots_that_cannot_match_the_supervisor_payload() {
     let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
     for slot in ["", ".", "..", ".hidden", "agent/a", "agent%2Fa"] {
-        let purge = crate::hosted::HostedMutation::PurgeSlot(crate::wire::FencedRequest::new(
-            3,
-            crate::wire::v4::PurgeAgentSlotPayload {
-                rt_op_id: "a".repeat(64),
-                slot: crate::AgentSlot::new(slot),
-                worktree: None,
-            },
-        ));
+        let purge = purge_mutation(slot);
         assert!(endpoint.v4_mutation(&purge).is_err(), "{slot}");
     }
 }

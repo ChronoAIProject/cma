@@ -1,6 +1,5 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
-use crate::store::retirement_stop_wake;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
 
 pub(in crate::store) mod operation_phase {
@@ -8,9 +7,11 @@ pub(in crate::store) mod operation_phase {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
     };
-    use crate::store::sandboxes::sandbox_phase_filter;
     use crate::store::transaction_terminal::GuardedTerminal;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+    use crate::store::work_schema::sandbox_phase_filter;
+    use cma_am_mongo_primitives::guarded::{
+        check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use mongodb::bson::{self, Document};
     use mongodb::{ClientSession, Collection};
@@ -151,21 +152,11 @@ pub(in crate::store) mod operation_phase {
                     } }],
                 );
             }
-            if collection
-                .find_one(ready)
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?
-                .is_none()
-            {
-                return Ok(Confirmed::Superseded);
-            }
-            // This transaction writes the same document it checked. A concurrent
-            // custody or phase change conflicts even when it preserves the fence.
             let result = self
-                .write_phase(
+                .write_phase_where(
                     ctx,
                     session,
+                    ready,
                     doc! { "$set": {
                         "op_lease.phase": value(&OpExecPhase::FencingRollback)?,
                         CAUSE: value(&cause)?,
@@ -180,18 +171,20 @@ pub(in crate::store) mod operation_phase {
             })
         }
 
-        pub(in crate::store::sandbox_transactions) async fn write_phase(
+        pub(in crate::store::sandbox_transactions) async fn write_phase_where(
             &self,
             ctx: &OperationContext,
             session: &mut ClientSession,
+            predicate: Document,
             mutation: Document,
         ) -> Result<Confirmed<()>, SandboxStoreError> {
-            cma_am_mongo_primitives::guarded_update!(
+            transition_with_fence_where(
                 &self.store.sandboxes,
                 session,
                 ctx.resource_id(),
                 ctx.lease.op_fence,
                 self.status,
+                predicate,
                 mutation,
             )
             .await
@@ -278,26 +271,24 @@ pub(in crate::store) mod operation_phase {
                 FenceCheck::Superseded => Confirmed::Superseded,
                 FenceCheck::Current => Confirmed::Applied(()),
             };
-            let result = if matches!(check, Confirmed::Applied(())) {
-                match self
-                    .read_phase(ctx, OpExecPhase::Executing, Some(&mut session))
+            let result =
+                if matches!(check, Confirmed::Applied(())) {
+                    let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
+                    predicate.insert("$and", [doc! {
+                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+                }]);
+                    self.write_phase_where(
+                        ctx,
+                        &mut session,
+                        predicate,
+                        doc! { "$set": {
+                            RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
+                        } },
+                    )
                     .await?
-                {
-                    Some(_) => {
-                        self.write_phase(
-                            ctx,
-                            &mut session,
-                            doc! { "$set": {
-                                RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
-                            } },
-                        )
-                        .await?
-                    }
-                    None => Confirmed::Superseded,
-                }
-            } else {
-                check
-            };
+                } else {
+                    check
+                };
             if !matches!(result, Confirmed::Applied(())) {
                 session.abort_guarded().await.map_err(unavailable)?;
                 return Ok(result);
@@ -412,18 +403,6 @@ pub(super) async fn apply(
     let seq = previous
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let activation = crate::store::fresh_machine_origin::activate(
-        store, &current, sandbox, event, event_at, session,
-    )
-    .await?;
-    let sandbox = activation.as_ref().unwrap_or(sandbox);
-    let retirement_due =
-        retirement_stop_wake::retry_due(store, &aggregate, &current, sandbox, event, event_at);
-    let mut adjusted = std::borrow::Cow::Borrowed(sandbox);
-    if let Some(wake) = &retirement_due {
-        wake.apply(adjusted.to_mut());
-    }
-    let sandbox = adjusted.as_ref();
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -433,34 +412,54 @@ pub(super) async fn apply(
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let predicate = crate::store::work_publication::sandbox(
+        doc! {
+            "_id": sandbox.id.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+            "revision": signed(expected_revision, "expected sandbox revision")
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+            "last_seq": signed(previous, "sandbox event sequence")
+                .map_err(SandboxStoreError::Corrupt)
+                .map_err(ApplyError::Domain)?,
+            "origin_type": origin_type, "origin_launch_id": origin_launch_id,
+            "origin_operation_id": origin_operation_id,
+        },
+        sandbox.id.as_str(),
+    )
+    .map_err(ApplyError::Domain)?;
+    let repair = super::commit::launch_grant_repair::guard(
+        store,
+        &aggregate,
+        &current,
+        sandbox,
+        (event_at, event),
+        &mut fields,
+        predicate.clone(),
+    )
+    .map_err(ApplyError::Domain)?;
+    let is_launch_repair = repair.is_some();
+    if is_launch_repair {
+        super::readback::qualify_launch_workspace(
+            store,
+            session,
+            &aggregate,
+            &current,
+            sandbox,
+            &mut fields,
+        )
+        .await?;
+    }
     let mut update = crate::store::work_lease_update::replacement(fields);
-    if aggregate.contains_key(retirement_stop_wake::LEASE_WAKE)
-        && current.work.lease.as_ref().map(|lease| lease.fence)
-            != sandbox.work.lease.as_ref().map(|lease| lease.fence)
-    {
-        update.push(doc! { "$unset": retirement_stop_wake::LEASE_WAKE });
+    if is_launch_repair {
+        update.push(doc! { "$unset": [
+            "op_retry_at_ms", "op_rollback_cause", "op_committed_phase", "op_terminal_result",
+        ] });
     }
     let advanced = store
         .sandboxes
         .update_one(
-            crate::store::work_schema::query(
-                crate::store::work_publication::sandbox(
-                    doc! {
-                        "_id": sandbox.id.as_str(),
-                        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                        "channel_reuse_cleanup_execution": { "$exists": false },
-                        "revision": signed(expected_revision, "expected sandbox revision")
-                            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                        "last_seq": signed(previous, "sandbox event sequence")
-                            .map_err(SandboxStoreError::Corrupt)
-                            .map_err(ApplyError::Domain)?,
-                        "origin_type": origin_type, "origin_launch_id": origin_launch_id,
-                        "origin_operation_id": origin_operation_id,
-                    },
-                    sandbox.id.as_str(),
-                )
-                .map_err(ApplyError::Domain)?,
-            ),
+            crate::store::work_schema::query(repair.unwrap_or(predicate)),
             update,
         )
         .session(&mut *session)
@@ -469,10 +468,9 @@ pub(super) async fn apply(
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    super::missing_runtime_stop_wake::after_resume(
-        store, session, &current, sandbox, event_at, event,
-    )
-    .await?;
+    if is_launch_repair {
+        store.put_launch_repair_mint_guard(session, sandbox).await?;
+    }
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq,
@@ -487,10 +485,5 @@ pub(super) async fn apply(
         .map_err(classify_sequence_write)?;
     crate::store::sandbox_usage::lifecycle_event(store, session, &event, Some(expected_revision))
         .await?;
-    Ok(Receipt::SaveSandbox(
-        event,
-        revival_receipt,
-        activation.is_some(),
-        retirement_due.map(Box::new),
-    ))
+    Ok(Receipt::SaveSandbox(event, revival_receipt))
 }

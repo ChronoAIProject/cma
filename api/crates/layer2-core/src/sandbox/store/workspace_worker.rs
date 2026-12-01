@@ -2,21 +2,145 @@ use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
-use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus};
+use crate::profiles::validate_workspace_name;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::workspace::SANDBOX_HOME;
+use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
 
-use super::{Agent, Sandbox, SandboxStoreError, Workspace};
+use super::{
+    Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
+};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
+pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
+
+impl WorkspaceEffectState {
+    pub(super) fn admitted(
+        previous: Option<&Self>,
+        workspace: &Workspace,
+        kind: MajorOpKind,
+        at: i64,
+    ) -> Result<Self, SandboxStoreError> {
+        let operation = match kind {
+            MajorOpKind::CreateWorkspace => format!("workspace:{}:create", workspace.id),
+            MajorOpKind::RemoveWorkspace => {
+                format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let mut lease = ActiveOpLease::successor(
+            previous.map(|state| &state.lease),
+            operation,
+            kind,
+            "workspace-admission".into(),
+            at,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        lease.lease_until_ms = at;
+        Ok(Self {
+            originating_fence: lease.op_fence,
+            lease,
+            target: None,
+            agents: Vec::new(),
+            worktrees: Vec::new(),
+            directory_removal: None,
+        })
+    }
+}
+
+impl WorkspaceEffectTarget {
+    pub(super) fn from_parent(
+        workspace: &Workspace,
+        parent: &Sandbox,
+    ) -> Result<Self, SandboxStoreError> {
+        if workspace.sandbox_id != parent.id
+            || workspace.owner != parent.owner
+            || !parent.credential.delivered
+            || parent.lifecycle.checkpoint_capture.is_some()
+            || parent.retirement_archive_pending()
+            || (parent.status != SandboxStatus::Active
+                && !workspace.profile_bootstrap_is_ready(parent))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| {
+                *generation > 0 && *generation == parent.lifecycle.runtime_generation_high_water
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let boot = runtime
+            .boot_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::Conflict)?
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(Self {
+            runtime: runtime.runtime_id.clone(),
+            generation,
+            boot: boot.clone(),
+            home,
+        })
+    }
+}
 
 impl Workspace {
+    /// Identify the root checkout and any Agent directories outside it.
+    pub fn removal_directory_paths<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a Agent>,
+        worktrees: impl IntoIterator<Item = &'a Worktree>,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError> {
+        let invalid = || SandboxStoreError::Corrupt("invalid Workspace removal directory".into());
+        let valid_segment = |value: &str| {
+            !matches!(value, "" | "." | "..")
+                && !value.contains('/')
+                && !value.chars().any(char::is_control)
+        };
+        if !valid_segment(self.id.as_str())
+            || validate_workspace_name(&self.name).is_err()
+            || self.path != format!("{SANDBOX_HOME}{}", self.name)
+        {
+            return Err(invalid());
+        }
+        for tree in worktrees {
+            if tree
+                .name
+                .strip_prefix("wt-")
+                .and_then(|number| number.parse::<u64>().ok())
+                .is_none_or(|number| number == 0)
+                || tree.path != format!("{}/.worktrees/{}", self.path, tree.name)
+            {
+                return Err(invalid());
+            }
+        }
+        // The root tombstone covers the validated checkout descendants.
+        let mut paths = vec![(self.id.to_string(), self.path.clone())];
+        for agent in agents {
+            let slot = agent.id.as_str();
+            if !valid_segment(slot) {
+                return Err(invalid());
+            }
+            paths.push((slot.to_owned(), format!("{SANDBOX_HOME}.cma/agents/{slot}")));
+        }
+        Ok(paths)
+    }
+
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)
             }
-            (SandboxStatus::Installing, _) => true,
+            (SandboxStatus::Provisioning, _) => true,
             _ => false,
         };
         bootstrapping
@@ -197,6 +321,15 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         now: &str,
         limit: u16,
     ) -> Result<Vec<WorkspaceId>, SandboxStoreError>;
+    /// Discover the next page in ascending due time and Workspace identity.
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        _after: Option<&WorkspaceDueKey>,
+        limit: u16,
+    ) -> Result<WorkspaceDuePage, SandboxStoreError> {
+        Ok((self.due_workspace_work(now, limit).await?, None))
+    }
     async fn claim_workspace_work(
         &self,
         id: &WorkspaceId,
@@ -223,33 +356,21 @@ pub trait WorkspaceWorkerStore: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use super::super::{
+        InMemorySandboxStore, SandboxStore, WorkspaceAdmissionStore, WorkspaceStore,
+    };
     use super::*;
     use crate::profiles::{
         WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
     };
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState, WorkspaceWorkStep};
+    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState};
     use crate::WorkspaceProfileId;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
-    #[test]
-    fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime() {
-        let mut parent = sandbox();
-        parent.status = SandboxStatus::Provisioning;
-        parent.origin = SandboxOrigin::Lifecycle {
-            operation_id: "create-fixture".into(),
-        };
-        let profile = WorkspaceProfileRef {
-            id: WorkspaceProfileId("wkp_provisioning".into()),
-            revision: 1,
-        };
-        parent
-            .profile
-            .content
-            .workspace_profiles
-            .push(profile.clone());
-        let mut workspace = Workspace {
+    pub(crate) fn workspace(parent: &Sandbox, profile: WorkspaceProfileRef) -> Workspace {
+        Workspace {
             id: WorkspaceId("wks_provisioning".into()),
             sandbox_id: parent.id.clone(),
             owner: parent.owner.clone(),
@@ -272,16 +393,17 @@ mod tests {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::new(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,
             failed: None,
             removed_at: None,
             revision: 1,
-        };
-        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        }
+    }
 
+    fn bind_home(parent: &mut Sandbox) {
         let mut home = SandboxHome::reserve(
             &parent.id,
             HomeVolumePolicy {
@@ -303,10 +425,36 @@ mod tests {
         .unwrap();
         parent.lifecycle.home = Some(Box::new(home));
         parent.lifecycle.runtime_generation_high_water = 1;
+    }
+
+    #[test]
+    fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime() {
+        let mut parent = sandbox();
+        parent.status = SandboxStatus::Provisioning;
+        parent.origin = SandboxOrigin::Lifecycle {
+            operation_id: "create-fixture".into(),
+        };
+        let profile = WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_provisioning".into()),
+            revision: 1,
+        };
+        parent
+            .profile
+            .content
+            .workspace_profiles
+            .push(profile.clone());
+        let mut workspace = workspace(&parent, profile);
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        bind_home(&mut parent);
         let binding = parent.runtime.as_mut().unwrap();
         binding.provision_generation = Some(1);
         binding.boot_id = Some("b".repeat(32));
         assert!(workspace.profile_bootstrap_is_ready(&parent));
+        let mut ordinary = parent.clone();
+        ordinary.origin = SandboxOrigin::Manual;
+        assert!(workspace.profile_bootstrap_is_ready(&ordinary));
+        ordinary.credential.delivered = false;
+        assert!(!workspace.profile_bootstrap_is_ready(&ordinary));
         parent.credential.delivered = false;
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
         parent.credential.delivered = true;
@@ -317,5 +465,40 @@ mod tests {
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
         workspace.origin = WorkspaceOrigin::Manual;
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    }
+
+    #[tokio::test]
+    async fn paused_workspace_removal_records_one_incarnation() {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        bind_home(&mut parent);
+        parent.status = SandboxStatus::Paused;
+        parent.runtime = None;
+        parent.revision = 1;
+        let original = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_offline".into()),
+                revision: 1,
+            },
+        );
+        store.create_sandbox(parent.clone()).await.unwrap();
+        store.create_workspace(original.clone()).await.unwrap();
+        let removed = store
+            .begin_workspace_removal(&original.id, &original.owner, NOW.into())
+            .await
+            .unwrap();
+        assert_eq!(removed.status, WorkspaceStatus::Removed);
+        assert_eq!(
+            store
+                .begin_workspace_removal(&original.id, &original.owner, NOW.into())
+                .await
+                .unwrap(),
+            removed
+        );
+        assert_eq!(
+            store.pending_workspace_removal_paths(&parent).unwrap(),
+            vec![(original.id.to_string(), original.path)]
+        );
     }
 }

@@ -78,7 +78,7 @@ fn authority_at_4096_is_held_without_rewrite_but_safe_history_can_fold() {
         let result = admit(&config, count + 1, &add());
         if count == 4096 {
             let error = result.unwrap_err();
-            assert_eq!(error.code, "mutation_ledger_capacity");
+            assert_eq!(error.code, "mutation_journal_legacy_limit");
             assert!(!error.retryable);
             assert_eq!(records(&config).unwrap().len(), 4096);
             assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(4096));
@@ -193,17 +193,36 @@ fn failure_to_sync_a_survivor_never_deletes_a_predecessor() {
 mod durability_tests;
 
 #[test]
-fn recovery_over_limit_authority_folds_without_losing_unsigned_fences_or_first_absent() {
-    let mut config = config("recovery-over-limit");
-    for fence in 1..=4097 {
+fn recovery_holds_over_limit_authority_without_rewriting_the_source() {
+    let config = config("recovery-over-limit");
+    for fence in 1..=MAX_AUTHORITY_RECORDS as u64 {
+        seed(&config, fence, &add());
+    }
+    let path = seed(&config, MAX_AUTHORITY_RECORDS as u64 + 1, &add());
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(
+        admit(&config, u64::MAX, &add()).unwrap_err().code,
+        "mutation_journal_legacy_limit"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        MAX_AUTHORITY_RECORDS + 1
+    );
+    std::fs::remove_dir_all(config.state_root).unwrap();
+}
+
+#[test]
+fn recovery_folds_authority_without_losing_unsigned_fences_or_first_absent() {
+    let config = config("recovery-fold");
+    let historical_max = MAX_AUTHORITY_RECORDS as u64 - 1;
+    for fence in 1..=historical_max {
         seed(&config, fence, &add());
     }
     assert_eq!(
-        admit(&config, 4098, &add()).unwrap_err().code,
-        "mutation_ledger_capacity"
+        recovery_fence(&config, &add()).unwrap(),
+        Some(historical_max)
     );
-    config.legacy_journal_recovery_enabled = true;
-    assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(4097));
     admit(&config, u64::MAX - 1, &add()).unwrap();
     assert_eq!(records(&config).unwrap().len(), 1);
     admit(&config, u64::MAX - 1, &remove()).unwrap();
@@ -230,15 +249,14 @@ fn recovery_over_limit_authority_folds_without_losing_unsigned_fences_or_first_a
 }
 
 #[test]
-fn recovery_unpublished_authority_is_preserved_on_invalid_inventory_then_cleared_before_append() {
-    let mut config = config("recovery-temporary");
-    config.legacy_journal_recovery_enabled = true;
-    seed(&config, 1, &add());
+fn recovery_rejects_invalid_inventory_before_publishing_authority() {
+    let config = config("recovery-temporary");
+    let path = seed(&config, 1, &add());
+    let original = std::fs::read(&path).unwrap();
     let temporary = config
         .state_root
         .join("mutation-authority/.authority-crash.tmp");
-    std::fs::write(&temporary, b"{").unwrap();
-    crate::mutation_journal::capacity_tests::fill(&config, 1025);
+    std::fs::create_dir_all(config.state_root.join("runtime-mutations")).unwrap();
     let journal = config
         .state_root
         .join("runtime-mutations/.mutation-journal-partial.tmp");
@@ -247,9 +265,11 @@ fn recovery_unpublished_authority_is_preserved_on_invalid_inventory_then_cleared
         admit(&config, 2, &add()).unwrap_err().code,
         "mutation_journal_corrupt"
     );
-    assert!(temporary.exists());
+    assert_eq!(std::fs::read(&journal).unwrap(), b"{");
+    assert_eq!(std::fs::read(path).unwrap(), original);
     assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(1));
     std::fs::remove_file(journal).unwrap();
+    std::fs::write(&temporary, b"{").unwrap();
     admit(&config, 2, &add()).unwrap();
     assert!(!temporary.exists());
     assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(2));
@@ -257,10 +277,10 @@ fn recovery_unpublished_authority_is_preserved_on_invalid_inventory_then_cleared
 }
 
 #[test]
-fn recovery_over_limit_prune_failure_keeps_maximum_and_blocks_new_fence_until_sync() {
-    let mut config = config("recovery-fold-crash");
-    config.legacy_journal_recovery_enabled = true;
-    for fence in 1..=4097 {
+fn recovery_prune_failure_keeps_maximum_and_blocks_new_fence_until_sync() {
+    let config = config("recovery-fold-crash");
+    let historical_max = MAX_AUTHORITY_RECORDS as u64 - 1;
+    for fence in 1..=historical_max {
         seed(&config, fence, &add());
     }
     let next = Record::new(&config, u64::MAX, &add()).inventory_name(&config);
@@ -274,7 +294,10 @@ fn recovery_over_limit_prune_failure_keeps_maximum_and_blocks_new_fence_until_sy
             "mutation_authority_unavailable"
         );
         assert!(!next.exists());
-        assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(4097));
+        assert_eq!(
+            recovery_fence(&config, &add()).unwrap(),
+            Some(historical_max)
+        );
     }
     admit(&config, u64::MAX, &add()).unwrap();
     assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(u64::MAX));
@@ -283,10 +306,9 @@ fn recovery_over_limit_prune_failure_keeps_maximum_and_blocks_new_fence_until_sy
 }
 
 #[test]
-fn recovery_over_limit_hidden_identity_conflict_is_not_folded_away() {
-    let mut config = config("recovery-fold-conflict");
-    config.legacy_journal_recovery_enabled = true;
-    for fence in 1..=4097 {
+fn recovery_hidden_identity_conflict_is_not_folded_away() {
+    let config = config("recovery-fold-conflict");
+    for fence in 1..MAX_AUTHORITY_RECORDS as u64 {
         seed(&config, fence, &add());
     }
     let changed = Operation::add_worktree(&WorktreeRequest::new(
@@ -304,7 +326,7 @@ fn recovery_over_limit_hidden_identity_conflict_is_not_folded_away() {
         std::fs::read_dir(config.state_root.join("mutation-authority"))
             .unwrap()
             .count(),
-        4097
+        MAX_AUTHORITY_RECORDS
     );
     std::fs::remove_dir_all(config.state_root).unwrap();
 }

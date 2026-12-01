@@ -8,6 +8,37 @@ use super::reply::{valid_git_commit, valid_sha256, validate_command_receipts};
 use super::{HostedMutation, HostedMutationReceipt};
 use crate::wire::v4;
 
+pub(super) fn validate_mutation_home(
+    handle: &crate::RuntimeHandle,
+    request: &HostedMutation,
+    receipt: &HostedMutationReceipt,
+) -> crate::Result<()> {
+    let (plan, resources, operation) = match (request, receipt) {
+        (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => (
+            &request.request.resources,
+            &response.receipt.resources,
+            Some(request.request.rt_op_id.as_str()),
+        ),
+        (
+            HostedMutation::PrepareResources(request),
+            HostedMutationReceipt::PrepareResources(response),
+        ) => (
+            &request.request.resources,
+            &response.receipt.resources,
+            None,
+        ),
+        _ => return Ok(()),
+    };
+    let home = super::hosted_control_transport::current_mutation_home(handle);
+    // Direct transport fixtures use an explicit synthetic configured Home.
+    #[cfg(test)]
+    let home = home.or_else(|| Some("/home".into()));
+    let home = home.ok_or_else(|| {
+        AdapterError::Rejected("runtime mutation requires the configured Home".into())
+    })?;
+    super::adapter::validate_agent_resource_receipt(&home, plan, resources, operation)
+}
+
 pub(super) fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
@@ -15,6 +46,9 @@ pub(super) fn validate_mutation(
     let (expected_fence, expected_operation, _) = request.authority();
     let (actual_fence, actual_operation) = match receipt {
         HostedMutationReceipt::Bootstrap(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::BootstrapPrepared(response) => {
             (response.authority_fence, response.receipt.rt_op_id.as_str())
         }
         HostedMutationReceipt::InitializeWorkspace(response) => {
@@ -59,6 +93,37 @@ pub(super) fn validate_mutation(
     Ok(())
 }
 
+pub(super) fn prepared_install_evidence_matches(
+    plan: &v4::CommandPlan,
+    receipt: &v4::BootstrapPreparedRuntimeReceipt,
+) -> bool {
+    receipt.install_request_sha256 == prepared_install_sha256(plan)
+        && validate_command_receipts(&receipt.install_commands, plan.commands.len()).is_ok()
+}
+
+pub(super) fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
+    // Match the durable install intent's versioned hash of the plan and bounds.
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.install.request.v2\0");
+    digest.update(plan.timeout_seconds.to_be_bytes());
+    digest.update(plan.total_timeout_seconds.to_be_bytes());
+    digest.update(plan.output_limit_bytes.to_be_bytes());
+    digest.update(
+        u32::try_from(plan.commands.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
+    for command in &plan.commands {
+        digest.update(
+            u32::try_from(command.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        digest.update(command.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
 fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationReceipt) -> bool {
     match (request, receipt) {
         (HostedMutation::Bootstrap(request), HostedMutationReceipt::Bootstrap(response)) => {
@@ -71,6 +136,10 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 )
                 .is_ok()
         }
+        (
+            HostedMutation::BootstrapPrepared(request),
+            HostedMutationReceipt::BootstrapPrepared(response),
+        ) => prepared_install_evidence_matches(&request.request.install, &response.receipt),
         (
             HostedMutation::InitializeWorkspace(request),
             HostedMutationReceipt::InitializeWorkspace(response),
@@ -125,6 +194,8 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 &response.receipt.resources,
                 None,
             ) && request.request.conversation_id == response.receipt.conversation_id
+                && super::acp_session_identity::validate(&response.receipt.conversation_id.0)
+                    .is_ok()
                 && !response.receipt.output_stream_id.is_nil()
         }
         (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {

@@ -1,5 +1,4 @@
-use super::memory::lifecycle_tests::{bootstrap_request, fixture};
-use super::receipt_tests::{attachment, open_request};
+use super::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::hosted::HostedDeployment;
 use crate::wire::{v4::*, FencedRequest};
@@ -48,9 +47,10 @@ async fn contract_label_is_exact_and_capabilities_do_not_follow_the_image_name()
 
     let mut good = CodexSandboxSpec::default();
     good.deployment.image.uri = "an-arbitrary-image-name".into();
-    assert!(good.deployment.capabilities().conversation);
-    assert!(good.deployment.capabilities().snapshot);
-    assert!(good.deployment.capabilities().per_agent_home);
+    let capabilities = good.deployment.capabilities();
+    assert!(capabilities.conversation);
+    assert!(!capabilities.snapshot);
+    assert!(capabilities.per_agent_home);
 }
 
 #[tokio::test]
@@ -76,9 +76,14 @@ async fn provisioning_replay_reuses_only_the_exact_sandbox_specification() {
     ));
 }
 
-fn rotation(receiver: &RuntimeIdentity, id: String, generation: u64) -> RotateCredentialRequest {
+fn rotation(
+    receiver: &RuntimeIdentity,
+    id: String,
+    generation: u64,
+    fence: u64,
+) -> RotateCredentialRequest {
     FencedRequest::new_v4(
-        3,
+        fence,
         RotateCredentialPayload {
             rt_op_id: id,
             credential: CredentialPlan {
@@ -88,7 +93,7 @@ fn rotation(receiver: &RuntimeIdentity, id: String, generation: u64) -> RotateCr
             },
         },
         MutationProvenance {
-            originating_fence: 3,
+            originating_fence: fence,
             runtime: receiver.clone(),
             workspace_id: None,
         },
@@ -98,10 +103,9 @@ fn rotation(receiver: &RuntimeIdentity, id: String, generation: u64) -> RotateCr
 #[tokio::test]
 async fn runtime_enforces_credential_order_after_adapter_side_failures() {
     let (adapter, backend, handle, receiver) = fixture().await;
-    let request = bootstrap_request(&receiver, "first-bootstrap");
     assert!(matches!(
         adapter
-            .rotate_credential(&handle, &rotation(&receiver, "b".repeat(64), 2))
+            .rotate_credential(&handle, &rotation(&receiver, "b".repeat(64), 2, 3))
             .await,
         Err(AdapterError::Rejected(_))
     ));
@@ -116,6 +120,9 @@ async fn runtime_enforces_credential_order_after_adapter_side_failures() {
     assert!(!snapshot.credential_delivered);
     assert!(snapshot.workspaces.is_empty());
 
+    let mut request = bootstrap_request(&receiver, "first-bootstrap");
+    request.authority_fence = 4;
+    request.provenance.as_mut().unwrap().originating_fence = 4;
     backend.corrupt_next_install_receipt();
     assert!(matches!(
         adapter.bootstrap_runtime(&handle, &request).await,
@@ -140,7 +147,7 @@ async fn recreated_adapter_uses_the_reattached_runtime_lifecycle() {
         .bootstrap_runtime(&handle, &bootstrap)
         .await
         .unwrap();
-    let open = open_request(&receiver);
+    let open = open_request(&receiver, "agent-1");
     let opened = adapter.open_agent_complete(&handle, &open).await.unwrap();
     let before = backend.snapshot(&handle).await.unwrap();
     drop(adapter);
@@ -165,6 +172,16 @@ async fn recreated_adapter_uses_the_reattached_runtime_lifecycle() {
         recreated.open_agent_complete(&handle, &open).await.unwrap(),
         opened
     );
+    let mut changed = open;
+    changed
+        .request
+        .launch
+        .args
+        .push("different-argument".into());
+    assert!(matches!(
+        recreated.open_agent_complete(&handle, &changed).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
     assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
 }
 
@@ -178,7 +195,7 @@ async fn a_failed_credential_rotation_keeps_the_installed_generation_usable() {
 
     assert!(matches!(
         adapter
-            .rotate_credential(&handle, &rotation(&receiver, "b".repeat(64), 1))
+            .rotate_credential(&handle, &rotation(&receiver, "b".repeat(64), 1, 3))
             .await,
         Err(AdapterError::Rejected(_))
     ));
@@ -190,7 +207,7 @@ async fn a_failed_credential_rotation_keeps_the_installed_generation_usable() {
             .credential_delivered
     );
     adapter.resources(&handle).await.unwrap();
-    let rotate = rotation(&receiver, "c".repeat(64), 2);
+    let rotate = rotation(&receiver, "c".repeat(64), 2, 4);
     assert!(
         adapter
             .rotate_credential(&handle, &rotate)
@@ -212,13 +229,14 @@ async fn a_trait_object_drives_two_agents_in_distinct_worktrees_end_to_end() {
         )
         .await
         .unwrap();
-    let first = open_request(&receiver);
-    let mut second = first.clone();
-    second.request.rt_op_id = "b".repeat(64);
-    second.request.resources.agent_id = AgentSlot::new("agent-2");
-    second.request.resources.worktree.name = "agent-2".into();
-    let first = adapter.open_agent_complete(&handle, &first).await.unwrap();
-    let second = adapter.open_agent_complete(&handle, &second).await.unwrap();
+    let first = adapter
+        .open_agent_complete(&handle, &open_request(&receiver, "agent-1"))
+        .await
+        .unwrap();
+    let second = adapter
+        .open_agent_complete(&handle, &open_request(&receiver, "agent-2"))
+        .await
+        .unwrap();
     assert_ne!(
         first.receipt.conversation_id,
         second.receipt.conversation_id
@@ -229,7 +247,16 @@ async fn a_trait_object_drives_two_agents_in_distinct_worktrees_end_to_end() {
     );
 
     for receipt in [&first.receipt, &second.receipt] {
-        let request = attachment(receipt);
+        let request = AgentOpenRequest::new(
+            receipt.rt_op_id.clone(),
+            RuntimeOptions {
+                slot: receipt.resources.agent_id.clone(),
+                working_directory: receipt.resources.worktree_path.clone(),
+                home_directory: receipt.resources.home.clone(),
+                ..RuntimeOptions::default()
+            },
+            None,
+        );
         let (updates, _received) = tokio::sync::mpsc::channel(4);
         let channel = adapter
             .reconnect_agent(

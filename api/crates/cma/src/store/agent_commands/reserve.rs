@@ -4,9 +4,8 @@ use layer2_core::sandbox::agent_io::{
     validate_command_reservation, AgentCommand, CommandLedgerError, CommandReservation,
     CommandReservationResult,
 };
-use layer2_core::sandbox::lifecycle::{
-    admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
-};
+use layer2_core::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
@@ -19,6 +18,9 @@ use super::super::sandbox_mongo::{
 };
 use super::super::sandboxes::read_sandbox;
 use super::{records, ApplyError};
+use fences::{require_admission_fence, require_sandbox_fence};
+
+mod fences;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -40,7 +42,24 @@ pub(in crate::store) async fn apply_with_cause(
     cause: layer2_core::admission::AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
-    apply_reservation(store, request, cause, false, session).await
+    apply_reservation(store, request, cause, false, None, session).await
+}
+
+pub(super) async fn apply_at_sandbox_fence(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    expected_fence: u64,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
+    apply_reservation(
+        store,
+        request,
+        layer2_core::admission::AdmissionCause::Fresh,
+        false,
+        Some(expected_fence),
+        session,
+    )
+    .await
 }
 
 impl MongoSandboxStore {
@@ -56,7 +75,7 @@ impl MongoSandboxStore {
         if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
             return Err(CommandLedgerError::Invalid.into());
         }
-        apply_reservation(self, request, cause, true, tx).await
+        apply_reservation(self, request, cause, true, None, tx).await
     }
 }
 
@@ -65,6 +84,7 @@ async fn apply_reservation(
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
     pending_startup: bool,
+    sandbox_fence: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     store
@@ -86,7 +106,7 @@ async fn apply_reservation(
         .await?
     {
         if pending_startup {
-            super::binding::verify_startup_replay(store, agent_id, &existing, session).await?;
+            super::startup::verify_startup_replay(store, agent_id, &existing, session).await?;
         }
         return Ok(request.replay(records::read(&existing)?)?);
     }
@@ -139,26 +159,16 @@ async fn apply_reservation(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
+    require_sandbox_fence(&parent_row, sandbox_fence)?;
     let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
-    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
-        let status = |row: &mongodb::bson::Document| {
-            row.get("status")
-                .cloned()
-                .ok_or(CommandLedgerError::Corrupt)
-        };
-        let parent_status: SandboxStatus =
-            mongodb::bson::deserialize_from_bson(status(&parent_row)?)
-                .map_err(|_| CommandLedgerError::NotAdmissible)?;
-        let agent_status: AgentStatus = mongodb::bson::deserialize_from_bson(status(&agent_row)?)
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        if admit(
-            AdmissionState::new(parent_status),
-            AdmissionRequest::Turn(agent_status),
+    if matches!(request.envelope.command, AgentCommand::Message { .. })
+        && admit(
+            AdmissionState::new(parent.status),
+            AdmissionRequest::Turn(agent.status),
         ) != AdmissionDecision::Admit
-        {
-            return Err(CommandLedgerError::NotAdmissible.into());
-        }
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
     }
     if agent.bootstrap_operation(&parent).is_some() {
         let workspace = store
@@ -465,34 +475,4 @@ fn map_integrity_error(error: TransactionLogError) -> ApplyError {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
         TransactionLogError::Domain(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
     }
-}
-
-fn require_admission_fence(
-    result: mongodb::error::Result<mongodb::results::UpdateResult>,
-    condition: &'static str,
-    request: &CommandReservation,
-    agent_revision: u64,
-    sandbox_revision: u64,
-) -> Result<(), ApplyError> {
-    let (matched, driver_code) = match &result {
-        Ok(update) if update.matched_count == 1 => return Ok(()),
-        Ok(_) => (Some(false), None),
-        Err(error) => (
-            None,
-            crate::store::member_write_diagnostics::driver_code(error),
-        ),
-    };
-    tracing::info!(
-        agent_hash = %request.admission_agent_hash(),
-        condition,
-        expected_agent_revision = request.expected_agent_revision,
-        observed_agent_revision = agent_revision,
-        expected_sandbox_revision = request.parent.expected_revision,
-        observed_sandbox_revision = sandbox_revision,
-        fence_matched = matched,
-        driver_code,
-        "Command admission write fence refused"
-    );
-    result?;
-    Err(CommandLedgerError::Conflict.into())
 }

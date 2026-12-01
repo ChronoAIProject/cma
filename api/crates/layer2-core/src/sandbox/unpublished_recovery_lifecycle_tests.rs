@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::OpExecPhase;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 use crate::sandbox::{RuntimeBinding, SandboxPausePhase, SandboxRecoveryPause, SandboxStatus};
 
 fn step(
@@ -8,8 +10,12 @@ fn step(
     let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     f(value, fence).unwrap();
     value.validate().unwrap();
+    let operation = value.operation_lease().cloned();
+    let rollback_image = value.lifecycle.rollback_image.clone();
     let bytes = serde_json::to_vec(value).unwrap();
     *value = serde_json::from_slice(&bytes).unwrap();
+    value.hydrate_operation_lease(operation);
+    value.lifecycle.rollback_image = rollback_image;
 }
 
 fn reach_reopen(value: &mut Sandbox) {
@@ -132,7 +138,12 @@ fn recovery_completes_all_phases_and_allows_future_pause_update_and_retirement()
         .completed_at
         .is_some());
     let mut paused = value.clone();
-    paused.begin_pause(NOW.into(), None).unwrap();
+    let pause = successor(&paused, MajorOpKind::PauseSandbox);
+    paused.begin_pause(NOW.into(), None, pause).unwrap();
+    paused
+        .lifecycle
+        .start_pause(&paused.id, NOW.into(), None)
+        .unwrap();
     step(&mut paused, |v, f| {
         v.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
     });
@@ -150,12 +161,13 @@ fn recovery_completes_all_phases_and_allows_future_pause_update_and_retirement()
     update
         .request_runtime_update("image-v4".into(), false, NOW.into())
         .unwrap();
-    let identity = SandboxRotationIdentity::capture(&update, &[]).unwrap();
+    let rotation = successor(&update, MajorOpKind::UpdateSandboxImage);
     update
-        .begin_image_rotation("image-v4".into(), identity, NOW.into())
+        .begin_image_rotation("image-v4".into(), NOW.into(), rotation)
         .unwrap();
     update.validate().unwrap();
-    value.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&value, MajorOpKind::RetireSandbox);
+    value.begin_retirement(NOW.into(), retirement).unwrap();
     assert_eq!(value.status, SandboxStatus::Retiring);
     assert!(value.lifecycle.unpublished_recovery.is_none());
 }
@@ -191,9 +203,15 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     assert!(value
         .fail_lifecycle("must retain incident".into(), HOLDER, fence, NOW.into())
         .is_err());
+    let lease = value.in_flight_operation().unwrap().clone();
     value
-        .park_failed_runtime_update(failure("restore_failed"), HOLDER, fence, NOW.into())
+        .park_failed_runtime_update(failure("restore_failed"), &lease, NOW.into())
         .unwrap();
+    assert_eq!(
+        value.in_flight_operation().unwrap().phase,
+        OpExecPhase::FencingRollback
+    );
+    value.work.attempts = 1;
     let mut held = snapshot(true);
     held.sandbox = value;
     held.validate().unwrap();
@@ -205,11 +223,16 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     assert!(retried.sandbox.lifecycle.unpublished_recovery_attempted);
     let mut renewed = retried.sandbox;
     reach_reopen(&mut renewed);
-    let fence = renewed.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = renewed.in_flight_operation().unwrap().clone();
     renewed
-        .park_failed_runtime_update(failure("terminal_validation"), HOLDER, fence, NOW.into())
+        .park_failed_runtime_update(failure("terminal_validation"), &lease, NOW.into())
         .unwrap();
-    assert_eq!(renewed.work.step, SandboxWorkStep::None);
+    let rollback = renewed.in_flight_operation().unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    assert_eq!(rollback.op_id, lease.op_id);
+    assert_eq!(rollback.op_fence, lease.op_fence);
+    assert_eq!(rollback.deadline_at_ms, lease.deadline_at_ms);
+    renewed.work.attempts = 1;
     assert!(renewed.work.lease.is_none());
     assert!(renewed.lifecycle.unpublished_recovery_attempted);
     assert_eq!(
@@ -273,7 +296,8 @@ fn recovered_rotation_can_return_to_original_pause_and_retire_before_quiescence(
     });
     assert_eq!(value.status, SandboxStatus::Paused);
     let mut retiring = admitted();
-    retiring.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&retiring, MajorOpKind::RetireSandbox);
+    retiring.begin_retirement(NOW.into(), retirement).unwrap();
     assert!(retiring.lifecycle.unpublished_recovery.is_none());
     retiring.validate().unwrap();
 }
@@ -297,9 +321,7 @@ fn receipt_only_transition_requires_exact_durable_audit_event() {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     };
     assert!(validate_lifecycle_mutation(&before, &[], &mutation).is_err());
     mutation.events.insert(

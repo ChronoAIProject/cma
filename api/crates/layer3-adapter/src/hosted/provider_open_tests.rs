@@ -23,58 +23,6 @@ async fn owned_reconnect_negotiates_once_and_loads_the_retained_conversation() {
     open_with_output_policy(false, false, true, true).await;
 }
 
-#[tokio::test]
-async fn purge_and_retirement_remove_only_superseded_attachment_receipts() {
-    use crate::hosted::HostedMutationReceipt;
-    use crate::wire::v4::PurgeAgentSlotReceipt;
-
-    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
-        "http://localhost",
-        "fixture",
-    ))
-    .unwrap();
-    let handle = RuntimeHandle::new("runtime-1");
-    let (request, receipt) = super::super::open::open_fixture();
-    let slot = receipt.receipt.resources.agent_id.clone();
-    let open = HostedMutationReceipt::OpenComplete(receipt);
-    let provenance = request.provenance.unwrap();
-    let key = (handle.clone(), slot.clone());
-    let purge = HostedMutationReceipt::PurgeSlot(crate::wire::FencedReceipt::new(
-        9,
-        PurgeAgentSlotReceipt {
-            rt_op_id: "e".repeat(64),
-            slot,
-        },
-    ));
-    transport
-        .remember_attachment_receipts(&handle, &provenance, None, &open)
-        .await;
-
-    let mut purge_provenance = provenance.clone();
-    purge_provenance.originating_fence -= 1;
-    transport
-        .remember_attachment_receipts(&handle, &purge_provenance, None, &purge)
-        .await;
-    assert!(transport
-        .state
-        .lock()
-        .await
-        .attachment_receipts
-        .contains_key(&key));
-
-    purge_provenance.originating_fence += 2;
-    transport
-        .remember_attachment_receipts(&handle, &purge_provenance, None, &purge)
-        .await;
-    assert!(transport.state.lock().await.attachment_receipts.is_empty());
-
-    transport.retire(&handle).await.unwrap();
-    transport
-        .remember_attachment_receipts(&handle, &provenance, None, &open)
-        .await;
-    assert!(transport.state.lock().await.attachment_receipts.is_empty());
-}
-
 async fn open_with_output_policy(shared: bool, retained: bool, owned: bool, resume: bool) {
     let (_, negotiations) = measure_open(shared, retained, owned, resume, Duration::ZERO).await;
     assert_eq!(
@@ -259,11 +207,10 @@ async fn measure_open(
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
     let provider_task = serve_endpoint(provider, endpoint, if resume { 1 } else { 2 });
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_shared_runtime_output(shared);
     let (updates, mut received) = tokio::sync::mpsc::channel(4);

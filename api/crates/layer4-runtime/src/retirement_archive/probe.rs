@@ -23,6 +23,16 @@ pub(crate) async fn run(directory: &Path) -> Result<()> {
     indexed::run(&directory.with_extension("retirement-indexed")).await
 }
 
+/// The legacy journal fixture preserves the historical receipt keys after the
+/// old serving DTO is deleted.
+pub(super) fn historical_home_removal(operation: &Operation, slot: &str) -> serde_json::Value {
+    serde_json::json!({
+        "operation_id": operation.operation_id,
+        "request_sha256": operation.request_sha256,
+        "agent_id": slot,
+    })
+}
+
 async fn qualify(directory: &Path, anchored: bool) -> Result<()> {
     let config = RuntimeConfig::from_values(BTreeMap::from([
         (
@@ -52,13 +62,8 @@ async fn qualify(directory: &Path, anchored: bool) -> Result<()> {
         "agent:retirement-probe:home:remove:v1",
         AgentSlot::new("retirement-probe"),
     ));
-    let journal = Journal::started(&config, &operation)?.completed(
-        &layer3_adapter::wire::AgentHomeRemoveReceipt {
-            operation_id: operation.operation_id.clone(),
-            request_sha256: operation.request_sha256.clone(),
-            agent_id: AgentSlot::new("retirement-probe"),
-        },
-    )?;
+    let journal = Journal::started(&config, &operation)?
+        .completed(&historical_home_removal(&operation, "retirement-probe"))?;
     let authority = Authority::new(&config, u64::MAX, &operation);
     let name = |path: PathBuf| {
         path.file_name()

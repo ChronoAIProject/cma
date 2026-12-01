@@ -57,7 +57,7 @@ pub(in crate::rest) fn native_runtime_update_sandbox(
     });
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.validate().unwrap();
     sandbox
 }
@@ -344,10 +344,8 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
 fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
     for (status, description) in [
         (SandboxStatus::Provisioning, "provisioning"),
-        (SandboxStatus::Installing, "installing software"),
         (SandboxStatus::Pausing, "pausing"),
         (SandboxStatus::Reviving, "resuming"),
-        (SandboxStatus::CredentialRotating, "credential rotation"),
         (SandboxStatus::Rotating, "runtime rotation"),
         (SandboxStatus::Failed, "Sandbox failure"),
         (SandboxStatus::Retiring, "retiring"),

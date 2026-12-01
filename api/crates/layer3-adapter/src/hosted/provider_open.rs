@@ -2,6 +2,7 @@
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
@@ -24,7 +25,7 @@ impl ProviderHostedControlTransport {
         }
         let slot = mutation.slot();
         let close_target = match mutation {
-            HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_) => {
+            HostedMutation::Stop(_) => {
                 let key = (handle.clone(), slot.expect("slot-scoped mutation").clone());
                 self.mutation_close_stamp(&key, provenance.originating_fence)
                     .await
@@ -32,8 +33,31 @@ impl ProviderHostedControlTransport {
             }
             _ => None,
         };
-        let runtime_epoch = self.state.lock().await.runtime_epochs.get(handle).copied();
-        let receipt = self.mutation_receipt(handle, mutation, provenance).await?;
+        let attachment = self
+            .attachment_mutation(handle, mutation, provenance, operation_id)
+            .await?;
+        let dispatch_started = AtomicBool::new(false);
+        let receipt = match self
+            .mutation_receipt(handle, mutation, provenance, &dispatch_started)
+            .await
+        {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if !dispatch_started.load(Ordering::Relaxed)
+                    || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
+                {
+                    self.forget_unadmitted_attachment(
+                        handle,
+                        provenance,
+                        operation_id,
+                        &attachment,
+                    )
+                    .await;
+                }
+                return Err(error);
+            }
+        };
+        control_correlation::validate_mutation_home(handle, mutation, &receipt)?;
         if matches!(mutation, HostedMutation::OpenComplete(_)) {
             if let Some(reply_loss) = self.open_reply_loss_for(handle).await {
                 if reply_loss.claim().await {
@@ -41,8 +65,8 @@ impl ProviderHostedControlTransport {
                 }
             }
         }
-        self.remember_attachment_receipts(handle, provenance, runtime_epoch, &receipt)
-            .await;
+        self.remember_attachment_receipts(handle, provenance, attachment, &receipt)
+            .await?;
         if let Some((key, stamp)) = close_target {
             self.close_link_at(key, stamp).await;
         }
@@ -54,14 +78,17 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         mutation: &HostedMutation,
         provenance: &crate::wire::v4::MutationProvenance,
+        dispatch_started: &AtomicBool,
     ) -> crate::Result<HostedMutationReceipt> {
         if let Some(router) = &self.owner_router {
             if let Some(request) = mutation.control_request() {
+                dispatch_started.store(true, Ordering::Relaxed);
                 if let Some(response) = router.route_v4(handle, &request).await {
                     let receipt = HostedMutationReceipt::from(response?);
                     control_correlation::validate_mutation(mutation, &receipt)?;
                     return Ok(receipt);
                 }
+                dispatch_started.store(false, Ordering::Relaxed);
             }
         }
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
@@ -86,7 +113,10 @@ impl ProviderHostedControlTransport {
                 &endpoint,
                 receiver.as_ref(),
                 authority.as_ref().and(slot),
-                || self.mutation_http(&endpoint, url, body, mutation),
+                || {
+                    dispatch_started.store(true, Ordering::Relaxed);
+                    self.mutation_http(&endpoint, url, body, mutation)
+                },
             )
             .await?;
         decode_mutation(&endpoint, mutation, status, &bytes)
@@ -281,6 +311,12 @@ fn decode_mutation(
         HostedMutation::Bootstrap(_) => {
             guarded!("bootstrap", Bootstrap, v4::BootstrapRuntimeReceipt, bytes)
         }
+        HostedMutation::BootstrapPrepared(_) => guarded!(
+            "bootstrap_prepared_runtime",
+            BootstrapPrepared,
+            v4::BootstrapPreparedRuntimeReceipt,
+            bytes
+        ),
         HostedMutation::InitializeWorkspace(initialize) => {
             if status == v4::INITIALIZE_WORKSPACE_DISCARDED_STATUS {
                 return Err(super::super::provider_http::decode_workspace_discard(

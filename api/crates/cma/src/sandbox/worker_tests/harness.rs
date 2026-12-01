@@ -39,10 +39,10 @@ impl LiveAgentStopper for AgentStopRecorder {
     }
 }
 
-pub(super) struct Harness {
+pub(in crate::sandbox) struct Harness {
     pub(super) store: Arc<InMemorySandboxStore>,
     pub(super) service: Arc<SandboxService>,
-    pub(super) worker: Arc<SandboxWorker>,
+    pub(in crate::sandbox) worker: Arc<SandboxWorker>,
     pub(super) credentials: Arc<MemoryCredentials>,
     pub(super) backend: InMemoryHostedBackend,
     pub(super) adapter: Arc<dyn SandboxAdapter>,
@@ -53,7 +53,7 @@ pub(super) struct Harness {
 }
 
 impl Harness {
-    pub(super) async fn new(
+    pub(in crate::sandbox) async fn new(
         commands: Vec<String>,
         workspace_count: u16,
         retention: Duration,
@@ -99,9 +99,6 @@ impl Harness {
             adapter: Arc::clone(&adapter),
             credentials: credentials.clone(),
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: actions.clone(),
             }),
             registry: registry.clone(),
@@ -252,9 +249,6 @@ impl Harness {
             adapter,
             credentials,
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: self.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: self.actions.clone(),
             }),
             registry: self.registry.clone(),

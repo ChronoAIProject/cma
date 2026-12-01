@@ -58,9 +58,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
             to: next.status,
         }]
     } else {
-        vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }]
+        Vec::new()
     };
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(current),
@@ -96,6 +94,55 @@ fn loss_before_first_snapshot_pins_original_disk_without_inventing_an_archive() 
     ));
     let saved = serde_json::to_vec(&value).unwrap();
     assert_eq!(serde_json::from_slice::<Sandbox>(&saved).unwrap(), value);
+}
+
+#[test]
+fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
+    let mut value = sandbox();
+    let historical = checkpoint(1, IDLE_AT);
+    value.lifecycle.checkpoints.latest = Some(historical.clone());
+    let original = agent("agt_a", "conversation-a", 7);
+    let (stopped, logs) =
+        crate::sandbox::runtime_recovery_agents::recover_agent(&value, &original, NOW, false)
+            .unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::RuntimeLost));
+    assert_eq!(
+        stopped.conversation.conversation_id,
+        original.conversation.conversation_id
+    );
+    assert_eq!(
+        stopped.conversation.runtime_generation,
+        original.conversation.runtime_generation
+    );
+    assert_eq!(
+        stopped.conversation.last_seq,
+        original.conversation.last_seq + 2
+    );
+    assert_eq!(
+        logs,
+        vec![
+            AgentLogKind::Stopped {
+                reason: "runtime_lost".into()
+            },
+            AgentLogKind::StatusChanged {
+                from: AgentStatus::Ready,
+                to: AgentStatus::Stopped
+            },
+        ]
+    );
+
+    value
+        .recover_runtime_loss(&[stopped], false, NOW.into())
+        .unwrap();
+
+    assert_eq!(value.status, SandboxStatus::Failed);
+    assert_eq!(value.failure.as_ref().unwrap().class, "runtime_lost");
+    assert_eq!(value.lifecycle.checkpoints.latest, Some(historical));
+    assert!(value.runtime.is_none());
+    assert!(value.lifecycle.operation.is_none());
+    assert!(value.retained_home_recovery().is_none());
+    assert!(!value.work.is_due(NOW));
 }
 
 #[test]
@@ -208,21 +255,18 @@ fn ready_publication_keeps_the_original_conversation_and_startup_receipts() {
     let mut starting = agent("agt_starting", "original-conversation", 0);
     starting.status = AgentStatus::Starting;
     starting.ready_at = None;
-    starting.work.step = AgentWorkStep::PublishReady;
-    starting.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: "agent:agt_starting:open:v1".into(),
-        request_sha256: "a".repeat(64),
-        completed_at: IDLE_AT.into(),
-    });
+    starting.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        "agent:agt_starting:open:v1".into(),
+        "a".repeat(64),
+        IDLE_AT.into(),
+    ));
     starting.conversation.first_message =
         Some(FirstMessageRecord::new("launch-original", "First prompt", IDLE_AT).unwrap());
     let (next, logs) =
         crate::sandbox::runtime_recovery_agents::recover_agent(&value, &starting, NOW, false)
             .unwrap();
     assert_eq!(next.status, AgentStatus::Starting);
-    assert_eq!(next.work.step, AgentWorkStep::PublishReady);
-    assert_eq!(next.work.receipts, starting.work.receipts);
+    assert_eq!(next.work.original_open, starting.work.original_open);
     assert_eq!(
         next.conversation.conversation_id,
         starting.conversation.conversation_id

@@ -1,19 +1,24 @@
 use super::*;
 use cma_am_auth::{LoginAttempt, RecoveryIntent, SecretDigest, SecretValue};
 use layer2_core::StoreError;
+use mongodb::bson::Document;
+
+fn historical_wake_id(owner: &SubjectId) -> Document {
+    doc! { "retirement_wake_owner": owner.as_str() }
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set with test commands"]
-async fn retirement_reauthorization_wake_survives_ambiguous_sign_in_commit() {
+async fn retirement_owner_sign_in_survives_ambiguous_write_without_enqueuing_legacy_work() {
     use mongodb::options::ClientOptions;
 
-    let (reader, name) = database("retirement_unknown_commit").await;
+    let (reader, name) = database("retirement_unknown_sign_in_write").await;
     let store = MongoSandboxStore::open(&reader, &name).await.unwrap();
-    let first = retiring_row(&store, "sbx_signin_unknown", "owner", None, true).await;
     let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
     options.app_name = Some(name.clone());
+    options.retry_writes = Some(false);
     let writer = Client::with_options(options).unwrap();
     let (auth, owner) = retirement_owner(&writer, &name).await;
     let mut next = owner.clone();
@@ -23,26 +28,20 @@ async fn retirement_reauthorization_wake_survives_ambiguous_sign_in_commit() {
     let admin = reader.database("admin");
     admin
         .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": { "times": 5_i32 },
+            "configureFailPoint": "failCommand", "mode": { "times": 1_i32 },
             "data": {
-                "failCommands": ["commitTransaction"],
+                "failCommands": ["update"],
                 "appName": &name,
                 "writeConcernError": {
                     "code": 50_i32, "codeName": "MaxTimeMSExpired",
-                    "errmsg": "synthetic missing commit acknowledgement",
+                    "errmsg": "synthetic missing write acknowledgement",
                 },
             },
         })
         .await
         .unwrap();
     let outcome = auth
-        .store_sign_in_with_retirement_wake(
-            SignInSubject::Current {
-                incarnation: &owner.incarnation,
-                revision: owner.revision,
-            },
-            next.clone(),
-        )
+        .replace_subject(&owner.incarnation, owner.revision, next.clone())
         .await;
     admin
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
@@ -50,38 +49,41 @@ async fn retirement_reauthorization_wake_survives_ambiguous_sign_in_commit() {
         .unwrap();
     assert!(matches!(outcome, Err(StoreError::Unavailable(_))));
     crate::store::test_visibility::majority_barrier(&reader, &name).await;
-    assert_eq!(
-        auth.subject(&owner.subject)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
-        next.revision
-    );
-    drop(auth);
-    let now = SystemTime::now();
-    assert_eq!(store.run_retirement_wake(now).await.unwrap(), 1);
-    assert_eq!(
-        store
-            .get_sandbox(&first.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .work
-            .ready_at,
-        layer2_core::rfc3339_at(now),
-    );
+    let replacement = reopen_auth(&reader, &name).await;
+    let persisted = replacement.subject(&owner.subject).await.unwrap().unwrap();
+    assert_eq!(persisted.revision, next.revision);
+    assert_eq!(persisted.token_generation, next.token_generation);
+    assert!(!replacement
+        .replace_subject(&owner.incarnation, owner.revision, next)
+        .await
+        .unwrap());
+    assert!(store
+        .sandbox_admissions
+        .find_one(doc! { "_id": historical_wake_id(&owner.subject) })
+        .await
+        .unwrap()
+        .is_none());
     reader.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coalesces() {
-    let (client, name) = database("retirement_consent_wake").await;
+async fn retirement_owner_consent_is_consumed_once_without_restarting_a_legacy_wake() {
+    let (client, name) = database("retirement_consent_custody").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (auth, owner) = retirement_owner(&client, &name).await;
-    let first = retiring_row(&store, "sbx_consent_first", "owner", None, true).await;
-    let later = retiring_row(&store, "sbx_consent_later", "owner", None, true).await;
+    let legacy_filter = doc! { "_id": historical_wake_id(&owner.subject) };
+    let mut historical = legacy_filter.clone();
+    historical.insert(
+        "retirement_wake",
+        doc! { "generation": "historical", "after": "sbx_retirement_first" },
+    );
+    historical.insert("retirement_wake_next_at", mongodb::bson::DateTime::now());
+    store
+        .sandbox_admissions
+        .insert_one(historical.clone())
+        .await
+        .unwrap();
     let unrelated = SecretDigest::identify("browser", "unrelated");
     let binding = SecretDigest::identify("browser", "initiator");
     let id = SecretDigest::identify("consent-attempt", "attempt");
@@ -112,16 +114,12 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
     .await
     .unwrap();
     assert!(auth
-        .take_service_authorization_with_retirement_wake(&id, &unrelated)
+        .take_login_attempt(&id, &unrelated)
         .await
         .unwrap()
         .is_none());
-    assert_eq!(
-        store.run_retirement_wake(SystemTime::now()).await.unwrap(),
-        0
-    );
     assert!(auth
-        .take_service_authorization_with_retirement_wake(&id, &binding)
+        .take_login_attempt(&id, &binding)
         .await
         .unwrap()
         .is_none());
@@ -132,79 +130,39 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
     })
     .await
     .unwrap();
-    assert!(auth
-        .take_service_authorization_with_retirement_wake(&id, &binding)
+    let redeemed = auth
+        .take_login_attempt(&id, &binding)
         .await
         .unwrap()
-        .is_some());
-    assert!(auth
-        .take_service_authorization_with_retirement_wake(&id, &binding)
+        .unwrap();
+    assert_eq!(
+        redeemed.service_authorization.unwrap().subject,
+        owner.subject
+    );
+    drop(auth);
+    let replacement = reopen_auth(&client, &name).await;
+    assert!(replacement
+        .take_login_attempt(&id, &binding)
         .await
         .unwrap()
         .is_none());
-    // The provider effect can outlive the request. Drain without invoking the
-    // callback's post-redemption notification.
-    drop(auth);
-    drop(store);
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let now = SystemTime::now();
-    assert_eq!(store.run_retirement_wake_page(now, 1).await.unwrap(), 1);
-    let phase = store
-        .sandbox_admissions
-        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
-        .await
-        .unwrap()
-        .unwrap();
-    let active = phase.get_document("retirement_wake").unwrap();
-    assert_eq!(active.get_str("after").unwrap(), first.id.as_str());
-    for _ in 0..3 {
-        store.wake_retirement(&owner.subject).await.unwrap();
-    }
-    let updated = store
-        .sandbox_admissions
-        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(updated.get_document("retirement_wake").unwrap(), active);
-    assert!(updated.get_datetime("retirement_wake_next_at").is_ok());
     assert_eq!(
         store
-            .run_retirement_wake_page(SystemTime::now(), 16)
+            .sandbox_admissions
+            .find_one(legacy_filter)
             .await
             .unwrap(),
-        1
+        Some(historical)
     );
-    assert!(
-        store
-            .get_sandbox(&later.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .work
-            .retirement_credential_recovery
-            .unwrap()
-            .authorization_updated
-    );
-    let promoted = store
-        .sandbox_admissions
-        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(promoted
-        .get_document("retirement_wake")
-        .unwrap()
-        .get("after")
-        .is_none());
-    assert!(promoted.get("retirement_wake_next_at").is_none());
-    store.run_retirement_wake(SystemTime::now()).await.unwrap();
-    let complete = store
-        .sandbox_admissions
-        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(complete.get("retirement_wake").is_none());
     client.database(&name).drop().await.unwrap();
+}
+
+async fn reopen_auth(client: &Client, database: &str) -> crate::store::MongoAuthStore {
+    let key = crate::store::encryption::AuthEncryptionKey::from_base64(
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    .unwrap();
+    crate::store::MongoAuthStore::open(client, database, "retirement-wake-test", &key)
+        .await
+        .unwrap()
 }

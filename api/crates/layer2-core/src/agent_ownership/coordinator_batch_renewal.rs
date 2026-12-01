@@ -292,8 +292,15 @@ impl TrackedLifecycleLease {
     }
 }
 
+pub(super) struct LifecycleRegistration {
+    watch: std::sync::Weak<TrackedLifecycleLease>,
+    // A missed renewal withdraws authority while the previous claim still
+    // determines which newly proved registrations may replace this watch.
+    last_confirmed: LifecycleLeaseClaim,
+}
+
 pub(super) type LifecycleClaims =
-    std::sync::Mutex<BTreeMap<(LifecycleResource, String), std::sync::Weak<TrackedLifecycleLease>>>;
+    std::sync::Mutex<BTreeMap<(LifecycleResource, String), LifecycleRegistration>>;
 
 impl OwnershipCoordinator {
     /// Register a durably confirmed claim. Confirmed R1 may replace its
@@ -307,25 +314,31 @@ impl OwnershipCoordinator {
         }
         let key = (claim.resource, claim.resource_id.clone());
         let mut active = self.lifecycle_claims.lock().unwrap();
-        if let Some(entry) = active.get(&key).and_then(std::sync::Weak::upgrade) {
-            let previous = entry.confirmed.borrow().clone();
-            if let Some(previous) = previous {
-                if previous == claim {
+        if let Some(registration) = active.get(&key) {
+            if let Some(entry) = registration.watch.upgrade() {
+                if entry.confirmed.borrow().as_ref() == Some(&claim) {
                     return Ok(entry);
                 }
+                let previous = &registration.last_confirmed;
                 if previous.lease.op_fence > claim.lease.op_fence
                     || (previous.lease.op_fence == claim.lease.op_fence
-                        && !claim.follows_into_rollback(&previous))
+                        && !claim.follows_into_rollback(previous))
                 {
                     return Err(OwnershipError::Stale);
                 }
+                entry.confirmed.send_replace(None);
             }
-            entry.confirmed.send_replace(None);
         }
         let entry = Arc::new(TrackedLifecycleLease {
-            confirmed: tokio::sync::watch::channel(Some(claim)).0,
+            confirmed: tokio::sync::watch::channel(Some(claim.clone())).0,
         });
-        active.insert(key, Arc::downgrade(&entry));
+        active.insert(
+            key,
+            LifecycleRegistration {
+                watch: Arc::downgrade(&entry),
+                last_confirmed: claim,
+            },
+        );
         Ok(entry)
     }
 
@@ -337,10 +350,10 @@ impl OwnershipCoordinator {
         }
         let captured: Vec<_> = {
             let mut active = self.lifecycle_claims.lock().unwrap();
-            active.retain(|_, entry| entry.strong_count() > 0);
+            active.retain(|_, registration| registration.watch.strong_count() > 0);
             active
                 .values()
-                .filter_map(std::sync::Weak::upgrade)
+                .filter_map(|registration| registration.watch.upgrade())
                 .filter_map(|entry| {
                     let claim = entry.confirmed.borrow().clone()?;
                     Some((entry, claim))
@@ -396,13 +409,24 @@ impl OwnershipCoordinator {
         if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
             return Err(OwnershipError::Stale);
         }
+        let mut active = self.lifecycle_claims.lock().unwrap();
         for (entry, claim) in captured {
+            let key = (claim.resource, claim.resource_id.clone());
+            let Some(registration) = active
+                .get_mut(&key)
+                .filter(|registration| registration.watch.ptr_eq(&Arc::downgrade(&entry)))
+            else {
+                continue;
+            };
             let renewed = accepted.get(&(claim.resource, claim.resource_id.as_str()));
             entry.confirmed.send_if_modified(|current| {
                 if current.as_ref() != Some(&claim) {
                     return false;
                 }
-                *current = renewed.map(|&renewed| renewed.clone());
+                *current = renewed.map(|&renewed| {
+                    registration.last_confirmed = renewed.clone();
+                    renewed.clone()
+                });
                 true
             });
         }

@@ -1,5 +1,6 @@
 use super::exchange::require_mutation_receipt;
 use super::*;
+use crate::hosted::hosted_control_transport::with_mutation_home;
 use crate::wire::v4::{
     InstallSkillRequest, InstallSkillResponse, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
     PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
@@ -12,7 +13,12 @@ pub(super) async fn open_complete(
     request: &OpenAgentCompleteRequest,
 ) -> crate::Result<OpenAgentCompleteResponse> {
     let state = adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.open_agent_complete(handle, request).await?;
+    let response = with_mutation_home(
+        handle,
+        &state.home_directory,
+        adapter.backend.open_agent_complete(handle, request),
+    )
+    .await?;
     require_mutation_receipt(
         request.authority_fence,
         &request.request.rt_op_id,
@@ -272,4 +278,167 @@ pub(super) async fn reconnect_agent(
             .await?;
     }
     Ok(channel)
+}
+
+#[cfg(test)]
+mod launch_admission_tests {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
+    use crate::{AdapterError, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_invalid_launch_does_not_displace_open_authority() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "launch-preflight"))
+            .await
+            .unwrap();
+        let mut original = open_request(&receiver, "launch-preflight");
+        let before = backend.snapshot(&handle).await.unwrap();
+        for fault in ["invalid name", "HOME", "program"] {
+            let mut invalid = original.clone();
+            invalid.authority_fence = 8;
+            let launch = &mut invalid.request.launch;
+            if fault == "program" {
+                launch.program.clear();
+            } else {
+                launch.env.insert(fault.into(), "/wrong-home".into());
+            }
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &invalid).await,
+                Err(AdapterError::Rejected(_))
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        }
+        original.authority_fence = 2;
+        adapter
+            .open_agent_complete(&handle, &original)
+            .await
+            .unwrap();
+        original.authority_fence = 1;
+        original.request.launch.program.clear();
+        assert_eq!(
+            adapter.open_agent_complete(&handle, &original).await,
+            Err(AdapterError::StaleFence { current_fence: 2 })
+        );
+    }
+}
+
+#[cfg(test)]
+mod open_replay_tests {
+    use crate::hosted::memory::lifecycle_tests::{
+        bootstrap_request, credential, envelope, fixture, open_request,
+    };
+    use crate::wire::v4::{
+        PrepareAgentResourcesPayload, ReopenAgent, RestartAgentPayload, StopAgentPayload,
+    };
+    use crate::{AdapterError, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_open_replay_requires_its_original_live_writer() {
+        for replacement in ["stop", "restart", "prepare"] {
+            let (adapter, backend, handle, receiver) = fixture().await;
+            adapter
+                .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "open-replay"))
+                .await
+                .unwrap();
+            let mut request = open_request(&receiver, "writer");
+            backend.lose_next_lifecycle_response(&handle, &request.request.rt_op_id);
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &request).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            request.authority_fence = 2;
+            let opened = adapter
+                .open_agent_complete(&handle, &request)
+                .await
+                .unwrap();
+            assert_eq!(opened.authority_fence, 2);
+            let resource = opened.receipt.resources;
+            let slot = resource.agent_id.clone();
+            if replacement != "prepare" {
+                adapter
+                    .stop_agent(
+                        &handle,
+                        &envelope(
+                            &receiver,
+                            Some("workspace-id"),
+                            3,
+                            StopAgentPayload {
+                                rt_op_id: "d".repeat(64),
+                                slot: slot.clone(),
+                            },
+                        ),
+                    )
+                    .await
+                    .unwrap();
+            }
+            match replacement {
+                "restart" => {
+                    adapter
+                        .restart_agent(
+                            &handle,
+                            &envelope(
+                                &receiver,
+                                Some("workspace-id"),
+                                4,
+                                RestartAgentPayload {
+                                    rt_op_id: "e".repeat(64),
+                                    agent: ReopenAgent {
+                                        agent_id: slot.clone(),
+                                        conversation_id: opened.receipt.conversation_id,
+                                        launch: request.request.launch.clone(),
+                                        cwd: resource.worktree_path,
+                                        home: resource.home,
+                                    },
+                                },
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                }
+                "prepare" => {
+                    adapter
+                        .prepare_agent_resources(
+                            &handle,
+                            &envelope(
+                                &receiver,
+                                Some("workspace-id"),
+                                4,
+                                PrepareAgentResourcesPayload {
+                                    rt_op_id: "f".repeat(64),
+                                    credential: credential(),
+                                    resources: request.request.resources.clone(),
+                                    conversation_id: opened.receipt.conversation_id,
+                                    launch: request.request.launch.clone(),
+                                },
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                }
+                _ => {}
+            }
+            let before = backend.snapshot(&handle).await.unwrap();
+            request.authority_fence = 5;
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &request).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+            let lower_fence = envelope(
+                &receiver,
+                Some("workspace-id"),
+                4,
+                StopAgentPayload {
+                    rt_op_id: "c".repeat(64),
+                    slot,
+                },
+            );
+            assert!(matches!(
+                adapter.stop_agent(&handle, &lower_fence).await,
+                Err(AdapterError::StaleFence { current_fence: 5 })
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        }
+    }
 }

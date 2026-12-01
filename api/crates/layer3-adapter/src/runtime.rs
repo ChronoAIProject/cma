@@ -199,6 +199,27 @@ impl RuntimeAdoptionRequest {
     }
 }
 
+/// Physical transition authorized by a recorded lifecycle operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeTransitionAction {
+    Suspend,
+    Resume,
+}
+
+/// Original provider write preconditions. Persist this permit before dispatch
+/// and reuse its resource version on every attempt for this operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeTransitionPermit {
+    pub runtime: RuntimeHandle,
+    pub generation: u64,
+    pub controller_uid: String,
+    pub resource_version: String,
+    pub operation_id: String,
+    pub action: RuntimeTransitionAction,
+}
+
 /// Complete non-secret identity observed for one provider runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -268,18 +289,6 @@ impl From<&str> for RuntimeCredential {
     }
 }
 
-/// One correlated sandbox credential installation.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialFrame {
-    pub operation_id: String,
-    pub value: RuntimeCredential,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custody_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_route: Option<GithubCredentialRoute>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubCredentialRoute {
@@ -328,17 +337,6 @@ fn valid_proxy_selector(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-impl std::fmt::Debug for CredentialFrame {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CredentialFrame")
-            .field("operation_id", &self.operation_id)
-            .field("value", &self.value)
-            .field("custody_generation", &self.custody_generation)
-            .finish()
-    }
 }
 
 /// Exact provider evidence from a terminated runtime incarnation, when available.

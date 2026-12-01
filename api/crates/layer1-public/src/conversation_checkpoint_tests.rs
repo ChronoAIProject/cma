@@ -7,9 +7,7 @@ use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleAgentScope,
     SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
 };
-use layer2_core::sandbox::{
-    AgentStatus, Sandbox, SandboxEventKind, SandboxWorkStep, AGENT_CONTEXT_ADMISSION_BOUND,
-};
+use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxEventKind, AGENT_CONTEXT_ADMISSION_BOUND};
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -151,9 +149,10 @@ async fn advance_capture(store: &InMemorySandboxStore, current: &mut Sandbox, ne
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: NOW.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: vec![SandboxEventKind::Historical(serde_json::json!({
+                "type": "work_step_completed",
+                "step": {"kind": "run_lifecycle_operation"},
+            }))],
         })
         .await
         .unwrap();

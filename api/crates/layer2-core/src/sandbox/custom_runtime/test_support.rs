@@ -52,9 +52,29 @@ pub(in crate::sandbox) fn queue(
 
 pub(in crate::sandbox) fn admit(sandbox: &mut Sandbox, digit: char) {
     let identity = SandboxRotationIdentity::capture(sandbox, &[]).unwrap();
+    let operation = crate::sandbox::lifecycle_tests::lease(
+        sandbox.operation_lease(),
+        "custom-image-update",
+        crate::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage,
+        NOW,
+    );
     sandbox
-        .begin_image_rotation(image(digit), identity, NOW.into())
+        .lifecycle
+        .start_image_rotation(&sandbox.id, NOW.into(), image(digit), identity)
         .unwrap();
+    sandbox
+        .lifecycle
+        .runtime_update
+        .as_mut()
+        .unwrap()
+        .request
+        .as_mut()
+        .unwrap()
+        .started_at = Some(NOW.into());
+    sandbox
+        .transition(SandboxStatus::Rotating, NOW.into(), None)
+        .unwrap();
+    sandbox.hydrate_operation_lease(Some(operation));
 }
 
 pub(in crate::sandbox) fn step(
@@ -82,9 +102,7 @@ pub(in crate::sandbox) fn step(
             }
         )
     );
-    let mut events = vec![SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    }];
+    let mut events = Vec::new();
     if previous.status != value.status {
         events = vec![SandboxEventKind::StatusChanged {
             from: previous.status,
@@ -117,7 +135,9 @@ pub(in crate::sandbox) fn step(
         },
     )
     .unwrap();
+    let operation = value.operation_lease().cloned();
     *value = serde_json::from_slice(&serde_json::to_vec(value).unwrap()).unwrap();
+    value.hydrate_operation_lease(operation);
     value.validate().unwrap();
 }
 
@@ -134,7 +154,7 @@ pub(in crate::sandbox) fn suspend(value: &mut Sandbox) {
 }
 
 pub(in crate::sandbox) fn pause(value: &mut Sandbox) {
-    value.begin_pause(NOW.into(), None).unwrap();
+    crate::sandbox::lifecycle_execution_tests::seed_pause(value, None);
     suspend(value);
     step(value, |v, f| {
         v.publish_lifecycle_paused(HOLDER, f, NOW.into())

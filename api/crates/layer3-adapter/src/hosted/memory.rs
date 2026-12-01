@@ -11,16 +11,17 @@ use crate::wire::v4 as lifecycle;
 use crate::wire::{RequestFrame, ResponseFrame, WireFailure, WireOperation};
 use crate::{
     AdapterError, AgentHomePlan, AgentSlot, ConversationChannel, ConversationId,
-    ConversationUpdate, ResourceReading, RuntimeHandle, RuntimeObservation,
+    ConversationUpdate, RuntimeHandle, RuntimeObservation,
 };
 
 #[path = "memory_state.rs"]
 mod state;
 use authority::{MutationLedger, MutationScope};
+use observations::MemoryObservations;
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    channel, memory_observation, refused, require_credential, CredentialRequests,
-    InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
+    memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
+    OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
 mod authority;
@@ -30,6 +31,10 @@ mod bootstrap;
 mod home;
 #[path = "memory_mutations.rs"]
 mod mutations;
+#[path = "memory_observations.rs"]
+mod observations;
+#[path = "memory_prepared_bootstrap.rs"]
+mod prepared_bootstrap;
 #[path = "memory_probes.rs"]
 mod probes;
 #[path = "memory_process.rs"]
@@ -44,10 +49,21 @@ pub(super) mod lifecycle_tests;
 #[derive(Debug, Clone)]
 struct MemoryAgent {
     conversation_id: ConversationId,
+    rt_op_id: String,
+    boot_id: String,
+    accepted_fence: u64,
+    launch: lifecycle::AgentProcessPlan,
     output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
+    observed_attachment: Option<Arc<()>>,
     updates: mpsc::Sender<ConversationUpdate>,
+}
+
+#[derive(Debug, Clone)]
+struct SlotBinding {
+    workspace_id: String,
+    worktree: lifecycle::WorktreeTarget,
 }
 
 #[derive(Debug, Clone)]
@@ -55,17 +71,22 @@ struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
     installation_ready: bool,
+    prepared_install: Option<lifecycle::BootstrapPreparedRuntimeReceipt>,
+    bootstrap_operation: Option<String>,
     credential_delivered: bool,
     credential: Option<lifecycle::CredentialPlan>,
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
     ledger: MutationLedger,
     worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
+    worktree_bindings: BTreeMap<AgentSlot, SlotBinding>,
     homes: BTreeMap<AgentSlot, AgentHomePlan>,
     agents: BTreeMap<AgentSlot, MemoryAgent>,
     restored_conversations: BTreeMap<AgentSlot, ConversationId>,
     removed_workspaces: BTreeSet<String>,
-    purged_slots: BTreeSet<AgentSlot>,
+    purged_slots: BTreeMap<AgentSlot, String>,
 }
+
+type WorkspaceRecoveryRequests = StdMutex<Vec<(RuntimeHandle, HostedMutation)>>;
 
 /// Deterministic hosted backend with no filesystem or network effects.
 #[derive(Clone, Default)]
@@ -76,6 +97,8 @@ pub struct InMemoryHostedBackend {
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
+    workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
+    observations: Arc<OnceLock<MemoryObservations>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
@@ -83,6 +106,17 @@ pub struct InMemoryHostedBackend {
     corrupt_install_receipt: Arc<AtomicBool>,
     corrupt_capture_digest: Arc<AtomicBool>,
     inventory_unavailable: Arc<AtomicBool>,
+}
+
+impl InMemoryHostedBackend {
+    fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
+        self.observations
+            .get()?
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .remove(workspace_id)
+    }
 }
 
 #[async_trait::async_trait]
@@ -100,44 +134,9 @@ impl HostedBackend for InMemoryHostedBackend {
         Some(usize::MAX)
     }
     async fn provision(&self, request: ProviderSandboxRequest) -> crate::Result<RuntimeHandle> {
-        let identity = provider_request_identity(&request)?;
-        let mut runtimes = self.runtimes.lock().await;
-        if let Some((handle, runtime)) = runtimes.iter().find(|(_, runtime)| {
-            provider_request_identity(&runtime.request).is_ok_and(|existing| {
-                existing.sandbox_id == identity.sandbox_id
-                    && existing.generation == identity.generation
-            })
-        }) {
-            return if provider_request_identity(&runtime.request)? == identity {
-                Ok(handle.clone())
-            } else {
-                Err(AdapterError::Rejected(
-                    "sandbox identity belongs to another specification".into(),
-                ))
-            };
-        }
-        let id = self.next_handle.fetch_add(1, Ordering::Relaxed) + 1;
-        let handle = RuntimeHandle(format!("runtime-{id}"));
-        let mut runtime = MemoryRuntime {
-            request,
-            boot_id: format!("{id:032x}"),
-            installation_ready: false,
-            credential_delivered: false,
-            credential: None,
-            workspaces: BTreeMap::new(),
-            ledger: MutationLedger::default(),
-            worktrees: BTreeMap::new(),
-            homes: BTreeMap::new(),
-            agents: BTreeMap::new(),
-            restored_conversations: BTreeMap::new(),
-            removed_workspaces: BTreeSet::new(),
-            purged_slots: BTreeSet::new(),
-        };
-        let retained = self.retained_homes.lock().await;
-        home::attach(&mut runtime, &runtimes, &retained)?;
-        runtimes.insert(handle.clone(), runtime);
-        Ok(handle)
+        self.provision_runtime(request).await
     }
+
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         if self.inventory_unavailable.load(Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(
@@ -185,62 +184,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame> {
-        let operation = request.operation();
-        self.requests
-            .lock()
-            .await
-            .push((handle.clone(), request.clone()));
-        if let Some(failure) = self.queued_failure(operation) {
-            return Ok(ResponseFrame::Failure(failure));
-        }
-
-        let mut runtimes = self.runtimes.lock().await;
-        let runtime = runtimes
-            .get_mut(handle)
-            .ok_or_else(|| AdapterError::Unavailable(format!("unknown runtime {}", handle.0)))?;
-        let response = match request {
-            RequestFrame::Browser(_) => return refused(operation, "browser_unsupported"),
-            RequestFrame::BrowserControl(_) => return refused(operation, "browser_unsupported"),
-            RequestFrame::UploadAgentAttachment(_) => {
-                return refused(operation, "attachment_upload_unsupported");
-            }
-            RequestFrame::ListAgentFiles(_)
-            | RequestFrame::ReadAgentFile(_)
-            | RequestFrame::WriteAgentFile(_)
-            | RequestFrame::RenameAgentFile(_)
-            | RequestFrame::DeleteAgentFile(_) => {
-                return refused(operation, "filesystem_unsupported");
-            }
-            RequestFrame::CacheSkillArchive(archive) => {
-                require_credential(runtime)?;
-                archive.validate()?;
-                Ok(ResponseFrame::CacheSkillArchive {
-                    sha256: archive.sha256,
-                })
-            }
-            RequestFrame::Resources => Ok(ResponseFrame::Resources(ResourceReading {
-                uptime_ms: 1,
-                cpu_millis_limit: runtime
-                    .request
-                    .resource_limits
-                    .get("cpu")
-                    .and_then(|value| value.strip_suffix('m'))
-                    .and_then(|value| value.parse().ok()),
-                ..ResourceReading::default()
-            })),
-            RequestFrame::RuntimeStatus(request) => state::inspect(runtime, request),
-            RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
-                "this runtime has no credential tool proxy".into(),
-            )),
-            #[allow(unreachable_patterns)] // The wire enum still includes retired lifecycle tags.
-            _ => refused(operation, "unsupported_control_operation"),
-        }?;
-        if self.take_lost_response(operation) {
-            return Err(AdapterError::Unavailable(format!(
-                "{operation:?}: response lost after effect"
-            )));
-        }
-        Ok(response)
+        self.exchange_control(handle, request).await
     }
 
     async fn bootstrap_runtime(
@@ -257,7 +201,21 @@ impl HostedBackend for InMemoryHostedBackend {
                 MutationScope::Runtime,
                 "bootstrap",
                 request,
-                bootstrap::bootstrap,
+                |runtime, payload| {
+                    bootstrap::bootstrap(runtime, payload, || {
+                        if let Some(reason) = self
+                            .take_workspace_source_refusal(&payload.default_workspace.workspace_id)
+                        {
+                            return Err(
+                                crate::ingress_budget::diagnostic::make_preserving_category(
+                                    AdapterError::Rejected,
+                                    format_args!("{reason}"),
+                                ),
+                            );
+                        }
+                        Ok(())
+                    })
+                },
             )
             .await?;
         if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
@@ -281,14 +239,13 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::InitializeWorkspaceRequest,
     ) -> crate::Result<lifecycle::InitializeWorkspaceResponse> {
-        self.mutate(
-            handle,
-            MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
-            "initialize_workspace",
-            request,
-            workspace::initialize,
-        )
-        .await
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::InitializeWorkspace(request.clone()),
+            ));
+        }
+        self.observe_initialize_workspace(handle, request).await
     }
 
     async fn remove_workspace(
@@ -311,27 +268,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::OpenAgentCompleteRequest,
     ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
-        let mut pause = None;
-        let response = self
-            .mutate(
-                handle,
-                MutationScope::agent(request, &request.request.resources.agent_id)?,
-                "open_agent_complete",
-                request,
-                |runtime, request| {
-                    let receipt = process::open(runtime, request)?;
-                    pause = self
-                        .open_complete_reply_pauses
-                        .get()
-                        .and_then(|pauses| pauses.take(handle, &request.rt_op_id));
-                    Ok(receipt)
-                },
-            )
-            .await?;
-        if let Some(pause) = pause {
-            pause.wait().await;
-        }
-        Ok(response)
+        self.observe_open_complete(handle, request).await
     }
 
     async fn purge_agent_slot(
@@ -344,7 +281,9 @@ impl HostedBackend for InMemoryHostedBackend {
             MutationScope::agent(request, &request.request.slot)?,
             "purge_agent_slot",
             request,
-            process::purge_request,
+            |runtime, payload| {
+                process::purge_request(runtime, payload, authority::workspace_scope(request)?)
+            },
         )
         .await
     }
@@ -354,12 +293,20 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RestoreAndReopenBatchRequest,
     ) -> crate::Result<lifecycle::RestoreAndReopenBatchResponse> {
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::RestoreAndReopen(request.clone()),
+            ));
+        }
         self.mutate(
             handle,
             MutationScope::Runtime,
             "restore_and_reopen_batch",
             request,
-            bootstrap::restore_and_reopen,
+            |runtime, payload| {
+                bootstrap::restore_and_reopen(runtime, payload, request.authority_fence)
+            },
         )
         .await
     }
@@ -374,7 +321,7 @@ impl HostedBackend for InMemoryHostedBackend {
             MutationScope::agent(request, &request.request.resources.agent_id)?,
             "prepare_agent_resources",
             request,
-            process::adopt_prepared,
+            |runtime, payload| process::adopt_prepared(runtime, payload, request.authority_fence),
         )
         .await
     }
@@ -384,6 +331,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RestartAgentRequest,
     ) -> crate::Result<lifecycle::RestartAgentResponse> {
+        let fence = request.authority_fence;
         self.mutate(
             handle,
             MutationScope::agent(request, &request.request.agent.agent_id)?,
@@ -392,7 +340,7 @@ impl HostedBackend for InMemoryHostedBackend {
             |runtime, request| {
                 Ok(lifecycle::RestartAgentReceipt {
                     rt_op_id: request.rt_op_id.clone(),
-                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent)?,
+                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent, fence)?,
                 })
             },
         )
@@ -496,16 +444,36 @@ impl HostedBackend for InMemoryHostedBackend {
         let agent = runtime
             .agents
             .get_mut(slot)
-            .filter(|agent| agent.running && agent.conversation_id.0.as_ref() == conversation_id)
+            .filter(|agent| {
+                agent.running
+                    && agent.boot_id == runtime.boot_id
+                    && agent.conversation_id.0.as_ref() == conversation_id
+            })
             .ok_or_else(|| AdapterError::Rejected("agent conversation is not live".into()))?;
-        if authority_fence < agent.connection_fence {
-            return Err(AdapterError::StaleFence {
-                current_fence: agent.connection_fence,
-            });
+        if let Some(identity) = super::hosted_control_transport::current_attachment_identity() {
+            if &identity.runtime != handle
+                || &identity.slot != slot
+                || identity.authority_fence != agent.accepted_fence
+                || identity.boot_id != agent.boot_id
+                || identity.rt_op_id != agent.rt_op_id
+                || identity.conversation_id != agent.conversation_id
+                || identity
+                    .stream_id
+                    .is_some_and(|stream| stream != agent.output_stream_id)
+            {
+                return Err(AdapterError::Rejected(
+                    "attachment differs from the accepted runtime receipt".into(),
+                ));
+            }
         }
+        let current_fence = agent.connection_fence.max(agent.accepted_fence);
+        if authority_fence < current_fence {
+            return Err(AdapterError::StaleFence { current_fence });
+        }
+        state::require_current_authority()?;
         agent.connection_fence = authority_fence;
         agent.updates = updates;
-        Ok(channel(Some(conversation_id.to_owned())))
+        Ok(self.observed_channel(handle, slot, agent))
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {

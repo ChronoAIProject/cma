@@ -1,388 +1,424 @@
-//! Reopen under the owner epoch and activate only after durable publication.
-use super::super::SandboxWorker;
-use super::reopen_output::{drain, output_refused};
-use crate::sandbox::{live_agents::LiveAgentAttachment, runtime_capabilities, runtime_options};
-use layer2_core::{
-    agent_ownership::execution_authority,
-    now_rfc3339,
-    sandbox::{
-        store::{AgentReopenGuard, SandboxMutationGuard},
-        AgentStatus, AgentWorkReceipt, AgentWorkStep, SandboxStatus, WorktreeStatus,
-    },
-    AgentId,
+//! Immutable retained Agent coordinates carried from admission through batch publication.
+
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
+use layer3_adapter::wire::v4::{
+    CredentialPlan, MutationProvenance, ReopenAgent, RestoreAndReopenBatchPayload,
+    RestoreAndReopenBatchRequest, RetainedDirectoryTombstone, RuntimeIdentity,
 };
-use layer3_adapter::{reopen_diagnostics as timing, AdapterError, AgentOpenRequest};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Weak},
-    time::Duration,
-};
-use tokio::sync::Mutex;
-use tokio::time::Instant;
+use layer3_adapter::{AdapterError, Result};
+use serde::Serialize;
 
-mod claim;
-use claim::Claim;
+use super::tombstones::bind_tombstones;
 
-pub(in crate::sandbox::worker) type ReopenGates = BTreeMap<AgentId, Weak<Mutex<()>>>;
-
-pub(in crate::sandbox::worker) struct PendingReopen {
-    owner: layer2_core::agent_ownership::OwnershipToken,
-    guard: SandboxMutationGuard,
-    receipt: AgentWorkReceipt,
-    attachment: LiveAgentAttachment,
+/// The action distinguishes the target image from the anchored rollback image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReopenAttempt {
+    Revive,
+    UpdateTarget,
+    UpdateRollback { deadline_at_ms: i64 },
 }
 
-impl SandboxWorker {
-    pub(crate) async fn reopen_at_owner(
-        self: &Arc<Self>,
-        id: &AgentId,
-        call: &crate::agent_manager::relay::ReopenCall,
-    ) -> layer3_adapter::Result<AgentWorkReceipt> {
-        timing::measure("owner_reopen", self.reopen_at_owner_inner(id, call)).await
+impl ReopenAttempt {
+    fn action(self) -> &'static str {
+        match self {
+            Self::Revive => "revive.restore_reopen_batch",
+            Self::UpdateTarget => "update.target.restore_reopen_batch",
+            Self::UpdateRollback { .. } => "update.rollback.restore_reopen_batch",
+        }
     }
 
-    async fn reopen_at_owner_inner(
-        self: &Arc<Self>,
-        id: &AgentId,
-        call: &crate::agent_manager::relay::ReopenCall,
-    ) -> layer3_adapter::Result<AgentWorkReceipt> {
-        let gate = {
-            let mut gates = self.reopen_gates.lock().unwrap();
-            gates.retain(|_, gate| gate.strong_count() != 0);
-            gates.get(id).and_then(Weak::upgrade).unwrap_or_else(|| {
-                let gate = Arc::new(Mutex::new(()));
-                gates.insert(id.clone(), Arc::downgrade(&gate));
-                gate
-            })
-        };
-        let phase = timing::phase("owner_gate");
-        let _serial = gate.lock().await;
-        phase.finish("ok");
-        let agents = self
-            .reopen_agents
-            .get()
-            .ok_or_else(|| refuse_at(id, "agents_unavailable"))?
-            .clone();
-        let authority = execution_authority()
-            .filter(|owner| owner.token.agent_id == *id)
-            .ok_or_else(|| refuse_at(id, "owner_authority"))?;
-        let sandbox = self
-            .dependencies
-            .store
-            .get_sandbox(&call.sandbox_id)
-            .await
-            .map_err(|_| refuse_at(id, "sandbox_read"))?
-            .ok_or_else(|| refuse_at(id, "sandbox_missing"))?;
-        if sandbox.revision != call.revision
-            || sandbox.work.lease.as_ref().is_none_or(|lease| {
-                lease.holder != call.lease.holder
-                    || lease.fence != call.lease.fence
-                    || lease.expires_at < call.lease.expires_at
-            })
+    fn operation(self) -> MajorOpKind {
+        match self {
+            Self::Revive => MajorOpKind::ReviveSandbox,
+            Self::UpdateTarget | Self::UpdateRollback { .. } => MajorOpKind::UpdateSandboxImage,
+        }
+    }
+
+    pub(super) fn deadline(self, lease: &ActiveOpLease) -> i64 {
+        match self {
+            Self::Revive | Self::UpdateTarget => lease.deadline_at_ms,
+            Self::UpdateRollback { deadline_at_ms } => deadline_at_ms,
+        }
+    }
+
+    fn phase(self) -> OpExecPhase {
+        match self {
+            Self::Revive | Self::UpdateTarget => OpExecPhase::Executing,
+            Self::UpdateRollback { .. } => OpExecPhase::FencingRollback,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct RetainedAgentPosition {
+    pub(crate) id: AgentId,
+    pub(crate) owner: SubjectId,
+    pub(crate) workspace_id: WorkspaceId,
+    pub(crate) worktree_id: WorktreeId,
+    pub(crate) revision: u64,
+    pub(crate) conversation_id: String,
+    pub(crate) last_seq: u64,
+    pub(crate) runtime_generation: Option<u64>,
+}
+
+impl RetainedAgentPosition {
+    pub(super) fn matches(&self, current: &Agent) -> bool {
+        current.id == self.id
+            && current.owner == self.owner
+            && current.workspace_id == self.workspace_id
+            && current.worktree_id == self.worktree_id
+            && current.revision == self.revision
+            && current.conversation.conversation_id.as_deref()
+                == Some(self.conversation_id.as_str())
+            && current.conversation.last_seq == self.last_seq
+            && current.conversation.runtime_generation == self.runtime_generation
+    }
+}
+
+pub(crate) struct ReopenAuthority<'a> {
+    pub(crate) lease: &'a ActiveOpLease,
+    pub(crate) originating_fence: u64,
+    pub(crate) owner_epoch: u64,
+    pub(crate) runtime: RuntimeIdentity,
+    pub(crate) attempt: ReopenAttempt,
+    pub(crate) now_ms: i64,
+}
+
+pub(crate) struct RetainedReopenBatch {
+    pub(super) request: RestoreAndReopenBatchRequest,
+    pub(super) positions: Vec<RetainedAgentPosition>,
+    pub(super) lease: ActiveOpLease,
+    pub(super) owner_epoch: u64,
+    pub(super) attempt: ReopenAttempt,
+}
+
+impl RetainedReopenBatch {
+    pub(crate) fn new(
+        authority: ReopenAuthority<'_>,
+        credential: CredentialPlan,
+        tombstones: Vec<RetainedDirectoryTombstone>,
+        mut slots: Vec<(&Agent, ReopenAgent)>,
+    ) -> Result<Self> {
+        let ReopenAuthority {
+            lease,
+            originating_fence,
+            owner_epoch,
+            runtime,
+            attempt,
+            now_ms,
+        } = authority;
+        if lease.op_kind != attempt.operation()
+            || lease.phase != attempt.phase()
+            || now_ms >= lease.lease_until_ms
+            || now_ms >= attempt.deadline(lease)
+            || owner_epoch == 0
+            || runtime.sandbox_id.is_empty()
+            || runtime.generation == 0
+            || runtime.boot_id.len() != 32
+            || !runtime
+                .boot_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !layer3_adapter::valid_home_identity(&runtime.home_identity)
         {
-            return Err(refuse_at(id, "caller_lease_changed"));
+            return Err(AdapterError::Rejected(
+                "retained reopen requires live operation and runtime authority".into(),
+            ));
         }
-        let deadline =
-            Instant::now() + Duration::from_secs(layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS);
-        let agent = agents
-            .get_agent(id)
-            .await
-            .map_err(|_| refuse_at(id, "agent_read"))?
-            .ok_or_else(|| refuse_at(id, "agent_missing"))?;
-        if !sandbox.restores_agent(&agent) {
-            return Err(refuse_at(id, "agent_not_restored"));
-        }
-        let generation = sandbox
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .ok_or_else(|| refuse_at(id, "runtime_generation"))?;
-        if let Some(trace) = timing::current() {
-            tracing::info!(
-                attempt_id = %trace.attempt(), agent_id = %id, sandbox_id = %sandbox.id,
-                parent_revision = call.revision, parent_fence = call.lease.fence,
-                owner_epoch = authority.token.epoch, runtime_generation = generation,
-                operation_id = sandbox.lifecycle.operation.as_ref().map(|op| op.authority().operation_id.as_str()),
-                "Retained runtime reopen authority observed"
-            );
-        }
-        let conversation = agent
-            .conversation
-            .conversation_id
-            .clone()
-            .ok_or_else(|| refuse_at(id, "conversation_missing"))?;
-        if sandbox.retained_home_recovery().is_none()
-            && !super::checkpoint::pinned_checkpoint(&sandbox)
-                .map_err(|_| refuse_at(id, "checkpoint_read"))?
-                .conversations
-                .iter()
-                .any(|captured| {
-                    captured.agent_id == *id && captured.conversation_id == conversation
-                })
+        let op_key = lease
+            .effect_keys(&runtime.sandbox_id)
+            .supervisor_operation_key(attempt.action());
+        if originating_fence == 0
+            || op_key
+                != DeterministicKeyTree::new(&runtime.sandbox_id, &lease.op_id, originating_fence)
+                    .supervisor_operation_key(attempt.action())
         {
-            return Err(refuse_at(id, "checkpoint_conversation"));
+            return Err(AdapterError::Rejected(
+                "retained reopen has a different originating fence".into(),
+            ));
         }
-        let guard = AgentReopenGuard {
-            owner_restart: None,
-            sandbox: SandboxMutationGuard::capture(&sandbox),
-            agent_fence: agent.work.next_fence,
-            native_conversation_id: conversation.clone(),
-            runtime_generation: generation,
-        };
-        guard
-            .validate(&sandbox, &agent, &now_rfc3339())
-            .map_err(|_| refuse_at(id, "guard_invalid"))?;
-        {
-            let mut pending = self.pending_reopens.lock().unwrap();
-            if let Some(previous) = pending.get(id) {
-                if previous.guard.matches(&sandbox) && previous.owner == authority.token {
-                    return Ok(previous.receipt.clone());
-                }
-            }
-            if let Some(previous) = pending.remove(id) {
-                self.dependencies.registry.rollback(&previous.attachment);
-            }
-        }
-        let worktree = self
-            .dependencies
-            .store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .map_err(|_| refuse_at(id, "worktree_read"))?
-            .ok_or_else(|| refuse_at(id, "worktree_missing"))?;
-        if worktree.status != WorktreeStatus::Ready
-            || agent.validate_prerequisites(&worktree).is_err()
-        {
-            return Err(refuse_at(id, "worktree_not_ready"));
-        }
-        let runtime = super::super::support::runtime(&sandbox)
-            .ok_or_else(|| refuse_at(id, "runtime_binding"))?;
-        let request = AgentOpenRequest::new(
-            format!("agent:{id}:open:v1"),
-            runtime_options(&agent, &sandbox, &worktree),
-            None,
-        );
-        let (updates, mut receiver) = tokio::sync::mpsc::channel(256);
-        let mut claim = Claim::new(self, &guard.sandbox, &sandbox)?;
-        let channel = tokio::time::timeout_at(deadline, async {
-            claim
-                .follow(timing::measure(
-                    "adopt_runtime",
-                    crate::sandbox::runtime_attachment::adopt_bound_runtime_for_owner_reopen(
-                        self.dependencies.adapter.as_ref(),
-                        &sandbox,
-                        &self.config.deployment_id,
-                    ),
-                ))
-                .await
-                .map_err(reopen_failed(id, "adopt_runtime"))?;
-            if !authority.is_current() || Instant::now() >= claim.expires() {
-                return Err(refuse_at(id, "reconnect_authority"));
-            }
-            let reconnect = claim
-                .follow(timing::measure(
-                    "reconnect",
-                    drain(
-                        self.dependencies.adapter.reconnect_agent(
-                            &runtime,
-                            agent.work.next_fence,
-                            &request,
-                            &conversation,
-                            updates,
-                        ),
-                        &mut receiver,
-                        self.dependencies.updates.as_ref(),
-                        id,
-                        &guard,
-                        self.reopen_output_refusal_enabled(&sandbox),
-                    ),
-                ))
-                .await;
-            if reconnect.as_ref().is_err_and(output_refused) {
-                let parent = claim.read().await?;
-                claim.observe(&parent)?;
-                if !authority.is_current() || !self.reopen_output_refusal_enabled(&parent) {
-                    return Err(refuse_at(id, "refusal_authority"));
-                }
-            }
-            let channel = reconnect.map_err(reopen_failed(id, "reconnect"))?;
-            if channel.conversation_id.as_deref() != Some(&conversation) {
-                return Err(reopen_failed(id, "conversation_mismatch")(
-                    AdapterError::Rejected(
-                        "runtime returned a different retained conversation identity".into(),
-                    ),
+
+        slots.sort_by(|(left, _), (right, _)| left.id.cmp(&right.id));
+        let mut positions = Vec::with_capacity(slots.len());
+        for (agent, plan) in &slots {
+            let conversation_id = plan.conversation_id.0.as_ref();
+            if agent.sandbox_id.as_str() != runtime.sandbox_id
+                || agent.status != AgentStatus::Paused
+                || agent.id.as_str() != plan.agent_id.as_str()
+                || conversation_id.is_empty()
+                || agent.conversation.conversation_id.as_deref() != Some(conversation_id)
+                || positions
+                    .last()
+                    .is_some_and(|prior: &RetainedAgentPosition| prior.id == agent.id)
+            {
+                return Err(AdapterError::Rejected(
+                    "retained reopen contains an invalid Agent or conversation".into(),
                 ));
             }
-            if let Some(settings) = &agent.conversation.settings {
-                if !authority.is_current() || Instant::now() >= claim.expires() {
-                    return Err(refuse_at(id, "settings_authority"));
-                }
-                claim
-                    .follow(drain(
-                        channel.input.send(settings.runtime_input()),
-                        &mut receiver,
-                        self.dependencies.updates.as_ref(),
-                        id,
-                        &guard,
-                        false,
-                    ))
-                    .await
-                    .map_err(reopen_failed(id, "settings"))?;
-            }
-            Ok(channel)
-        })
-        .await
-        .map_err(|_| refuse_at(id, "reopen_deadline"))??;
-        if !authority.is_current() || Instant::now() >= claim.expires() {
-            return Err(refuse_at(id, "publication_authority"));
-        }
-        let attachment = self
-            .dependencies
-            .registry
-            .attach(
-                id.clone(),
-                conversation,
-                generation,
-                agent.work.next_fence,
-                runtime_capabilities(self.dependencies.adapter.capabilities()),
-                channel.input,
-                receiver,
-                self.dependencies.updates.clone(),
-            )
-            .map_err(|_| refuse_at(id, "registry_attach"))?;
-        let receipt = AgentWorkReceipt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
-            completed_at: now_rfc3339(),
-        };
-        // Only the creator watches a staged entry. Retried relay calls may reuse
-        // it without accumulating tasks or rolling back another call's stage.
-        if attachment.inserted() {
-            self.pending_reopens.lock().unwrap().insert(
-                id.clone(),
-                PendingReopen {
-                    owner: authority.token.clone(),
-                    guard: guard.sandbox.clone(),
-                    receipt: receipt.clone(),
-                    attachment: attachment.clone(),
-                },
-            );
-            let cleanup = StagedReopen {
-                worker: self.clone(),
-                id: id.clone(),
-                attachment,
-            };
-            let receipt = receipt.clone();
-            let id = id.clone();
-            let observed_expiry = claim.expires();
-            tokio::spawn(async move {
-                let watching = async {
-                    let mut delay = Duration::from_millis(100);
-                    let mut claim =
-                        Claim::from_observation(&cleanup.worker, &guard.sandbox, observed_expiry);
-                    loop {
-                        let parent = claim.read_staged_parent().await?;
-                        if guard.sandbox.matches(&parent) {
-                            claim.observe(&parent)?;
-                        }
-                        let current = claim.read_staged(|| agents.get_agent(&id)).await?;
-                        if let Some(current) = current {
-                            if current.status == AgentStatus::Ready
-                                && current.conversation.runtime_generation == Some(generation)
-                                && current.conversation.conversation_id.as_deref()
-                                    == Some(&guard.native_conversation_id)
-                                && current.work.next_fence == guard.agent_fence
-                                && current.work.receipts.iter().any(|stored| {
-                                    stored.step == receipt.step
-                                        && stored.operation_id == receipt.operation_id
-                                        && stored.request_sha256 == receipt.request_sha256
-                                })
-                            {
-                                // Retirement may follow the first parent
-                                // read while this Agent still reports Ready.
-                                let published = claim.read_staged_parent().await?;
-                                if !matches!(
-                                    published.status,
-                                    SandboxStatus::Reviving
-                                        | SandboxStatus::Rotating
-                                        | SandboxStatus::Active
-                                ) || published
-                                    .runtime
-                                    .as_ref()
-                                    .and_then(|binding| binding.provision_generation)
-                                    != Some(generation)
-                                    || !authority.is_current()
-                                {
-                                    return Err(refused());
-                                }
-                                cleanup
-                                    .worker
-                                    .dependencies
-                                    .registry
-                                    .publish_and_activate(&cleanup.attachment)
-                                    .map_err(|_| refused())?;
-                                return Ok(());
-                            }
-                            if current.status != AgentStatus::Paused
-                                || current.work.next_fence != guard.agent_fence
-                            {
-                                return Err(refused());
-                            }
-                        } else {
-                            return Err(refused());
-                        }
-                        claim.observe(&parent)?;
-                        tokio::time::sleep_until(claim.next_read_at(delay).min(claim.expires()))
-                            .await;
-                        delay = (delay * 2).min(Duration::from_secs(2));
-                    }
-                };
-                if !matches!(authority.run(watching).await, Ok(Ok(()))) {
-                    tracing::debug!(agent_id = %id, "owner reopen stage ended before publication");
-                }
-                // Drop rolls back only this exact staged nonce, never a published
-                // entry or a newer owner attachment, including cancellation.
-                drop(cleanup);
+            positions.push(RetainedAgentPosition {
+                id: agent.id.clone(),
+                owner: agent.owner.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.worktree_id.clone(),
+                revision: agent.revision,
+                conversation_id: conversation_id.to_owned(),
+                last_seq: agent.conversation.last_seq,
+                runtime_generation: agent.conversation.runtime_generation,
             });
         }
-        Ok(receipt)
+
+        let tombstones = bind_tombstones(tombstones, &runtime)?;
+        Ok(Self {
+            request: RestoreAndReopenBatchRequest::new_v4(
+                lease.op_fence,
+                RestoreAndReopenBatchPayload {
+                    rt_op_id: op_key.as_str().to_owned(),
+                    credential,
+                    pending_dir_tombstones: tombstones,
+                    agents: slots.into_iter().map(|(_, plan)| plan).collect(),
+                },
+                MutationProvenance {
+                    originating_fence,
+                    runtime,
+                    workspace_id: None,
+                },
+            ),
+            positions,
+            lease: lease.clone(),
+            owner_epoch,
+            attempt,
+        })
+    }
+
+    pub(crate) fn request(&self) -> &RestoreAndReopenBatchRequest {
+        &self.request
     }
 }
 
-struct StagedReopen {
-    worker: Arc<SandboxWorker>,
-    id: AgentId,
-    attachment: LiveAgentAttachment,
-}
-impl Drop for StagedReopen {
-    fn drop(&mut self) {
-        let mut pending = self.worker.pending_reopens.lock().unwrap();
-        if pending
-            .get(&self.id)
-            .is_some_and(|entry| entry.attachment == self.attachment)
-        {
-            pending.remove(&self.id);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchResponse};
+    use layer3_adapter::RuntimeCredential;
+
+    fn authority(lease: &ActiveOpLease) -> ReopenAuthority<'_> {
+        ReopenAuthority {
+            lease,
+            originating_fence: 1,
+            owner_epoch: 4,
+            runtime: RuntimeIdentity {
+                sandbox_id: "sbx_retained".into(),
+                generation: 8,
+                home_identity: "a".repeat(43),
+                boot_id: "b".repeat(32),
+            },
+            attempt: ReopenAttempt::Revive,
+            now_ms: 2,
         }
-        self.worker.dependencies.registry.rollback(&self.attachment);
     }
-}
 
-fn refused() -> AdapterError {
-    AdapterError::Unavailable("lifecycle reopen authority changed".into())
-}
+    fn lease(operation: MajorOpKind) -> ActiveOpLease {
+        ActiveOpLease::successor(None, "reopen".into(), operation, "member-a".into(), 1).unwrap()
+    }
 
-fn refuse_at(id: &AgentId, reason: &'static str) -> AdapterError {
-    tracing::warn!(agent_id = %id, reason, "Owner lifecycle reopen refused");
-    refused()
-}
+    fn batch(authority: ReopenAuthority<'_>) -> Result<RetainedReopenBatch> {
+        let tombstone = RetainedDirectoryTombstone {
+            home_identity: authority.runtime.home_identity.clone(),
+            incarnation_id: "wsp_previous".into(),
+            path: "/home/test/retired".into(),
+        };
+        RetainedReopenBatch::new(
+            authority,
+            CredentialPlan {
+                value: RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            vec![tombstone.clone(), tombstone],
+            Vec::new(),
+        )
+    }
 
-fn reopen_failed<'a>(
-    id: &'a AgentId,
-    stage: &'static str,
-) -> impl FnOnce(AdapterError) -> AdapterError + 'a {
-    move |error| {
-        tracing::warn!(agent_id = %id, stage, error = %error, "Owner lifecycle reopen failed");
-        error
+    fn response(batch: &RetainedReopenBatch) -> RestoreAndReopenBatchResponse {
+        RestoreAndReopenBatchResponse::new(
+            batch.request.authority_fence,
+            RestoreAndReopenBatchReceipt {
+                rt_op_id: batch.request.request.rt_op_id.clone(),
+                agents: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn retained_reopen_retries_the_admitted_key_across_takeover() {
+        let incumbent = lease(MajorOpKind::ReviveSandbox);
+        let first = batch(authority(&incumbent)).unwrap();
+        let first_receipt = response(&first);
+        let successor = incumbent.take_over("member-b".into(), 2).unwrap();
+        let retry = batch(authority(&successor)).unwrap();
+        assert_eq!(retry.request().request, first.request().request);
+        assert_eq!(retry.request().request.pending_dir_tombstones.len(), 1);
+        assert_eq!(retry.request().authority_fence, successor.op_fence);
+        assert_eq!(
+            first.verify(&authority(&successor), &first_receipt),
+            Err(AdapterError::StaleFence {
+                current_fence: successor.op_fence
+            }),
+        );
+        let current = response(&retry);
+        assert!(retry
+            .verify(&authority(&successor), &current)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn retained_reopen_refuses_expired_claim_replaced_boot_and_lost_owner_epoch() {
+        let lease = lease(MajorOpKind::ReviveSandbox);
+        let mut expired = authority(&lease);
+        expired.now_ms = lease.lease_until_ms;
+        assert!(batch(expired).is_err());
+
+        let mut replacement_boot = authority(&lease);
+        replacement_boot.runtime.boot_id = "c".repeat(32);
+        let mut replacement_owner = authority(&lease);
+        replacement_owner.owner_epoch += 1;
+        let mut stale_claim = authority(&lease);
+        stale_claim.now_ms = lease.lease_until_ms;
+
+        for current in [replacement_boot, replacement_owner, stale_claim] {
+            let admitted = batch(authority(&lease)).unwrap();
+            let receipt = response(&admitted);
+            assert!(admitted.verify(&current, &receipt).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn retained_publication_preserves_the_original_conversation_and_output_position() {
+        use crate::sandbox::worker::SandboxWorker;
+        use layer3_adapter::wire::v4::{AgentProcessPlan, AgentReopenOutcome, Reopened};
+        use layer3_adapter::{AgentSlot, ConversationId, RuntimeHandle};
+
+        let agent = SandboxWorker::retained_reopen_agent_fixture().await;
+        let lease = lease(MajorOpKind::ReviveSandbox);
+        let mut current = authority(&lease);
+        current.runtime.sandbox_id = agent.sandbox_id.to_string();
+        let original = agent.conversation.conversation_id.clone().unwrap();
+        let slot = AgentSlot::new(agent.id.to_string());
+        let admit = || {
+            RetainedReopenBatch::new(
+                ReopenAuthority {
+                    runtime: current.runtime.clone(),
+                    ..current
+                },
+                CredentialPlan {
+                    value: RuntimeCredential::new(""),
+                    custody_generation: None,
+                    github_route: None,
+                },
+                Vec::new(),
+                vec![(
+                    &agent,
+                    ReopenAgent {
+                        agent_id: slot.clone(),
+                        conversation_id: ConversationId::new(original.clone()),
+                        cwd: "/home/test/work".into(),
+                        home: "/home/test/agent".into(),
+                        launch: AgentProcessPlan {
+                            program: "fixture-agent".into(),
+                            args: Vec::new(),
+                            env: Default::default(),
+                        },
+                    },
+                )],
+            )
+            .unwrap()
+        };
+        let runtime = RuntimeHandle::new("fixture-runtime");
+        let admitted = admit();
+        let mut receipt = response(&admitted);
+        receipt.receipt.agents = vec![AgentReopenOutcome::Reopened(Reopened {
+            agent_id: slot.clone(),
+            conversation_id: ConversationId::new(original.clone()),
+        })];
+        let verified = admitted
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
+            .unwrap();
+        let (position, outcome) = &verified.outcomes()[0];
+        assert_eq!(position.conversation_id, original);
+        assert_eq!(position.last_seq, 33);
+        assert_eq!(
+            position.runtime_generation,
+            agent.conversation.runtime_generation
+        );
+        assert_eq!(outcome, &receipt.receipt.agents[0]);
+        assert!(verified.acknowledged_tombstones().is_empty());
+        let stream = uuid::Uuid::from_u128(1);
+        let attachment = verified
+            .attachment_identity(&agent.id, Some(stream))
+            .unwrap();
+        assert_eq!(attachment.runtime, runtime);
+        assert_eq!(attachment.slot, slot);
+        assert_eq!(attachment.authority_fence, receipt.authority_fence);
+        assert_eq!(attachment.boot_id, current.runtime.boot_id);
+        assert_eq!(attachment.rt_op_id, receipt.receipt.rt_op_id);
+        assert_eq!(attachment.conversation_id.0.as_ref(), original);
+        assert_eq!(attachment.stream_id, Some(stream));
+
+        assert!(admit()
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(
+                &current,
+                &RuntimeHandle::new("different-persisted-handle"),
+                std::slice::from_ref(&agent),
+            )
+            .is_err());
+        let mut advanced = agent.clone();
+        advanced.conversation.last_seq += 1;
+        assert!(admit()
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &runtime, &[advanced])
+            .is_err());
+        assert!(admit()
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &runtime, &[])
+            .is_err());
+
+        receipt.receipt.agents[0] = AgentReopenOutcome::Reopened(Reopened {
+            agent_id: slot.clone(),
+            conversation_id: ConversationId::new("replacement-conversation"),
+        });
+        assert!(admit()
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
+            .is_err());
+    }
+
+    #[test]
+    fn retained_reopen_uses_an_independent_rollback_leg_deadline() {
+        let target = lease(MajorOpKind::UpdateSandboxImage);
+        let mut target_scope = authority(&target);
+        target_scope.attempt = ReopenAttempt::UpdateTarget;
+        let first = batch(target_scope).unwrap();
+        let mut rollback = target
+            .renew(target.lease_until_ms - 1)
+            .expect("renew executing operation");
+        rollback.phase = OpExecPhase::FencingRollback;
+        // A recovery claim can remain live after the target expires.
+        rollback.lease_until_ms = target.deadline_at_ms + 5_000;
+        let mut rollback_scope = authority(&rollback);
+        rollback_scope.now_ms = target.deadline_at_ms + 1;
+        rollback_scope.attempt = ReopenAttempt::UpdateRollback {
+            deadline_at_ms: target.deadline_at_ms + 60_000,
+        };
+        let attempt = batch(rollback_scope).unwrap();
+        assert_ne!(
+            first.request().request.rt_op_id,
+            attempt.request().request.rt_op_id
+        );
     }
 }

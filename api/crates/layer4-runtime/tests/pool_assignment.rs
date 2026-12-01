@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
-        validate_bootstrap_receipt, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
+        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
         RUNTIME_BOOTSTRAP_VERSION,
     },
     wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
@@ -54,19 +54,20 @@ impl Fixture {
         let ambient = self.root.join(format!("ambient-{uid}"));
         let directory = ambient.join("cma-checkpoints/runtime-state");
         std::fs::create_dir_all(&directory).unwrap();
-        let request = layer3_adapter::InstallRequest::new("image-build-install", vec![]);
-        let receipt = layer3_adapter::InstallReceipt {
-            operation_id: request.operation_id.clone(),
-            request_sha256: request.request_sha256.clone(),
-            commands: vec![],
-        };
-        // The parent starts with another runtime's completed image-local state.
-        // Assignment must select retained transfer storage before reading it.
+        // Assignment must select retained transfer storage before reading the image-local state.
+        let operation_id = "image-build-install";
+        let request_sha256 = "8cef7316277f829b941ef8554c5f86206e9d7533515d3e7bec6e64e0c8eee9b6";
         std::fs::write(
             directory.join("install-v2.json"),
             serde_json::to_vec(&serde_json::json!({
                 "state": "completed", "version": 2, "sandbox_id": "native-tools-fixture",
-                "request": request, "receipt": receipt,
+                "request": {
+                    "operation_id": operation_id, "request_sha256": request_sha256,
+                    "commands": [], "timeout_s": 600, "total_timeout_s": 1800, "output_limit": 32768,
+                },
+                "receipt": {
+                    "operation_id": operation_id, "request_sha256": request_sha256, "commands": [],
+                },
             }))
             .unwrap(),
         )
@@ -220,19 +221,18 @@ impl Fixture {
                 workspace_id: None,
             },
         );
+        let env = &assignment.environment;
         let response = client
             .post(format!("http://{}{BOOTSTRAP_RUNTIME_PATH}", self.address))
-            .header(
-                "x-cma-runtime-token",
-                &assignment.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
-            )
+            .header("x-cma-runtime-token", &env["CHRONO_RUNTIME_CONTROL_TOKEN"])
             .json(&request)
             .send()
             .await
             .unwrap();
         assert!(response.status().is_success());
         let receipt = response.json().await.unwrap();
-        validate_bootstrap_receipt(&request, &receipt).unwrap();
+        let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
+        validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt
     }
 }

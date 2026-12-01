@@ -1,13 +1,14 @@
 use super::*;
 use layer2_core::sandbox::SandboxHome;
 use layer3_adapter::agent_sandbox::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
 };
 
 #[path = "native_prepared_tests.rs"]
 mod native_prepared_tests;
+pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
 
 pub(super) struct Pools {
     store: Arc<InMemorySandboxStore>,
@@ -385,20 +386,12 @@ impl HostedBackend for Backend {
         }
         Ok(reply)
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: layer3_adapter::wire::FencedRequest<layer3_adapter::AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
-    ) -> layer3_adapter::Result<(
-        layer3_adapter::ConversationChannel,
-        layer3_adapter::wire::FencedReceipt<layer3_adapter::wire::AgentOpenReceipt>,
-    )> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.backend.exchange_mutation(handle, request).await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await
@@ -449,9 +442,6 @@ fn worker_with_config(
             adapter,
             credentials: harness.credentials.clone(),
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: harness.actions.clone(),
             }),
             registry: harness.registry.clone(),

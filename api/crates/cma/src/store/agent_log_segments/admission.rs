@@ -80,8 +80,7 @@ pub(in crate::store) async fn apply_catalogue(
     }
 
     // Retained admissions replay above with their original execution identity.
-    let path = first_message::AdmissionPath::classify(admission, common_launch.is_some())
-        .map_err(ApplyError::Domain)?;
+    let path = first_message::AdmissionPath::classify(admission).map_err(ApplyError::Domain)?;
     if let Some(launch) = &persisted_launch {
         let database = store.client.database(&store.agents.namespace().db);
         if !crate::store::trigger_definitions::fence_new_agent_publisher(
@@ -160,7 +159,7 @@ pub(in crate::store) async fn apply_catalogue(
         &workspace,
         &sandbox,
         reuse_existing,
-        common_launch,
+        persisted_launch.as_ref(),
         scope,
     ))
     .await?
@@ -300,6 +299,8 @@ pub(in crate::store) async fn apply_catalogue(
         .map_err(classify_aggregate_insert)?;
     let mut agent_document = agent_document(&creation.agent).map_err(ApplyError::Domain)?;
     insert_startup_lease(&creation.agent, &mut agent_document).map_err(ApplyError::Domain)?;
+    let input = first_message::input_evidence(admission).map_err(ApplyError::Domain)?;
+    agent_document.insert(first_message::ADMISSION_INPUT, input.clone());
     agent_document.insert("agent_log_integrity_v1", integrity.integrity);
     store
         .agents
@@ -318,7 +319,7 @@ pub(in crate::store) async fn apply_catalogue(
     if path.attaches() {
         Box::pin(crate::store::trigger_first_messages::attach(
             store,
-            common_launch,
+            persisted_launch.as_ref(),
             admission,
             &mut creation.agent,
             Some(1),
@@ -340,7 +341,7 @@ pub(in crate::store) async fn apply_catalogue(
     }
     let startup_command = match path {
         first_message::AdmissionPath::NoFirstMessage => None,
-        first_message::AdmissionPath::CommonLaunch | first_message::AdmissionPath::Onboarding => {
+        first_message::AdmissionPath::Trigger | first_message::AdmissionPath::Onboarding => {
             let receipt = creation
                 .agent
                 .conversation
@@ -366,6 +367,8 @@ pub(in crate::store) async fn apply_catalogue(
         store,
         &creation.agent,
         startup_command.as_ref(),
+        input,
+        1,
         scope.session(),
     )
     .await?;
@@ -418,8 +421,7 @@ pub(in crate::store) async fn apply_catalogue(
     })))
 }
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_am_mongo_primitives::guarded::GuardedWriteError;
 
 pub(in crate::store) async fn startup_source(
     store: &MongoSandboxStore,
@@ -460,24 +462,6 @@ pub(in crate::store) async fn finish_startup(
     .await
 }
 
-pub(in crate::store) async fn guard_startup_publication(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    agent: &layer2_core::AgentId,
-    fence: u64,
-    change: mongodb::bson::Document,
-) -> Result<TransitionOutcome, GuardedWriteError> {
-    guarded_update!(
-        &store.agents,
-        scope.session(),
-        agent.as_str(),
-        fence,
-        "starting",
-        change
-    )
-    .await
-}
-
 pub(in crate::store) async fn write_startup_legacy(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
@@ -485,8 +469,8 @@ pub(in crate::store) async fn write_startup_legacy(
     next: &layer2_core::sandbox::Agent,
     logs: &[layer2_core::sandbox::AgentLogEntry; 2],
     fields: mongodb::bson::Document,
-    fence: u64,
-) -> Result<TransitionOutcome, GuardedWriteError> {
+    filter: mongodb::bson::Document,
+) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, GuardedWriteError> {
     crate::store::agent_worker_transaction::segmented::write_startup_legacy(
         store,
         scope.session(),
@@ -494,7 +478,7 @@ pub(in crate::store) async fn write_startup_legacy(
         next,
         logs,
         fields,
-        fence,
+        filter,
     )
     .await
 }

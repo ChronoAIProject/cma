@@ -24,29 +24,46 @@ pub const MAX_RUNTIME_BOOTSTRAP_BYTES: usize = 64 * 1024;
 pub const RUNTIME_BOOTSTRAP_SOCKET: &str = "/var/lib/cma-runtime/assignment.sock";
 
 /// Admit readiness for the exact lifecycle request, after reply authentication.
+/// Use this entry point for runtimes admitted with the default home directory.
 pub fn validate_bootstrap_receipt(
     request: &BootstrapRuntimeRequest,
     response: &BootstrapRuntimeResponse,
 ) -> Result<()> {
+    validate_bootstrap_receipt_for_home(request, response, Path::new(crate::DEFAULT_HOME_DIRECTORY))
+}
+
+/// Admit readiness using the home directory from trusted runtime configuration.
+pub fn validate_bootstrap_receipt_for_home(
+    request: &BootstrapRuntimeRequest,
+    response: &BootstrapRuntimeResponse,
+    runtime_home: &Path,
+) -> Result<()> {
     let plan = &request.request;
     let receipt = &response.receipt;
     let workspace = &receipt.default_workspace;
-    let path = Path::new(&workspace.path);
-    let pinned_source_matches = match &plan.default_workspace.source {
+    let name = &plan.default_workspace.name;
+    let source_commit = workspace.source_commit.as_deref();
+    let source_matches = match &plan.default_workspace.source {
         WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-            workspace.source_commit.as_ref() == Some(commit)
+            source_commit == Some(commit.as_str()) && commit_id(commit)
         }
-        _ => true,
+        WorkspaceSource::RepositorySnapshot { .. } => source_commit.is_some_and(commit_id),
+        WorkspaceSource::Init | WorkspaceSource::Clone { .. } => source_commit.is_none(),
     };
     if response.authority_fence != request.authority_fence
         || receipt.rt_op_id != plan.rt_op_id
         || workspace.workspace_id != plan.default_workspace.workspace_id
         || workspace.name != plan.default_workspace.name
-        || !path.is_absolute()
-        || path.file_name().and_then(|name| name.to_str()) != Some(workspace.name.as_str())
+        || !runtime_home.is_absolute()
+        || name.is_empty()
+        || name.len() > 64
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        || Path::new(&workspace.path).as_os_str() != runtime_home.join(name).as_os_str()
         || !commit_id(&workspace.resolved_commit)
-        || !workspace.source_commit.as_deref().is_none_or(commit_id)
-        || !pinned_source_matches
+        || !source_matches
         || receipt.install_commands.len() != plan.install.commands.len()
         || receipt
             .install_commands

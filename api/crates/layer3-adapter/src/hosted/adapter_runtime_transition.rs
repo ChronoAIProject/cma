@@ -4,6 +4,7 @@ use super::*;
 use crate::wire::v4::{
     AgentReopenOutcome, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
 };
+use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
 impl HostedAdapter {
     pub(in crate::hosted) async fn reopen_batch_exact(
@@ -61,7 +62,78 @@ impl HostedAdapter {
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
     ) -> crate::Result<RuntimeHandle> {
-        self.transition_exact(request, successor, false, None).await
+        self.transition_exact(request, successor, false, None, None)
+            .await
+    }
+
+    pub(in crate::hosted) async fn prepare_transition_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> crate::Result<RuntimeTransitionPermit> {
+        if !crate::hosted::reply::valid_sha256(operation_id) {
+            return Err(AdapterError::Rejected(
+                "invalid runtime transition operation ID".into(),
+            ));
+        }
+        let rendered = self.retained_request(request, request.generation)?;
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        let permit = self
+            .backend
+            .prepare_runtime_transition(&request.handle, &rendered, operation_id, action)
+            .await?;
+        validate_transition_permit(request, &permit, Some(action))?;
+        if permit.operation_id != operation_id {
+            return Err(AdapterError::Rejected(
+                "runtime transition permit changed the admitted operation".into(),
+            ));
+        }
+        self.verify_spec_home(&request.spec).await?;
+        Ok(permit)
+    }
+
+    pub(in crate::hosted) async fn suspend_with_permit_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> crate::Result<()> {
+        validate_transition_permit(request, permit, Some(RuntimeTransitionAction::Suspend))?;
+        let rendered = self.retained_request(request, request.generation)?;
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        self.backend
+            .suspend_with_permit(&request.handle, &rendered, permit)
+            .await?;
+        self.states.lock().await.remove(&request.handle);
+        self.verify_spec_home(&request.spec).await
+    }
+
+    pub(in crate::hosted) async fn resume_with_permit_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        successor: &crate::RuntimeProvisionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> crate::Result<RuntimeHandle> {
+        validate_transition_permit(request, permit, Some(RuntimeTransitionAction::Resume))?;
+        self.transition_exact(request, successor, false, None, Some(permit))
+            .await
+    }
+
+    pub(in crate::hosted) async fn fence_transition_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> crate::Result<()> {
+        validate_transition_permit(request, permit, None)?;
+        self.retained_request(request, request.generation)?;
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        self.backend
+            .fence_runtime_transition(&request.handle, permit)
+            .await?;
+        self.verify_spec_home(&request.spec).await
     }
 
     pub(in crate::hosted) async fn upgrade_exact(
@@ -69,7 +141,8 @@ impl HostedAdapter {
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
     ) -> crate::Result<RuntimeHandle> {
-        self.transition_exact(request, successor, true, None).await
+        self.transition_exact(request, successor, true, None, None)
+            .await
     }
 
     pub(in crate::hosted) async fn upgrade_retained_exact(
@@ -78,7 +151,7 @@ impl HostedAdapter {
         successor: &crate::RuntimeProvisionRequest,
         admission: &crate::RetainedStartupPolicyUpgrade<'_>,
     ) -> crate::Result<RuntimeHandle> {
-        self.transition_exact(request, successor, true, Some(admission))
+        self.transition_exact(request, successor, true, Some(admission), None)
             .await
     }
 
@@ -88,6 +161,7 @@ impl HostedAdapter {
         successor: &crate::RuntimeProvisionRequest,
         upgrade: bool,
         retained: Option<&crate::RetainedStartupPolicyUpgrade<'_>>,
+        permit: Option<&RuntimeTransitionPermit>,
     ) -> crate::Result<RuntimeHandle> {
         let mut allowed = request.spec.clone();
         if let Some(admission) = retained {
@@ -125,6 +199,11 @@ impl HostedAdapter {
             ));
         }
         let previous = self.retained_request(request, request.generation)?;
+        let previous = if let Some(admission) = retained {
+            previous.retained_predecessor_for_digest(None, &admission.predecessor.request_sha256)?
+        } else {
+            previous
+        };
         // Preserve the persisted image even when the deployment default changed.
         let mut resumed = request.clone();
         resumed.spec = successor.spec.clone();
@@ -201,6 +280,10 @@ impl HostedAdapter {
             self.backend
                 .upgrade_with_home(&request.handle, &previous, &next, home)
                 .await?;
+        } else if let Some(permit) = permit {
+            self.backend
+                .resume_with_permit(&request.handle, &previous, &next, Some(home), permit)
+                .await?;
         } else {
             self.backend
                 .resume_with_home(&request.handle, &previous, &next, home)
@@ -209,5 +292,125 @@ impl HostedAdapter {
         self.verify_spec_home(&request.spec).await?;
         self.attach_state(request.handle.clone(), &successor.spec, next_identity)
             .await
+    }
+}
+
+fn validate_transition_permit(
+    request: &RuntimeAdoptionRequest,
+    permit: &RuntimeTransitionPermit,
+    action: Option<RuntimeTransitionAction>,
+) -> crate::Result<()> {
+    if permit.runtime != request.handle
+        || permit.generation != request.generation
+        || action.is_some_and(|expected| permit.action != expected)
+        || permit.controller_uid.is_empty()
+        || permit.resource_version.is_empty()
+        || !crate::hosted::reply::valid_sha256(&permit.operation_id)
+    {
+        return Err(AdapterError::Rejected(
+            "runtime transition permit differs from the admitted identity".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod restore_preflight_tests {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, envelope, fixture, open};
+    use crate::wire::v4::{
+        RestoreAndReopenBatchPayload, RetainedDirectoryTombstone, RotateCredentialPayload,
+    };
+    use crate::{AdapterError, AgentSlot, ConversationId, RuntimeCredential, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_restore_rejects_a_malformed_batch_before_effects() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let bootstrap = bootstrap_request(&receiver, "batch-preflight");
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let (writer, _) = open(&adapter, &handle, &receiver, "writer").await;
+        let (retired, _) = open(&adapter, &handle, &receiver, "retired").await;
+        let retired_open =
+            crate::hosted::memory::lifecycle_tests::open_request(&receiver, "retired");
+        let stop = envelope(
+            &receiver,
+            Some("workspace-id"),
+            2,
+            crate::wire::v4::StopAgentPayload {
+                rt_op_id: "a".repeat(64),
+                slot: retired.agent_id,
+            },
+        );
+        adapter.stop_agent(&handle, &stop).await.unwrap();
+        let before = backend.snapshot(&handle).await.unwrap();
+        let mut new_credential = bootstrap.request.credential.clone();
+        new_credential.custody_generation = Some(2);
+        new_credential.value = RuntimeCredential::new("fixture-replacement-credential");
+        let tombstone = RetainedDirectoryTombstone {
+            home_identity: receiver.home_identity.clone(),
+            incarnation_id: retired_open.request.rt_op_id,
+            path: retired.cwd,
+        };
+
+        for (index, fault) in ["limit", "home", "worktree", "slot", "conversation"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut malformed = writer.clone();
+            malformed.agent_id = AgentSlot::new("other");
+            malformed.home = writer.home.replace("/writer/", "/other/");
+            let mut agents = vec![writer.clone()];
+            match fault {
+                "limit" => agents.extend((0..16).map(|i| {
+                    let mut extra = malformed.clone();
+                    let slot = format!("extra-{i}");
+                    extra.agent_id = AgentSlot::new(&slot);
+                    extra.home = writer.home.replace("/writer/", &format!("/{slot}/"));
+                    extra
+                })),
+                "home" => malformed.home = "/foreign/.cma/agents/other/home".into(),
+                "worktree" => malformed.cwd = "/foreign/not-a-worktree".into(),
+                "slot" => malformed.agent_id = AgentSlot::new("../foreign"),
+                "conversation" => malformed.conversation_id = ConversationId::new(""),
+                _ => unreachable!(),
+            }
+            if fault != "limit" {
+                agents.push(malformed);
+            }
+            let request = envelope(
+                &receiver,
+                None,
+                4 + index as u64,
+                RestoreAndReopenBatchPayload {
+                    rt_op_id: format!("{:064x}", index + 100),
+                    credential: new_credential.clone(),
+                    pending_dir_tombstones: vec![tombstone.clone()],
+                    agents,
+                },
+            );
+            assert!(
+                matches!(
+                    adapter.restore_and_reopen_batch(&handle, &request).await,
+                    Err(AdapterError::Rejected(_))
+                ),
+                "{fault}"
+            );
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        }
+        let prove_original_custody = envelope(
+            &receiver,
+            None,
+            10,
+            RotateCredentialPayload {
+                rt_op_id: "b".repeat(64),
+                credential: bootstrap.request.credential,
+            },
+        );
+        adapter
+            .rotate_credential(&handle, &prove_original_custody)
+            .await
+            .unwrap();
     }
 }

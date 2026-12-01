@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
@@ -62,6 +62,8 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     let effects = RetryRevive {
         store: &fixture.store,
         action: admitted.keys().supervisor_operation_key("revive"),
+        attempt: 1,
+        paused: None,
     };
     assert_eq!(
         worker
@@ -91,11 +93,204 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
 struct RetryRevive<'a> {
     store: &'a MongoSandboxStore,
     action: DerivedOpKey,
+    attempt: u32,
+    paused: Option<(&'a tokio::sync::Notify, &'a tokio::sync::Notify)>,
+}
+
+pub(in crate::sandbox::worker_tests) async fn assert_live_revival_renews_during_the_effect() {
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+    let worker = fixture.worker().await;
+    let entered = tokio::sync::Notify::new();
+    let release = tokio::sync::Notify::new();
+    let effects = RetryRevive {
+        store: &fixture.store,
+        action: fixture.ctx.keys().supervisor_operation_key("revive"),
+        attempt: 0,
+        paused: Some((&entered, &release)),
+    };
+    let renewal = async {
+        entered.notified().await;
+        let renewed = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let lease = fixture.read_lease().await;
+                if lease.lease_until_ms > fixture.ctx.lease.lease_until_ms {
+                    break lease;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(renewed.op_fence, fixture.ctx.lease.op_fence);
+        assert_eq!(renewed.deadline_at_ms, fixture.ctx.lease.deadline_at_ms);
+        assert_eq!(
+            renewed.effect_keys(fixture.ctx.resource_id()),
+            fixture.ctx.keys()
+        );
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(
+        worker.execute_admitted(&fixture.store, &fixture.ctx, &effects),
+        renewal
+    );
+    assert_eq!(result.unwrap(), Outcome::Published);
+    fixture.drop_database().await;
+}
+
+pub(in crate::sandbox::worker_tests) async fn assert_sealed_retirement_retries() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
+    use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, WriteDisposition};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use layer2_core::OutboxStatus;
+    use mongodb::bson::{self, doc, Document};
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let parent = harness.create().await;
+    fixture.store.create_sandbox(parent.clone()).await.unwrap();
+    let database = fixture.client.database(&fixture.rows.namespace().db);
+    database
+        .collection::<Document>("sandbox_credential_issuance")
+        .insert_one(doc! {
+            "_id": parent.id.as_str(), "document_schema_version": 1_i64,
+            "record": bson::serialize_to_document(&crate::sandbox::CredentialIssuance {
+                operation_id: "a".repeat(64),
+                sandbox_id: parent.id.clone(), owner: parent.owner.clone(),
+                generation: 1,
+                identity: crate::sandbox::IssuanceIdentity::Prepared {
+                    provider_identity: "b".repeat(64), request_digest: "c".repeat(64),
+                },
+                owner_authority: None,
+                original_holder: "original-issuer".into(), original_fence: 1,
+                created_at: parent.created_at.clone(), next_check_at: parent.created_at.clone(),
+                state: crate::sandbox::IssuanceState::Unknown,
+            }).unwrap(),
+        })
+        .await
+        .unwrap();
+    let phases = fixture.store.sandbox_phases("retiring");
+    let now_ms = phases.server_time_ms().await.unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .seal_retirement(&RetireRequest {
+                sandbox_id: &parent.id,
+                owner: &parent.owner,
+                op_id: "retriable-retirement",
+                member: "original-member",
+                now_ms,
+            })
+            .await
+            .unwrap(),
+        RetirementOutcome::Sealed(_)
+    ));
+    let store = Arc::new(fixture.store.clone());
+    let writer = store.outbox_debts();
+    let shard = [layer2_core::sandbox_shard_id(parent.id.as_str())];
+    let mut due = writer.due_in(&shard, now_ms, 1).await.unwrap();
+    let initial = due.pop().unwrap();
+    assert_eq!(initial.attempts, 0);
+    let ClaimOutcome::Claimed(first) = writer
+        .claim_in(&initial, "first-worker", now_ms, now_ms + 5_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the first worker must hold the pending credential debt");
+    };
+    let retry_at = now_ms + 100;
+    assert_eq!(
+        writer
+            .finish_claim(
+                &first,
+                AttemptResult::Retry {
+                    next_attempt_at_ms: retry_at,
+                    error: AttemptError::Unavailable,
+                },
+                now_ms
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Pending)
+    );
+    assert!(writer
+        .due_in(&shard, retry_at - 1, 1)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let routing = DispatchRouting::fixture();
+    let successor = fixture.worker().await;
+    successor.install_sealed_retirements(store.clone()).unwrap();
+    assert_eq!(
+        successor
+            .run_due_in(SystemTime::now(), &routing)
+            .await
+            .unwrap(),
+        0
+    );
+    let waiting = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(waiting.status, SandboxStatus::Retiring);
+    assert_eq!(waiting.runtime, parent.runtime);
+    let remaining = retry_at.saturating_sub(phases.server_time_ms().await.unwrap());
+    if remaining > 0 {
+        tokio::time::sleep(Duration::from_millis(remaining as u64 + 10)).await;
+    }
+    let now_ms = phases.server_time_ms().await.unwrap();
+    let writer = store.outbox_debts();
+    let retry = writer
+        .due_in(&shard, now_ms, 1)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(retry.debt_key, initial.debt_key);
+    assert_eq!(retry.attempts, 1);
+    let ClaimOutcome::Claimed(current) = writer
+        .claim_in(&retry, "replacement-worker", now_ms, now_ms + 5_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the successor must acquire the same debt");
+    };
+    let receipt = AttemptResult::Settled {
+        evidence_id: "fixture-provider-settlement".into(),
+    };
+    assert_eq!(
+        writer
+            .finish_claim(&first, receipt.clone(), now_ms)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    assert_eq!(
+        writer
+            .finish_claim(&current, receipt, now_ms)
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    assert_eq!(
+        successor
+            .run_due_in(SystemTime::now(), &routing)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap().unwrap().status,
+        SandboxStatus::Retired
+    );
+    fixture.drop_database().await;
 }
 
 #[async_trait::async_trait]
 impl SandboxOperationEffects for RetryRevive<'_> {
     type Receipt = DerivedOpKey;
+    type RollbackReceipt = ();
 
     async fn create(
         &self,
@@ -108,9 +303,13 @@ impl SandboxOperationEffects for RetryRevive<'_> {
         panic!("unexpected pause");
     }
     async fn revive(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
-        assert_eq!(ctx.attempt, 1);
+        assert_eq!(ctx.attempt, self.attempt);
         let action = ctx.keys().supervisor_operation_key("revive");
         assert_eq!(action, self.action);
+        if let Some((entered, release)) = self.paused {
+            entered.notify_one();
+            release.notified().await;
+        }
         Ok(action)
     }
     async fn update_image(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
@@ -125,7 +324,7 @@ impl SandboxOperationEffects for RetryRevive<'_> {
     async fn fence_and_confirm(
         &self,
         _: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError> {
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
         panic!("retry remains inside the original hard deadline");
     }
     async fn commit_phase_c(
@@ -143,250 +342,37 @@ impl SandboxOperationEffects for RetryRevive<'_> {
         &self,
         _: &OperationContext,
         _: QuiescenceProof,
+        _: Self::RollbackReceipt,
         _: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         panic!("unexpected rollback");
     }
 }
 
-struct RetryStopper {
-    fail: AtomicBool,
-    external: bool,
-}
+#[test]
+fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
-#[async_trait::async_trait]
-impl LiveAgentStopper for RetryStopper {
-    async fn stop_live_agents(
-        &self,
-        _: &Sandbox,
-        _: Option<&RuntimeHandle>,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        if !self.fail.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        Err(if self.external {
-            SandboxDependencyError::Security("retained authority needs recovery".into())
-        } else {
-            SandboxDependencyError::Transient("sandbox agents are still stopping".into())
-        })
-    }
-}
-
-fn retry_worker(
-    h: &Harness,
-    holder: &str,
-    enabled: bool,
-    stopper: Arc<RetryStopper>,
-) -> Arc<SandboxWorker> {
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: h.store.clone(),
-            adapter: h.adapter.clone(),
-            credentials: h.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: h.actions.clone(),
-            }),
-            agents: stopper,
-            registry: h.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(h.store.clone()),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        SandboxWorkerConfig::new(holder, "test", runtime_image(), h.policy.clone())
-            .with_work_retry_policy(enabled),
+    let admitted = ActiveOpLease::successor(
+        None,
+        "retry-sandbox-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "old-holder".into(),
+        1_000,
     )
-}
+    .unwrap();
+    let now = admitted.lease_until_ms;
+    assert!(admitted.renew(now).is_none());
+    let successor = admitted.take_over("successor".into(), now).unwrap();
 
-async fn retiring(h: &Harness) -> (Sandbox, SystemTime) {
-    let created = h.create().await;
-    let now = start_time(&created);
-    let active = h.drive_active(&created.id, now).await;
-    h.service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
-    let initial = h.stored(&active.id).await;
-    let now = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(seconds_from_rfc3339(&initial.work.ready_at).unwrap());
-    assert_eq!(initial.work.step, SandboxWorkStep::StopAgents);
-    (initial, now)
-}
-
-#[tokio::test]
-async fn retirement_retry_budget_survives_worker_replacement_and_success_resets_attempts() {
-    for external in [false, true] {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let (initial, mut now) = retiring(&h).await;
-        let stopper = Arc::new(RetryStopper {
-            fail: AtomicBool::new(true),
-            external,
-        });
-        let delays: &[u64] = if external {
-            &[30, 60, 120]
-        } else {
-            &[30, 60, 120, 240, 300, 300, 300, 300, 300, 300, 300, 300]
-        };
-        for (attempt, &delay) in delays.iter().enumerate() {
-            let worker = retry_worker(&h, &format!("retry-{attempt}"), true, stopper.clone());
-            assert!(worker.run_one(&initial.id, now).await.unwrap());
-            let stored = h.stored(&initial.id).await;
-            assert_eq!(stored.work.attempts, u32::try_from(attempt + 1).unwrap());
-            assert_eq!(
-                stored.work.ready_at,
-                rfc3339_at(now + Duration::from_secs(delay))
-            );
-            assert_eq!(stored.status, SandboxStatus::Retiring);
-            assert_eq!(stored.runtime, initial.runtime);
-            assert_eq!(stored.work.step, SandboxWorkStep::StopAgents);
-            assert!(stored.work.lease.is_none());
-            let decoded: Sandbox =
-                serde_json::from_value(serde_json::to_value(&stored).unwrap()).unwrap();
-            assert_eq!(decoded, stored);
-            assert!(!worker
-                .run_one(&initial.id, now + Duration::from_secs(delay - 1))
-                .await
-                .unwrap());
-            now += Duration::from_secs(delay);
-        }
-        stopper.fail.store(false, Ordering::SeqCst);
-        let successor = retry_worker(&h, "successful-successor", true, stopper);
-        assert!(successor.run_one(&initial.id, now).await.unwrap());
-        let advanced = h.stored(&initial.id).await;
-        assert_eq!(advanced.work.attempts, 0);
-        assert_eq!(
-            advanced.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
-        assert_eq!(advanced.work.ready_at, rfc3339_at(now));
-    }
-}
-
-#[tokio::test]
-async fn disabled_retry_pacing_still_gives_retirement_a_terminal_result() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (initial, mut now) = retiring(&h).await;
-    let stopper = Arc::new(RetryStopper {
-        fail: AtomicBool::new(true),
-        external: true,
-    });
-    let worker = retry_worker(&h, "legacy", false, stopper);
-    for attempt in 1..=3 {
-        assert!(worker.run_one(&initial.id, now).await.unwrap());
-        let stored = h.stored(&initial.id).await;
-        assert_eq!(stored.work.attempts, attempt);
-        assert_eq!(
-            stored.work.ready_at,
-            rfc3339_at(now + Duration::from_secs(30))
-        );
-        assert_eq!(stored.status, SandboxStatus::Retiring);
-        now += Duration::from_secs(30);
-    }
-    assert!(worker.run_one(&initial.id, now).await.unwrap());
-    let stored = h.stored(&initial.id).await;
-    assert!(stored.retirement_retry_exhausted());
-    assert_eq!(stored.runtime, initial.runtime);
-    assert!(!worker
-        .run_one(&initial.id, now + Duration::from_secs(3600))
-        .await
-        .unwrap());
-}
-
-#[tokio::test]
-async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (initial, now) = retiring(&h).await;
-    let stopper = Arc::new(RetryStopper {
-        fail: AtomicBool::new(true),
-        external: false,
-    });
-    let old = retry_worker(&h, "old", true, stopper.clone());
-    assert!(old.run_one(&initial.id, now).await.unwrap());
-    let due = now + Duration::from_secs(30);
-    let expired = h
-        .store
-        .claim_sandbox_work(
-            &initial.id,
-            "old",
-            rfc3339_at(due),
-            rfc3339_at(due + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let at = due + Duration::from_secs(60);
-    let next = h
-        .store
-        .claim_sandbox_work(
-            &initial.id,
-            "new",
-            rfc3339_at(at),
-            rfc3339_at(at + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(next.work.attempts, 1);
+    assert_eq!(successor.op_id, admitted.op_id);
+    assert_eq!(successor.op_fence, admitted.op_fence + 1);
+    assert_eq!(successor.owner_member, "successor");
+    assert_eq!(successor.phase, OpExecPhase::Executing);
+    assert_eq!(successor.deadline_at_ms, admitted.deadline_at_ms);
     assert_eq!(
-        old.execute_claimed_for_test(expired, at).await,
-        Err(SandboxStoreError::Conflict)
+        successor.effect_keys("fixture-sandbox"),
+        admitted.effect_keys("fixture-sandbox"),
     );
-    retry_worker(&h, "new", true, stopper)
-        .execute_claimed_for_test(next, at)
-        .await
-        .unwrap();
-    let stored = h.stored(&initial.id).await;
-    assert_eq!(stored.work.attempts, 2);
-    assert_eq!(
-        stored.work.ready_at,
-        rfc3339_at(at + Duration::from_secs(60))
-    );
-}
-
-#[tokio::test]
-async fn interactive_revive_queue_keeps_short_initial_retries_and_never_parks() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let start = start_time(&created);
-    let active = h.drive_active(&created.id, start).await;
-    let mut agent = lifecycle_queue_tests::ready_agent(&active, start);
-    agent.work.step = layer2_core::sandbox::AgentWorkStep::PublishConnection;
-    h.store.create_agent(agent.clone()).await.unwrap();
-    let mut now = start + Duration::from_secs(1);
-    lifecycle_queue_tests::begin_queue_phase(&h, &active.id, now).await;
-    let worker = retry_worker(
-        &h,
-        "queue",
-        true,
-        Arc::new(RetryStopper {
-            fail: AtomicBool::new(false),
-            external: false,
-        }),
-    );
-    let requests = h.backend.requests().await;
-    for (attempt, delay) in [5, 5, 5, 10, 20, 40, 80, 80, 80, 80, 80, 80, 80, 80]
-        .into_iter()
-        .enumerate()
-    {
-        assert!(worker.run_one(&active.id, now).await.unwrap());
-        let stored = h.stored(&active.id).await;
-        assert_eq!(stored.work.attempts, u32::try_from(attempt + 1).unwrap());
-        assert_eq!(
-            stored.work.ready_at,
-            rfc3339_at(now + Duration::from_secs(delay))
-        );
-        now += Duration::from_secs(delay);
-    }
-    assert_eq!(h.backend.requests().await, requests);
-    let expected = agent.revision;
-    agent.revision += 1;
-    agent
-        .work
-        .schedule(layer2_core::sandbox::AgentWorkStep::None, rfc3339_at(now));
-    h.store.save_agent(expected, agent).await.unwrap();
-    for _ in 0..2 {
-        assert!(worker.run_one(&active.id, now).await.unwrap());
-    }
-    let ready = h.stored(&active.id).await;
-    assert_eq!(ready.status, SandboxStatus::Active);
-    assert_eq!(ready.work.attempts, 0);
+    assert!(successor.renew(now + 1).is_some());
 }

@@ -416,7 +416,7 @@ pub(super) mod tests {
         tungstenite::Message as ClientMessage, MaybeTlsStream, WebSocketStream,
     };
 
-    type ClientSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+    pub(in crate::link) type ClientSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
     pub(in crate::link) async fn next(socket: &mut ClientSocket) -> ClientMessage {
         tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())

@@ -1,6 +1,29 @@
-use super::*;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::{status, Fixture, Supervisor, SupervisorBoundary};
 use crate::workspace_journal::{self, Begin};
-use layer3_adapter::WorkspaceReceipt;
+use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+
+impl Supervisor {
+    pub(crate) async fn restart_after_writer_release(
+        config: &crate::config::RuntimeConfig,
+    ) -> std::sync::Arc<Self> {
+        // The old Supervisor's SQLite worker releases custody on its own thread.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match Self::start(config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => return result.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("old SQLite worker released runtime ledger custody")
+    }
+}
 
 fn request(source: WorkspaceSource) -> WorkspaceRequest {
     WorkspaceRequest::new(
@@ -18,7 +41,10 @@ fn clone_request() -> WorkspaceRequest {
     })
 }
 
-fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceReceipt> {
+fn begin_journal(
+    fixture: &Fixture,
+    request: &WorkspaceRequest,
+) -> crate::failure::Result<Begin<WorkspaceReceipt>> {
     workspace_journal::begin(
         &fixture.config.state_root,
         &fixture.config.home,
@@ -30,7 +56,10 @@ fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceRece
         &request.request_sha256,
         request,
     )
-    .unwrap()
+}
+
+fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceReceipt> {
+    begin_journal(fixture, request).unwrap()
 }
 
 fn interrupted_clone(fixture: &Fixture) -> PathBuf {
@@ -58,17 +87,9 @@ async fn startup_error(fixture: &Fixture) -> crate::failure::RuntimeError {
 async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_readiness() {
     for installed in [false, true] {
         let fixture = Fixture::new();
-        let original = fixture.supervisor();
+        let original = startup(&fixture).await;
         if installed {
-            assert!(matches!(
-                original
-                    .dispatch(RequestFrame::Install(InstallRequest::new(
-                        "install-before-clone",
-                        vec![],
-                    )))
-                    .await,
-                ResponseFrame::Install(_)
-            ));
+            super::bootstrap_home(&original, vec![]).await;
         }
         let request = clone_request();
         assert!(matches!(journal(&fixture, &request), Begin::New(_)));
@@ -77,8 +98,8 @@ async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_rea
 
         // Both the first recovery and a subsequent boot must serve the actual
         // installation state while retaining the terminal workspace outcome.
-        for _ in 0..2 {
-            let restarted = startup(&fixture).await;
+        for fence in 2..=3 {
+            let restarted = Supervisor::restart_after_writer_release(&fixture.config).await;
             let observed = status(restarted.dispatch(fixture.status()).await);
             assert_eq!(observed.installation_ready, installed);
             assert!(!observed.credential_ready && !observed.restore_pending);
@@ -99,30 +120,25 @@ async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_rea
                 b"retained checkout contents"
             );
             if installed {
-                assert!(matches!(
-                    restarted.dispatch(credential()).await,
-                    ResponseFrame::Credential(_)
-                ));
-                assert_eq!(
-                    failure(
-                        restarted
-                            .dispatch(RequestFrame::PrepareWorkspace(request.clone()))
-                            .await
-                    ),
-                    "workspace_prepare_outcome_unknown"
-                );
-                let mut changed = request.clone();
-                changed.name = "different-project".into();
-                changed.request_sha256 = changed.computed_sha256();
-                assert_eq!(
-                    failure(
-                        restarted
-                            .dispatch(RequestFrame::PrepareWorkspace(changed))
-                            .await
-                    ),
-                    "workspace_replay_mismatch"
-                );
+                let (status_code, body) = super::rotate(&restarted, fence).await;
+                assert!(status_code.is_success(), "{body}");
+                assert!(status(restarted.dispatch(fixture.status()).await).credential_ready);
             }
+            // Historical prepare receipts remain readable after the v3 route
+            // is retired, including after credentials are renewed on v4.
+            let Begin::Indeterminate(replayed) = journal(&fixture, &request) else {
+                panic!("partial clone lost its terminal receipt");
+            };
+            assert_eq!(replayed.code, error.code);
+            assert_eq!(replayed.detail, error.detail);
+            assert_eq!(replayed.retryable, error.retryable);
+            let mut changed = request.clone();
+            changed.name = "different-project".into();
+            changed.request_sha256 = changed.computed_sha256();
+            let Err(refused) = begin_journal(&fixture, &changed) else {
+                panic!("historical journal accepted changed preparation input");
+            };
+            assert_eq!(refused.code, "workspace_replay_mismatch");
         }
     }
 }
@@ -251,8 +267,10 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     use layer3_adapter::wire::v4::*;
     use serde_json::json;
     use std::fs;
-    let root =
-        std::env::temp_dir().join(format!("cma-workspace-finality-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-workspace-finality-{}", uuid::Uuid::new_v4()));
     let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
     let transfer = root.join("transfer");
     config.home_identity = Some("a".repeat(43));
@@ -265,7 +283,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     }
     let supervisor = Supervisor::start(
         config.clone(),
-        crate::writer_fence::SupervisorBoundary::default(),
+        crate::writer_fence::SupervisorBoundary::install().unwrap(),
     )
     .await
     .unwrap();
@@ -375,14 +393,23 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
         envelope(4, false, serde_json::to_value(&interrupted).unwrap()),
     )
     .await;
-    assert!(!retry.status().is_success());
+    let status = retry.status();
+    assert!(!status.is_success());
     let failure: serde_json::Value = retry.json().await.unwrap();
+    assert_eq!(failure["code"], "workspace_initialize_discarded");
     assert!(
         failure
             .to_string()
             .contains("workspace_setup_indeterminate"),
         "{failure}"
     );
+    let replay = post(
+        INITIALIZE_WORKSPACE_PATH,
+        envelope(4, false, serde_json::to_value(&interrupted).unwrap()),
+    )
+    .await;
+    assert_eq!(replay.status(), status);
+    assert_eq!(replay.json::<serde_json::Value>().await.unwrap(), failure);
     assert_eq!(fs::read(executions).unwrap(), b"once\n");
     assert_ne!(unsafe { libc::kill(setup_pid, 0) }, 0);
     assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);

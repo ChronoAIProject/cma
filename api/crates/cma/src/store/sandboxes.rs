@@ -6,7 +6,7 @@ use crate::sandbox::worker::{
 };
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::profiles::{content_digest, WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::{
     valid_admission_fingerprint, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay,
     SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
@@ -19,6 +19,10 @@ use mongodb::{ClientSession, Collection, IndexModel};
 use super::sandbox_mongo::{
     i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
     wait_for_reconciliation, MongoSandboxStore,
+};
+use super::sandbox_transactions::ApplyError;
+use super::work_schema::{
+    add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
 
 impl MongoSandboxStore {
@@ -56,28 +60,34 @@ impl MongoSandboxStore {
         &self,
         id: &SandboxId,
         shard_id: u16,
-    ) -> Result<Option<crate::sandbox::worker::fenced_timeout::OperationContext>, SandboxStoreError>
-    {
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
             return Err(SandboxStoreError::Conflict);
         }
-        let Some(row) = self.sandboxes.find_one(doc! {
-            "_id": id.as_str(),
-            "shard_id": i32::from(shard_id),
-            "status": { "$in": ["provisioning", "pausing", "reviving", "rotating", "retiring"] },
-            "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
-            "$or": [
-                { "op_retry_at_ms": null },
-                { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
-            ],
-        }).read_concern(ReadConcern::majority()).projection(doc! {
-            "status": 1,
-            "op_lease": 1,
-            "op_attempt": 1,
-            "owner_epoch": 1,
-            "runtime_generation": 1,
-            "op_quiescence_target": 1,
-        }).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))? else {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": id.as_str(),
+                "shard_id": i32::from(shard_id),
+                "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
+                "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
+                "$or": [
+                    { "op_retry_at_ms": null },
+                    { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+                ],
+            })
+            .read_concern(ReadConcern::majority())
+            .projection(doc! {
+                "status": 1,
+                "op_lease": 1,
+                "op_attempt": 1,
+                "owner_epoch": 1,
+                "runtime_generation": 1,
+                "op_quiescence_target": 1,
+            })
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
             return Ok(None);
         };
         let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
@@ -112,55 +122,6 @@ impl MongoSandboxStore {
                 .map_err(|_| invalid())?,
         }))
     }
-}
-
-pub(super) fn sandbox_phase_filter(
-    status: &str,
-    ctx: &OperationContext,
-    phase: OpExecPhase,
-    require_lease: bool,
-) -> Result<Document, SandboxStoreError> {
-    if !matches!(&ctx.resource, OperationResource::Sandbox) {
-        return Err(SandboxStoreError::InvalidTransaction(
-            "expected a Sandbox operation",
-        ));
-    }
-    let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
-    let epoch = signed(ctx.owner_epoch, "owner_epoch").map_err(SandboxStoreError::Corrupt)?;
-    let generation =
-        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?;
-    let invalid = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
-    let mut filter = doc! {
-        "_id": ctx.sandbox_id.as_str(),
-        "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
-        "status": status,
-        "op_lease.op_id": &ctx.lease.op_id,
-        "op_lease.op_kind": bson::serialize_to_bson(&ctx.lease.op_kind).map_err(invalid)?,
-        "op_lease.op_fence": fence,
-        "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
-        "op_lease.owner_member": &ctx.lease.owner_member,
-        "op_lease.phase": bson::serialize_to_bson(&phase).map_err(invalid)?,
-        "owner_epoch": epoch,
-        "runtime_generation": generation,
-        "op_quiescence_target": bson::serialize_to_bson(&ctx.quiescence_target).map_err(invalid)?,
-        "op_attempt": if ctx.attempt == 0 {
-            doc! { "$in": [0_i64, null] }
-        } else {
-            doc! { "$eq": i64::from(ctx.attempt) }
-        },
-    };
-    let mut scalar_guards = vec![
-        doc! { "$eq": [{ "$type": "$status" }, "string"] },
-        doc! { "$in": [{ "$type": "$shard_id" }, ["int", "long"]] },
-        doc! { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
-    ];
-    if require_lease {
-        scalar_guards.push(doc! {
-            "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }]
-        });
-    }
-    filter.insert("$expr", doc! { "$and": scalar_guards });
-    Ok(filter)
 }
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
@@ -340,7 +301,7 @@ fn raw_sandbox_document(
     })?;
     let (origin_type, origin_launch_id, origin_operation_id) = sandbox_origin_fields(sandbox)?;
     let lease_expires_at = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
-    Ok(doc! {
+    let mut document = doc! {
         "_id": sandbox.id.as_str(),
         "document_schema_version": super::work_schema::sandbox_version(sandbox),
         "owner": sandbox.owner.as_str(),
@@ -365,7 +326,9 @@ fn raw_sandbox_document(
         "last_seq": signed(last_seq, "sandbox event sequence")
             .map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(sandbox).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    add_runtime_generation(sandbox, &mut document)?;
+    Ok(document)
 }
 
 pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -374,8 +337,9 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
             "retained Sandbox is quarantined".into(),
         ));
     }
-    let sandbox: Sandbox =
+    let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
@@ -397,6 +361,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
         || document.get("origin_operation_id").unwrap_or(&Bson::Null) != &origin_operation_id
         || document.get("status") != Some(&status)
         || document.get("runtime_version") != Some(&runtime_version)
+        || !runtime_generation_matches(&sandbox, document)?
         || !string_field_matches(document, "updated_at", &sandbox.updated_at)
         || !i64_field_matches(document, "revision", revision)
         || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))
@@ -492,6 +457,39 @@ pub(super) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, 
     fields.remove("admission_name");
     fields.remove("admission_fingerprint");
     Ok(fields)
+}
+
+pub(super) fn valid_admitted_workspace_profile(
+    profile: &WorkspaceProfileSnapshot,
+    reference: Option<&WorkspaceProfileRef>,
+) -> bool {
+    !profile.id.as_str().is_empty()
+        && profile.revision > 0
+        && reference.is_none_or(|reference| {
+            profile.id == reference.id && profile.revision == reference.revision
+        })
+        && profile.content.validate().is_ok()
+        && content_digest(&profile.content).is_ok_and(|digest| digest == profile.digest)
+}
+
+pub(super) async fn read_admitted_workspace_profile(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    reference: &WorkspaceProfileRef,
+) -> Result<WorkspaceProfileSnapshot, ApplyError> {
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let row = database
+        .collection::<Document>(crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS)
+        .find_one(
+            doc! { "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision) },
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let revision = crate::store::workspace_profiles::read_revision(&row)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    Ok(WorkspaceProfileSnapshot::from(&revision))
 }
 
 pub(super) mod capacity;

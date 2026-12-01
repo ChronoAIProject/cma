@@ -207,7 +207,6 @@ impl HeldImport {
             let integrity: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0)).map_err(|_| invalid())?;
             if integrity != "ok" { return Err(invalid()); }
             verify_counters(db, expected_processes)?;
-            budget::check(db, config.generation)?;
             let (operations, terminal, authority, reserved): (i64,i64,i64,i64) = db.query_row(
                 "SELECT operations,terminal,authority,reserved FROM accounting WHERE singleton=1", [],
                 |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|_| invalid())?;
@@ -229,15 +228,14 @@ fn verify_counters(db: &rusqlite::Connection, expected_processes: u64) -> Result
         "SELECT operations=(SELECT count(*) FROM operations)
          AND authority=(SELECT count(*) FROM authority)
          AND terminal=(SELECT count(*) FROM operations WHERE status>1)
-         AND reserved=((SELECT count(*) FROM operations WHERE status IN (0,1))+
-             (SELECT coalesce(sum(available),0) FROM cleanup_budget))*?
+         AND reserved=0
          AND (SELECT count(*) FROM logical_processes)=?
          AND (SELECT coalesce(sum(processes),0) FROM scope_budget)=(SELECT count(*) FROM logical_processes)
          AND (SELECT coalesce(sum(pending),0) FROM scope_budget)=(SELECT count(*) FROM operations WHERE status IN (0,1) AND normal=1)
          AND NOT EXISTS(SELECT 1 FROM scope_budget b WHERE
              pending!=(SELECT count(*) FROM operations o WHERE o.scope=b.scope AND o.status IN (0,1) AND o.normal=1)
              OR processes!=(SELECT count(*) FROM logical_processes p WHERE p.scope=b.scope))
-         FROM accounting WHERE singleton=1", params![budget::OUTCOME,expected_processes], |r| r.get(0))
+         FROM accounting WHERE singleton=1", [expected_processes], |r| r.get(0))
         .map_err(|_| invalid())?;
     if !valid {
         return Err(invalid());

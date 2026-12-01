@@ -351,7 +351,7 @@ impl Failure<'_> {
             appended_at: failure.at,
             ..*self
         };
-        let mut projection = FailedProjection::new(&claim.agent, &claim.worktree, &original)?;
+        let projection = FailedProjection::new(&claim.agent, &claim.worktree, &original)?;
         let mut expected = projection.witness(&original, bound_reservation)?;
         let Some(event) = witness
             .get("sandbox_event")
@@ -360,18 +360,11 @@ impl Failure<'_> {
             return Ok(None);
         };
         expected.insert("sandbox_event", record_bson(&event).map_err(invalid)?);
-        let persisted = read_agent(&row)?;
         if witness != &expected
             || row.get(SETTLED_OPERATION) != expected.get(SETTLED_OPERATION)
-            || record_bson(&persisted).map_err(invalid)?
-                != record_bson(&projection.agent).map_err(invalid)?
+            || read_agent(&row)? != projection.agent
+            || !projection.side_writes_match(store, scope, &event).await?
         {
-            return Ok(None);
-        }
-        // The transaction fence and witness prove custody. History readers
-        // must use the decoded persisted record without the in-memory fence.
-        projection.agent = persisted;
-        if !projection.side_writes_match(store, scope, &event).await? {
             return Ok(None);
         }
         if let Some(command) = &claim.first_command {

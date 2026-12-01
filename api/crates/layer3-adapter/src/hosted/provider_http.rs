@@ -164,6 +164,17 @@ pub(in crate::hosted) async fn serve_retained_open(
     token: &str,
     receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
 ) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    serve_retained_attachment(listener, token, receipt, uuid::Uuid::from_u128(1), false).await
+}
+
+#[cfg(test)]
+pub(in crate::hosted) async fn serve_retained_attachment(
+    listener: &tokio::net::TcpListener,
+    token: &str,
+    receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
+    stream_id: uuid::Uuid,
+    pinned: bool,
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
     use futures_util::{SinkExt as _, StreamExt as _};
     use serde_json::json;
     use tokio_tungstenite::tungstenite::{
@@ -175,21 +186,37 @@ pub(in crate::hosted) async fn serve_retained_open(
     #[allow(clippy::result_large_err)]
     let mut socket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-            assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
             assert_eq!(
-                request.uri().query(),
-                Some(fixture_attachment_query(&receipt.rt_op_id).as_str())
+                request.uri().path(),
+                format!(
+                    "/runtime/agents/{}/conversation",
+                    receipt.resources.agent_id.as_str()
+                )
+            );
+            let mut query = fixture_attachment_query(&receipt.rt_op_id);
+            if pinned {
+                query.push_str(&format!("&streamId={stream_id}"));
+            }
+            let parameters = |query: &str| {
+                let mut pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes())
+                    .into_owned()
+                    .collect();
+                pairs.sort_unstable();
+                pairs
+            };
+            assert_eq!(
+                parameters(request.uri().query().unwrap()),
+                parameters(&query)
             );
             assert_eq!(request.headers()["x-cma-runtime-token"], token);
             Ok(response)
         })
         .await
         .unwrap();
-    let stream_id = uuid::Uuid::from_u128(1);
     socket
         .send(Message::Text(
             json!({
-                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
+                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": receipt.resources.agent_id,
                 "outputAcknowledgement": { "version": 1, "streamId": stream_id },
                 "reattachedOutput": fixture_ready_boundary(stream_id),
             })

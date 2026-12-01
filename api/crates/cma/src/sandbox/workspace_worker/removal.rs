@@ -113,6 +113,99 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod removal_fixture {
+    use super::*;
+    use crate::sandbox::workspace_worker::{WorkspaceWorkerConfig, WorkspaceWorkerDependencies};
+    use layer3_adapter::wire::v4::{InitializeWorkspaceRequest, InitializeWorkspaceResponse};
+    use layer3_adapter::{
+        AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
+        InspectionAdmission, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
+        RuntimeInspection, RuntimeObservation, SandboxAdapter, SandboxSpec,
+    };
+    use std::sync::{Arc, Mutex};
+
+    pub(crate) type RemovalRequests = Arc<Mutex<Vec<RemoveWorkspaceRequest>>>;
+
+    struct RecordingAdapter {
+        adapter: Arc<dyn SandboxAdapter>,
+        removals: RemovalRequests,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for RecordingAdapter {
+        fn capabilities(&self) -> AdapterCapabilities {
+            self.adapter.capabilities()
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("Workspace worker provisioned a runtime")
+        }
+
+        async fn runtime_inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+            self.adapter.runtime_inventory().await
+        }
+
+        async fn inspect_runtime_after(
+            &self,
+            request: &RuntimeAdoptionRequest,
+            admission: &InspectionAdmission,
+        ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+            self.adapter.inspect_runtime_after(request, admission).await
+        }
+
+        async fn initialize_workspace(
+            &self,
+            runtime: &RuntimeHandle,
+            request: &InitializeWorkspaceRequest,
+        ) -> layer3_adapter::Result<InitializeWorkspaceResponse> {
+            self.adapter.initialize_workspace(runtime, request).await
+        }
+
+        async fn remove_workspace(
+            &self,
+            runtime: &RuntimeHandle,
+            request: &RemoveWorkspaceRequest,
+        ) -> layer3_adapter::Result<RemoveWorkspaceResponse> {
+            self.removals.lock().unwrap().push(request.clone());
+            self.adapter.remove_workspace(runtime, request).await
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<ConversationChannel> {
+            panic!("Workspace worker reconnected an Agent")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+            panic!("Workspace worker sampled runtime resources")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("Workspace worker tore down the runtime")
+        }
+    }
+
+    impl WorkspaceWorker {
+        pub(crate) fn new_recording_removals(
+            mut dependencies: WorkspaceWorkerDependencies,
+            config: WorkspaceWorkerConfig,
+            removals: RemovalRequests,
+        ) -> Arc<Self> {
+            dependencies.adapter = Arc::new(RecordingAdapter {
+                adapter: dependencies.adapter,
+                removals,
+            });
+            Self::new(dependencies, config)
+        }
+    }
+}
+
 pub(super) fn removal_parent_blocker(
     parent: &Sandbox,
     workspace: &Workspace,

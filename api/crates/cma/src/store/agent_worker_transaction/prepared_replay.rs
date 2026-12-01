@@ -5,6 +5,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
@@ -46,21 +47,8 @@ pub(super) async fn fence(
         .transpose()
         .map_err(ApplyError::Domain)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    // At intent publication validate the proposed debt digests. At completion
-    // validate the persisted debts, which full mutation validation binds to
-    // both proposed receipts.
-    let proof_agent = if mutation.agent.work.step == AgentWorkStep::AddWorktree {
-        &mutation.agent
-    } else {
-        agent
-    };
     let revision = crate::store::native_prepared::replay_proof_revision(
-        store,
-        proof_agent,
-        &sandbox,
-        &workspace,
-        tree,
-        session,
+        store, agent, &sandbox, &workspace, tree, session,
     )
     .await
     .map_err(ApplyError::Domain)?
@@ -168,6 +156,11 @@ fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bo
         && proof.agent_id == claim.agent.id
         && proof.authority_fence == claim.lease.op_fence
         && proof.effect_key == expected_effect.as_str()
+        && proof.open_request_sha256.len() == 64
+        && proof
+            .open_request_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && claim
             .agent
             .conversation
@@ -198,6 +191,30 @@ async fn apply_startup(
             StartupSource::Fresh(snapshot) => (snapshot.row, snapshot.current, snapshot.hierarchy),
             StartupSource::Refused(outcome) => return Ok(outcome),
         };
+    let Some(provenance) = super::startup_open::startup_open_provenance(claim) else {
+        return Ok(StartupOutcome::Superseded);
+    };
+    let provenance_bson = record_bson(&provenance).map_err(invalid)?;
+    let Some(payload) = row.get("startup_open_payload").cloned().and_then(|value| {
+        mongodb::bson::deserialize_from_bson::<layer3_adapter::wire::v4::OpenAgentCompletePayload>(
+            value,
+        )
+        .ok()
+    }) else {
+        return Ok(StartupOutcome::Superseded);
+    };
+    if row.get("startup_open_provenance") != Some(&provenance_bson)
+        || payload.rt_op_id != proof.effect_key
+        || payload.resources.agent_id.as_str() != claim.agent.id.as_str()
+        || payload.resources.worktree.workspace != claim.workspace.name
+        || payload.resources.worktree.name != claim.worktree.name
+        || payload.resources.base != proof.worktree_base_commit
+        || layer2_core::profiles::content_digest(&payload).map_err(invalid)?
+            != proof.open_request_sha256
+    {
+        return Ok(StartupOutcome::Superseded);
+    }
+    let attachment = super::startup_open::startup_attachment(claim, proof, &provenance)?;
     let worktree = &hierarchy.worktree;
     let mut tree = worktree.clone();
     tree.branch.clone_from(&proof.worktree_branch);
@@ -209,13 +226,26 @@ async fn apply_startup(
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
         .map_err(invalid)?;
-    next.work.step = AgentWorkStep::None;
-    next.work.lease = None;
+    next.work.settle(at.to_owned());
+    next.hydrate_operation_fence(claim.lease.op_fence);
+    next.work.original_open = Some(
+        OriginalOpenReceipt::from_startup(
+            claim.lease.op_id.clone(),
+            claim.lease.originating_fence(),
+            proof,
+            at.to_owned(),
+        )
+        .ok_or_else(|| invalid("invalid original Agent Open receipt"))?,
+    );
     let logs = ready_logs(&current, proof, at)?;
     next.conversation.last_seq = logs[1].seq;
     next.validate_conversation().map_err(invalid)?;
     let witness = doc! {
         "operation_id": &claim.lease.op_id,
+        "originating_fence": i64::try_from(claim.lease.originating_fence()).map_err(invalid)?,
+        "open_request_sha256": &proof.open_request_sha256,
+        "open_provenance": provenance_bson,
+        "worktree_source": record_bson(&claim.worktree).map_err(invalid)?,
         "owner_member": &claim.lease.owner_member,
         "receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
         "agent_created_at": &current.created_at,
@@ -233,6 +263,7 @@ async fn apply_startup(
             next: &next,
             logs: &logs,
             witness,
+            attachment,
             claim,
         },
         scope,
@@ -273,17 +304,24 @@ pub(in crate::store) async fn finish_startup(
     }
     // The active custody ends here. Keep the fence recognized by U3 for
     // replay and preemption of the completed operation.
+    use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
+    let operation = doc! {
+        "operation_id": &claim.lease.op_id,
+        "op_fence": i64::try_from(claim.lease.op_fence).map_err(invalid)?,
+        "observation_generation": i64::try_from(next.revision).map_err(invalid)?,
+    };
     let finished = guarded_update!(
         &store.agents,
         session,
         next.id.as_str(),
         claim.lease.op_fence,
         "ready",
-        doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(&event).map_err(invalid)?},
+        doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(&event).map_err(invalid)?,
+            (SETTLED_OPERATION): operation},
             "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
         "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
         "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
-        "startup_receiver_epoch": "", "startup_open_payload": ""}},
+        "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": ""}},
     )
     .await?;
     if finished != TransitionOutcome::Applied {

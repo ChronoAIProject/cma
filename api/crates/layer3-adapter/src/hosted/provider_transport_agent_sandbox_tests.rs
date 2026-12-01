@@ -96,24 +96,25 @@ async fn native_binding_and_control_work_without_an_archive_store() {
     assert!(request
         .to_ascii_lowercase()
         .contains("x-cma-runtime-token: fixture-runtime-control"));
-    assert!(matches!(
-        transport.archive(&handle).await,
-        Err(AdapterError::Unsupported(_))
-    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), api.accept())
+            .await
+            .is_err()
+    );
     transport.retire(&handle).await.unwrap();
     transport.bind_runtime(&handle, "sandbox-b").await.unwrap();
 }
 
 #[tokio::test]
-async fn native_open_rejects_an_unbound_lineage_before_provider_io() {
+async fn native_reopen_rejects_an_unbound_lineage_before_provider_io() {
     let api = listener().await;
     let transport = native_transport(api.local_addr().unwrap());
     let handle = RuntimeHandle::new("agent-sandbox:runtime-one:original-uid");
     transport.bind_runtime(&handle, "sandbox-a").await.unwrap();
-    let (request, _) = super::super::open::open_fixture();
+    let request = super::retirement::retained_reopen_request();
     assert!(matches!(
         transport
-            .exchange_mutation(&handle, &HostedMutation::OpenComplete(request))
+            .exchange_mutation(&handle, &HostedMutation::RestoreAndReopen(request))
             .await,
         Err(AdapterError::Rejected(_))
     ));

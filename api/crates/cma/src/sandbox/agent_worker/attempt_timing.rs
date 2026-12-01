@@ -1,7 +1,8 @@
 use super::super::lifecycle_failure::LifecycleAttempt;
 use super::super::ownership_retry_hint::AdvisoryDecision;
 use super::ScheduleOutcome;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentWorkStep};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use std::future::Future;
 use tokio::time::Instant;
 
@@ -16,7 +17,7 @@ pub(super) struct AttemptTiming {
     pub(super) claim_ms: Option<u64>,
     pub(super) execution_ms: Option<u64>,
     pub(super) ownership_finish_ms: Option<u64>,
-    pub(super) step: Option<AgentWorkStep>,
+    pub(super) operation: Option<MajorOpKind>,
     pub(super) outcome: &'static str,
     capture_ms: Option<u64>,
     captured: bool,
@@ -35,7 +36,7 @@ impl AttemptTiming {
             claim_ms: None,
             execution_ms: None,
             ownership_finish_ms: None,
-            step: None,
+            operation: None,
             outcome: "startup_admission",
             capture_ms: None,
             captured: false,
@@ -71,7 +72,7 @@ impl AttemptTiming {
             %attempt_id,
             agent_hash,
             continuation_index,
-            step = ?self.step,
+            operation = ?self.operation,
             startup_admission_ms = self.startup_admission_ms,
             preflight_ms = self.preflight_ms,
             preflight = ?self.preflight,
@@ -158,18 +159,6 @@ impl ScheduledTiming {
 
 pub(super) fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
-}
-
-pub(super) fn still_due_workspace_wait(agent: &Agent, next_fence: u64, now: &str) -> bool {
-    // A subsequent claim advances the fence even if it has already ended.
-    agent.status == layer2_core::sandbox::AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::WaitForWorkspace
-        && agent.work.next_fence == next_fence
-        && agent.requested_stop_reason.is_none()
-        && agent.deleted_at.is_none()
-        && agent.has_no_runtime_effects()
-        && agent.work.lease.is_none()
-        && agent.work.is_due(now)
 }
 
 #[cfg(test)]

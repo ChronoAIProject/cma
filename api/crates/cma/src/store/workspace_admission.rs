@@ -18,8 +18,7 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore,
 };
 use layer2_core::sandbox::{
-    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin,
-    WorkspaceStatus, WorkspaceWorkStep,
+    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin, WorkspaceStatus,
 };
 use mongodb::bson::{doc, Bson};
 pub(super) use retry::ApplyError;
@@ -67,9 +66,9 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         id: &WorkspaceId,
         caller: &layer2_core::Caller,
         operation_id: &str,
-        now: String,
+        _now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::workspace_prepare_recovery::begin(self, id, caller, operation_id, now).await
+        super::workspace_prepare_recovery::replay(self, id, caller, operation_id).await
     }
 
     async fn begin_workspace_removal(
@@ -420,8 +419,8 @@ fn validate_fresh(
     );
     if !origin_matches
         || workspace.revision != 1
-        || workspace.status != WorkspaceStatus::Preparing
-        || workspace.work.step != WorkspaceWorkStep::Prepare
+        || !workspace.is_unclaimed_initial_prepare()
+        || workspace.operation_lease().is_some()
         || workspace.resolved_commit.is_some()
         || workspace.ready_at.is_some()
         || workspace.failed.is_some()

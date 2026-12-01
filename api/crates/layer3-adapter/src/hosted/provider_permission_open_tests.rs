@@ -98,11 +98,10 @@ async fn open_with_permission_policy(enabled: bool) {
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
     let provider_task = super::open_tests::serve_endpoint_twice(provider, endpoint);
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_bounded_permission_state(enabled);
     let (updates, _) = tokio::sync::mpsc::channel(4);

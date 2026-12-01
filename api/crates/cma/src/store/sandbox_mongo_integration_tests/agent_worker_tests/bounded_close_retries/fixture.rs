@@ -1,4 +1,6 @@
 use super::*;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentEffect};
+use layer2_core::seconds_from_rfc3339;
 use mongodb::event::cmap::CmapEvent;
 use mongodb::event::command::CommandEvent;
 
@@ -102,6 +104,7 @@ impl Fixture {
             },
         );
         kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+        kinds.push(retained_failure("close_process", "runtime_unavailable"));
         for (batch, kinds) in kinds.chunks(200).enumerate() {
             let rows = kinds.iter().enumerate().map(|(offset, kind)| {
                 log_document(&AgentLogEntry {
@@ -114,11 +117,11 @@ impl Fixture {
             });
             store.agent_log.insert_many(rows).await.unwrap();
         }
-        agent.conversation.last_seq = history - 1;
-        agent.work.schedule(AgentWorkStep::None, NOW.into());
+        agent.conversation.last_seq = history;
+        agent.work.settle(NOW.into());
         agent.revision += 1;
         let mut fields = agent_replacement_fields(&agent).unwrap();
-        fields.insert("last_seq", (history - 1) as i64);
+        fields.insert("last_seq", history as i64);
         store
             .agents
             .update_one(
@@ -135,8 +138,6 @@ impl Fixture {
             })
             .await
             .unwrap();
-        let fenced = claim_interaction_fence(&store, &agent.id).await;
-        store.commit_agent_work(advance(&fenced)).await.unwrap();
         let store = store
             .prepare_bounded_admission(std::slice::from_ref(&agent.id))
             .await
@@ -198,22 +199,47 @@ impl Fixture {
 }
 
 pub(super) async fn claim(store: &MongoSandboxStore, id: &AgentId, at: &str) -> Agent {
-    store
-        .claim_agent_work(id, "worker", at.into(), "2026-09-05T00:10:00Z".into())
+    let key = doc! {"_id": id.as_str()};
+    let row = store.agents.find_one(key.clone()).await.unwrap().unwrap();
+    let incumbent: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    let now_ms = i64::try_from(seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
+    assert!(incumbent.lease_until_ms <= now_ms);
+    let lease = if incumbent.lease_until_ms == 0 {
+        let mut admitted = incumbent;
+        admitted.owner_member = "worker".into();
+        admitted.lease_until_ms =
+            now_ms + i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+        admitted
+    } else {
+        assert_eq!(incumbent.owner_member, "worker");
+        incumbent.reacquire_expired(now_ms).unwrap()
+    };
+    let mut query = key;
+    query.insert("op_lease", row.get_document("op_lease").unwrap().clone());
+    query.insert("revision", row.get_i64("revision").unwrap());
+    let update = store
+        .agents
+        .update_one(
+            query,
+            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()}},
+        )
         .await
-        .unwrap()
-        .unwrap()
+        .unwrap();
+    assert_eq!(update.modified_count, 1);
+    let mut agent = store.get_agent(id).await.unwrap().unwrap();
+    agent.hydrate_operation_lease(Some(lease));
+    agent
 }
 
 pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
-    let fence = agent.work.lease.as_ref().unwrap().fence;
+    let fence = agent.operation_lease().unwrap().op_fence;
     let mut next = agent.clone();
-    next.work
-        .retry("worker", fence, TWO_MINUTES.into())
-        .unwrap();
+    next.work.ready_at = TWO_MINUTES.into();
+    next.work.attempts += 1;
     next.updated_at = MINUTE.into();
     next.revision += 1;
-    next.conversation.last_seq += 1;
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "worker".into(),
@@ -222,34 +248,73 @@ pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
         worktree: None,
         appended_at: MINUTE.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "runtime_unavailable".into(),
-                detail: "retry".into(),
-            },
+        agent_logs: Vec::new(),
+    }
+}
+
+/// Seed a validated historical marker for readback and metadata-only retries.
+pub(super) fn retained_failure(step: &str, class: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_failed",
+            "step": step,
+            "failure": {"class": class, "detail": "retry"},
+        }),
+        preparation_failure: None,
+    }
+}
+
+pub(super) async fn repeated_retry(
+    store: &MongoSandboxStore,
+    mutation: AgentWorkMutation,
+) -> layer2_core::sandbox::store::AgentRepeatedFailure {
+    let marker = store
+        .agent_log_entry(&mutation.agent.id, mutation.agent.conversation.last_seq)
+        .await
+        .unwrap()
+        .expect("retry fixture must retain the exact history tail");
+    layer2_core::sandbox::store::AgentRepeatedFailure { mutation, marker }
+}
+
+pub(super) fn stop_publication(agent: &Agent, at: &str) -> AgentWorkMutation {
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    let mut next = agent.clone();
+    next.work.settle(at.into());
+    next.transition(
+        AgentStatus::Stopped,
+        at.into(),
+        Some(AgentStopReason::Owner),
+    )
+    .unwrap();
+    next.conversation.last_seq += 1;
+    AgentWorkMutation {
+        expected_agent_revision: agent.revision,
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
+        agent: next,
+        appended_at: at.into(),
+        worktree: None,
+        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: agent.id.clone(),
+            from: AgentStatus::Stopping,
+            to: AgentStatus::Stopped,
+        }),
+        agent_logs: vec![AgentLogKind::Stopped {
+            reason: "owner".into(),
         }],
     }
 }
 
-fn advance(agent: &Agent) -> AgentWorkMutation {
-    let mut mutation = retry(agent);
-    mutation.agent = agent.clone();
-    mutation
-        .agent
-        .work
-        .advance(
-            "worker",
-            mutation.fence,
-            AgentWorkStep::CloseProcess,
-            MINUTE.into(),
-        )
-        .unwrap();
-    mutation.agent.revision += 1;
-    mutation.agent.updated_at = MINUTE.into();
-    mutation.agent.conversation.last_seq += 1;
-    mutation.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: agent.work.step,
-    }];
-    mutation
+pub(super) fn close_receipt(agent: &Agent, at: &str) -> AgentWorkReceipt {
+    let lease = agent.operation_lease().unwrap();
+    AgentWorkReceipt {
+        effect: AgentEffect::CloseProcess,
+        operation_id: lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("stop_agent")
+            .to_string(),
+        request_sha256: "b".repeat(64),
+        completed_at: at.into(),
+    }
 }

@@ -8,14 +8,13 @@ use std::sync::Arc;
 
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const SCHEMA_DEADLINE: Duration = Duration::from_secs(2);
+const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
+
 pub(super) struct Attempt {
     pub check: crate::health::CompletedCheck,
     pub number: u64,
     pub started: Instant,
 }
-
-const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
-
 pub(super) enum Outcome {
     Stopped,
     Retry,
@@ -42,11 +41,11 @@ pub(super) async fn serve(
         Some(&dependency),
         observe(
             "composition",
-            StartupComposition::build(
+            Box::pin(StartupComposition::build(
                 config,
                 #[cfg(feature = "qualification-hooks")]
                 qualification.as_ref().map(|(_, registry)| registry.clone()),
-            ),
+            )),
             |_| None,
         ),
     );
@@ -69,16 +68,18 @@ pub(super) async fn serve(
         StartupComposition::Execution(composition) => *composition,
     };
     let schema_started = Clock::now();
-    let schema = tokio::select! {
+    match tokio::select! {
         biased;
         () = gate.stopped() => return Ok(Outcome::Stopped),
         result = timeout(SCHEMA_DEADLINE, during_startup(
             Some(&dependency),
             dependency::verify_lifecycle_schema(&probe.database),
-        )) => result.unwrap_or_else(|_| Err("Lifecycle schema verification exceeded its deadline".into())),
-    };
-    if let Err(error) = schema {
-        return retry_if_temporary(Some(&dependency), gate, error);
+        )) => result,
+    } {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => return retry_if_temporary(Some(&dependency), gate, error),
+        Err(_) if recovery_enabled(config) => return Ok(Outcome::Retry),
+        Err(_) => return Err("Lifecycle schema verification exceeded its deadline".into()),
     }
     prerequisite(
         "migration_and_indexes",
@@ -86,7 +87,6 @@ pub(super) async fn serve(
         startup_started,
         schema_started,
     );
-
     let manager = composition.agent_manager.clone();
     if config.agent_manager_replicas.is_some() && manager.is_none() {
         return Err("Agent Manager membership is required for execution".into());
@@ -163,7 +163,6 @@ pub(super) async fn serve(
         startup_started,
         activation_started,
     );
-
     let mut admission_failed = None;
     let mut generation_deadline = None;
     if !gate.stopping() {
@@ -183,16 +182,17 @@ pub(super) async fn serve(
                     tracing::info!(generation = number, process_id = std::process::id(),
                         phase = "background_started", "Agent Manager starting supervised recovery");
                     let pointer = composition.runtime_pointer.clone();
-                    let pools = composition.native_warm_pools.clone();
+                    let pools = config.runtime.agent_sandbox_home_policy.as_ref()
+                        .map(|_| composition.native_warm_pools.clone());
                     start_workers(composition, &mut shutdown);
+                    crate::store::runtime_routing::MongoRuntimeRouting::start_reconciliation(config, &mut shutdown);
                     let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);
                     tokio::pin!(failed);
                     let result = {
-                        let pools_ready = finish_startup(
-                            gate,
-                            Some(&admission),
-                            start_pool_recovery(pointer, pools, &admission, &mut shutdown),
-                        );
+                        // Keep the pool future off the startup polling stack.
+                        let recover_pools =
+                            Box::pin(start_pool_recovery(pointer, pools, &admission, &mut shutdown));
+                        let pools_ready = finish_startup(gate, Some(&admission), recover_pools);
                         tokio::pin!(pools_ready);
                         tokio::select! {
                             biased;

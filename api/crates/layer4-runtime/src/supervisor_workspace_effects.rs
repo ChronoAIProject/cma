@@ -17,7 +17,7 @@ use super::{agent::receipts::SlotBinding, Supervisor};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::mutation_store::ProcessFilter;
-use crate::workspace_removal_paths::{inspect_live, Presence};
+use crate::workspace_removal_paths::{checked_directory, inspect_live, Presence};
 use crate::workspace_source::{staging, trash};
 
 impl Supervisor {
@@ -34,8 +34,16 @@ impl Supervisor {
         let config = &self.config;
         let operation = &request.rt_op_id;
         let plan = &request.setup;
+        let workspace_name = &request.workspace.name;
         let stage = match staging::prepare_with(config, &request, |cwd| async move {
-            crate::command::run_workspace_setup(config, operation, &cwd, plan).await
+            crate::install::run_workspace_setup_with_writers(
+                config,
+                operation,
+                &cwd,
+                plan,
+                self.workspace_setup_siblings(workspace_name),
+            )
+            .await
         })
         .await
         {
@@ -49,13 +57,38 @@ impl Supervisor {
                     .join(operation)
                     .join("checkout")
                     .join(&request.workspace.name);
-                crate::command::join_workspace_setup(config, operation, &cwd).await?;
+                let has_discard_evidence =
+                    staging::can_discard_without_setup_join(config, &request);
+                if !has_discard_evidence {
+                    crate::install::join_workspace_setup_with_writers(
+                        config,
+                        operation,
+                        &cwd,
+                        self.workspace_setup_siblings(workspace_name),
+                    )
+                    .await?;
+                }
                 let config = self.config.clone();
                 match ledger
-                    .publish_mutation(permit, move || staging::discard(&config, &request))
+                    .publish_mutation(permit, move || {
+                        if has_discard_evidence
+                            && !staging::can_discard_without_setup_join(&config, &request)
+                        {
+                            return Err(RuntimeError::unavailable(
+                                "workspace_cleanup_unconfirmed",
+                                "workspace setup evidence changed before discard",
+                            ));
+                        }
+                        staging::discard(&config, &request)
+                    })
                     .await?
                 {
-                    Ok(()) => return Err(error),
+                    Ok(()) => {
+                        return Err(RuntimeError::rejected(
+                            "workspace_initialize_discarded",
+                            format!("{}: {}", error.code, error.detail),
+                        ));
+                    }
                     Err(refusal) => return Ok(Err(refusal)),
                 }
             }
@@ -64,6 +97,22 @@ impl Supervisor {
         ledger
             .publish_mutation(permit, move || stage.publish())
             .await
+    }
+
+    async fn workspace_setup_siblings(&self, workspace: &str) -> Vec<(i32, u64)> {
+        self.agents
+            .read()
+            .await
+            .values()
+            .filter_map(|process| {
+                let (name, _) =
+                    crate::worktree::parse_path(&self.config.home, Path::new(&process.launch.cwd))?;
+                if name == workspace {
+                    return None;
+                }
+                process.verified_writer_identity()
+            })
+            .collect()
     }
 
     pub(crate) async fn remove_workspace_effect(
@@ -181,6 +230,10 @@ impl Supervisor {
     /// Start one worker for this durable home. A weak reference lets runtime
     /// shutdown close the task after any in-flight isolated sweep has joined.
     pub(crate) fn start_workspace_sweeper(self: &Arc<Self>) {
+        #[cfg(all(test, target_os = "linux"))]
+        if Self::workspace_sweep_paused_for_test(&self.config.home) {
+            return;
+        }
         let weak = Arc::downgrade(self);
         let config = self.config.clone();
         tokio::spawn(async move {
@@ -212,7 +265,27 @@ impl Supervisor {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             };
             let (shutdown, receiver) = tokio::sync::watch::channel(false);
-            let worker = tokio::spawn(trash::run_sweeper(config.home.clone(), receiver));
+            let runtime = tokio::runtime::Handle::current();
+            let custody = weak.clone();
+            let legacy = crate::workspace_journal::LegacyTrash {
+                config: config.clone(),
+                read_indexed: Some(Box::new(move |operation| {
+                    let supervisor = custody.upgrade().ok_or_else(unconfirmed)?;
+                    let ledger = match supervisor.mutations.mutation_ledger() {
+                        Ok(ledger) => ledger,
+                        Err(error) if error.code == "runtime_mutation_ledger_required" => {
+                            return Ok(None)
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    runtime.block_on(ledger.trash_receipt_evidence(operation.to_owned()))
+                })),
+            };
+            let worker = tokio::spawn(trash::run_sweeper(
+                config.home.clone(),
+                Some(Arc::new(legacy)),
+                receiver,
+            ));
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let Some(supervisor) = weak.upgrade() else {
@@ -240,12 +313,15 @@ fn workspace_slot_bindings(
     config: &crate::config::RuntimeConfig,
     request: &RemoveWorkspacePayload,
 ) -> Result<BTreeMap<AgentSlot, bool>> {
-    let root = config.home.join(".cma/agents");
-    if !crate::agent_home::existing_parents_are_directories(&config.home, &root)? {
-        return Ok(BTreeMap::new());
+    checked_directory(&config.home, Path::new(""))?;
+    for relative in [".cma", ".cma/agents"] {
+        if !staging::exists(&config.home.join(relative))? {
+            return Ok(BTreeMap::new());
+        }
+        checked_directory(&config.home, Path::new(relative))?;
     }
     let mut slots = BTreeMap::new();
-    let entries = fs::read_dir(&root).map_err(inventory_io)?;
+    let entries = fs::read_dir(config.home.join(".cma/agents")).map_err(inventory_io)?;
     for entry in entries {
         let entry = entry.map_err(inventory_io)?;
         let name = entry
@@ -279,10 +355,11 @@ fn verify_inventory(
     {
         return Err(lineage_error());
     }
-    for (slot, owns) in known {
-        if *owns != requested.contains(slot) {
-            return Err(lineage_error());
-        }
+    if known
+        .iter()
+        .any(|(slot, owns)| *owns != requested.contains(slot))
+    {
+        return Err(lineage_error());
     }
     Ok(())
 }
@@ -380,7 +457,10 @@ mod tests {
                 operation: "a".repeat(64),
                 resources: None,
                 home_identity: None,
+                home_plan_digest: None,
+                home_adoption: None,
                 worktree_identity: None,
+                worktree_stage_attempt: 0,
                 registration: None,
                 conversation: None,
                 writer: None,

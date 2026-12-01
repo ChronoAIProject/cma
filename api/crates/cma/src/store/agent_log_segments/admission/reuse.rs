@@ -12,7 +12,7 @@ pub(super) async fn reuse_profile_agent(
     workspace: &layer2_core::sandbox::Workspace,
     sandbox: &layer2_core::sandbox::Sandbox,
     reuse_existing: bool,
-    common_launch: Option<&layer2_core::trigger_domain::Launch>,
+    launch: Option<&layer2_core::trigger_domain::Launch>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Option<AdmissionReceipt>, ApplyError> {
     use crate::store::agents::read_agent;
@@ -112,24 +112,37 @@ pub(super) async fn reuse_profile_agent(
         .materialize(workspace)
         .map_err(ApplyError::Domain)?;
     let history = Box::pin(History::read(store, &agent, &document, scope)).await?;
-    let mut has_input = history.has_input;
-    if prepared_only && has_input {
-        return Ok(None);
-    }
-    if common_launch.is_some() {
-        has_input |= store
+    let has_input = history.has_input
+        || store
             .agent_commands
             .find_one(doc! {"agent_id":agent.id.as_str()})
             .session(scope.session())
             .await
             .map_err(ApplyError::Driver)?
             .is_some();
+    if prepared_only && has_input {
+        return Ok(None);
     }
     let current = agent.clone();
     let kind = admission
         .initialize_reused_agent(&mut agent, has_input)
         .map_err(ApplyError::Domain)?;
     let attached_first = kind.is_some();
+    let path = first_message::AdmissionPath::classify(admission).map_err(ApplyError::Domain)?;
+    if attached_first {
+        if let (Some(input), Some(retained)) = (
+            &admission.first_message,
+            &mut agent.conversation.first_message,
+        ) {
+            retained.desktop = input.desktop;
+        }
+        if agent.status == layer2_core::sandbox::AgentStatus::Ready {
+            agent.work.settle(admission.event_at.clone());
+        }
+        if !path.attaches() {
+            agent.conversation.first_message = None;
+        }
+    }
     let logs = kind
         .into_iter()
         .map(|kind| layer2_core::sandbox::AgentLogEntry {
@@ -150,6 +163,8 @@ pub(super) async fn reuse_profile_agent(
             "owner": admission.owner.as_str(),
             "creation_key": &admission.creation_key,
             "fingerprint": admission.fingerprint().map_err(ApplyError::Domain)?,
+            first_message::ADMISSION_INPUT: first_message::input_evidence(admission).map_err(ApplyError::Domain)?,
+
             "agent_id": agent.id.as_str(),
             "sandbox_id": agent.sandbox_id.as_str(),
         };
@@ -196,16 +211,53 @@ pub(super) async fn reuse_profile_agent(
         }
     }
     if attached_first {
-        if let Some(launch) = common_launch {
+        let startup = first_message::startup_lease(store, &agent, scope.session()).await?;
+        let fence = startup.as_ref().map(|lease| lease.op_fence);
+        let command = if path.attaches() {
             Box::pin(crate::store::trigger_first_messages::attach(
                 store,
-                Some(launch),
+                launch,
                 admission,
                 &mut agent,
-                None,
+                fence,
                 scope.session(),
             ))
             .await?;
+            agent
+                .conversation
+                .first_message
+                .as_ref()
+                .and_then(|first| first.common_binding.as_ref())
+                .map(|binding| binding.receipt().clone())
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?
+        } else {
+            Box::pin(first_message::reserve(
+                store,
+                admission,
+                &agent,
+                sandbox,
+                scope.session(),
+            ))
+            .await?
+        };
+        if let Some(fence) = fence {
+            first_message::record(
+                store,
+                &agent,
+                Some(&command),
+                first_message::input_evidence(admission).map_err(ApplyError::Domain)?,
+                fence,
+                scope.session(),
+            )
+            .await?;
+            let bound = store.agent_reuse_bindings.update_one(doc! {
+                "_id": crate::store::agent_admission_records::binding_id(admission).map_err(ApplyError::Domain)?,
+                "agent_id": agent.id.as_str(), "startup_first_command": {"$exists": false},
+            }, doc! {"$set": {"startup_first_command": command.envelope.command_id.as_str()}})
+                .session(scope.session()).await.map_err(ApplyError::Driver)?;
+            if bound.matched_count != 1 {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
         }
     }
     let worktree = store

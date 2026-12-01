@@ -14,9 +14,7 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        // Mint the boot incarnation once so registration and worker leases identify the same process.
-        let instance_id = uuid::Uuid::new_v4().to_string();
-        let stores = stores::connect(config, &instance_id).await?;
+        let stores = stores::connect(config).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -30,7 +28,6 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
-                instance_id,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )
@@ -78,7 +75,7 @@ impl ControlPlaneComposition {
     }
 
     /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
-    #[allow(dead_code)] // E1 calls this when D4's concrete worker is available.
+    #[cfg(test)]
     pub(crate) fn register_outbox_worker(
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
         spawn: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()>,
@@ -89,31 +86,77 @@ impl ControlPlaneComposition {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ControlPlaneComposition;
-    use crate::shutdown::{signalled, ShutdownCoordinator};
-    use tokio::sync::oneshot;
+pub(super) mod tests {
+    pub(in crate::composition) struct NoProviderEffects;
 
-    #[tokio::test]
-    async fn outbox_registration_joins_worker_after_shutdown() {
-        let mut shutdown = ShutdownCoordinator::new();
-        let (stopped, mut completion) = oneshot::channel();
-        let mut starts = 0;
+    #[async_trait::async_trait]
+    impl layer3_adapter::SandboxAdapter for NoProviderEffects {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            panic!("unexpected provider capability lookup")
+        }
 
-        ControlPlaneComposition::register_outbox_worker(&mut shutdown, |signal| {
-            starts += 1;
-            tokio::spawn(async move {
-                signalled(signal).await;
-                stopped.send(()).expect("shutdown observer is alive");
-            })
-        });
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+            panic!("unexpected runtime provision")
+        }
 
-        assert_eq!(starts, 1);
-        assert_eq!(
-            completion.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        );
-        assert_eq!(shutdown.drain().await, 0);
-        assert_eq!(completion.try_recv(), Ok(()));
+        async fn reconnect_agent(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("unexpected Agent reconnect")
+        }
+
+        async fn resources(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("unexpected resource lookup")
+        }
+
+        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("unexpected runtime teardown")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::outbox::home::HomeRetirementAuthority for NoProviderEffects {
+        async fn fence_allocator(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &crate::store::outbox_debts::HomeReleaseTarget,
+            _: &str,
+            _: &(dyn Fn() -> bool + Send + Sync),
+        ) -> Result<(), crate::outbox::home::HomeReleaseFailure> {
+            panic!("unexpected home fence")
+        }
+
+        async fn recover_migrated(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &mongodb::bson::Document,
+        ) -> Result<crate::outbox::home::RecoveredHome, crate::outbox::home::HomeReleaseFailure>
+        {
+            panic!("unexpected home recovery")
+        }
+
+        async fn checkpoint_cleanup(
+            &self,
+            _: &crate::store::outbox_debts::ClaimToken,
+            _: &str,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+        ) -> Result<
+            layer3_adapter::agent_sandbox::NativePoolCleanup,
+            crate::outbox::home::HomeReleaseFailure,
+        > {
+            panic!("unexpected home checkpoint")
+        }
     }
 }

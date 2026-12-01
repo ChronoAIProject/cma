@@ -238,6 +238,46 @@ fn terminal_install_temp_is_promoted_after_crash_before_rename() {
     cleanup(&config);
 }
 
+#[tokio::test]
+async fn unpublished_install_records_recover_without_replaying_uncertain_commands() {
+    let config = config("torn-publication");
+    let request = request("torn-publication", "touch must-not-run");
+    let started = InstallRecord::started(&config, &request);
+    let directory = config.checkpoint_root.join(".install-publication");
+    std::fs::create_dir_all(&directory).unwrap();
+    let write_prefix = |record: &InstallRecord| {
+        use sha2::{Digest as _, Sha256};
+        let bytes = serde_json::to_vec(record).unwrap();
+        let path = directory.join(format!("{:x}.partial", Sha256::digest(&bytes)));
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        path
+    };
+    let interrupted_intent = write_prefix(&started);
+    assert!(!state_path(&config).exists());
+    assert_eq!(recover(&config).unwrap(), RecoveryState::Absent);
+    assert!(crate::install_state::write_initial(&config, &started).unwrap());
+    assert!(!interrupted_intent.exists());
+    assert_eq!(
+        crate::install_state::inspect(&config).unwrap(),
+        Some(started)
+    );
+
+    let failure = RuntimeError::rejected("command_failed", "fixture");
+    let terminal = InstallRecord::failed(&config, &request, &failure);
+    write_prefix(&terminal);
+    // Older writers used the recovery-visible replacement path directly.
+    use sha2::{Digest as _, Sha256};
+    let key = Sha256::digest(request.operation_id.as_bytes());
+    let legacy = state_directory(&config).join(format!(".install-{key:x}.tmp"));
+    std::fs::write(&legacy, b"{\"state\":\"failed\"").unwrap();
+    assert_eq!(recover(&config).unwrap(), RecoveryState::Terminal);
+    assert!(!legacy.exists());
+    let refused = run(&config, &request).await.unwrap_err();
+    assert_eq!(refused.code, "install_outcome_unknown");
+    assert!(!config.home.join("must-not-run").exists());
+    cleanup(&config);
+}
+
 #[cfg(unix)]
 #[test]
 fn install_state_read_does_not_follow_the_canonical_symlink() {

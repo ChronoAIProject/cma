@@ -72,14 +72,42 @@ fn bootstrap_readiness_requires_command_completion_and_exact_authority() {
     response.receipt.default_workspace.path = "foreign/project".into();
     assert!(validate_bootstrap_receipt(&request, &response).is_err());
     response.receipt.default_workspace.path = "/home/cma/project".into();
+    assert!(
+        validate_bootstrap_receipt_for_home(&request, &response, Path::new("/other/home")).is_err()
+    );
+    response.receipt.default_workspace.path = "/other/home/project".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    validate_bootstrap_receipt_for_home(&request, &response, Path::new("/other/home")).unwrap();
+    response.receipt.default_workspace.path = "/home/cma/project".into();
     response.receipt.default_workspace.resolved_commit = "not-a-commit".into();
     assert!(validate_bootstrap_receipt(&request, &response).is_err());
     response.receipt.default_workspace.resolved_commit = "b".repeat(40);
     let source_commit = "e".repeat(40);
+    response.receipt.default_workspace.source_commit = Some(source_commit.clone());
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    request.request.default_workspace.source = WorkspaceSource::Clone {
+        url: "https://example.test/repo.git".into(),
+        reference: None,
+    };
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = None;
+    validate_bootstrap_receipt(&request, &response).unwrap();
+    request.request.default_workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://example.test/repo.git".into(),
+        reference: None,
+    };
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some("malformed".into());
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some(source_commit.clone());
+    validate_bootstrap_receipt(&request, &response).unwrap();
     request.request.default_workspace.source = WorkspaceSource::PublicRepositorySnapshot {
         url: "https://example.test/repo.git".into(),
         commit: source_commit.clone(),
     };
+    response.receipt.default_workspace.source_commit = None;
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some("f".repeat(40));
     assert!(validate_bootstrap_receipt(&request, &response).is_err());
     response.receipt.default_workspace.source_commit = Some(source_commit);
     validate_bootstrap_receipt(&request, &response).unwrap();

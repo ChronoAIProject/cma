@@ -74,8 +74,59 @@ fn standalone_dispatch_requires_an_explicit_confirmed_local_member() {
     }
 }
 
+#[test]
+fn standalone_dispatch_refuses_membership_expired_while_waiting_for_publication() {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let _entered = runtime.enter();
+    let (router, dispatch) = DispatchRouting::standalone("local".into());
+    let now = Instant::now();
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("local")]), now)
+        .unwrap();
+    let deadline = dispatch.snapshot(now).unwrap().valid_until();
+    assert_eq!(Instant::now(), now);
+    assert!(dispatch.snapshot(deadline).is_none());
+
+    let (calling, wait_for_call) = sync_channel(0);
+    let (finished, wait_for_snapshot) = sync_channel(1);
+    let handle = runtime.handle().clone();
+    std::thread::scope(|scope| {
+        let publication = router.published.lock().unwrap();
+        scope.spawn(move || {
+            let _entered = handle.enter();
+            calling.send(()).unwrap();
+            finished.send(dispatch.snapshot(now).is_none()).unwrap();
+        });
+        wait_for_call.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            wait_for_snapshot.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Timeout),
+        );
+        runtime.block_on(tokio::time::advance(deadline - now));
+        drop(publication);
+        assert!(wait_for_snapshot
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap());
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let bucket_count = || {
+        metrics.render().lines().find_map(|line| {
+            line.strip_prefix("cma_shard_owned_buckets ")
+                .map(|count| count.parse::<usize>().unwrap())
+        })
+    };
     let (router, dispatch) = DispatchRouting::standalone("local".into());
     let held = dispatch.clone();
     assert!(held.snapshot(Instant::now()).is_none());
@@ -85,16 +136,19 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
         .unwrap();
     let initial = held.snapshot(started).unwrap();
     assert_eq!(initial.my_assigned_buckets().len(), BUCKETS);
+    assert_eq!(bucket_count(), Some(BUCKETS));
 
     tokio::time::advance(Duration::from_secs(8)).await;
     let renewed = Instant::now();
     assert!(held.snapshot(renewed).is_none());
+    assert_eq!(bucket_count(), Some(0));
     let change = router
         .replace_membership(&sample(renewed, 2, 1, vec![member("local")]), renewed)
         .unwrap();
     assert!(change.wake_local_lanes);
     let restored = held.snapshot(renewed).unwrap();
     assert_eq!(restored.my_assigned_buckets().len(), BUCKETS);
+    assert_eq!(bucket_count(), Some(BUCKETS));
     assert_ne!(restored.placement_revision(), initial.placement_revision());
 
     router.drain();
@@ -108,6 +162,7 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
         Err(OwnershipError::Stale)
     ));
     assert!(dispatch.snapshot(renewed).is_none());
+    assert_eq!(bucket_count(), Some(0));
 }
 
 #[test]
@@ -433,3 +488,5 @@ fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
     assert!(scope.accepts(&candidate));
     assert!(scope.accepts_cursor(&cursor));
 }
+
+mod mongo;

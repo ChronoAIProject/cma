@@ -25,6 +25,24 @@ struct AttachmentContext {
 
 tokio::task_local! {
     static ATTACHMENT_CONTEXT: AttachmentContext;
+    static MUTATION_HOME: (RuntimeHandle, String);
+}
+
+pub(in crate::hosted) async fn with_mutation_home<F: std::future::Future>(
+    handle: &RuntimeHandle,
+    home_directory: &str,
+    mutation: F,
+) -> F::Output {
+    MUTATION_HOME
+        .scope((handle.clone(), home_directory.to_owned()), mutation)
+        .await
+}
+
+pub(super) fn current_mutation_home(handle: &RuntimeHandle) -> Option<String> {
+    MUTATION_HOME
+        .try_with(|(target, home)| (target == handle).then(|| home.clone()))
+        .ok()
+        .flatten()
 }
 
 /// Carry accepted receipt identity through the hosted backend to the WebSocket.
@@ -82,6 +100,7 @@ fn pin_attachment_stream(stream: uuid::Uuid) -> crate::Result<()> {
 #[derive(Debug, Clone)]
 pub enum HostedMutation {
     Bootstrap(v4::BootstrapRuntimeRequest),
+    BootstrapPrepared(v4::BootstrapPreparedRuntimeRequest),
     InitializeWorkspace(v4::InitializeWorkspaceRequest),
     RemoveWorkspace(v4::RemoveWorkspaceRequest),
     OpenComplete(v4::OpenAgentCompleteRequest),
@@ -98,6 +117,7 @@ pub enum HostedMutation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostedMutationReceipt {
     Bootstrap(v4::BootstrapRuntimeResponse),
+    BootstrapPrepared(v4::BootstrapPreparedRuntimeResponse),
     InitializeWorkspace(v4::InitializeWorkspaceResponse),
     RemoveWorkspace(v4::RemoveWorkspaceResponse),
     OpenComplete(v4::OpenAgentCompleteResponse),
@@ -134,6 +154,7 @@ impl HostedMutation {
         }
         match self {
             Self::Bootstrap(request) => serde_json::to_vec(request),
+            Self::BootstrapPrepared(request) => serde_json::to_vec(request),
             Self::InitializeWorkspace(request) => serde_json::to_vec(request),
             Self::RemoveWorkspace(request) => serde_json::to_vec(request),
             Self::OpenComplete(request) => serde_json::to_vec(request),
@@ -172,6 +193,7 @@ impl HostedMutation {
         }
         match self {
             Self::Bootstrap(request) => fields(request, &request.request.rt_op_id),
+            Self::BootstrapPrepared(request) => fields(request, &request.request.rt_op_id),
             Self::InitializeWorkspace(request) => fields(request, &request.request.rt_op_id),
             Self::RemoveWorkspace(request) => fields(request, &request.request.rt_op_id),
             Self::OpenComplete(request) => fields(request, &request.request.rt_op_id),

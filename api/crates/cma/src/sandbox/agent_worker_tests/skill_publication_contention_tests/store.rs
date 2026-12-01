@@ -65,12 +65,6 @@ impl AgentWorkerStore for PublicationStore {
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         self.inner.live_agent_connections(page).await
     }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
-    }
     async fn due_agent_work(
         &self,
         now: &str,
@@ -108,8 +102,8 @@ impl AgentWorkerStore for PublicationStore {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         if matches!(self.fault, Fault::AlwaysAbort) {
             eprintln!(
-                "SKILL_PUBLICATION_ABORT step={:?} attempt={}",
-                mutation.agent.work.step,
+                "SKILL_PUBLICATION_ABORT status={:?} attempt={}",
+                mutation.agent.status,
                 attempt + 1
             );
             return Err(SandboxStoreError::Conflict);
@@ -121,8 +115,8 @@ impl AgentWorkerStore for PublicationStore {
                     // Printed after setup succeeds, immediately before the
                     // selected known-aborted result. No IDs or payloads escape.
                     eprintln!(
-                        "SKILL_PUBLICATION_ABORT step={:?} attempt={}",
-                        mutation.agent.work.step,
+                        "SKILL_PUBLICATION_ABORT status={:?} attempt={}",
+                        mutation.agent.status,
                         attempt + 1
                     );
                     return Err(SandboxStoreError::Conflict);

@@ -1,0 +1,8 @@
+//! Shard-owned compensation delivery and provider settlement.
+
+pub(crate) mod credential;
+#[cfg(test)]
+mod debt_store_mongo_tests;
+pub(crate) mod home;
+mod metrics;
+pub(crate) mod worker;

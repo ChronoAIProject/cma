@@ -1,4 +1,5 @@
 //! Aggregate CAS and worktree writes inside the publication transaction.
+use super::startup_open::{startup_attachment, startup_open_provenance};
 use super::*;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{
@@ -25,6 +26,10 @@ pub(super) async fn read_startup_witness(
     let command_bson = record_bson(&claim.first_command).map_err(invalid_startup)?;
     let hold_bson = record_bson(&claim.first_command_hold).map_err(invalid_startup)?;
     if witness.get_str("operation_id").ok() != Some(&claim.lease.op_id)
+        || witness.get_i64("originating_fence").ok()
+            != i64::try_from(claim.lease.originating_fence()).ok()
+        || witness.get("worktree_source")
+            != Some(&record_bson(&claim.worktree).map_err(invalid_startup)?)
         || witness.get_str("owner_member").ok() != Some(&claim.lease.owner_member)
         || witness.get("receiver_epoch")
             != Some(&record_bson(&claim.receiver_epoch).map_err(invalid_startup)?)
@@ -35,6 +40,7 @@ pub(super) async fn read_startup_witness(
         || current.sandbox_id != claim.agent.sandbox_id
         || current.workspace_id != claim.agent.workspace_id
         || current.worktree_id != claim.agent.worktree_id
+        || witness.get_str("open_request_sha256").ok() != Some(&proof.open_request_sha256)
         || witness.get("proof") != Some(&proof_bson)
         || witness.get("first_command") != Some(&command_bson)
         || witness.get("first_command_hold") != Some(&hold_bson)
@@ -52,18 +58,24 @@ pub(super) async fn read_startup_witness(
     else {
         return Ok(StartupOutcome::Unresolved);
     };
-    let (sandbox, workspace, worktree) =
-        (hierarchy.sandbox, hierarchy.workspace, hierarchy.worktree);
-    if sandbox.created_at != claim.sandbox.created_at
-        || hierarchy.sandbox_fence != claim.sandbox_fence
-        || hierarchy.workspace_fence != claim.workspace_fence
-        || sandbox.runtime != claim.sandbox.runtime
-        || workspace.created_at != claim.workspace.created_at
+    let Some(provenance) = startup_open_provenance(claim) else {
+        return Ok(StartupOutcome::Unresolved);
+    };
+    if witness.get("open_provenance") != Some(&record_bson(&provenance).map_err(invalid_startup)?)
+        || row.get_document("runtime_attachment").ok()
+            != Some(&startup_attachment(claim, proof, &provenance)?)
+        || row.contains_key("startup_open_provenance")
+        || row.contains_key("startup_open_payload")
+    {
+        return Ok(StartupOutcome::Unresolved);
+    }
+    let worktree = &hierarchy.worktree;
+    if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
         || worktree.status != layer2_core::sandbox::WorktreeStatus::Ready
         || worktree.path != proof.worktree_path
         || worktree.branch != proof.worktree_branch
         || worktree.base_commit != proof.worktree_base_commit
-        || witness.get("worktree") != Some(&record_bson(&worktree).map_err(invalid_startup)?)
+        || witness.get("worktree") != Some(&record_bson(worktree).map_err(invalid_startup)?)
     {
         return Ok(StartupOutcome::Unresolved);
     }
@@ -192,11 +204,16 @@ fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {
     GuardedWriteError::Invalid(error.to_string())
 }
 
-pub(super) fn is_effect_free_workspace_wait_requeue(mutation: &AgentWorkMutation) -> bool {
+pub(super) fn is_effect_free_workspace_wait_requeue(
+    current: &Agent,
+    mutation: &AgentWorkMutation,
+) -> bool {
     // An ordinary wait is immediately due. A requeue after a confirmed abort may be delayed.
-    mutation.agent.work.step == AgentWorkStep::WaitForWorkspace
+    current.status == AgentStatus::Starting
+        && mutation.agent.status == AgentStatus::Starting
+        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
+        && current.has_no_runtime_effects()
         && mutation.agent.work.ready_at >= mutation.appended_at
-        && mutation.agent.work.lease.is_none()
         && mutation.agent_logs.is_empty()
         && mutation.worktree.is_none()
         && mutation.sandbox_event.is_none()
@@ -207,14 +224,11 @@ pub(super) fn fence_publication_only_work_lease(
     current: &Agent,
     mutation: &AgentWorkMutation,
 ) {
-    if matches!(
-        current.work.step,
-        AgentWorkStep::WaitForWorkspace | AgentWorkStep::FenceInteraction
-    ) || (current.work.step == AgentWorkStep::CloseProcess
-        && mutation.agent.work.step == AgentWorkStep::PublishStopped
-        && current.status != AgentStatus::Paused
-        && !current.has_no_runtime_effects()
-        && current.work.receipts == mutation.agent.work.receipts)
+    if (numbered_publication(current, mutation, MajorOpKind::StartAgent)
+        && current.has_no_runtime_effects())
+        || (publishes_stop(current, mutation)
+            && !current.has_no_runtime_effects()
+            && current.work.receipts == mutation.agent.work.receipts)
     {
         filter.insert(
             "$expr",
@@ -364,6 +378,15 @@ pub(super) fn fence_retired_sandbox<'a>(
             .transpose()
             .map_err(ApplyError::Domain)?
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        let no_runtime_proof =
+            layer2_core::sandbox::store::retiring_sandbox_process_is_absent(current, &sandbox);
+        if publishes_stop(current, mutation)
+            && !no_runtime_proof
+            && layer2_core::sandbox::store::missing_runtime_stop_is_eligible(current, &sandbox)
+            && !store.missing_runtime_stop_enabled
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
         validate_agent_work_mutation_with_sandbox(
             current,
             current_worktree,
@@ -394,4 +417,38 @@ pub(super) fn fence_retired_sandbox<'a>(
         }
         Ok(())
     })
+}
+
+pub(super) fn numbered_publication(
+    current: &Agent,
+    mutation: &AgentWorkMutation,
+    kind: MajorOpKind,
+) -> bool {
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    current.operation_lease().is_some_and(|lease| {
+        lease.op_kind == kind
+            && lease.phase == OpExecPhase::Executing
+            && lease.op_fence == current.operation_fence()
+            && lease.op_fence == mutation.fence
+            && lease.owner_member == mutation.holder
+    })
+}
+
+pub(super) fn publishes_stop(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    current.status == AgentStatus::Stopping
+        && mutation.agent.status == AgentStatus::Stopped
+        && numbered_publication(current, mutation, MajorOpKind::StopAgent)
+}
+
+pub(super) fn binds_workspace(
+    current: &Agent,
+    tree: &Worktree,
+    mutation: &AgentWorkMutation,
+) -> bool {
+    current.status == AgentStatus::Starting
+        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
+        && tree.base_commit.is_empty()
+        && mutation.worktree.as_ref().is_some_and(|next| {
+            next.expected_revision == tree.revision && !next.worktree.base_commit.is_empty()
+        })
 }

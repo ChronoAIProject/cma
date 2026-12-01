@@ -1,9 +1,10 @@
 //! Filter held IDs before the page limit; optional ownership hints join their parent.
-use super::discovery_probe::pacing_latest;
+use super::discovery_probe::{pacing_latest, startup_pipeline};
 pub(in crate::store) use super::discovery_probe::{pipeline_hint, probe_scope, DiscoveryScope};
 use super::*;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
+use layer2_core::sandbox::AgentStatus;
 use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 
 pub(in crate::store) async fn due_startup(
@@ -34,8 +35,11 @@ pub(in crate::store) async fn due_startup(
         Vec::new(),
     );
     let mut next_key = None;
-    while cursor.advance().await.map_err(unavailable)? {
-        if candidates.len() == usize::from(limit) {
+    for scanned in 0..=limit {
+        if !cursor.advance().await.map_err(unavailable)? {
+            break;
+        }
+        if scanned == limit {
             return Ok(DuePage {
                 candidates,
                 next: next_key.map(|after| ScopedCursor {
@@ -46,35 +50,35 @@ pub(in crate::store) async fn due_startup(
         }
         let row: Document = cursor.deserialize_current().map_err(unavailable)?;
         let id = AgentId(row.get_str("_id").map_err(corrupt_candidate)?.to_owned());
-        let sandbox_id = SandboxId(
-            row.get_str("sandbox_id")
-                .map_err(corrupt_candidate)?
-                .to_owned(),
-        );
-        let shard_id = sandbox_shard_id(sandbox_id.as_str());
-        let stored_shard = row
+        let ready_at = row.get_str("work_ready_at").map_err(corrupt_candidate)?;
+        next_key = Some((ready_at.to_owned(), id.clone()));
+        let sandbox_id = row
+            .get_str("sandbox_id")
+            .ok()
+            .map(|value| SandboxId(value.to_owned()));
+        let stored = row
             .get_i32("shard_id")
             .map(i64::from)
-            .or_else(|_| row.get_i64("shard_id"));
-        if stored_shard.ok() != Some(i64::from(shard_id))
-            || scope.buckets.binary_search(&shard_id).is_err()
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "Agent shard disagrees with its Sandbox".into(),
-            ));
-        }
-        next_key = Some((
-            row.get_str("work_ready_at")
-                .map_err(corrupt_candidate)?
-                .to_owned(),
-            id.clone(),
-        ));
-        candidates.push(ScopedCandidate {
-            id,
-            sandbox_id,
-            shard_id,
-            placement_revision: scope.placement_revision,
+            .or_else(|_| row.get_i64("shard_id"))
+            .ok();
+        let candidate = sandbox_id.and_then(|sandbox_id| {
+            let shard_id = sandbox_shard_id(sandbox_id.as_str());
+            (!id.as_str().is_empty()
+                && layer2_core::seconds_from_rfc3339(ready_at).is_some()
+                && stored == Some(i64::from(shard_id))
+                && scope.buckets.binary_search(&shard_id).is_ok())
+            .then_some(ScopedCandidate {
+                id: id.clone(),
+                sandbox_id,
+                shard_id,
+                placement_revision: scope.placement_revision,
+            })
         });
+        if let Some(candidate) = candidate {
+            candidates.push(candidate);
+        } else {
+            tracing::warn!(agent = %id, "Skipping Agent startup with invalid shard custody");
+        }
     }
     Ok(DuePage {
         candidates,
@@ -84,101 +88,6 @@ pub(in crate::store) async fn due_startup(
 
 fn corrupt_candidate(error: mongodb::bson::error::Error) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
-}
-
-fn startup_pipeline(
-    store: &MongoSandboxStore,
-    scope: &WorkScope<'_>,
-    now: SystemTime,
-    after: Option<&ScopedCursor<(String, AgentId)>>,
-    limit: u16,
-    filter: AgentWorkDiscovery<'_>,
-) -> Vec<Document> {
-    use crate::store::agents::STARTUP_UNCLAIMED;
-    let mut first = doc! {
-        "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
-        "status": "starting",
-        "op_lease.op_kind": "start_agent",
-        "work_ready_at": {"$lte": layer2_core::rfc3339_at(now)},
-        "$expr": {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-    };
-    if let Some(cursor) = after {
-        let (ready, id) = &cursor.after;
-        first.insert(
-            "$or",
-            [
-                doc! {"work_ready_at": {"$gt": ready}},
-                doc! {"work_ready_at": ready, "_id": {"$gt": id.as_str()}},
-            ],
-        );
-    }
-    let mut excluded = Vec::new();
-    match filter.startup {
-        StartupWorkFilter::All => (),
-        StartupWorkFilter::Exclude(ids) => excluded.push(doc! {
-            "sandbox_id": {"$in": ids.iter().map(SandboxId::as_str).collect::<Vec<_>>()},
-            "op_lease.owner_member": STARTUP_UNCLAIMED,
-        }),
-        StartupWorkFilter::Probe(id) => {
-            first.insert("sandbox_id", id.as_str());
-            first.insert("op_lease.owner_member", STARTUP_UNCLAIMED);
-        }
-    }
-    if !filter.receiver_holds.is_empty() {
-        excluded.push(doc! {
-            "_id": {"$in": filter.receiver_holds.iter().map(AgentId::as_str).collect::<Vec<_>>()},
-            "op_lease.owner_member": STARTUP_UNCLAIMED,
-        });
-    }
-    if let Some(cooldowns) = filter.acquisition_cooldowns {
-        excluded.extend(cooldowns.iter().filter_map(acquisition_cooldown));
-    }
-    if !excluded.is_empty() {
-        first.insert("$nor", excluded);
-    }
-    let mut stages = vec![doc! {"$match": first}];
-    if store.agent_ownership.is_some() {
-        stages.extend([
-            doc! {"$lookup": {
-                "from": "cma_agent_manager_owners", "localField": "_id", "foreignField": "_id",
-                "pipeline": [{"$match": {
-                    "instance_id": {"$type": "string", "$ne": scope.member_instance_id},
-                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                }}],
-                "as": "foreign_custody",
-            }},
-            doc! {"$match": {"foreign_custody.0": {"$exists": false}}},
-        ]);
-    }
-    for (collection, field, status) in [
-        (store.sandboxes.name(), "sandbox_id", "active"),
-        (store.workspaces.name(), "workspace_id", "ready"),
-    ] {
-        stages.extend([
-            doc! {"$lookup": {
-                "from": collection, "localField": field, "foreignField": "_id",
-                "let": {"agent_owner": "$owner", "agent_sandbox": "$sandbox_id"},
-                "pipeline": [
-                    {"$match": {
-                        "status": status,
-                        "$expr": {"$and": [
-                            {"$eq": ["$owner", "$$agent_owner"]},
-                            {"$eq": [{"$ifNull": ["$sandbox_id", "$_id"]}, "$$agent_sandbox"]},
-                        ]},
-                    }},
-                    {"$project": {"_id": 1}},
-                ],
-                "as": "eligible_parent",
-            }},
-            doc! {"$match": {"eligible_parent.0": {"$exists": true}}},
-        ]);
-    }
-    stages.extend([
-        doc! {"$sort": {"work_ready_at": 1, "_id": 1}},
-        doc! {"$limit": i64::from(limit) + 1},
-        doc! {"$project": {"_id": 1, "sandbox_id": 1, "shard_id": 1, "work_ready_at": 1}},
-    ]);
-    stages
 }
 
 #[cfg(test)]
@@ -257,8 +166,7 @@ pub(in crate::store) fn filtered_owned_pipeline_scoped(
     build_scoped(store, now, limit, after, true, filter, scope)
 }
 
-/// Owned discovery needs claim metadata (`work_lease_expires_at`, work epoch,
-/// and step). On single-arm ordinary sweeps, project those fields directly from
+/// Owned discovery needs claim metadata. On single-arm ordinary sweeps, project it directly from
 /// the scanned Agent document instead of self-joining `agents` via `$lookup`.
 pub(in crate::store) fn filtered_owned_candidates_pipeline_scoped(
     store: &MongoSandboxStore,
@@ -312,7 +220,7 @@ fn build_scoped(
     let hint = format!("${FIELD}");
     let candidate = doc! {"$and": [
         {"$in": [format!("{hint}.class"), [CLASS, PARENT_CLASS]]},
-        {"$eq": ["$record.work.step", "publish_connection"]},
+        retained_connection(),
         {"$eq": [format!("{hint}.ready_at"), "$record.work.ready_at"]},
         {"$eq": [format!("{hint}.attempts"), "$record.work.attempts"]},
         {"$gte": [format!("{hint}.repeats"), 0]},
@@ -331,10 +239,14 @@ fn build_scoped(
         // Both union arms inherit this predicate before their sort and limit.
         // An explicit control on a held ID remains eligible immediately.
         let ids: Vec<_> = filter.receiver_holds.iter().map(|id| id.as_str()).collect();
-        let steps = layer2_core::sandbox::AgentWorkStep::RECEIVER_PACED
-            .map(|step| step.operation_name())
-            .to_vec();
-        excluded.push(doc! {"_id": {"$in": ids}, "record.work.step": {"$in": steps}});
+        excluded.push(doc! {
+            "_id": {"$in": ids},
+            "record.status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+            "$or": [
+                {"op_lease": Bson::Null},
+                {"op_lease.op_kind": {"$in": ["start_agent", "turn"]}},
+            ],
+        });
     }
     if let Some(cooldowns) = filter.acquisition_cooldowns {
         // Both arms match the current task before their limits. A replacement
@@ -401,7 +313,7 @@ fn build_scoped(
         super::ownership::FIELD: 1, "record.owner": 1, "record.sandbox_id": 1,
         "record.workspace_id": 1, "record.worktree_id": 1, "record.status": 1,
         "record.conversation.conversation_id": 1, "record.conversation.runtime_generation": 1,
-        "record.work.step": 1, "record.work.ready_at": 1, "record.work.attempts": 1,
+        "op_lease": 1, "record.work.ready_at": 1, "record.work.attempts": 1,
         "record.requested_stop_reason": 1, "record.deleted_at": 1}
     } else {
         doc! {"_id": 1, "revision": 1, FIELD: 1, "agent_command_admission_fence": 1,
@@ -458,28 +370,102 @@ fn build_scoped(
     pipeline
 }
 
-fn startup_candidate() -> Document {
-    let steps = StartupWorkFilter::STEPS.map(|step| step.operation_name());
+pub(super) fn retained_connection() -> Document {
+    doc! {"$and": [
+        {"$in": ["$record.status", ["ready", "working", "waiting_approval"]]},
+        {"$eq": [{"$ifNull": ["$record.requested_stop_reason", Bson::Null]}, Bson::Null]},
+        {"$or": [
+            {"$eq": [{"$ifNull": ["$op_lease.op_kind", Bson::Null]}, Bson::Null]},
+            {"$and": [
+                {"$eq": ["$op_lease.op_kind", "turn"]},
+                {"$eq": ["$op_lease.phase", "executing"]},
+                {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                {"$gt": ["$op_lease.op_fence", 0]},
+            ]},
+        ]},
+        {"$eq": [{"$type": "$record.conversation.conversation_id"}, "string"]},
+        {"$ne": ["$record.conversation.conversation_id", ""]},
+        {"$in": [{"$type": "$record.conversation.runtime_generation"}, ["int", "long"]]},
+        {"$gt": ["$record.conversation.runtime_generation", 0]},
+    ]}
+}
+
+pub(super) fn startup_candidate() -> Document {
     // An Agent with uncertain runtime work, or an explicit control step, must
     // remain visible even when its siblings are waiting for the same Sandbox.
     doc! {
-        "record.work.step": {"$in": steps},
+        "record.status": "starting",
+        "op_lease.op_kind": "start_agent",
+        "op_lease.op_fence": 1_i64,
+        "op_lease.phase": "executing",
+        "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
+        "record.requested_stop_reason": Bson::Null,
         "record.work.lease": Bson::Null,
         "record.work.cleanup_debt.0": {"$exists": false},
     }
 }
 
-fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) -> Option<Document> {
+pub(super) fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) -> Option<Document> {
+    use super::super::sandbox_mongo::record_bson;
     let mut exact = doc! {
         "_id": id.as_str(),
         "record.status": work.status.name(),
-        "record.work.step": work.step.operation_name(),
         "record.work.ready_at": &work.ready_at,
         "record.work.attempts": i64::from(work.attempts),
         "record.work.next_fence": i64::try_from(work.next_fence).ok()?,
     };
     if let Some(revision) = work.control_revision {
         exact.insert("record.revision", i64::try_from(revision).ok()?);
+    }
+    if let Some((kind, operation_id, fence, phase)) = &work.operation {
+        exact.extend(doc! {
+            "op_lease.op_kind": record_bson(kind).ok()?,
+            "op_lease.op_id": operation_id,
+            "op_lease.op_fence": i64::try_from(*fence).ok()?,
+            "op_lease.phase": record_bson(phase).ok()?,
+        });
+    } else if work.status == AgentStatus::Starting {
+        exact.insert("op_lease.op_kind", doc! {"$ne": "start_agent"});
+    }
+    if work.status == AgentStatus::Ready {
+        exact.insert("record.requested_stop_reason", Bson::Null);
+        let skill = doc! {"$cond": [{"$isArray": "$record.work.live_skills"},
+        {"$arrayElemAt": ["$record.work.live_skills", -1]}, Bson::Null]};
+        let pending_skill = if let Some((operation_id, fence)) = &work.skill {
+            doc! {"$and": [
+                {"$eq": ["$$skill.status", "pending"]},
+                {"$eq": ["$$skill.origin.operation_id", {"$literal": operation_id}]},
+                {"$eq": ["$$skill.origin.originating_fence", i64::try_from(*fence).ok()?]},
+            ]}
+        } else {
+            doc! {"$or": [
+                {"$ne": [{"$ifNull": ["$$skill.status", Bson::Null]}, "pending"]},
+                {"$eq": [{"$ifNull": ["$$skill.origin", Bson::Null]}, Bson::Null]},
+            ]}
+        };
+        exact.insert(
+            "$expr",
+            doc! {"$let": {"vars": {"skill": skill}, "in": pending_skill}},
+        );
+        if let Some((origin, attempt, recovery, dispatch)) = &work.first_message {
+            let dispatch = if *dispatch == 0 {
+                Bson::Document(doc! {"$in": [Bson::Int64(0), Bson::Null]})
+            } else {
+                Bson::Int64(i64::try_from(*dispatch).ok()?)
+            };
+            exact.extend(doc! {
+                "record.conversation.first_message.origin_key": origin,
+                "record.conversation.first_message.attempt": i64::from(*attempt),
+                "record.conversation.first_message.recovery_generation": i64::from(*recovery),
+                "record.conversation.first_message.state": {"$nin": ["completed", "failed"]},
+                "record.conversation.first_message.dispatch_generation": dispatch,
+            });
+        } else {
+            exact.insert("$or", [
+                doc! {"record.conversation.first_message": Bson::Null},
+                doc! {"record.conversation.first_message.state": {"$in": ["completed", "failed"]}},
+            ]);
+        }
     }
     Some(exact)
 }

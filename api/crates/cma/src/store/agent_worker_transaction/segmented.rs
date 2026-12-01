@@ -5,7 +5,6 @@ use crate::store::agent_log_segments::{
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
 };
 use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
 
 pub(super) struct StartupReadyWrite<'a> {
     pub row: &'a Document,
@@ -13,6 +12,7 @@ pub(super) struct StartupReadyWrite<'a> {
     pub next: &'a Agent,
     pub logs: &'a [AgentLogEntry; 2],
     pub witness: Document,
+    pub attachment: Document,
     pub claim: &'a layer2_core::sandbox::store::AgentStartupClaim,
 }
 
@@ -31,6 +31,7 @@ pub(super) async fn write_startup_ready(
         next,
         logs,
         witness,
+        attachment,
         claim,
     } = write;
     let mut fields = agent_replacement_fields(next).map_err(invalid_startup)?;
@@ -41,24 +42,23 @@ pub(super) async fn write_startup_ready(
         &mut fields,
     )
     .map_err(invalid_startup)?;
-    fields.insert(READY_WITNESS, witness.clone());
+    fields.insert(READY_WITNESS, witness);
+    fields.insert("runtime_attachment", attachment);
+    let filter = super::prepared_open_ready::startup_write_filter(row, claim)?;
+    let pinned = scope
+        .update_one(
+            &store.agents,
+            filter.clone(),
+            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
+        )
+        .await?;
+    if pinned.matched_count != 1 {
+        return Ok(TransitionOutcome::Superseded);
+    }
     if crate::store::agent_log_segments::read_format(row)
         .map_err(invalid_startup)?
         .is_some()
     {
-        // Establish the U3 fence before the segmented writer applies its own
-        // aggregate and log-incarnation predicates in this same snapshot.
-        let guard = super::super::agent_log_segments::admission::guard_startup_publication(
-            store,
-            scope,
-            &current.id,
-            claim.lease.op_fence,
-            doc! {"$set": {READY_WITNESS: witness}},
-        )
-        .await?;
-        if guard != TransitionOutcome::Applied {
-            return Ok(guard);
-        }
         let operation = publication::PublicationIdentity {
             key: claim
                 .lease
@@ -69,28 +69,25 @@ pub(super) async fn write_startup_ready(
             appended_at: logs[0].appended_at.clone(),
         };
         writer_commit::publish_existing(
-            store, scope, PublicationInput {
-                operation: &operation, current, next, logs, capacity: AppendCapacity::Normal,
+            store,
+            scope,
+            PublicationInput {
+                operation: &operation,
+                current,
+                next,
+                logs,
+                capacity: AppendCapacity::Normal,
                 result_digest: publication::result_digest(next).map_err(invalid_startup)?,
             },
-            AggregateUpdate { fields, filter: doc! {
-                "_id": current.id.as_str(), "status": "starting",
-                "op_lease.op_id": &claim.lease.op_id,
-                "op_lease.op_fence": i64::try_from(claim.lease.op_fence).map_err(invalid_startup)?,
-                "revision": i64::try_from(current.revision).map_err(invalid_startup)?,
-            }},
-        ).await.map_err(startup_log_error)?;
+            AggregateUpdate { fields, filter },
+        )
+        .await
+        .map_err(startup_log_error)?;
         return Ok(TransitionOutcome::Applied);
     }
 
     super::super::agent_log_segments::admission::write_startup_legacy(
-        store,
-        scope,
-        current,
-        next,
-        logs,
-        fields,
-        claim.lease.op_fence,
+        store, scope, current, next, logs, fields, filter,
     )
     .await
 }
@@ -102,7 +99,7 @@ pub(in crate::store) async fn write_startup_legacy(
     next: &Agent,
     logs: &[AgentLogEntry; 2],
     mut fields: Document,
-    fence: u64,
+    filter: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
     use super::persistence::startup_log_error;
     use crate::store::agent_log_integrity::{AppendCapacity, IntegrityFailurePolicy};
@@ -145,24 +142,21 @@ pub(in crate::store) async fn write_startup_legacy(
         "last_seq",
         i64::try_from(next.conversation.last_seq).map_err(invalid_startup)?,
     );
-    let outcome = guarded_update!(
-        &store.agents,
-        session,
-        current.id.as_str(),
-        fence,
-        "starting",
-        doc! {"$set": fields},
-    )
-    .await?;
-    if outcome == TransitionOutcome::Applied {
-        insert_logs(store, &prepared.documents, session)
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => error.into(),
-                _ => invalid_startup("failed to append Agent startup log"),
-            })?;
+    let updated = store
+        .agents
+        .update_one(filter, doc! {"$set": fields})
+        .session(&mut *session)
+        .await?;
+    if updated.matched_count != 1 {
+        return Ok(TransitionOutcome::Superseded);
     }
-    Ok(outcome)
+    insert_logs(store, &prepared.documents, session)
+        .await
+        .map_err(|error| match error {
+            ApplyError::Driver(error) => error.into(),
+            _ => invalid_startup("failed to append Agent startup log"),
+        })?;
+    Ok(TransitionOutcome::Applied)
 }
 
 fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {

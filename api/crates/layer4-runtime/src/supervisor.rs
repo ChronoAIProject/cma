@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
+    RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
@@ -35,9 +37,10 @@ mod bootstrap_v4;
 mod browser;
 #[path = "supervisor_execute.rs"]
 mod execute;
+pub(crate) use execute::MutationObservation;
 #[path = "supervisor_guards.rs"]
 mod guards;
-pub(crate) use guards::MutationExecutor;
+pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -84,6 +87,99 @@ pub(crate) struct Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) async fn bootstrap_prepared_runtime_effect(
+        &self,
+        permit: &crate::mutation_ledger::MutationPermit,
+        started: bool,
+        request: BootstrapPreparedRuntimePayload,
+    ) -> crate::mutation_ledger::Fenced<BootstrapPreparedRuntimeReceipt> {
+        if !started {
+            if *self.phase.read().await == Phase::Credentialed {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_already_owned",
+                    "prepared bootstrap requires a runtime without owner credentials",
+                ));
+            }
+            if !self.allow_unowned_preparation {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_requires_fresh_runtime",
+                    "a recovered runtime requires an already admitted preparation",
+                ));
+            }
+        }
+        let ledger = self.mutations.mutation_ledger()?;
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let installed = if started {
+            // An unsettled ledger entry can outlive credential adoption and boot changes.
+            // Recover the durable result without invoking the installer.
+            let intent =
+                crate::install::InstallIntent::from_plan(request.rt_op_id, request.install);
+            self.replay_prepared_install(&intent)?
+        } else {
+            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?
+        };
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(Ok(BootstrapPreparedRuntimeReceipt {
+            rt_op_id: installed.operation_id,
+            install_request_sha256: installed.request_sha256,
+            install_commands: installed.commands,
+        }))
+    }
+
+    fn replay_prepared_install(
+        &self,
+        intent: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        use crate::install_state::InstallRecord;
+
+        let Some(record) = crate::install_state::inspect(&self.config)? else {
+            return Err(RuntimeError::unavailable(
+                "prepared_bootstrap_proof_unavailable",
+                "the started preparation has no published installation proof",
+            ));
+        };
+        const INTENT_CONFLICT: &str =
+            "ordinary installation does not match the admitted installation mode or request";
+        if record
+            .install_request()
+            .is_some_and(|request| request != intent)
+        {
+            return Err(RuntimeError::rejected(
+                "install_replay_mismatch",
+                INTENT_CONFLICT,
+            ));
+        }
+        match record {
+            InstallRecord::Started { .. } => Err(RuntimeError::unavailable(
+                "install_in_progress",
+                "the admitted installation has not recorded an outcome yet",
+            )),
+            InstallRecord::Completed { receipt, .. } => Ok(receipt),
+            InstallRecord::Failed {
+                code,
+                detail,
+                retryable,
+                ..
+            } => Err(RuntimeError::recorded(code, detail, retryable)),
+            InstallRecord::Indeterminate { .. } => Err(RuntimeError::rejected(
+                "install_outcome_unknown",
+                "a prior installation stopped without recording its outcome",
+            )),
+            InstallRecord::Inherited { .. } => Err(RuntimeError::rejected(
+                "install_mode_conflict",
+                INTENT_CONFLICT,
+            )),
+        }
+    }
+
     pub(crate) fn stale_turn_seal_enabled(&self) -> bool {
         self.config
             .process_env
@@ -195,22 +291,18 @@ impl Supervisor {
         }
     }
 
-    async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
-        self.install_credential(&frame).await?;
-        Ok(ResponseFrame::Credential(CredentialReceipt {
-            operation_id: frame.operation_id,
-            installed: true,
-        }))
-    }
-
-    async fn install_credential(&self, frame: &layer3_adapter::CredentialFrame) -> Result<()> {
-        if frame.operation_id.is_empty() || frame.operation_id.len() > 256 {
+    async fn install_credential(
+        &self,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
+    ) -> Result<()> {
+        if operation.is_empty() || operation.len() > 256 {
             return Err(RuntimeError::rejected(
                 "credential_operation_invalid",
                 "credential operation id is empty or too large",
             ));
         }
-        if frame.github_route.is_some() && !self.supports_exact_github_credential_route() {
+        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
             return Err(RuntimeError::rejected(
                 "credential_github_route_unavailable",
                 "runtime does not have a GitHub credential proxy",
@@ -226,11 +318,11 @@ impl Supervisor {
             }
             Phase::Installed => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(frame).await?;
+                self.credential.install(credential).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::Credentialed => self.credential.install(frame).await?,
+            Phase::Credentialed => self.credential.install(credential).await?,
         }
         Ok(())
     }
@@ -255,6 +347,47 @@ impl Supervisor {
 
     pub(crate) async fn phase(&self) -> Phase {
         *self.phase.read().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_bridge_for_test(
+        &self,
+        launch: AgentLaunch,
+    ) -> std::io::Result<Arc<Bridge>> {
+        let bridge = Arc::new(Bridge::start(&launch, &self.config.process_env)?);
+        self.agents.write().await.insert(
+            launch.agent_id.clone(),
+            AgentProcess {
+                launch,
+                bridge: Arc::clone(&bridge),
+                slot: None,
+            },
+        );
+        Ok(bridge)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_credential_for_test(
+        &self,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
+    ) -> Result<()> {
+        self.install_credential(operation, credential).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn prepare_installation_for_test(
+        &self,
+        request: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        let _operation = self.operation_gate.lock().await;
+        self.recover_journals_locked().await?;
+        let completed = crate::install::run(&self.config, request).await?;
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(completed)
     }
 }
 

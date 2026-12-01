@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::exchange::{require_mutation_receipt, valid_path_component};
 use super::HostedAdapter;
+use crate::hosted::hosted_control_transport::with_mutation_home;
 use crate::wire::v4::{
     AgentResourcePlan, PrepareAgentResourcesRequest, PrepareAgentResourcesResponse,
     PreparedAgentResources,
@@ -14,10 +15,12 @@ pub(super) async fn prepare(
     request: &PrepareAgentResourcesRequest,
 ) -> crate::Result<PrepareAgentResourcesResponse> {
     let state = adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter
-        .backend
-        .prepare_agent_resources(handle, request)
-        .await?;
+    let response = with_mutation_home(
+        handle,
+        &state.home_directory,
+        adapter.backend.prepare_agent_resources(handle, request),
+    )
+    .await?;
     require_mutation_receipt(
         request.authority_fence,
         &request.request.rt_op_id,

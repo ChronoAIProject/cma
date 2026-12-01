@@ -1,6 +1,6 @@
 use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-
 #[cfg(test)]
 use std::path::PathBuf;
 
@@ -10,8 +10,6 @@ use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 
-// The contract-4 dispatcher adopts these shared primitives as part of the
-// coordinated runtime cutover.
 #[path = "workspace_staging.rs"]
 #[allow(dead_code)]
 pub(crate) mod staging;
@@ -19,9 +17,33 @@ pub(crate) mod staging;
 #[allow(dead_code)]
 pub(crate) mod trash;
 
+pub(crate) fn require_unpublished_workspace(
+    config: &crate::config::RuntimeConfig,
+    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<()> {
+    use crate::workspace_removal_paths::{inspect_live, Presence};
+
+    match inspect_live(
+        &config.home,
+        &request.workspace.workspace_id,
+        &request.workspace.name,
+    ) {
+        Ok(Presence::Absent | Presence::Successor) => Ok(()),
+        Ok(Presence::Original) | Err(_) => Err(RuntimeError::unavailable(
+            "workspace_cleanup_unconfirmed",
+            "the runtime cannot confirm absence of the original published workspace",
+        )),
+    }
+}
+
 fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
     let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
-    for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
+    let original = std::fs::symlink_metadata(path)
+        .map_err(|error| io_error("inspect workspace checkout", error))?;
+    if !original.is_dir() {
+        return Err(invalid("workspace checkout is unsafe"));
+    }
+    for directory in [path.join(".git"), path.join(".git/info")] {
         if !path_is_directory(&directory) {
             return Err(invalid("workspace checkout is unsafe"));
         }
@@ -33,7 +55,57 @@ fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata
         return Err(invalid("workspace identity marker is unsafe"));
     }
     require_workspace_identity(path, workspace_id)?;
-    std::fs::symlink_metadata(path).map_err(|error| io_error("inspect workspace checkout", error))
+    let current = std::fs::symlink_metadata(path)
+        .map_err(|error| io_error("recheck workspace checkout", error))?;
+    if !current.is_dir() || (current.dev(), current.ino()) != (original.dev(), original.ino()) {
+        return Err(invalid(
+            "workspace checkout changed during identity verification",
+        ));
+    }
+    Ok(original)
+}
+
+pub(crate) fn verified_discard_checkout(
+    home: &Path,
+    checkout: &Path,
+    workspace_id: &str,
+    checkpoint: Option<(u64, u64)>,
+) -> Result<trash::OwnedPath> {
+    let verified = checked_checkout(checkout, workspace_id)
+        .map_err(|error| discard_unconfirmed(error.detail))?;
+    if checkpoint.is_some_and(|expected| expected != (verified.dev(), verified.ino())) {
+        return Err(discard_unconfirmed(
+            "workspace checkout differs from its checkpoint",
+        ));
+    }
+    let owned = trash::OwnedPath::capture(home, checkout)
+        .map_err(|error| discard_unconfirmed(error.detail))?;
+    if !owned.matches(&verified) {
+        return Err(discard_unconfirmed(
+            "workspace checkout changed before isolation",
+        ));
+    }
+    Ok(owned)
+}
+
+pub(crate) fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
+    RuntimeError::unavailable("workspace_cleanup_unconfirmed", detail)
+}
+
+fn checked_staged_checkout(
+    path: &Path,
+    plan: &layer3_adapter::wire::v4::WorkspacePlan,
+    expected_source: &Option<String>,
+) -> Result<std::fs::Metadata> {
+    let metadata = checked_checkout(path, &plan.workspace_id)?;
+    let checkout_source = crate::repository_snapshot::source_commit(path, &plan.source)?;
+    if &checkout_source != expected_source {
+        return Err(RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace checkout source differs from its saved checkpoint",
+        ));
+    }
+    Ok(metadata)
 }
 
 pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
@@ -44,6 +116,78 @@ pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn validate_staging_request(
+    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<()> {
+    let id = &payload.rt_op_id;
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace operation ID is invalid",
+        ));
+    }
+    safe_component(&payload.workspace.workspace_id, "workspace ID")?;
+    safe_component(&payload.workspace.name, "workspace name")?;
+    validate_clone_depth(payload.workspace.clone_depth)?;
+    crate::command::validate_commands(&payload.setup.commands)?;
+    crate::command::CommandLimits::install(
+        payload.setup.timeout_seconds,
+        payload.setup.total_timeout_seconds,
+        payload.setup.output_limit_bytes,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn staging_digest(
+    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+
+    let bytes = serde_json::to_vec(payload).map_err(|_| {
+        RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace request cannot be encoded",
+        )
+    })?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+pub(crate) fn read_staging_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let io_error = |error: std::io::Error| {
+        RuntimeError::unavailable("workspace_stage_io_failed", error.to_string())
+    };
+    let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(error)),
+    };
+    if !file.metadata().map_err(io_error)?.is_file() {
+        return Err(invalid("workspace checkpoint is unsafe"));
+    }
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > 1024 * 1024 {
+        return Err(invalid("workspace checkpoint is oversized"));
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid("workspace checkpoint is invalid"))
 }
 
 pub(crate) async fn prepare(
@@ -143,36 +287,8 @@ pub(crate) async fn inspect_prepared(
     }))
 }
 
-pub(crate) fn remove(home: &Path, workspace_id: &str, name: &str) -> Result<()> {
-    use crate::workspace_removal_paths::{inspect, Presence};
-    match inspect(home, workspace_id, name)? {
-        Presence::Absent => return Ok(()),
-        Presence::Successor => {
-            return Err(RuntimeError::rejected(
-                "workspace_incarnation_mismatch",
-                "workspace path belongs to a successor",
-            ));
-        }
-        Presence::Original => {}
-    }
-    // Historical recovery may find the exact original in any of these paths.
-    // Its persistent workspace ID identifies the isolated historical entry.
-    let cma = home.join(".cma");
-    for path in [
-        home.join(name),
-        cma.join("preparing").join(workspace_id),
-        cma.join("removing").join(workspace_id),
-    ] {
-        if path_is_directory(&path) {
-            let target = trash::OwnedPath::capture(home, &path)?;
-            trash::atomic_move_to_trash(home, &target, workspace_id)?;
-            return Ok(());
-        }
-    }
-    Err(RuntimeError::unavailable(
-        "workspace_removal_unconfirmed",
-        "workspace directory changed before isolation",
-    ))
+pub(crate) fn remove(home: &Path, request: &layer3_adapter::WorkspaceRemoveRequest) -> Result<()> {
+    crate::workspace_removal_paths::isolate_historical_workspace(home, request)
 }
 
 pub(crate) async fn resolve_commit(
@@ -351,4 +467,4 @@ fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
 
 #[cfg(test)]
 #[path = "workspace_source_tests.rs"]
-mod tests;
+pub(crate) mod tests;

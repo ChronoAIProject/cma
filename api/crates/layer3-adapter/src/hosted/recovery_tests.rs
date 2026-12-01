@@ -235,6 +235,13 @@ async fn retained_reopen_replays_exactly_and_rejects_another_home() {
     );
     assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
 
+    backend.lose_next_lifecycle_response(&handle, &reopen.request.rt_op_id);
+    assert!(matches!(
+        adapter.restore_and_reopen_batch(&handle, &reopen).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), running);
+
     let first = adapter
         .restore_and_reopen_batch(&handle, &reopen)
         .await
@@ -254,4 +261,43 @@ async fn retained_reopen_replays_exactly_and_rejects_another_home() {
     assert_eq!(replay.authority_fence, 4);
     assert_eq!(replay.receipt, first.receipt);
     assert_eq!(backend.snapshot(&handle).await.unwrap(), running);
+    reopen.request.credential.custody_generation = Some(3);
+    assert!(matches!(
+        adapter.restore_and_reopen_batch(&handle, &reopen).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), running);
+}
+
+#[tokio::test]
+async fn unbootstrapped_runtime_cannot_acknowledge_retained_reopen() {
+    use super::memory::lifecycle_tests::fixture;
+    use crate::wire::{v4::*, FencedRequest};
+
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let before = backend.snapshot(&handle).await.unwrap();
+    assert!(!before.credential_delivered);
+    let request = FencedRequest::new_v4(
+        1,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: "c".repeat(64),
+            credential: CredentialPlan {
+                value: crate::RuntimeCredential::new("fixture-reopen-credential"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            pending_dir_tombstones: Vec::new(),
+            agents: Vec::new(),
+        },
+        MutationProvenance {
+            originating_fence: 1,
+            runtime: receiver,
+            workspace_id: None,
+        },
+    );
+    assert!(matches!(
+        adapter.restore_and_reopen_batch(&handle, &request).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
 }

@@ -17,11 +17,11 @@ use tokio::sync::mpsc;
 
 pub use config::{render_config, CodexConfig};
 pub use connections::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE};
-pub(crate) use home::RESERVED_ENVIRONMENT_NAMES;
 pub use home::{
     checkpoint_archive_exclusions, checkpoint_exclusions, render_agent_home, render_launch,
     AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH,
 };
+pub(crate) use home::{reserved_skill_ids, RESERVED_ENVIRONMENT_NAMES};
 
 use crate::hosted::{
     HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend, HostedDeployment,
@@ -77,6 +77,18 @@ pub fn render_open_agent_plan(
             env: launch.env,
         },
     })
+}
+
+fn matches_worktree_branch(name: &str, branch: &str) -> bool {
+    branch
+        .strip_prefix(&format!("cma/{name}-"))
+        .is_some_and(crate::provider_finality::digest)
+}
+
+fn is_lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 mod adapter;
