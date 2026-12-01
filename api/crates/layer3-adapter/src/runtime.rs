@@ -135,6 +135,9 @@ pub struct RuntimeProvisionRequest {
     /// Verified, request-scoped descriptor for a canary's native home.
     #[serde(skip)]
     pub native_canary_image: Option<RuntimeImage>,
+    /// Logical name captured with the admitted direct native allocation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_allocation_key: Option<String>,
     pub generation: u64,
     pub spec: SandboxSpec,
     /// The release this operation was admitted against. It supplies the image
@@ -150,6 +153,7 @@ impl RuntimeProvisionRequest {
             spec,
             funded_until: None,
             native_canary_image: None,
+            native_allocation_key: None,
             released: None,
         }
     }
@@ -157,6 +161,11 @@ impl RuntimeProvisionRequest {
     /// Render new work from the release captured at its admission.
     pub fn with_released(mut self, released: crate::ReleasedRuntime) -> Self {
         self.released = Some(released);
+        self
+    }
+
+    pub fn with_native_allocation_key(mut self, key: String) -> Self {
+        self.native_allocation_key = Some(key);
         self
     }
 }

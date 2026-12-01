@@ -305,6 +305,15 @@ mod tests {
     };
     use crate::{HomeVolumeMode, HomeVolumeStore};
 
+    fn admitted_spec() -> super::super::NativePoolSpec {
+        let mut spec = super::super::tests::spec();
+        spec.image.labels.insert(
+            crate::RUNTIME_CONTRACT_LABEL.into(),
+            crate::RUNTIME_CONTRACT_VERSION.into(),
+        );
+        spec
+    }
+
     #[test]
     fn cold_pool_audit_id_preserves_the_admitted_key() {
         let first = "a".repeat(64);
@@ -321,7 +330,7 @@ mod tests {
         use super::{ColdPoolMutation, ColdPoolOperation};
 
         let fixture = Fixture::new().await;
-        let claim = super::super::home_tests::assigned(&fixture).await;
+        let claim = assigned_spec(&fixture, &admitted_spec()).await;
         let binding = &claim.request.pool;
         let request = ColdPoolMutation::from_dispatch_key(
             binding,
@@ -344,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn v4_home_release_refuses_absence_for_a_replaced_allocation() {
         let fixture = Fixture::new().await;
-        let mut spec = super::super::tests::spec();
+        let mut spec = admitted_spec();
         spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
         spec.home.template_name.clear();
         spec.home.template_generation.clear();
