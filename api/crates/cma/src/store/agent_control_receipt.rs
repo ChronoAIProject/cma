@@ -420,6 +420,30 @@ impl MongoSandboxStore {
         if agent.requested_stop_reason != Some(AgentStopReason::Owner) {
             return Ok(TransitionOutcome::Superseded);
         }
+        let terminal = fields.get("record").cloned().ok_or_else(|| {
+            GuardedWriteError::Invalid("owner Stop Agent record is missing".into())
+        })?;
+        let stopped: Agent = mongodb::bson::deserialize_from_bson(terminal)
+            .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?;
+        let stopped_revision = signed(stopped.revision, "stopped Agent revision")
+            .map_err(GuardedWriteError::Invalid)?;
+        if stopped.id != agent.id
+            || stopped.owner != agent.owner
+            || stopped.sandbox_id != agent.sandbox_id
+            || stopped.workspace_id != agent.workspace_id
+            || stopped.worktree_id != agent.worktree_id
+            || stopped.conversation.conversation_id != agent.conversation.conversation_id
+            || stopped.status != AgentStatus::Stopped
+            || stopped.stop_reason != Some(AgentStopReason::Owner)
+            || stopped.requested_stop_reason.is_some()
+            || stopped.stopped_at.as_deref() != Some(completed_at.as_str())
+            || agent.revision.checked_add(1) != Some(stopped.revision)
+            || !matches!(fields.get_i64("revision"), Ok(revision) if revision == stopped_revision)
+        {
+            return Err(GuardedWriteError::Invalid(
+                "owner Stop publication disagrees with the admitted Agent".into(),
+            ));
+        }
         if fields
             .keys()
             .any(|field| field == "op_lease" || field.starts_with("op_lease."))
