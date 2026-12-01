@@ -7,18 +7,17 @@ use crate::sandbox::inactivity::inactivity_pause_refusal;
 pub use crate::sandbox::inactivity::InactivityPausePreview;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
-    image_rotation_required, inactivity_pause_notice, is_platform_stop_pause_candidate, Agent,
-    InactivityPauseRefusal, Sandbox, SandboxAgentActivity, SandboxEventKind,
-    SandboxRotationIdentity, SandboxStatus, PLATFORM_SPEND_PAUSE_NOTICE,
+    inactivity_pause_notice, is_platform_stop_pause_candidate, Agent, InactivityPauseRefusal,
+    Sandbox, SandboxAgentActivity, SandboxEventKind, SandboxStatus, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 use crate::{seconds_from_rfc3339, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECONDS};
 
 use super::{Page, PageRequest, SandboxStoreError};
 
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
-
 mod desktop_sessions;
+mod image_rotation;
 pub use desktop_sessions::DesktopSessionRequest;
+pub use image_rotation::{apply_image_rotation, validate_image_rotation_request};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxInactivityPauseRequest {
@@ -262,50 +261,6 @@ pub fn apply_proved_inactivity_pause(
     })
 }
 
-/// Apply one explicitly requested image update decision to a Sandbox and its complete Agent set.
-#[doc(hidden)]
-pub fn apply_image_rotation(
-    current: &Sandbox,
-    agents: &[Agent],
-    request: &SandboxImageRotationRequest,
-    issue_lease: impl FnOnce(MajorOpKind) -> Result<ActiveOpLease, SandboxStoreError>,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    validate_image_rotation_request(request)?;
-    validate_current(current, &request.sandbox_id)?;
-
-    if matching_rotation(current, &request.expected_runtime_version) {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::AlreadyScheduled,
-        ));
-    }
-    if current.requires_retained_runtime_transition()
-        || !image_rotation_required(current, &request.expected_runtime_version)
-        || !crate::sandbox::runtime_update_agents_are_idle(agents)
-        || current.runtime_update_request().is_none_or(|update| {
-            update.completed_at.is_some()
-                || update.target_version != request.expected_runtime_version
-                || update.failure.is_some()
-        })
-        || SandboxRotationIdentity::capture(current, agents).is_err()
-    {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    }
-    let target = request.expected_runtime_version.clone();
-    let at = request.requested_at.clone();
-    if current.status == SandboxStatus::Paused {
-        let lease = issue_lease(MajorOpKind::ReviveSandbox)?;
-        return schedule(current, SandboxStatus::Reviving, |sandbox| {
-            sandbox.begin_revive_with_followup_update(target, at, lease)
-        });
-    }
-    let lease = issue_lease(MajorOpKind::UpdateSandboxImage)?;
-    schedule(current, SandboxStatus::Rotating, |sandbox| {
-        sandbox.begin_image_rotation(target, at, lease)
-    })
-}
-
 /// Plan admission against the complete evidence read by the store transaction.
 #[doc(hidden)]
 pub fn apply_retained_runtime_transition(
@@ -360,19 +315,6 @@ pub fn validate_inactivity_pause_request(
         InactivityPauseCause::PlatformSpendStop => request.pause_after_seconds == 0,
     };
     if invalid_common_request(&request.sandbox_id, &request.requested_at) || !threshold {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
-#[doc(hidden)]
-pub fn validate_image_rotation_request(
-    request: &SandboxImageRotationRequest,
-) -> Result<(), SandboxStoreError> {
-    if invalid_common_request(&request.sandbox_id, &request.requested_at)
-        || request.expected_runtime_version.trim().is_empty()
-        || request.expected_runtime_version.len() > MAX_RUNTIME_VERSION_BYTES
-    {
         return Err(invalid_request());
     }
     Ok(())
@@ -479,13 +421,6 @@ fn matching_pause(sandbox: &Sandbox, notice: &str) -> bool {
         .in_flight_operation()
         .is_some_and(|lease| lease.op_kind == MajorOpKind::PauseSandbox)
         && sandbox.lifecycle.paused_notice.as_deref() == Some(notice)
-}
-
-fn matching_rotation(sandbox: &Sandbox, target: &str) -> bool {
-    sandbox.admitted_runtime_update_target() == Some(target)
-        || (sandbox.status == SandboxStatus::Reviving
-            && sandbox.in_flight_operation().is_some()
-            && sandbox.pending_followup_update() == Some(target))
 }
 
 fn invalid_common_request(id: &SandboxId, requested_at: &str) -> bool {

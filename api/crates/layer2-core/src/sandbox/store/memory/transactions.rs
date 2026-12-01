@@ -236,7 +236,7 @@ fn require_current(state: &State, expected: &Sandbox) -> Result<(), SandboxStore
     }
 }
 
-fn store_clock_ms() -> Result<i64, SandboxStoreError> {
+pub(super) fn store_clock_ms() -> Result<i64, SandboxStoreError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
