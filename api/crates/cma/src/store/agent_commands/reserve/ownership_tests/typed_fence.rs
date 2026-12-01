@@ -206,7 +206,25 @@ async fn ordinary_admission_retries_leaf_abort_after_successful_root_fence() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
-    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff().await;
+    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_repairs_premature_success_only_with_the_cutoff() {
+    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_parks_when_its_target_is_lost() {
+    pair::exercise_lost_interrupt_target().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_refuses_invalid_cancel_authority() {
+    pair::exercise_invalid_cancel_authority().await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]

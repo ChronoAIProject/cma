@@ -115,7 +115,7 @@ impl Request {
     }
 }
 
-pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
+pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(recover: bool) {
     use crate::store::agent_commands::targeted_control::TurnInterruptPublication;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use cma_am_mongo_primitives::guarded::{
@@ -124,18 +124,8 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
     let f = Fixture::new().await;
-    let (agent_id, Request::Targeted(mut intent)) =
-        Request::prepare(&f.store, Kind::Targeted).await
-    else {
-        unreachable!();
-    };
-    let current = f.store.get_agent(&agent_id).await.unwrap().unwrap();
-    let current = super::pair::confirm_operation_write(&f.store, current).await;
-    intent.command.expected_agent_revision = current.revision;
-    intent.observed_agent_revision = current.revision;
-    let control = f.store.reserve_targeted_control(*intent).await.unwrap();
-    let dispatched = super::pair::dispatch_interrupt(&f.store, current, &control).await;
-    let prior = super::pair::confirm_operation_write(&f.store, dispatched).await;
+    let (prior, control) = super::pair::acknowledge_targeted_interrupt(&f.store).await;
+    let agent_id = prior.id.clone();
     let control_id = &control.binding.command_id;
     let pending = f.store.get_command(control_id).await.unwrap().unwrap();
     assert_eq!(pending.status, AgentResponseStatus::InProgress);
@@ -147,6 +137,9 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         f.store.get_command(control_id).await.unwrap(),
         Some(pending)
     );
+    if recover {
+        super::pair::persist_predecessor_success(&f.store, control_id).await;
+    }
     let entry = layer2_core::sandbox::AgentLogEntry {
         agent_id: agent_id.clone(),
         seq: prior.conversation.last_seq + 1,
@@ -324,6 +317,10 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         .unwrap()
         .unwrap();
     assert_eq!(control.status, AgentResponseStatus::Completed);
+    assert_eq!(
+        f.store.reconcile_command(control_id).await.unwrap(),
+        control
+    );
     let ready = f.store.get_agent(&agent_id).await.unwrap().unwrap();
     assert_eq!(
         ready.conversation.conversation_id,

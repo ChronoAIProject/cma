@@ -1,4 +1,3 @@
-use crate::store::agent_log_telemetry::ScanCaller;
 use crate::telemetry::command_reconcile::Outcome;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandEvidence, CommandLedgerError};
@@ -6,13 +5,12 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
-use super::super::agent_log_integrity::{
-    scan_complete_log_with_policy, IntegrityFailurePolicy, TransactionLogError,
-};
+use super::super::agent_log_integrity::TransactionLogError;
 use super::super::agent_log_segments::command_evidence::{self, ReadError};
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::reconcile_park::{self, Reason};
+use super::targeted_control;
 use super::{lane_records, records, worker_apply, ApplyError};
 
 #[path = "reconcile_legacy.rs"]
@@ -113,6 +111,7 @@ pub(super) async fn apply_observed(
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     let mut command = records::read(&document)?;
+    let cancel = targeted_control::cancel_for_reconciliation(&document, &command)?;
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
         || reconcile_park::blocked(&document)
@@ -208,6 +207,18 @@ pub(super) async fn apply_observed(
         }
         Err(error) => return Err(error.into()),
     };
+    let parked = targeted_control::park_lost_cancel(
+        store,
+        &document,
+        &command,
+        &agent,
+        cancel.as_ref(),
+        session,
+    )
+    .await?;
+    if let Some(block) = parked {
+        return Ok((command, Outcome::Blocked(block)));
+    }
     let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
@@ -294,7 +305,7 @@ pub(super) async fn apply_observed(
         result => result?,
     };
     // A fenced Stop Response completes when its cutoff is published atomically.
-    if document.contains_key("turn_cancel")
+    if cancel.is_some()
         && command.status == layer2_core::sandbox::agent_io::AgentResponseStatus::Completed
     {
         return Ok((records::read(&document)?, Outcome::Unchanged));
@@ -342,98 +353,6 @@ pub(super) async fn apply_observed(
     Ok((command, outcome))
 }
 
-async fn legacy_evidence(
-    store: &MongoSandboxStore,
-    agent: &layer2_core::sandbox::Agent,
-    agent_row: &mongodb::bson::Document,
-    command: &AdmittedAgentCommand,
-    session: &mut ClientSession,
-) -> Result<CommandEvidence, EvidenceError> {
-    let agent_id = &agent.id;
-    let dispatch = command
-        .work
-        .dispatch
-        .as_ref()
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let suffix_length = agent
-        .conversation
-        .last_seq
-        .checked_sub(dispatch.operation_sequence)
-        .and_then(|value| value.checked_add(1));
-    let bounded = matches!(
-        command.receipt.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) && !command.receipt.envelope.is_first_message()
-        && dispatch.operation_sequence.checked_add(1) == Some(dispatch.turn_sequence)
-        && suffix_length.is_some_and(|length| length <= 16)
-        && super::super::agent_log_integrity::trusted_summary(
-            store,
-            agent,
-            agent_row,
-            ScanCaller::CommandReconciliation,
-            session,
-            false,
-        )
-        .await
-        .map_err(evidence_error)?
-        .is_some();
-    let mut fold = legacy::Fold::new(command, dispatch, bounded)?;
-    if bounded {
-        use futures_util::TryStreamExt;
-        let mut observation =
-            crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
-        let collection = store
-            .agent_log
-            .clone_with_type::<mongodb::bson::RawDocumentBuf>();
-        let mut rows = collection
-            .find(doc! { "agent_id": agent_id.as_str(),
-            "seq": { "$gte": dispatch.operation_sequence as i64 } })
-            .sort(doc! { "seq": 1 })
-            .limit(17)
-            .session(&mut *session)
-            .await?;
-        let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;
-        while let Some(raw) = rows.stream(&mut *session).try_next().await? {
-            observation.document(raw.as_bytes().len());
-            let row =
-                mongodb::bson::Document::try_from(&raw).map_err(|_| CommandLedgerError::Corrupt)?;
-            let entry = super::super::agent_log::read_entry(&row)
-                .map_err(|_| EvidenceError::Block(Reason::EvidenceRead))?;
-            if expected.next() != Some(entry.seq) {
-                return Err(EvidenceError::Block(Reason::MissingEvidence));
-            }
-            fold.observe(&entry);
-        }
-        observation.complete();
-        if expected.next().is_some() {
-            return Err(EvidenceError::Block(Reason::MissingEvidence));
-        }
-    } else {
-        scan_complete_log_with_policy(
-            ScanCaller::CommandReconciliation,
-            store,
-            agent_id,
-            agent.conversation.last_seq,
-            session,
-            IntegrityFailurePolicy::ReportOnly,
-            |entry| {
-                fold.observe(&entry);
-                Ok(())
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            // The scan checked supported rows against a fixed snapshot head.
-            // A gap here is incomplete history, unlike a concurrent CAS loss.
-            TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => {
-                EvidenceError::Block(Reason::MissingEvidence)
-            }
-            error => evidence_error(error),
-        })?;
-    }
-    fold.finish()
-}
-
 enum EvidenceError {
     Apply(ApplyError),
     Block(Reason),
@@ -450,7 +369,7 @@ async fn load_evidence(
     match command_evidence::read_transaction(store, agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy_evidence(store, agent, row, command, session)
+        Ok(None) => legacy::read(store, agent, row, command, session)
             .await
             .map(|evidence| (evidence, true)),
         Err(ReadError::Read(error)) => Err(evidence_error(error)),

@@ -1,11 +1,14 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_io::{
-    AdmittedTargetedControl, CommandLedgerError, TargetedControlInspection,
-    TargetedControlReservation,
+    AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
+    TargetedControlBinding, TargetedControlInspection, TargetedControlReservation,
 };
+use layer2_core::sandbox::Agent;
+use mongodb::bson::{doc, Document};
 use mongodb::error::{ErrorKind, WriteFailure};
+use mongodb::ClientSession;
 
-use super::{retry::CommandAdmissionRetries, ApplyError};
+use super::{reconcile_park, retry::CommandAdmissionRetries, ApplyError};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
     CommitOutcome, MongoSandboxStore,
@@ -16,13 +19,126 @@ mod fences;
 mod settlement;
 pub(in crate::store) use settlement::TurnInterruptPublication;
 
+pub(super) struct TurnCancelAuthority<'a> {
+    operation_key: &'a str,
+    runtime_generation: u64,
+}
+
+fn read_turn_cancel<'a>(
+    row: &'a Document,
+    control: &AdmittedAgentCommand,
+) -> Result<Option<(TargetedControlBinding, TurnCancelAuthority<'a>)>, CommandLedgerError> {
+    if !row.contains_key("turn_cancel") {
+        return Ok(None);
+    }
+    let binding = apply::binding(row)?.ok_or(CommandLedgerError::Corrupt)?;
+    let authority = apply::validate_cancel_receipt(row, control, &binding)?
+        .ok_or(CommandLedgerError::Corrupt)?;
+    Ok(Some((binding, authority)))
+}
+
+pub(super) fn cancel_for_reconciliation<'a>(
+    row: &'a Document,
+    control: &AdmittedAgentCommand,
+) -> Result<Option<(TargetedControlBinding, TurnCancelAuthority<'a>)>, CommandLedgerError> {
+    let cancel = read_turn_cancel(row, control)?;
+    if let Some((binding, authority)) = &cancel {
+        require_saved_outcome(row, control, binding, authority)?;
+    }
+    Ok(cancel)
+}
+
+fn require_saved_outcome(
+    row: &Document,
+    control: &AdmittedAgentCommand,
+    binding: &TargetedControlBinding,
+    authority: &TurnCancelAuthority<'_>,
+) -> Result<(), CommandLedgerError> {
+    if control.status != AgentResponseStatus::Completed {
+        return if row.contains_key("turn_cancel_outcome") {
+            Err(CommandLedgerError::Corrupt)
+        } else {
+            Ok(())
+        };
+    }
+    let Ok(outcome) = row.get_document("turn_cancel_outcome") else {
+        tracing::warn!(command_id = %binding.command_id, "Completed Stop Response requires cutoff repair");
+        return Err(CommandLedgerError::Corrupt);
+    };
+    let positive = |field| {
+        outcome
+            .get_i64(field)
+            .ok()
+            .and_then(|v| u64::try_from(v).ok())
+    };
+    if outcome.get_str("op_id").ok() != Some(authority.operation_key)
+        || positive("op_fence").is_none_or(|fence| fence == 0)
+        || positive("event_cursor").is_none_or(|seq| seq <= control.receipt.event_cursor)
+        || positive("turn_sequence") != Some(binding.turn_sequence)
+        || positive("runtime_generation") != Some(authority.runtime_generation)
+        || outcome
+            .get_str("at")
+            .ok()
+            .and_then(layer2_core::seconds_from_rfc3339)
+            .is_none()
+    {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    Ok(())
+}
+
+pub(super) async fn park_lost_cancel(
+    store: &MongoSandboxStore,
+    row: &Document,
+    control: &AdmittedAgentCommand,
+    agent: &Agent,
+    cancel: Option<&(TargetedControlBinding, TurnCancelAuthority<'_>)>,
+    session: &mut ClientSession,
+) -> Result<Option<reconcile_park::Block>, ApplyError> {
+    let Some((binding, authority)) = cancel else {
+        return Ok(None);
+    };
+    let reason = if agent.created_at != binding.agent_created_at
+        || !agent.status.is_live()
+        || agent.conversation.runtime_generation != Some(authority.runtime_generation)
+    {
+        reconcile_park::Reason::StopResponseRuntimeReplaced
+    } else if agent.conversation.active_turn != Some(binding.turn_sequence) {
+        reconcile_park::Reason::StopResponseTurnChanged
+    } else {
+        let response = store
+            .agent_commands
+            .find_one(doc! {"_id": binding.response_command_id.as_str()})
+            .session(&mut *session)
+            .await?
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let response = super::records::read(&response)?;
+        binding.validate_response(control, &response)?;
+        if response
+            .work
+            .dispatch
+            .as_ref()
+            .is_none_or(|dispatch| dispatch.runtime_generation != authority.runtime_generation)
+        {
+            return Err(CommandLedgerError::Corrupt.into());
+        }
+        if !response.status.is_terminal() {
+            return Ok(None);
+        }
+        reconcile_park::Reason::StopResponseSourceSettled
+    };
+    // Losing this exact target is irreversible. The control write serializes
+    // against cutoff publication and leaves the response, lane and budget alone.
+    reconcile_park::block(store, row, reason, None, None, session)
+        .await
+        .map(Some)
+}
+
 pub(super) async fn read_receipt(
     store: &MongoSandboxStore,
     scope: &str,
     key_sha256: &str,
 ) -> Result<Option<AdmittedTargetedControl>, CommandLedgerError> {
-    use mongodb::bson::doc;
-
     let Some(document) = store
         .agent_commands
         .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
@@ -34,7 +150,9 @@ pub(super) async fn read_receipt(
     let record = super::records::read(&document)?;
     let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
     binding.validate(&record)?;
-    apply::validate_cancel_receipt(&document, &record, &binding)?;
+    if let Some(authority) = apply::validate_cancel_receipt(&document, &record, &binding)? {
+        require_saved_outcome(&document, &record, &binding, &authority)?;
+    }
     Ok(Some(AdmittedTargetedControl { record, binding }))
 }
 

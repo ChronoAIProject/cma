@@ -37,7 +37,16 @@ pub(super) async fn apply(
         .as_ref()
         .map(|document| {
             let retained = request.replay(records::read(document)?, binding(document)?)?;
-            validate_cancel_receipt(document, &retained.record, &retained.binding)?;
+            if let Some(authority) =
+                validate_cancel_receipt(document, &retained.record, &retained.binding)?
+            {
+                super::require_saved_outcome(
+                    document,
+                    &retained.record,
+                    &retained.binding,
+                    &authority,
+                )?;
+            }
             Ok::<_, CommandLedgerError>(retained)
         })
         .transpose()?;
@@ -228,15 +237,16 @@ pub(super) fn binding(
         .transpose()
 }
 
-pub(super) fn validate_cancel_receipt(
-    document: &Document,
+pub(super) fn validate_cancel_receipt<'a>(
+    document: &'a Document,
     record: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
     binding: &TargetedControlBinding,
-) -> Result<(), CommandLedgerError> {
+) -> Result<Option<super::TurnCancelAuthority<'a>>, CommandLedgerError> {
     let Some(value) = document.get("turn_cancel") else {
         // The historical control receipt has the target binding only.
-        return Ok(());
+        return Ok(None);
     };
+    binding.validate(record)?;
     let cancel = value.as_document().ok_or(CommandLedgerError::Corrupt)?;
     let positive = |field| {
         cancel
@@ -266,5 +276,10 @@ pub(super) fn validate_cancel_receipt(
     {
         return Err(CommandLedgerError::Corrupt);
     }
-    Ok(())
+    Ok(Some(super::TurnCancelAuthority {
+        operation_key: cancel
+            .get_str("op_key")
+            .map_err(|_| CommandLedgerError::Corrupt)?,
+        runtime_generation: generation,
+    }))
 }

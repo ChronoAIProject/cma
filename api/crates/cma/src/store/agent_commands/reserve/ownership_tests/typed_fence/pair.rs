@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use layer2_core::sandbox::{
     AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
-    AgentOperationRecord, AgentStatus,
+    AgentOperationRecord, AgentStatus, TypedFailure,
 };
 pub(super) async fn prepare_pair(
     store: &MongoSandboxStore,
@@ -119,7 +119,7 @@ pub(super) async fn prepare_pair(
     request
 }
 
-pub(super) async fn confirm_operation_write(store: &MongoSandboxStore, current: Agent) -> Agent {
+async fn confirm_operation_write(store: &MongoSandboxStore, current: Agent) -> Agent {
     let at = layer2_core::now_rfc3339();
     let mut next = current.clone();
     let operation = next.conversation.operation.as_mut().unwrap();
@@ -151,7 +151,7 @@ pub(super) async fn confirm_operation_write(store: &MongoSandboxStore, current: 
     next
 }
 
-pub(super) async fn dispatch_interrupt(
+async fn dispatch_interrupt(
     store: &MongoSandboxStore,
     current: Agent,
     control: &AdmittedTargetedControl,
@@ -211,4 +211,267 @@ pub(super) async fn dispatch_interrupt(
         .await
         .unwrap();
     next
+}
+
+pub(super) async fn acknowledge_targeted_interrupt(
+    store: &MongoSandboxStore,
+) -> (Agent, AdmittedTargetedControl) {
+    use super::scenarios::{Kind, Request};
+    let (id, Request::Targeted(mut intent)) = Request::prepare(store, Kind::Targeted).await else {
+        unreachable!();
+    };
+    let current = store.get_agent(&id).await.unwrap().unwrap();
+    let current = confirm_operation_write(store, current).await;
+    intent.command.expected_agent_revision = current.revision;
+    intent.observed_agent_revision = current.revision;
+    let control = store.reserve_targeted_control(*intent).await.unwrap();
+    let dispatched = dispatch_interrupt(store, current, &control).await;
+    (confirm_operation_write(store, dispatched).await, control)
+}
+
+pub(super) async fn persist_predecessor_success(store: &MongoSandboxStore, id: &AgentCommandId) {
+    let filter = doc! {"_id": id.as_str()};
+    let original = store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    // The historical reconciliation path reproduces the predecessor's write
+    // from actual transport delivery evidence, without a cutoff event.
+    store
+        .agent_commands
+        .update_one(filter.clone(), doc! {"$unset": {"turn_cancel": ""}})
+        .await
+        .unwrap();
+    let premature = store.reconcile_command(id).await.unwrap();
+    assert_eq!(premature.status, AgentResponseStatus::Completed);
+    store
+        .agent_commands
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"turn_cancel": original.get("turn_cancel").unwrap()}},
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            store.reconcile_command(id).await,
+            Err(CommandLedgerError::Corrupt)
+        );
+        assert_eq!(
+            store
+                .read_control_receipt(&premature.scope(), &premature.key_sha256)
+                .await,
+            Err(CommandLedgerError::Corrupt)
+        );
+    }
+    assert!(!store
+        .agent_commands
+        .find_one(filter)
+        .await
+        .unwrap()
+        .unwrap()
+        .contains_key("turn_cancel_outcome"));
+}
+
+pub(super) async fn exercise_invalid_cancel_authority() {
+    let f = Fixture::new().await;
+    let (_, control) = acknowledge_targeted_interrupt(&f.store).await;
+    let id = &control.binding.command_id;
+    let filter = doc! {"_id": id.as_str()};
+    let original = f
+        .store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut wrong_generation = original.get_document("turn_cancel").unwrap().clone();
+    wrong_generation.insert("runtime_generation", 2_i64);
+    for bad in [
+        mongodb::bson::Bson::Null,
+        doc! {}.into(),
+        wrong_generation.into(),
+    ] {
+        f.store
+            .agent_commands
+            .update_one(filter.clone(), doc! {"$set": {"turn_cancel": bad}})
+            .await
+            .unwrap();
+        let saved = f
+            .store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            f.store.reconcile_command(id).await,
+            Err(CommandLedgerError::Corrupt)
+        );
+        assert_eq!(
+            f.store
+                .agent_commands
+                .find_one(filter.clone())
+                .await
+                .unwrap(),
+            saved
+        );
+    }
+    f.cleanup().await;
+}
+
+async fn finish_naturally(store: &MongoSandboxStore, prior: &Agent, failed: bool) {
+    let turn_sequence = prior.conversation.active_turn.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let mut next = prior.clone();
+    next.transition(AgentStatus::Ready, at.clone(), None)
+        .unwrap();
+    next.conversation.active_turn = None;
+    next.conversation.operation = None;
+    next.conversation.last_seq += 2;
+    let end = if failed {
+        AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure: TypedFailure {
+                class: "fixture_failure".into(),
+                detail: "Turn failed".into(),
+            },
+        }
+    } else {
+        AgentLogKind::TurnCompleted { turn_sequence }
+    };
+    store
+        .commit_agent_conversation(AgentConversationMutation {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: None,
+            expected_agent_revision: prior.revision,
+            expected_last_seq: prior.conversation.last_seq,
+            runtime_generation: prior.conversation.runtime_generation.unwrap(),
+            agent: next,
+            appended_at: at,
+            agent_logs: vec![
+                end,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Working,
+                    to: AgentStatus::Ready,
+                },
+            ],
+        })
+        .await
+        .unwrap();
+}
+
+pub(super) async fn exercise_lost_interrupt_target() {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    enum Target {
+        Completed,
+        Failed,
+        Replaced,
+        SettledSource,
+    }
+    for target in [
+        Target::Completed,
+        Target::Failed,
+        Target::Replaced,
+        Target::SettledSource,
+    ] {
+        let f = Fixture::new().await;
+        let (prior, control) = acknowledge_targeted_interrupt(&f.store).await;
+        let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
+        let agent_filter = doc! {"_id": prior.id.as_str()};
+        let budget_filter =
+            doc! {"_id": crate::store::budget::turn_key(&prior, control.binding.turn_sequence)};
+        let reason = match target {
+            Target::Completed | Target::Failed => {
+                let failed = matches!(target, Target::Failed);
+                finish_naturally(&f.store, &prior, failed).await;
+                let source = f
+                    .store
+                    .reconcile_command(&control.binding.response_command_id)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    source.status,
+                    if failed {
+                        AgentResponseStatus::Failed
+                    } else {
+                        AgentResponseStatus::Completed
+                    }
+                );
+                "stop_response_turn_changed"
+            }
+            Target::Replaced => {
+                let mut replacement = prior.clone();
+                replacement.revision += 1;
+                replacement.conversation.runtime_generation = Some(2);
+                replacement.conversation.operation = None;
+                f.store
+                    .agents
+                    .replace_one(
+                        agent_filter.clone(),
+                        crate::store::agents::agent_document(&replacement).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                "stop_response_runtime_replaced"
+            }
+            Target::SettledSource => {
+                f.store
+                    .agent_commands
+                    .update_one(
+                        source_filter.clone(),
+                        doc! {"$set": {"status": "completed", "record.status": "completed"}},
+                    )
+                    .await
+                    .unwrap();
+                "stop_response_source_settled"
+            }
+        };
+        let snapshot = async || {
+            [
+                f.store
+                    .agent_commands
+                    .find_one(source_filter.clone())
+                    .await
+                    .unwrap(),
+                f.store
+                    .agent_command_orders
+                    .find_one(agent_filter.clone())
+                    .await
+                    .unwrap(),
+                f.store
+                    .model_budget
+                    .find_one(budget_filter.clone())
+                    .await
+                    .unwrap(),
+            ]
+        };
+        let before = snapshot().await;
+        let id = &control.binding.command_id;
+        let pending = f.store.get_command(id).await.unwrap().unwrap();
+        assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
+        let filter = doc! {"_id": id.as_str()};
+        let parked = f
+            .store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = parked.get_document(FIELD).unwrap();
+        assert_eq!(marker.get_str("reason").unwrap(), reason);
+        assert!(marker.get_bool("parked").unwrap());
+        assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
+        assert_eq!(
+            f.store.agent_commands.find_one(filter).await.unwrap(),
+            Some(parked)
+        );
+        assert_eq!(snapshot().await, before);
+        f.cleanup().await;
+    }
 }

@@ -31,6 +31,9 @@ pub(crate) enum Reason {
     EvidenceCapacity,
     MissingEvidence,
     InvalidEvidence,
+    StopResponseRuntimeReplaced,
+    StopResponseTurnChanged,
+    StopResponseSourceSettled,
     ContinuationRead,
     ContinuationFold,
 }
@@ -51,6 +54,9 @@ impl Reason {
             Self::EvidenceCapacity => "evidence_capacity",
             Self::MissingEvidence => "missing_evidence",
             Self::InvalidEvidence => "invalid_evidence",
+            Self::StopResponseRuntimeReplaced => "stop_response_runtime_replaced",
+            Self::StopResponseTurnChanged => "stop_response_turn_changed",
+            Self::StopResponseSourceSettled => "stop_response_source_settled",
             Self::ContinuationRead => "continuation_read",
             Self::ContinuationFold => "continuation_fold",
         }
@@ -59,7 +65,12 @@ impl Reason {
     pub(crate) const fn parked(self) -> bool {
         matches!(
             self,
-            Self::InvalidLane | Self::InvalidFold | Self::InvalidEvidence
+            Self::InvalidLane
+                | Self::InvalidFold
+                | Self::InvalidEvidence
+                | Self::StopResponseRuntimeReplaced
+                | Self::StopResponseTurnChanged
+                | Self::StopResponseSourceSettled
         )
     }
 }
