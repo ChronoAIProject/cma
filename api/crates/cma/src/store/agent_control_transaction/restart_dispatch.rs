@@ -12,6 +12,8 @@ use crate::store::{
     sandbox_mongo::record_bson,
     work_publication::FenceError,
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
@@ -175,11 +177,12 @@ async fn apply(
             FenceError::Driver(error) => DispatchError::Driver(error),
         })?;
 
-    let marker = format!(
-        "{}:dispatch:{}",
-        work.acceptance.operation_id,
-        uuid::Uuid::new_v4().simple()
-    );
+    let marker = DeterministicKeyTree::new(
+        current.agent.id.as_str(),
+        &work.acceptance.operation_id,
+        lease.fence,
+    )
+    .supervisor_operation_key("restart_dispatch");
     if let Some(dispatched) = work.dispatched_open {
         if dispatched != request.open
             || scope
@@ -187,7 +190,7 @@ async fn apply(
                     &store.agents,
                     doc! {
                         "_id": current.agent.id.as_str(),
-                        "$expr": live_lease_expression(),
+                        "$expr": live_restart_expression(),
                     },
                 )
                 .await
@@ -198,7 +201,7 @@ async fn apply(
         }
         let session = scope.release();
         fence_dispatch_owner(store, &current.agent, session).await?;
-        fence_restart_lineage(store, &current, &marker, session)
+        fence_restart_lineage(store, &current, marker.as_str(), session)
             .await
             .map_err(lineage_error)?;
         return Ok((current.agent, None, false));
@@ -249,7 +252,7 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
         DISPATCH_FIELD: {"$exists": false},
-        "$expr": live_lease_expression(),
+        "$expr": live_restart_expression(),
     };
     let publication = if crate::store::agent_log_segments::read_format(&current.row)?.is_some() {
         let identity = PublicationIdentity {
@@ -288,7 +291,7 @@ async fn apply(
     };
     let session = scope.release();
     fence_dispatch_owner(store, &current.agent, session).await?;
-    fence_restart_lineage(store, &current, &marker, session)
+    fence_restart_lineage(store, &current, marker.as_str(), session)
         .await
         .map_err(lineage_error)?;
     Ok((next, publication, true))
@@ -321,6 +324,24 @@ pub(in crate::store) fn live_lease_expression() -> Document {
         }},
         "$$NOW",
     ]}
+}
+
+pub(in crate::store) fn live_restart_expression() -> Document {
+    let budget = MajorOpKind::RestartAgent.hard_deadline().as_secs() as i64;
+    // Use the stored admission time so a renewed worker lease cannot extend
+    // the Open deadline. This expression also runs on the Ready write.
+    doc! {"$and": [live_lease_expression(), {"$gt": [
+        {"$dateAdd": {
+            "startDate": {"$dateFromString": {
+                "dateString": "$control_restart_active_v1.accepted_at",
+                "onError": Bson::Null,
+                "onNull": Bson::Null,
+            }},
+            "unit": "second",
+            "amount": budget,
+        }},
+        "$$NOW",
+    ]}]}
 }
 
 pub(in crate::store) fn read_work(

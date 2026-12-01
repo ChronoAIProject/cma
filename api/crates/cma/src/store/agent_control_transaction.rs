@@ -32,7 +32,7 @@ pub(super) mod restart_teardown;
 mod segmented;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
-    live_lease_expression as restart_live_lease_expression, load_restart_connection,
+    live_restart_expression as restart_live_lease_expression, load_restart_connection,
     load_restart_work, prepare_restart_dispatch,
 };
 
