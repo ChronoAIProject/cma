@@ -204,11 +204,11 @@ pub(in crate::store) async fn retirement_allows_removal(
     if parent.status != SandboxStatus::Retired || parent.archive_pending()? {
         return Ok(false);
     }
-    let deadline = parent.row.get_str("purge_after").map_err(corrupt)?;
-    let record = parent.row.get_document("record").map_err(corrupt)?;
-    if record.get_str("purge_after").map_err(corrupt)? != deadline {
-        return Err(corrupt("retirement deadline projections disagree"));
-    }
+    let sandbox = read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
+    let deadline = sandbox
+        .purge_after
+        .as_deref()
+        .ok_or_else(|| corrupt("retirement deadline is missing"))?;
     let deadline = DateTime::parse_rfc3339_str(deadline).map_err(corrupt)?;
     if let Some(now) = retention_now {
         let now = DateTime::parse_rfc3339_str(now).map_err(corrupt)?;

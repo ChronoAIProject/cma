@@ -517,6 +517,7 @@ mod b5_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retired_and_erasure_require_settled_debts_and_physical_finality() {
         use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+        use layer2_core::sandbox::store::SandboxStoreError;
         let (database, store) = mongo().await;
         let fixture = Fixture::new().await;
         let parent = fixture.harness.create().await;
@@ -658,12 +659,34 @@ mod b5_mongo_contracts {
             &slot_release
         );
         assert!(store.check_retirement_removal(&target, None).await.unwrap());
+        let deadline = row.get_str("purge_after").unwrap();
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "retired_at": "1970-01-01T00:00:00Z" } },
+            )
+            .await
+            .unwrap();
+        for retention_now in [None, Some(deadline)] {
+            assert!(matches!(
+                store.check_retirement_removal(&target, retention_now).await,
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+        }
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "retired_at": row.get_str("retired_at").unwrap() } },
+            )
+            .await
+            .unwrap();
+        assert!(store.check_retirement_removal(&target, None).await.unwrap());
         assert!(!store
             .check_retirement_removal(&target, Some("1970-01-01T00:00:00Z"))
             .await
             .unwrap());
         assert!(store
-            .check_retirement_removal(&target, Some(row.get_str("purge_after").unwrap()))
+            .check_retirement_removal(&target, Some(deadline))
             .await
             .unwrap());
         for (instant, allowed) in [
