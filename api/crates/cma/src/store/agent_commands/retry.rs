@@ -403,12 +403,9 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     );
     let mut pending = Vec::new();
     for key in ["first", "second"] {
-        pending.push(record(
-            store
-                .reserve_command(request(&agent, &parent, key))
-                .await
-                .unwrap(),
-        ));
+        let mut wake = request(&agent, &parent, key);
+        wake.queue_capacity = 8;
+        pending.push(record(store.reserve_command(wake).await.unwrap()));
     }
     let pause = ActiveOpLease::successor(
         None,
