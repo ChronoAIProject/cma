@@ -213,6 +213,8 @@ mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
 mod sandbox_mongo;
 #[cfg(test)]
+mod sandbox_mongo_command_store_contract;
+#[cfg(test)]
 mod sandbox_mongo_integration_tests;
 mod snapshot_collection;
 #[cfg(test)]
