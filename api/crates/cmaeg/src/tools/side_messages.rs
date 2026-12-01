@@ -115,7 +115,9 @@ impl ToolsState {
             caller,
             authority,
         );
-        let receipt = delivery.send(&channel, &event, &message, &gate).await;
+        let receipt = delivery
+            .send(&channel, &event, &message, &gate, claim.id())
+            .await;
         store.finish(claim, &receipt).await?;
         Ok(receipt)
     }

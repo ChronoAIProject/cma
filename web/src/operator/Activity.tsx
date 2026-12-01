@@ -1,35 +1,33 @@
 import { Picker } from '../ui/Picker';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { ActivityAction, ActivityChannel, ActivityResult, ActivitySummary } from '@cma/client';
-import { Badge } from '../ui/Badge';
+import {
+  ApiError,
+  type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
+  type ActivitySummary,
+} from '@cma/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Table, TableCell } from '../ui/Table';
 import { IconSearchOutline16 } from '../ui/icons';
-import type { StatusTone } from '../vocabulary/status';
+import { ActivityResultCell, OUTCOMES } from './activityResult';
 import type { OperatorClient } from './client';
 import { FailureNotice, RecordControls, Timestamp, stateWord, useRecords } from './records';
 
+const ENTRY_CHANNEL_LABEL = 'Entry channel';
+const REQUEST_RESULT_LABEL = 'Request result';
+
 const COLUMNS = [
-  { header: 'Time (SGT)' },
+  { header: 'Event time (SGT)' },
   { header: 'Actor' },
-  { header: 'Channel' },
+  { header: ENTRY_CHANNEL_LABEL },
   { header: 'Action' },
   { header: 'Target' },
-  { header: 'Outcome' },
+  { header: REQUEST_RESULT_LABEL },
   { header: 'Code' },
   { header: 'Request ID' },
 ];
-
-// A refusal is the platform declining as designed; a failure is something broken.
-const OUTCOMES = {
-  succeeded: { label: 'Succeeded', tone: 'neutral' },
-  refused: { label: 'Refused', tone: 'warning' },
-  failed: { label: 'Failed', tone: 'error' },
-} as const satisfies Record<
-  ActivitySummary['outcome']['status'],
-  { readonly label: string; readonly tone: StatusTone }
->;
 
 const CHANNELS: Record<ActivityChannel, string> = {
   web: 'Web',
@@ -99,7 +97,7 @@ function activityDateRangeError(from: string, before: string): string | undefine
 function activityHasFilters(filters: ActivityFilters): boolean {
   return Boolean(
     filters.actor ||
-    filters.action ||
+    (filters.action && filters.action !== 'audit') ||
     filters.channel ||
     filters.result ||
     filters.from ||
@@ -124,7 +122,7 @@ function activityStatusMessage({
   if (count === 0) {
     const emptyLead = filtered
       ? 'No activity records match these filters.'
-      : 'No activity records found.';
+      : 'No activity records to show in the retained history.';
     return `${emptyLead} Page ${String(pageNumber)} · 0 records · ${pageTail}.`;
   }
   const noun = count === 1 ? 'activity record' : 'activity records';
@@ -157,6 +155,13 @@ export function Activity({
   const [reply, setReply] = useState<{ text: string; options?: readonly ActorOption[] }>();
   const [selection, setSelection] = useState<ActorOption>();
   const [recent, setRecent] = useState<readonly ActorOption[]>([]);
+  const clearActorData = useCallback(() => {
+    setActor('');
+    setSearch('');
+    setReply(undefined);
+    setSelection(undefined);
+    setRecent([]);
+  }, []);
   const rangeErrorId = useId();
   const fromInput = useRef<HTMLInputElement>(null);
   const rangeError = activityDateRangeError(from, before);
@@ -214,6 +219,10 @@ export function Activity({
     <section aria-label="Operator activity">
       <h2>Activity</h2>
       <p>Newest recorded first.</p>
+      <p>
+        Actor identifies who made the request. The target may belong to a different owner. The entry
+        channel shows how the request reached CMA.
+      </p>
       <form
         className="operator-filters"
         noValidate
@@ -276,9 +285,9 @@ export function Activity({
           />
         </label>
         <label className="operator-field">
-          <span>Channel</span>
+          <span>{ENTRY_CHANNEL_LABEL}</span>
           <Picker
-            label="Activity channel"
+            label={ENTRY_CHANNEL_LABEL}
             value={channel}
             onChange={(choice) => setChannel(choice as ActivityChannel | '')}
             options={[
@@ -288,9 +297,9 @@ export function Activity({
           />
         </label>
         <label className="operator-field">
-          <span>Result</span>
+          <span>{REQUEST_RESULT_LABEL}</span>
           <Picker
-            label="Activity result"
+            label={REQUEST_RESULT_LABEL}
             value={outcome}
             onChange={(choice) => setOutcome(choice as ActivityResult | '')}
             options={[
@@ -329,46 +338,63 @@ export function Activity({
           </p>
         )}
       </form>
+      {filters.action === 'audit' ? (
+        <p>Audit events hides successful reads. Choose All actions to include them.</p>
+      ) : null}
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {resultStatus}
       </p>
-      <ActivitySummarys
+      <ActivityRecords
         key={filterKey}
         client={client}
         filters={filters}
         onItemsLoaded={rememberActors}
+        onAccessDenied={clearActorData}
         onStatusChange={setResultStatus}
       />
     </section>
   );
 }
 
-function ActivitySummarys({
+function ActivityRecords({
   client,
   filters,
   onItemsLoaded,
+  onAccessDenied,
   onStatusChange,
 }: {
   readonly client: OperatorClient;
   readonly filters: ActivityFilters;
   readonly onItemsLoaded: (items: readonly ActivitySummary[]) => void;
+  readonly onAccessDenied: () => void;
   readonly onStatusChange: (status: string) => void;
 }) {
   const load = useCallback(
     (cursor: string | undefined, signal: AbortSignal) =>
-      client.admin.listActivitySummary({
-        cursor,
-        signal,
-        limit: 50,
-        actor: filters.actor || undefined,
-        action: filters.action === 'audit' ? undefined : filters.action || undefined,
-        channel: filters.channel || undefined,
-        result: filters.result || undefined,
-        recordedFrom: singaporeTime(filters.from),
-        recordedBefore: singaporeTime(filters.before),
-        excludeSuccessfulReads: filters.action === 'audit' || undefined,
-      }),
-    [client, filters],
+      client.admin
+        .listActivitySummary({
+          cursor,
+          signal,
+          limit: 50,
+          actor: filters.actor || undefined,
+          action: filters.action === 'audit' ? undefined : filters.action || undefined,
+          channel: filters.channel || undefined,
+          result: filters.result || undefined,
+          recordedFrom: singaporeTime(filters.from),
+          recordedBefore: singaporeTime(filters.before),
+          excludeSuccessfulReads: filters.action === 'audit' || undefined,
+        })
+        .catch((error: unknown) => {
+          if (
+            !signal.aborted &&
+            error instanceof ApiError &&
+            (error.status === 401 || error.status === 403)
+          ) {
+            onAccessDenied();
+          }
+          throw error;
+        }),
+    [client, filters, onAccessDenied],
   );
   const records = useRecords(load, { retainOnError: false });
   useEffect(() => {
@@ -411,7 +437,13 @@ function ActivitySummarys({
         columns={COLUMNS}
         loading={records.loading}
         loadingLabel={records.page === undefined ? 'Loading records' : 'Refreshing records'}
-        empty={records.page === undefined ? undefined : 'No records match these filters.'}
+        empty={
+          records.page === undefined
+            ? undefined
+            : activityHasFilters(filters)
+              ? 'No records match these filters.'
+              : 'No records to show in the retained history.'
+        }
       >
         {/* The API cursor orders each page by recorded time, then record ID. */}
         {records.page?.items.map((row) => (
@@ -441,11 +473,7 @@ function ActivitySummarys({
               )}
             </TableCell>
             <TableCell>
-              <Badge tone={OUTCOMES[row.outcome.status].tone}>
-                {'code' in row.outcome && row.outcome.code === 'outcome_unconfirmed'
-                  ? 'Outcome unconfirmed'
-                  : OUTCOMES[row.outcome.status].label}
-              </Badge>
+              <ActivityResultCell row={row} />
             </TableCell>
             <TableCell mono>{'code' in row.outcome ? row.outcome.code : row.http_status}</TableCell>
             <TableCell mono>{row.request_id ?? 'Unknown'}</TableCell>

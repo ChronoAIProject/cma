@@ -249,6 +249,9 @@
 .usage-metric-detail > h2 {
   overflow-wrap: anywhere;
 }
+.usage-receipt {
+  overflow-wrap: anywhere;
+}
 .usage-detail-identity {
   display: grid;
   gap: 8px;
