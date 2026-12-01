@@ -334,6 +334,27 @@ impl MongoSandboxStore {
             "op_create_prepared_result",
             mongodb::bson::serialize_to_document(&completed.resources).map_err(create_corrupt)?,
         );
+        let runtime = parent.runtime.as_ref().ok_or_else(conflict)?;
+        let generation = agent.conversation.runtime_generation.ok_or_else(conflict)?;
+        if generation == 0 || runtime.provision_generation != Some(generation) {
+            return Err(conflict());
+        }
+        let boot_id = runtime.boot_id.as_deref().ok_or_else(conflict)?;
+        let signed = |value: u64| i64::try_from(value).map_err(|_| conflict());
+        agent_fields.insert(
+            "runtime_attachment",
+            doc! {
+                "version": 1_i64,
+                "runtime_id": &runtime.runtime_id,
+                "provision_generation": signed(generation)?,
+                "boot_id": boot_id,
+                "rt_op_id": &provider.rt_op_id,
+                "authority_fence": signed(completed.resources.authority_fence)?,
+                "conversation_id": conversation,
+                "conversation_generation": signed(generation)?,
+                "stream_id": provider.output_stream_id.to_string(),
+            },
+        );
         for (collection, row, fence, status, fields) in [
             (
                 &self.workspaces,

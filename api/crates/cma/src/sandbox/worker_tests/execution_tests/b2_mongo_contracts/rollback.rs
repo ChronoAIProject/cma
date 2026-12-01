@@ -4,6 +4,29 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::sandbox::worker::native_create::provider_failure;
 
+pub(super) fn assert_prepared_attachment(
+    agent: &Document,
+    parent: &Sandbox,
+    result: &layer3_adapter::wire::v4::PrepareAgentResourcesResponse,
+) {
+    let runtime = parent.runtime.as_ref().unwrap();
+    let generation = i64::try_from(runtime.provision_generation.unwrap()).unwrap();
+    assert_eq!(
+        agent.get_document("runtime_attachment").unwrap(),
+        &doc! {
+            "version": 1_i64,
+            "runtime_id": &runtime.runtime_id,
+            "provision_generation": generation,
+            "boot_id": runtime.boot_id.as_deref().unwrap(),
+            "rt_op_id": &result.receipt.rt_op_id,
+            "authority_fence": i64::try_from(result.authority_fence).unwrap(),
+            "conversation_id": result.receipt.conversation_id.as_str(),
+            "conversation_generation": generation,
+            "stream_id": result.receipt.output_stream_id.to_string(),
+        }
+    );
+}
+
 pub(super) async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
     let (store, database) = create_store().await;
     let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;

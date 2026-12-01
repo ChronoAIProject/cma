@@ -260,6 +260,9 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             .unwrap()
             .unwrap();
         assert_eq!(document.get_str("status").unwrap(), ready);
+        if collection == "agents" {
+            rollback::assert_prepared_attachment(&document, &parent, &result().resources);
+        }
     }
     let command = commands
         .find_one(command_filter.clone())
