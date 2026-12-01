@@ -1,6 +1,195 @@
 use super::*;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c5_delete_active_and_paused_unbind_once() {
+    use super::boundaries::{
+        assert_active_delete_finality, assert_delete_route_debt, assert_paused_tombstones,
+        reject_wrong_delete_authority, seed_delete_route, seed_paused_delete_parent,
+    };
+    use super::observations::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::store::AgentStopRequest;
+    use mongodb::bson::Document;
+
+    for paused in [false, true] {
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let agent = harness.admit("delete-target", Vec::new()).await;
+        let sibling = harness.admit("delete-sibling", Vec::new()).await;
+        for id in [&agent.id, &sibling.id] {
+            assert_eq!(
+                fixture.run(&fixture.candidate(id).await).await,
+                ScheduleOutcome::Completed
+            );
+            assert_eq!(harness.stored(id).await.status, AgentStatus::Ready);
+        }
+        let ready = harness.stored(&agent.id).await;
+        let sibling = harness.stored(&sibling.id).await;
+        seed_delete_route(&fixture, &ready, "target").await;
+        seed_delete_route(&fixture, &sibling, "sibling").await;
+        let home = if paused {
+            Some(seed_paused_delete_parent(&fixture, &ready).await)
+        } else {
+            harness
+                .store
+                .schedule_agent_stop(AgentStopRequest {
+                    target: AgentControlTarget::from(&ready),
+                    reason: AgentStopReason::Owner,
+                    requested_at: layer2_core::now_rfc3339(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                fixture.run(&fixture.candidate(&agent.id).await).await,
+                ScheduleOutcome::Completed
+            );
+            assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
+            None
+        };
+        let current = harness.stored(&agent.id).await;
+        let request = AgentDeleteRequest {
+            target: AgentControlTarget::from(&current),
+            requested_at: layer2_core::now_rfc3339(),
+        };
+        let requests_before = harness.backend.requests().await.len();
+        let accepted = harness
+            .store
+            .schedule_agent_delete(request.clone())
+            .await
+            .unwrap();
+        let debts = fixture.database.collection::<Document>("outbox_debts");
+        let filter = doc! {"kind": "channel_unbind", "resource_kind": "agent"};
+        let debt = debts.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_delete_route_debt(harness.store.as_ref(), &agent, &debt).await;
+        if let Some(home) = home {
+            assert_eq!(accepted.agent().status, AgentStatus::Deleted);
+            assert_eq!(harness.backend.requests().await.len(), requests_before);
+            assert_paused_tombstones(&fixture, &agent, &home).await;
+        } else {
+            assert_eq!(accepted.agent().status, AgentStatus::Deleting);
+            reject_wrong_delete_authority(&fixture, accepted.agent()).await;
+            assert_eq!(
+                fixture.run(&fixture.candidate(&agent.id).await).await,
+                ScheduleOutcome::Completed
+            );
+            assert_active_delete_finality(&fixture, &agent, &sibling).await;
+        }
+        let deleted = harness.stored(&agent.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert_eq!(
+            deleted.conversation.conversation_id,
+            ready.conversation.conversation_id
+        );
+        assert_eq!(
+            harness
+                .store
+                .get_worktree(&agent.worktree_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorktreeStatus::Removed
+        );
+        assert_eq!(harness.stored(&sibling.id).await, sibling);
+        assert_eq!(
+            harness
+                .store
+                .schedule_agent_delete(request)
+                .await
+                .unwrap()
+                .agent(),
+            &deleted
+        );
+        assert_eq!(debts.count_documents(filter.clone()).await.unwrap(), 1);
+        assert_eq!(debts.find_one(filter).await.unwrap(), Some(debt));
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c5b_delete_during_starting_fences_late_open() {
+    use super::observations::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+    use mongodb::bson::Document;
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    configure_funding(&fixture.database, &harness.workspace.owner).await;
+    let agent = harness
+        .admit_with_first_message("delete-during-open", Vec::new(), Some("first prompt"))
+        .await;
+    let startup_lease = fixture.lease(&agent.id).await;
+    let open_key = startup_lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (opened, release) = harness
+        .backend
+        .pause_open_agent_complete_reply(&harness.runtime, open_key.as_str());
+    let candidate = fixture.candidate(&agent.id).await;
+    let opening = fixture.run(&candidate);
+    tokio::pin!(opening);
+    let commands = fixture.database.collection::<Document>("agent_commands");
+    let command_filter = doc! {"agent_id": agent.id.as_str()};
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            result = opened => result.expect("the receiver must open the slot before replying"),
+            result = &mut opening => panic!("startup finished before the reply was held: {result:?}"),
+        };
+        let starting = harness.stored(&agent.id).await;
+        assert_eq!(starting.status, AgentStatus::Starting);
+        assert!(starting.conversation.conversation_id.is_none());
+        assert_eq!(
+            commands.find_one(command_filter.clone()).await.unwrap().unwrap().get_str("status"),
+            Ok("pending_startup"),
+        );
+        assert_eq!(harness.backend.snapshot(&harness.runtime).await.unwrap().agents.len(), 1);
+
+        let request = AgentDeleteRequest {
+            target: AgentControlTarget::from(&starting),
+            requested_at: layer2_core::now_rfc3339(),
+        };
+        let accepted = harness.store.schedule_agent_delete(request.clone()).await.unwrap();
+        assert_eq!(accepted.agent().status, AgentStatus::Deleting);
+        let delete_lease = fixture.lease(&agent.id).await;
+        assert!(delete_lease.op_fence > startup_lease.op_fence);
+        let interrupted = commands.find_one(command_filter.clone()).await.unwrap().unwrap();
+        assert_eq!(interrupted.get_str("status"), Ok("interrupted"));
+        let cutoff = interrupted.get_document("interruption").unwrap();
+        assert_eq!(cutoff.get_str("op_id"), Ok(delete_lease.op_id.as_str()));
+        assert_eq!(cutoff.get_i64("op_fence"), Ok(i64::try_from(delete_lease.op_fence).unwrap()));
+        assert_eq!(cutoff.get_i64("event_cursor"), Ok(i64::try_from(accepted.agent().conversation.last_seq).unwrap()));
+        let delete_candidate = fixture.candidate(&agent.id).await;
+        assert_eq!(fixture.run(&delete_candidate).await, ScheduleOutcome::Completed);
+        let deleted = harness.stored(&agent.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert!(fixture.row(&agent.id).await.contains_key("agent_delete_finality"));
+
+        release.send(()).expect("the opened reply must still be held");
+        assert_eq!(opening.await, ScheduleOutcome::Idle);
+        assert_eq!(harness.stored(&agent.id).await, deleted);
+        assert!(deleted.conversation.conversation_id.is_none());
+        assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
+        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert!(snapshot.agents.is_empty());
+        assert!(snapshot.worktrees.is_empty());
+        assert_eq!(
+            harness.store.get_worktree(&agent.worktree_id).await.unwrap().unwrap().status,
+            WorktreeStatus::Removed,
+        );
+        let replay = harness.store.schedule_agent_delete(request).await.unwrap();
+        assert_eq!(replay.agent(), &deleted);
+        assert_eq!(commands.count_documents(command_filter.clone()).await.unwrap(), 1);
+        assert_eq!(commands.find_one(command_filter).await.unwrap(), Some(interrupted));
+    })
+    .await
+    .expect("Delete must settle while the Open reply is held");
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI disposable replica set; run serially"]
 async fn direct_durable_admission_matrix() {
     for deleting in [false, true] {
