@@ -145,12 +145,13 @@ pub(in crate::store) async fn startup_ready_proof(
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
+    assert_ne!(claim.workspace.name, claim.workspace.id.as_str());
     let payload = OpenAgentCompletePayload {
         rt_op_id: effect_key.to_string(),
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claim.workspace.id.to_string(),
+                workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             },
             base: claim.workspace.resolved_commit.clone().unwrap(),
@@ -164,9 +165,18 @@ pub(in crate::store) async fn startup_ready_proof(
             env: Default::default(),
         },
     };
-    store.agents.update_one(doc! {"_id": claim.agent.id.as_str()},
-        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}})
-        .await.unwrap();
+    let provenance = super::persistence::startup_open_provenance(claim).unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": claim.agent.id.as_str()},
+            doc! {"$set": {
+                "startup_open_payload": record_bson(&payload).unwrap(),
+                "startup_open_provenance": record_bson(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     layer2_core::sandbox::store::AgentStartupReady {
         agent_id: claim.agent.id.clone(),
         effect_key: effect_key.to_string(),
@@ -259,6 +269,44 @@ pub(super) async fn assert_startup_ready_refusals(
             .await
             .unwrap();
     }
+    let filter = doc! {"_id": claim.agent.id.as_str()};
+    let before = store
+        .agents
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    for update in [
+        doc! {"$unset": {"startup_open_provenance": ""}},
+        doc! {"$set": {"startup_open_provenance.runtime.boot_id": "b".repeat(32)}},
+        doc! {"$set": {"startup_open_provenance.workspace_id": "wrong-workspace"}},
+        doc! {"$set": {"startup_open_payload.resources.worktree.workspace": claim.workspace.id.as_str()}},
+    ] {
+        store
+            .agents
+            .update_one(filter.clone(), update)
+            .await
+            .unwrap();
+        let malformed = startup_pause_rows(store, claim).await;
+        let mut exact_digest = proof.clone();
+        let row = malformed.0[4].as_ref().unwrap();
+        let payload: layer3_adapter::wire::v4::OpenAgentCompletePayload =
+            mongodb::bson::deserialize_from_bson(row["startup_open_payload"].clone()).unwrap();
+        exact_digest.open_request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
+        assert_eq!(
+            store
+                .publish_startup_ready(claim, &exact_digest, at)
+                .await
+                .unwrap(),
+            Superseded
+        );
+        assert_eq!(startup_pause_rows(store, claim).await, malformed);
+        store
+            .agents
+            .replace_one(filter.clone(), &before)
+            .await
+            .unwrap();
+    }
     let renewed = store
         .startup_custody(claim, Some(&claim.lease))
         .await
@@ -267,7 +315,6 @@ pub(super) async fn assert_startup_ready_refusals(
     assert!(renewed.lease_until_ms >= claim.lease.lease_until_ms);
     assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
 }
-
 pub(super) async fn assert_malformed_startup_release(
     store: &MongoSandboxStore,
     claim: &layer2_core::sandbox::store::AgentStartupClaim,
@@ -275,6 +322,7 @@ pub(super) async fn assert_malformed_startup_release(
     at: &str,
 ) {
     use layer2_core::sandbox::store::AgentStartupPublication::Unresolved;
+    assert_ready_attachment_replay(store, claim, proof, at).await;
     let id = &claim.first_command.as_ref().unwrap().envelope.command_id;
     let filter = doc! {"_id": id.as_str()};
     let original = store
@@ -305,4 +353,147 @@ pub(super) async fn assert_malformed_startup_release(
             .await
             .unwrap();
     }
+}
+
+async fn assert_ready_attachment_replay(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
+    at: &str,
+) {
+    use layer2_core::sandbox::store::AgentStartupPublication::{Replayed, Unresolved};
+    let filter = doc! {"_id": claim.agent.id.as_str()};
+    let ready = store
+        .agents
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let provenance = super::persistence::startup_open_provenance(claim).unwrap();
+    assert_eq!(
+        ready
+            .get_document("startup_ready_receipt")
+            .unwrap()
+            .get("open_provenance"),
+        Some(&record_bson(&provenance).unwrap())
+    );
+    assert_eq!(
+        ready
+            .get_document("runtime_attachment")
+            .unwrap()
+            .get("stream_id"),
+        Some(&Bson::Null)
+    );
+    assert!(!ready.contains_key("startup_open_payload"));
+    assert!(!ready.contains_key("startup_open_provenance"));
+    for update in [
+        doc! {"$unset": {"startup_ready_receipt.open_provenance": ""}},
+        doc! {"$set": {"startup_ready_receipt.open_provenance.originating_fence": 52_i64}},
+        doc! {"$unset": {"runtime_attachment": ""}},
+        doc! {"$set": {"runtime_attachment.conversation_generation": 52_i64}},
+    ] {
+        store
+            .agents
+            .update_one(filter.clone(), update)
+            .await
+            .unwrap();
+        let malformed = startup_pause_rows(store, claim).await;
+        assert_eq!(
+            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            Unresolved
+        );
+        assert_eq!(startup_pause_rows(store, claim).await, malformed);
+        store
+            .agents
+            .replace_one(filter.clone(), &ready)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.publish_startup_ready(claim, proof, at).await.unwrap(),
+        Replayed
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn segmented_startup_lost_reply_requires_runtime_attachment_and_open_origin() {
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use crate::store::agent_log_segments::{publication, schema, writer_gate};
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::AgentLogPublicationIdentity;
+    use layer2_core::sandbox::AgentLogKind;
+    let (client, name, store, admission, _) = c3b_startup_fixture("segmented_attachment").await;
+    let store = store.with_segment_adoption_enabled(true);
+    let database = client.database(&name);
+    schema::migrate(&database).await.unwrap();
+    crate::store::migrations::agent_log_source_keys::prepare_for_test(&database).await;
+    let mut session = client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    writer_gate::replace(
+        &database,
+        writer_gate::GateName::Segments,
+        0,
+        writer_gate::Policy {
+            enabled: true,
+            agents: vec![admission.agent_id.to_string()],
+            ..Default::default()
+        },
+        &mut session,
+    )
+    .await
+    .unwrap();
+    session.commit_transaction().await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let kind = AgentLogKind::ModeChanged {
+        mode: "code".into(),
+    };
+    let identity = AgentLogPublicationIdentity {
+        key: "adopt-before-startup".into(),
+        fingerprint: publication::request_digest(&kind)
+            .unwrap()
+            .bytes
+            .try_into()
+            .unwrap(),
+        appended_at: at.clone(),
+    };
+    store
+        .append_agent_log_keyed(&admission.agent_id, &identity, kind)
+        .await
+        .unwrap();
+    let row = store
+        .agents
+        .find_one(doc! {"_id": admission.agent_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(crate::store::agent_log_segments::read_format(&row)
+        .unwrap()
+        .is_some());
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "fixture-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard_id],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id,
+        sandbox_id: agent.sandbox_id,
+        shard_id,
+        placement_revision: 1,
+    };
+    let claim = store
+        .claim_in(&scope, &candidate, std::time::SystemTime::now(), None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    let proof = startup_ready_proof(&store, &claim).await;
+    publish_startup_with_lost_acknowledgement(&name, &claim, &proof, &at).await;
+    assert_ready_attachment_replay(&store, &claim, &proof, &at).await;
+    database.drop().await.unwrap();
 }
