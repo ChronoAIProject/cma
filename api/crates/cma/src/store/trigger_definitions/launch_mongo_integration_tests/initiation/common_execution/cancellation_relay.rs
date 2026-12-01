@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_manager::relay::{tests::public_routes, Relay};
+use crate::agent_manager::shard_router::preferred_member;
 use axum::{
     extract::Request,
     http::StatusCode,
@@ -7,7 +8,7 @@ use axum::{
 };
 use layer1_public::responses::v2::{router, ResponsesV2State};
 use layer2_core::{
-    agent_ownership::{candidates, Member, OwnershipCoordinator, PROTOCOL_VERSION},
+    agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
     resource_access::{
         CallerContext, CredentialContext, CredentialSource, MembershipError, OrganizationAuthority,
         OrganizationChoice, ResourceAccessService, ResourceActor,
@@ -252,21 +253,24 @@ async fn run_cancellation(fail_owner: bool) {
         };
         let mut replicas = [Replica::start(&a, 0).await, Replica::start(&a, 1).await];
         let membership = replicas[0].coordinator.store.membership().await.unwrap();
-        let preferred = candidates(&a.agent.id, &membership, None).unwrap();
+        let placement = a.f.resources.fixture_agent_placement(&a.agent).await;
+        let preferred = preferred_member(&placement.sandbox_id, &membership)
+            .unwrap()
+            .unwrap();
         let owner = replicas
             .iter()
-            .position(|replica| replica.coordinator.instance_id == preferred[0].instance_id)
+            .position(|replica| replica.coordinator.instance_id == preferred.instance_id)
             .unwrap();
         let peer = 1 - owner;
         assert!(replicas[owner]
             .coordinator
-            .acquire(&a.agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .is_some());
         assert!(replicas[peer]
             .coordinator
-            .acquire(&a.agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .is_none());

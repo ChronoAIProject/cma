@@ -4,18 +4,55 @@ use mongodb::options::ClientOptions;
 
 const INSTANCE: &str = "batch-member";
 
+async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxId) {
+    store
+        .database
+        .collection::<Document>(super::super::super::sandbox_mongo::AGENTS)
+        .insert_one(doc! {
+            "_id": id.as_str(),
+            "owner": "batch-fixture-owner",
+            "creation_key": id.as_str(),
+            "sandbox_id": parent.as_str(),
+            "shard_id": i32::from(sandbox_shard_id(parent.as_str())),
+            "record": {"sandbox_id": parent.as_str()},
+        })
+        .await
+        .unwrap();
+}
+
+fn parent_assigned_to(member: &str, membership: &Membership) -> SandboxId {
+    (0..layer2_core::SHARD_BUCKET_COUNT)
+        .map(|index| SandboxId(format!("batch-parent-{index}")))
+        .find(|parent| {
+            crate::agent_manager::shard_router::preferred_member(parent, membership)
+                .unwrap()
+                .is_some_and(|preferred| preferred.instance_id == member)
+        })
+        .expect("fixture member must receive a bucket")
+}
+
 async fn owners(store: &MongoAgentOwnership) -> [OwnershipToken; 2] {
     store.register(member(INSTANCE)).await.unwrap();
+    // Choose lineage that will move to the peer when the ring grows. A fresh
+    // singleton will own that same lineage during the initial acquisitions.
+    let two_members = Membership {
+        now_ms: 0,
+        members: [INSTANCE, "batch-peer-0"]
+            .into_iter()
+            .map(|id| Member {
+                expires_at_ms: 1,
+                ..member(id)
+            })
+            .collect(),
+    };
+    let parent = parent_assigned_to("batch-peer-0", &two_members);
     let mut tokens = Vec::new();
-    for id in ["batch-agent-a", "batch-agent-b"] {
-        tokens.push(
-            store
-                .acquire(&AgentId(id.into()), INSTANCE)
-                .await
-                .unwrap()
-                .unwrap()
-                .token,
-        );
+    for id in [
+        AgentId("batch-agent-a".into()),
+        AgentId("batch-agent-b".into()),
+    ] {
+        seed_agent(store, &id, &parent).await;
+        tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
     }
     tokens.try_into().unwrap()
 }
@@ -42,6 +79,10 @@ async fn snapshots(
         );
     }
     (member, records)
+}
+
+fn revision(member: &Document) -> i64 {
+    member.get_i64("renewal_revision").unwrap()
 }
 
 #[tokio::test]
@@ -100,26 +141,32 @@ async fn batch_renewal_partial_match_preserves_original_records_and_exact_epochs
         exact
     );
     let renewed = snapshots(&store, &exact).await;
-    assert_eq!(
-        renewed.0.get_i64("renewal_revision").unwrap(),
-        revised.0.get_i64("renewal_revision").unwrap() + 1
-    );
-    assert_eq!(
-        renewed.0.get_i64("owned_agents").unwrap(),
-        revised.0.get_i64("owned_agents").unwrap()
-    );
+    assert_eq!(revision(&renewed.0), revision(&revised.0) + 1);
+    assert_eq!(renewed.0.get("owned_agents"), revised.0.get("owned_agents"));
     assert_eq!(store.check(&tokens[1]).await, Err(OwnershipError::Stale));
     store.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
-async fn batch_renewal_rolls_back_when_a_peer_takes_over_an_expired_token() {
+async fn partial_bulk_match_never_renews_successor_epoch() {
     let store = fixture().await;
     let tokens = owners(&store).await;
     let peer = "batch-peer-0";
     store.register(member(peer)).await.unwrap();
-    assert_eq!(preferred(&store, &tokens[0].agent_id).await, peer);
+    let target = store
+        .placement_target(&tokens[0].agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .preferred_member(&target.sandbox_id, &store.membership().await.unwrap())
+            .unwrap()
+            .unwrap()
+            .instance_id,
+        peer
+    );
     expire(&store, &tokens[0]).await;
 
     let app = format!("batch-takeover-{}", uuid::Uuid::new_v4().simple());
@@ -159,6 +206,9 @@ async fn batch_renewal_rolls_back_when_a_peer_takes_over_an_expired_token() {
     let after_takeover = snapshots(&store, &tokens).await;
     assert_eq!(batch.await.unwrap(), Ok(RenewalBatch::PartialMatchAborted));
     assert_eq!(snapshots(&store, &tokens).await, after_takeover);
+    let surviving = store.observe_renewal_batch(&tokens).await.unwrap();
+    assert_eq!(surviving.len(), 1);
+    assert_eq!(surviving[0].token, tokens[1]);
 
     let mut effect = store.client.start_session().await.unwrap();
     start_transaction(&mut effect).await.unwrap();
@@ -186,10 +236,13 @@ async fn batch_renewal_refuses_member_drain_while_a_peer_keeps_its_fence() {
     let tokens = owners(&store).await;
     store.register(member("batch-peer")).await.unwrap();
     let membership = store.membership().await.unwrap();
-    let peer_id = (0..100)
-        .map(|index| AgentId(format!("peer-{index}")))
-        .find(|id| candidates(id, &membership, None).unwrap()[0].instance_id == "batch-peer")
-        .unwrap();
+    let peer_id = AgentId("peer-agent".into());
+    seed_agent(
+        &store,
+        &peer_id,
+        &parent_assigned_to("batch-peer", &membership),
+    )
+    .await;
     let peer = store
         .acquire(&peer_id, "batch-peer")
         .await
@@ -224,7 +277,7 @@ async fn batch_renewal_refuses_member_drain_while_a_peer_keeps_its_fence() {
 
 #[tokio::test]
 #[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
-async fn batch_renewal_retries_known_abort_but_returns_no_uncertain_commit() {
+async fn batch_renewal_retries_known_abort_and_reads_back_lost_commit() {
     let store = fixture().await;
     let tokens = owners(&store).await;
     let initial = snapshots(&store, &tokens).await;
@@ -255,10 +308,7 @@ async fn batch_renewal_retries_known_abort_but_returns_no_uncertain_commit() {
         .unwrap();
     assert!(matches!(recovered, Ok(RenewalBatch::Committed(_))));
     let renewed = snapshots(&store, &tokens).await;
-    assert_eq!(
-        renewed.0.get_i64("renewal_revision").unwrap(),
-        initial.0.get_i64("renewal_revision").unwrap() + 1
-    );
+    assert_eq!(revision(&renewed.0), revision(&initial.0) + 1);
 
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"times": 5}, "data": {
@@ -270,29 +320,29 @@ async fn batch_renewal_retries_known_abort_but_returns_no_uncertain_commit() {
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    assert!(matches!(ambiguous, Err(OwnershipError::Unavailable(_))));
+    let RenewalBatch::Committed(confirmed) = ambiguous.unwrap() else {
+        panic!("majority-visible batch should reconcile");
+    };
     crate::store::test_visibility::majority_barrier(&store.client, store.database.name()).await;
     let observed = snapshots(&store, &tokens).await;
-    // An ambiguous reply does not establish whether Mongo committed. It
-    // must not cause a new transaction or a partially renewed owner set.
-    let before = renewed.0.get_i64("renewal_revision").unwrap();
-    let after = observed.0.get_i64("renewal_revision").unwrap();
-    assert!((before..=before + 1).contains(&after));
-    for (current, original) in observed.1.iter().zip(&renewed.1) {
-        assert_eq!(current == original, after == before);
+    assert_eq!(revision(&observed.0), revision(&renewed.0) + 1);
+    for (lease, (current, original)) in confirmed.iter().zip(observed.1.iter().zip(&renewed.1)) {
+        assert_eq!(&owner_from(current).unwrap(), lease);
+        assert!(lease.expires_at_ms > owner_from(original).unwrap().expires_at_ms);
     }
     store.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
-async fn batch_renewal_withheld_commit_reply_cancels_only_the_captured_authorities() {
+async fn ambiguous_commit_never_extends_unconfirmed_deadline() {
     use super::super::mongo_renewal_faults::{Fault, RoutedStore};
     use layer2_core::agent_ownership::OwnershipCoordinator;
     use std::sync::{atomic::Ordering, Arc};
 
     let store = Arc::new(fixture().await);
     let agent = AgentId("withheld-batch-agent".into());
+    seed_agent(&store, &agent, &SandboxId("withheld-batch-parent".into())).await;
     let routed = RoutedStore::new(store.clone(), agent.clone()).await;
     let coordinator =
         OwnershipCoordinator::prepare_with_options(routed.clone(), member(INSTANCE), false, true);
@@ -306,6 +356,7 @@ async fn batch_renewal_withheld_commit_reply_cancels_only_the_captured_authoriti
     assert_eq!(after.token, owner.token);
     assert!(after.expires_at_ms > before.expires_at_ms);
     assert!(owner.receiver_cancelled());
+    assert!(!owner.is_current());
     assert!(coordinator.is_ready());
     assert_eq!(routed.calls.load(Ordering::SeqCst), 1);
     store.database.drop().await.unwrap();
@@ -363,15 +414,364 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
         .unwrap();
     assert_eq!(snapshots(&store, &tokens).await, original);
     // A fresh transaction acquires the shared member write fence despite the
-    // cancelled readback. The cancelled chunk did not commit its revisions.
+    // cancelled readback. The cancelled batch did not commit its revisions.
     assert!(matches!(
         store.renew_batch(&tokens).await,
         Ok(RenewalBatch::Committed(_))
     ));
     let after = snapshots(&store, &tokens).await;
-    assert_eq!(
-        after.0.get_i64("renewal_revision").unwrap(),
-        original.0.get_i64("renewal_revision").unwrap() + 1
-    );
+    assert_eq!(revision(&after.0), revision(&original.0) + 1);
     store.database.drop().await.unwrap();
+}
+
+type Commands = std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>>;
+
+async fn monitored_fixture() -> (MongoAgentOwnership, Commands) {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo replica set");
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let commands = Commands::default();
+    let observed = commands.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let collection = event.command.get_str(&event.command_name).unwrap_or("");
+            let multi = event
+                .command
+                .get_array("updates")
+                .ok()
+                .and_then(|updates| {
+                    let [update] = updates.as_slice() else {
+                        return None;
+                    };
+                    update.as_document()?.get_bool("multi").ok()
+                })
+                .unwrap_or(false);
+            observed
+                .lock()
+                .unwrap()
+                .push((event.command_name, collection.into(), multi));
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
+    let name = format!("cma_owner_count_{}", uuid::Uuid::new_v4().simple());
+    (
+        MongoAgentOwnership::open(&client, &name).await.unwrap(),
+        commands,
+    )
+}
+
+fn assert_owner_commands(commands: &Commands, size: usize, policy: &str) {
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    eprintln!("policy={policy} owner_count={size} mongo_commands={trace:?}");
+    let updates: Vec<_> = trace
+        .iter()
+        .filter_map(|(command, collection, multi)| {
+            (command == "update" && collection == OWNERS).then_some(*multi)
+        })
+        .collect();
+    assert_eq!(updates, vec![true; usize::from(size != 0)], "{trace:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
+    let (store, commands) = monitored_fixture().await;
+    let full = member(INSTANCE).max_owned_agents as usize;
+    store.register(member(INSTANCE)).await.unwrap();
+    let mut tokens = Vec::new();
+    for size in [1, 8, 9, full] {
+        for index in tokens.len()..size {
+            let id = AgentId(format!("batch-count-{index}"));
+            seed_agent(&store, &id, &SandboxId("batch-count-parent".into())).await;
+            tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
+        }
+        commands.lock().unwrap().clear();
+        let RenewalBatch::Committed(leases) = store.renew_batch(&tokens).await.unwrap() else {
+            panic!("all exact tokens should match");
+        };
+        assert_owner_commands(&commands, size, "store");
+        assert_eq!(leases.len(), size);
+        let now_ms = store.server_now().await.unwrap();
+        for (lease, token) in leases.iter().zip(&tokens) {
+            assert_eq!(&lease.token, token);
+            assert!(lease.expires_at_ms > now_ms);
+        }
+    }
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
+    for (resource, active, terminal) in [
+        (LifecycleResource::Agent, "stopping", "deleted"),
+        (
+            LifecycleResource::Outbox,
+            layer2_core::OutboxStatus::Pending.as_str(),
+            layer2_core::OutboxStatus::Settled.as_str(),
+        ),
+    ] {
+        assert_lifecycle_bulk_renewal(resource, active, terminal).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn near_deadline_takeover_does_not_block_peer_lifecycle_renewal() {
+    use layer2_core::agent_ownership::OwnershipCoordinator;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+    use std::sync::Arc;
+
+    let store = Arc::new(fixture().await);
+    let coordinator = OwnershipCoordinator::register(store.clone(), member(INSTANCE))
+        .await
+        .unwrap();
+    let now = store.server_now().await.unwrap();
+    let takeover = ActiveOpLease::successor(
+        None,
+        "takeover".into(),
+        MajorOpKind::StopAgent,
+        "previous-member".into(),
+        now - 41_500,
+    )
+    .unwrap()
+    .take_over(INSTANCE.into(), now - 250)
+    .unwrap();
+    assert!(takeover.lease_until_ms > takeover.deadline_at_ms);
+    let peer = ActiveOpLease::successor(
+        None,
+        "peer-operation".into(),
+        MajorOpKind::StopAgent,
+        INSTANCE.into(),
+        now - 1_000,
+    )
+    .unwrap();
+    let collection =
+        store
+            .database
+            .collection::<Document>(super::super::renewal_batch::lifecycle_coll(
+                LifecycleResource::Agent,
+            ));
+    let mut registrations = Vec::new();
+    for (id, lease) in [("takeover-agent", &takeover), ("peer-agent", &peer)] {
+        collection
+            .insert_one(doc! {
+                "_id": id,
+                "status": "stopping",
+                "op_lease": serialize_to_document(lease).unwrap(),
+            })
+            .await
+            .unwrap();
+        registrations.push(
+            coordinator
+                .track_lifecycle_lease(LifecycleLeaseClaim {
+                    resource: LifecycleResource::Agent,
+                    resource_id: id.into(),
+                    status: "stopping".into(),
+                    lease: lease.clone(),
+                })
+                .unwrap(),
+        );
+    }
+
+    coordinator.renew_tracked_lifecycle_leases().await.unwrap();
+    for (id, registration) in ["takeover-agent", "peer-agent"]
+        .into_iter()
+        .zip(&registrations)
+    {
+        let durable = collection
+            .find_one(doc! {"_id": id})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .unwrap()
+            .unwrap();
+        let updated: ActiveOpLease =
+            deserialize_from_document(durable.get_document("op_lease").unwrap().clone()).unwrap();
+        let confirmed = registration.subscribe().borrow().clone().unwrap();
+        assert_eq!(confirmed.lease, updated);
+        if id == "takeover-agent" {
+            assert_eq!(updated, takeover);
+        } else {
+            assert!(updated.lease_until_ms > peer.lease_until_ms);
+            assert!(updated.lease_until_ms <= peer.deadline_at_ms);
+            let mut expected = peer.clone();
+            expected.lease_until_ms = updated.lease_until_ms;
+            assert_eq!(updated, expected);
+        }
+    }
+    store.database.drop().await.unwrap();
+}
+
+async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str, terminal: &str) {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::{serialize_to_document, Bson};
+
+    let (store, commands) = monitored_fixture().await;
+    store.register(member(INSTANCE)).await.unwrap();
+    let collection_name = super::super::renewal_batch::lifecycle_coll(resource);
+    let collection = store.database.collection::<Document>(collection_name);
+    let now = store.server_now().await.unwrap();
+    let ids = ["incumbent", "successor", "malformed", "terminal", "expired"];
+    let mut claims = Vec::new();
+    let mut original = Vec::new();
+    for id in ids {
+        let admitted_at = if id == "expired" {
+            now - 6_000
+        } else {
+            now - 1_000
+        };
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("stop-{id}"),
+            MajorOpKind::StopAgent,
+            INSTANCE.into(),
+            admitted_at,
+        )
+        .unwrap();
+        let mut encoded = serialize_to_document(&lease).unwrap();
+        let status = match id {
+            "successor" => {
+                encoded =
+                    serialize_to_document(&lease.take_over("peer".into(), now).unwrap()).unwrap();
+                active
+            }
+            "malformed" => {
+                encoded.insert("op_fence", Bson::Double(lease.op_fence as f64));
+                active
+            }
+            "terminal" => terminal,
+            _ => active,
+        };
+        let row = doc! {"_id": id, "op_lease": encoded, "status": status};
+        original.push(row.clone());
+        collection.insert_one(row).await.unwrap();
+        claims.push(LifecycleLeaseClaim {
+            resource,
+            resource_id: id.into(),
+            status: status.into(),
+            lease,
+        });
+    }
+
+    commands.lock().unwrap().clear();
+    let renewed = store
+        .renew_lifecycle_leases(INSTANCE, &claims)
+        .await
+        .unwrap();
+    let [renewed] = renewed.as_slice() else {
+        panic!("expected exactly one renewed lease, got {renewed:?}");
+    };
+    let mut expected = claims[0].clone();
+    assert!(renewed.lease.lease_until_ms > expected.lease.lease_until_ms);
+    expected.lease.lease_until_ms = renewed.lease.lease_until_ms;
+    assert_eq!(renewed, &expected);
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    eprintln!("lifecycle_collections={collection_name} mongo_commands={trace:?}");
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|(name, collection, multi)| {
+                name == "update" && collection == collection_name && *multi
+            })
+            .count(),
+        1
+    );
+    for (id, original) in ids.into_iter().zip(original).skip(1) {
+        assert_eq!(
+            collection.find_one(doc! {"_id": id}).await.unwrap(),
+            Some(original)
+        );
+    }
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn containment_and_default_both_use_bulk_renewal() {
+    use crate::config::{AgentManagerReplicas, FeatureFlags};
+    use std::sync::Arc;
+    for contained in [false, true] {
+        let (store, commands) = monitored_fixture().await;
+        let peer = "batch-policy-peer";
+        let future_membership = Membership {
+            now_ms: 0,
+            members: [INSTANCE, peer]
+                .into_iter()
+                .map(|id| Member {
+                    expires_at_ms: 1,
+                    ..member(id)
+                })
+                .collect(),
+        };
+        let parent = parent_assigned_to(peer, &future_membership);
+        let settings = AgentManagerReplicas {
+            relay_address: "http://fixture.invalid:8080".into(),
+            max_owned_agents: 16,
+            skip_ineligible_reconciliation: false,
+            defer_foreign_reconciliation: false,
+        };
+        let mut features = FeatureFlags::from_lookup(&mut |_| Ok(None)).unwrap();
+        features.am_failure_containment_enabled = contained;
+        let sandbox = crate::store::MongoSandboxStore::open(&store.client, store.database.name())
+            .await
+            .unwrap()
+            .enable_agent_ownership(INSTANCE.into())
+            .await
+            .unwrap();
+        let manager = crate::agent_manager::AgentManager::register_configured(
+            Arc::new(sandbox),
+            Arc::new(Default::default()),
+            &settings,
+            &features,
+        )
+        .await
+        .unwrap();
+        let coordinator = &manager.coordinator;
+        coordinator.activate().await.unwrap();
+        let label = if contained { "contained" } else { "default" };
+        let mut acquired = 0;
+        for size in [0, 1, 8, 9, settings.max_owned_agents as usize] {
+            if contained && size > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+                ))
+                .await;
+            }
+            for index in acquired..size {
+                let id = AgentId(format!("batch-policy-{index}"));
+                seed_agent(&store, &id, &parent).await;
+                assert!(coordinator.acquire(&id).await.unwrap().is_some());
+            }
+            acquired = size;
+            commands.lock().unwrap().clear();
+            coordinator.maintain().await.unwrap();
+            assert_owner_commands(&commands, size, label);
+        }
+        store.register(member(peer)).await.unwrap();
+        if contained {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+            ))
+            .await;
+        }
+        let hints = coordinator.maintain().await.unwrap();
+        assert_eq!(hints.len(), 4);
+        let membership = store.membership().await.unwrap();
+        // At least one hint must move an Agent the former placement would keep.
+        assert!(hints.iter().any(|authority| {
+            candidates(&authority.token.agent_id, &membership, Some(INSTANCE)).unwrap()[0]
+                .instance_id
+                == INSTANCE
+        }));
+        for authority in hints {
+            assert!(authority.is_current());
+            let target = authority
+                .placement_target()
+                .expect("handoff uses persisted lineage");
+            assert_eq!(target.sandbox_id, parent);
+            assert_eq!(target.agent_id, authority.token.agent_id);
+        }
+        store.database.drop().await.unwrap();
+    }
 }

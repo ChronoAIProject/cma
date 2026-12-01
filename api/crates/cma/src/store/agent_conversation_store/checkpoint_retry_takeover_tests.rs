@@ -1,10 +1,11 @@
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
 use crate::sandbox::binding_lifecycle_test_support::{
     spawn_update_task, LiveAgentAttachmentIdentity,
 };
 use layer2_core::agent_ownership::{
-    candidates, Authority, Member, Membership, OwnershipCoordinator, OwnershipStore,
-    DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
+    Authority, Member, Membership, OwnershipCoordinator, OwnershipStore, DEFAULT_MAX_OWNED_AGENTS,
+    PROTOCOL_VERSION,
 };
 
 fn member(instance: &str) -> Member {
@@ -79,14 +80,22 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
         .unwrap()
         .with_segment_adoption_enabled(true);
     let ownership = store.agent_ownership.as_ref().unwrap();
-    // Register the lower-ranked manager first. When the preferred manager
+    // Register the other manager first. When the assigned manager
     // arrives it can claim a released Agent without draining its former owner.
     let proposed = Membership {
         now_ms: 0,
         members: vec![member("manager-a"), member("manager-b")],
     };
-    let order = candidates(&agent.id, &proposed, None).unwrap();
-    let first_coordinator = OwnershipCoordinator::register(ownership.clone(), order[1].clone())
+    let placement = store.fixture_agent_placement(&agent).await;
+    let assigned = preferred_member(&placement.sandbox_id, &proposed)
+        .unwrap()
+        .unwrap();
+    let initial = proposed
+        .members
+        .iter()
+        .find(|other| other.instance_id != assigned.instance_id)
+        .unwrap();
+    let first_coordinator = OwnershipCoordinator::register(ownership.clone(), initial.clone())
         .await
         .unwrap();
     let first_store = {
@@ -94,7 +103,11 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
         store.agent_manager_instance = Some(first_coordinator.instance_id.clone());
         store
     };
-    let first = first_coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let first = first_coordinator
+        .acquire_target(&placement)
+        .await
+        .unwrap()
+        .unwrap();
     let (errors, mut failed) = mpsc::unbounded_channel();
     let barrier = Arc::new(RetryBarrier {
         recorder: DurableAgentUpdateRecorder::new(Arc::new(first_store)),
@@ -193,11 +206,11 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
     }
 
     ownership.release(&first.token).await.unwrap();
-    let successor_coordinator = OwnershipCoordinator::register(ownership.clone(), order[0].clone())
+    let successor_coordinator = OwnershipCoordinator::register(ownership.clone(), assigned.clone())
         .await
         .unwrap();
     let successor = successor_coordinator
-        .acquire(&agent.id)
+        .acquire_target(&placement)
         .await
         .unwrap()
         .unwrap();
