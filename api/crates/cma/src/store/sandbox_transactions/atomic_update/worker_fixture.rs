@@ -96,7 +96,14 @@ impl MongoSandboxStore {
             value: crate::auth::persistence::SecretValue::new("fixture-material".into()),
             github_route: None,
         };
-        custody.insert(material.clone()).await.unwrap();
+        custody.seed_retained_for_test(&material).await;
+        let stored = custody
+            .get(&sandbox.id, material.authority.generation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.source, material.source);
+        assert_eq!(stored.authority, material.authority);
         material
     }
 
