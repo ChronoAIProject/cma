@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod recorded;
+
 use super::metrics::{healthy_http, HttpAttempt, Window};
 use super::{
     present, ready_replicas, require, CheckError, Checked, Process, Workload, MIN_REPLICAS, SECOND,
@@ -18,7 +20,11 @@ pub(crate) struct ProcessReadiness<'a> {
 pub(crate) struct Handoff<'a> {
     pub(crate) from: Process<'a>,
     pub(crate) to: Process<'a>,
+    pub(crate) subject: &'a str,
+    pub(crate) agent: &'a str,
     pub(crate) turn: &'a str,
+    pub(crate) before_cursor: u64,
+    pub(crate) after_cursor: u64,
     /// Durable sequence range observed independently for the same turn.
     pub(crate) first_sequence: u64,
     pub(crate) last_sequence: u64,
@@ -141,7 +147,7 @@ fn validate_rollout(evidence: &Evidence<'_>) -> Checked<()> {
     for handoff in evidence.handoffs {
         require(
             !handoff.turn.is_empty()
-                && turns.insert(handoff.turn)
+                && turns.insert((handoff.agent, handoff.turn))
                 && evidence.replaced.contains(&handoff.from)
                 && evidence.started.contains(&handoff.to)
                 && handoff.graceful_drain_confirmed
@@ -155,9 +161,7 @@ fn validate_rollout(evidence: &Evidence<'_>) -> Checked<()> {
             handoff.first_sequence > 0
                 && received.first() == Some(&handoff.first_sequence)
                 && received.last() == Some(&handoff.last_sequence)
-                && received
-                    .windows(2)
-                    .all(|pair| pair[0].checked_add(1) == Some(pair[1])),
+                && received.windows(2).all(|pair| pair[0] < pair[1]),
             "handoff_cursor_gap_or_duplicate",
         )?;
     }

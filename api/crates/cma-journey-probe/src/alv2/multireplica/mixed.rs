@@ -10,6 +10,8 @@ pub(crate) const CLIENTS: usize = 50;
 pub(crate) const DURATION_NS: u64 = 900 * SECOND;
 const MIN_ATTEMPTS: usize = 100;
 
+pub(super) mod recorded;
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Population {
     WarmStandard,
@@ -33,6 +35,55 @@ pub(crate) enum Population {
     UpdatePausedUpdateLeg,
     RetireApi,
     RetireFull,
+}
+
+impl Population {
+    fn for_operation(name: &str) -> Checked<&'static [Self]> {
+        use Population::*;
+        Ok(match name {
+            "warm_standard" => &[WarmStandard],
+            "warm_desktop" => &[WarmDesktop],
+            "cold_standard" => &[ColdStandard],
+            "workspace_create_empty" => &[WorkspaceCreateEmpty],
+            "workspace_create_small_repo" => &[],
+            "workspace_delete_active" => &[WorkspaceDeleteActive],
+            "workspace_delete_paused" => &[WorkspaceDeletePaused],
+            "agent_start" => &[AgentStart],
+            "turn_admit" => &[TurnAdmit],
+            "turn_interrupt" => &[TurnInterrupt],
+            "agent_stop" => &[AgentStop],
+            "agent_restart" => &[AgentRestart],
+            "agent_delete" => &[AgentDelete],
+            "pause_manual" => &[PauseManual],
+            "pause_idle" => &[PauseIdle],
+            "revive_manual" => &[ReviveManual],
+            "revive_message" => &[ReviveMessage],
+            "update_active" => &[UpdateActive],
+            "update_paused" => &[UpdatePausedReviveLeg, UpdatePausedUpdateLeg],
+            "retire_active" => &[RetireApi, RetireFull],
+            _ => return Err(CheckError::Failed("unknown_mixed_operation")),
+        })
+    }
+
+    fn measurement(self) -> &'static str {
+        match self {
+            Self::UpdatePausedReviveLeg => "revive_leg",
+            Self::UpdatePausedUpdateLeg => "update_leg",
+            Self::RetireApi => "api",
+            Self::RetireFull => "full",
+            _ => "e2e",
+        }
+    }
+
+    fn endpoint_keys(self) -> (&'static str, &'static str) {
+        match self {
+            Self::PauseIdle => ("idle_eligibility_admitted", "observed_terminal"),
+            Self::UpdatePausedReviveLeg => ("original_resume_admitted", "original_active"),
+            Self::UpdatePausedUpdateLeg => ("update_admitted", "observed_terminal"),
+            Self::RetireApi => ("dispatch", "retiring_received"),
+            _ => ("dispatch", "observed_terminal"),
+        }
+    }
 }
 
 pub(crate) const P95_LIMITS_MS: [(Population, u64); 21] = [
@@ -59,6 +110,7 @@ pub(crate) const P95_LIMITS_MS: [(Population, u64); 21] = [
     (Population::RetireFull, 25_000),
 ];
 
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct SlaSample<'a> {
     pub(crate) population: Population,
     pub(crate) subject: &'a str,
@@ -95,6 +147,7 @@ pub(crate) fn mixed_populations(samples: &[SlaSample<'_>]) -> Checked<()> {
     Ok(())
 }
 
+#[derive(Eq, PartialEq)]
 pub(crate) struct ClientAttempt<'a> {
     pub(crate) id: &'a str,
     pub(crate) started_ns: u64,
@@ -126,6 +179,18 @@ pub(crate) enum Worker {
     Command,
 }
 
+impl Worker {
+    fn from_name(name: &str) -> Checked<Self> {
+        match name {
+            "sandbox" => Ok(Self::Sandbox),
+            "workspace" => Ok(Self::Workspace),
+            "agent" => Ok(Self::Agent),
+            "command" => Ok(Self::Command),
+            _ => Err(CheckError::Failed("unknown_mixed_worker")),
+        }
+    }
+}
+
 pub(crate) struct WorkerQuery<'a> {
     pub(crate) worker: Worker,
     pub(crate) process: Process<'a>,
@@ -151,6 +216,12 @@ pub(crate) struct Evidence<'a> {
 }
 
 pub(super) fn validate(evidence: Evidence<'_>) -> Checked<()> {
+    validate_non_metric(&evidence)?;
+    validate_replica_metrics(&evidence)?;
+    mixed_populations(evidence.samples)
+}
+
+pub(super) fn validate_non_metric(evidence: &Evidence<'_>) -> Checked<()> {
     evidence.window.validate()?;
     ready_replicas(evidence.ready, MIN_REPLICAS)?;
     require(
@@ -165,24 +236,33 @@ pub(super) fn validate(evidence: Evidence<'_>) -> Checked<()> {
             .contains(&evidence.metric_duration_ns),
         "mixed_metric_window_mismatch",
     )?;
-    validate_clients(&evidence)?;
-    validate_replica_metrics(&evidence)?;
-    validate_worker_scope(&evidence)?;
+    validate_clients(
+        evidence.clients,
+        evidence.ready,
+        evidence.metric_duration_ns,
+        evidence.max_gap_ns,
+    )?;
+    validate_worker_scope(evidence.worker_queries, evidence.ready)?;
     mean_commit_start(evidence.commit_to_work_start_ns)?;
-    mixed_populations(evidence.samples)
+    Ok(())
 }
 
-fn validate_clients(evidence: &Evidence<'_>) -> Checked<()> {
-    if evidence.clients.len() != CLIENTS || evidence.max_gap_ns == 0 {
+fn validate_clients(
+    clients: &[Client<'_>],
+    ready: &[Process<'_>],
+    duration_ns: u64,
+    max_gap_ns: u64,
+) -> Checked<()> {
+    if clients.len() != CLIENTS || max_gap_ns == 0 {
         return Err(CheckError::Blocked("incomplete_mixed_client_inventory"));
     }
-    let mut clients = BTreeSet::new();
+    let mut client_ids = BTreeSet::new();
     let mut attempts = BTreeSet::new();
     let mut http = Vec::new();
     let mut local = 0_u128;
-    for client in evidence.clients {
+    for client in clients {
         require(
-            !client.id.is_empty() && clients.insert(client.id),
+            !client.id.is_empty() && client_ids.insert(client.id),
             "duplicate_mixed_client",
         )?;
         let mut cursor = 0;
@@ -190,21 +270,20 @@ fn validate_clients(evidence: &Evidence<'_>) -> Checked<()> {
             require(
                 !attempt.id.is_empty()
                     && attempts.insert(attempt.id)
-                    && evidence.ready.contains(&attempt.serving_process)
+                    && ready.contains(&attempt.serving_process)
                     && attempt.started_ns >= cursor
                     && attempt.started_ns < attempt.finished_ns
-                    && attempt.finished_ns <= evidence.metric_duration_ns,
+                    && attempt.finished_ns <= duration_ns,
                 "invalid_mixed_attempt_identity_or_order",
             )?;
-            if attempt.started_ns - cursor > evidence.max_gap_ns {
+            if attempt.started_ns - cursor > max_gap_ns {
                 return Err(CheckError::Blocked("mixed_client_window_gap"));
             }
             cursor = attempt.finished_ns;
             http.push(attempt.request);
             local += u128::from(!attempt.synchronously_forwarded);
         }
-        if client.attempts.is_empty() || evidence.metric_duration_ns - cursor > evidence.max_gap_ns
-        {
+        if client.attempts.is_empty() || duration_ns - cursor > max_gap_ns {
             return Err(CheckError::Blocked("mixed_client_window_gap"));
         }
     }
@@ -270,13 +349,13 @@ fn validate_replica_metrics(evidence: &Evidence<'_>) -> Checked<()> {
     equal_capacity_cpu_balance(&cpu)
 }
 
-fn validate_worker_scope(evidence: &Evidence<'_>) -> Checked<()> {
+fn validate_worker_scope(queries: &[WorkerQuery<'_>], ready: &[Process<'_>]) -> Checked<()> {
     let mut kinds = BTreeSet::new();
-    for query in evidence.worker_queries {
+    for query in queries {
         let owned: BTreeSet<_> = query.owned_shards.iter().copied().collect();
         let predicate: BTreeSet<_> = query.predicate_shards.iter().copied().collect();
         require(
-            evidence.ready.contains(&query.process)
+            ready.contains(&query.process)
                 && query.predicate_before_pagination
                 && !owned.is_empty()
                 && owned.iter().all(|&shard| shard < 1024)

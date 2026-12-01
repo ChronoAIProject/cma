@@ -60,7 +60,11 @@ fn rollout<'a>(
         handoffs: &[Handoff {
             from: OLD[0],
             to: PROCESSES[1],
-            turn: "turn",
+            subject: "turn-subject",
+            agent: "agent",
+            turn: "1",
+            before_cursor: 4,
+            after_cursor: 5,
             first_sequence: 4,
             last_sequence: 6,
             received_sequences: &[4, 5, 6],
@@ -554,6 +558,7 @@ fn takeover_requires_confirmed_shard_and_receiver_witnesses() {
         Err(CheckError::Failed("takeover_over_five_seconds"))
     );
     let receiver = shards[0].receiver.take();
+    shards[0].receiver_required = false;
     assert_eq!(
         validate(Workload::Takeover20, candidate(&operations, &shards)),
         Err(CheckError::Blocked("missing_confirmed_runtime_receiver"))

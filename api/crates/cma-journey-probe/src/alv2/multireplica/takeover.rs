@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod recorded;
+
 use super::metrics::Window;
 use super::{present, ready_replicas, require, CheckError, Checked, Process, MIN_REPLICAS, SECOND};
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum OperationKind {
     Create,
     StartAgent,
@@ -11,7 +14,8 @@ pub(crate) enum OperationKind {
     Retire,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum FinalState {
     Terminal,
     CleanRollback,
@@ -149,7 +153,12 @@ fn validate_shards(evidence: &Evidence<'_>, affected: BTreeSet<u16>) -> Checked<
             shard.death_to_shard_confirmation,
             "missing_confirmed_shard_authority",
         )?)?;
-        if shard.receiver_required && shard.receiver.is_none() {
+        let affected_agent_work = evidence.operations.iter().any(|operation| {
+            Some(operation.initial_owner) == evidence.dead
+                && operation.shard == shard.shard
+                && operation.kind == OperationKind::StartAgent
+        });
+        if (affected_agent_work || shard.receiver_required) && shard.receiver.is_none() {
             return Err(CheckError::Blocked("missing_confirmed_runtime_receiver"));
         }
         if let Some(receiver) = &shard.receiver {

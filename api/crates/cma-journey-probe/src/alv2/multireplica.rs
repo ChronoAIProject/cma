@@ -11,11 +11,13 @@ mod imported;
 pub(crate) mod metric_artifact;
 pub(crate) mod metrics;
 pub(crate) mod mixed;
+mod projection;
 pub(crate) mod readiness;
+mod recorded;
 pub(crate) mod takeover;
 pub(crate) mod workload;
 
-pub(crate) use imported::{validate_imported, Projection};
+pub(crate) use imported::{validate_bundle_case, validate_imported, Projection};
 
 pub(crate) const SECOND: u64 = 1_000_000_000;
 const MIN_REPLICAS: usize = 3;
