@@ -1,5 +1,11 @@
 use super::*;
-use crate::alv2::types::{CaseClass, Row};
+use crate::alv2::{
+    evidence::{
+        digest, sample_for_case,
+        tests::{id, manifest, stamp},
+    },
+    types::{CaseClass, Execution, Row},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -111,6 +117,81 @@ fn pause_requires_exact_original_bound_home_and_no_compute() {
     assert_eq!(
         validate(replay_case, Observation::Pause(&observation), false),
         Err(Finding::Blocked("operation_replay_witness"))
+    );
+}
+
+#[test]
+fn recorded_pause_requires_all_sources_and_keeps_contradictory_evidence() {
+    let case = definitions()
+        .iter()
+        .find(|case| case.variant == "pause_three_active")
+        .unwrap();
+    let mut manifest = manifest();
+    let plan = &mut manifest.cases[0];
+    plan.row_id = case.row;
+    plan.variant = id(case.variant);
+    plan.class = case.class;
+    plan.expected_fault_kinds = case.expected_fault_kinds.to_vec();
+    let sample = sample_for_case(
+        &manifest,
+        &digest(b"manifest"),
+        &manifest.cases[0],
+        id("sample"),
+        &stamp("runner", "2026-01-01T00:00:00Z", Some(1), 1),
+        Execution::Completed,
+        id("completed"),
+    )
+    .unwrap();
+    let result = OperationResult {
+        sample,
+        faults: vec![],
+        reconciliation: vec![],
+    };
+    let observation = Pause {
+        eligible_children: BTreeSet::from(["one", "two", "three"]),
+        paused_children: BTreeSet::from(["one", "two", "three"]),
+        original_compute: BTreeSet::from(["pod-old"]),
+        settled_owned_compute: BTreeSet::from(["pod-old"]),
+        original_pvc: "home",
+        settled_home: home("home"),
+        state: SandboxState::Paused,
+        idle_eligible: None,
+        admitted_at: point(1),
+        e2e: Duration::from_secs(3),
+    };
+    assert_eq!(
+        validate_recorded(case, &result, Observation::Pause(&observation), false),
+        vec![
+            Finding::Blocked("sandbox_independent_scope"),
+            Finding::Blocked("sandbox_operator_fault_receipt"),
+            Finding::Failed("pause_original_compute_absent"),
+        ]
+    );
+}
+
+#[test]
+fn replay_groups_must_match_the_sandbox_case() {
+    let case = definitions()
+        .iter()
+        .find(|case| case.variant == "operation_replay_update_paused")
+        .unwrap();
+    let mut expectation = ReplayExpectation {
+        suffix: "pause_idle",
+        durable_deadline: true,
+        terminal_state: "active",
+        superseded: false,
+        effect_count: 1,
+        needs_stale_authority: true,
+        followup_terminal_state: Some("active"),
+    };
+    assert_eq!(
+        validate_replay(case, &expectation, &[]),
+        Err(Finding::Failed("sandbox_replay_case_identity"))
+    );
+    expectation.suffix = "update_paused";
+    assert_eq!(
+        validate_replay(case, &expectation, &[]),
+        Err(Finding::Blocked("operation_replay_trials"))
     );
 }
 

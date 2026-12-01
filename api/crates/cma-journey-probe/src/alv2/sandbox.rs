@@ -10,7 +10,12 @@ pub use transitions::*;
 
 use super::{
     evidence::{Error, Result as EvidenceResult},
-    types::{CaseClass, CaseContext, CaseSpec, OperationResult},
+    idempotency::{check_operation_replay, Issue, OperationReplay, ReplayExpectation},
+    reconcile::{self, DOMAINS},
+    types::{
+        CaseClass, CaseContext, CaseSpec, Domain, Execution, FaultStatus, OperationResult, Stage,
+        Verdict,
+    },
 };
 use std::time::Duration;
 
@@ -44,6 +49,23 @@ pub enum Finding {
 
 type Evaluation = Result<(), Finding>;
 
+/// Verify three independent replay groups for the exact case in the catalog.
+pub(crate) fn validate_replay(
+    case: &Case,
+    expectation: &ReplayExpectation<'_>,
+    trials: &[OperationReplay<'_>],
+) -> Result<Vec<serde_json::Value>, Finding> {
+    require(
+        case.class == CaseClass::Conformance
+            && case.variant.strip_prefix("operation_replay_") == Some(expectation.suffix),
+        "sandbox_replay_case_identity",
+    )?;
+    check_operation_replay(expectation, trials).map_err(|issue| match issue {
+        Issue::Missing(rule) => Finding::Blocked(rule),
+        Issue::Contradiction(rule) => Finding::Failed(rule),
+    })
+}
+
 pub enum Observation<'a> {
     Pause(&'a Pause<'a>),
     Revive {
@@ -65,6 +87,69 @@ pub enum Observation<'a> {
     },
     Erase(&'a Erasure<'a>),
     Outbox(&'a OutboxAlert<'a>),
+}
+
+/// Verify independently recorded scope and fixture reach together with the row predicate.
+/// A semantic failure remains visible even when another observation is incomplete.
+pub fn validate_recorded(
+    case: &Case,
+    result: &OperationResult,
+    observation: Observation<'_>,
+    compound_cap_resolved: bool,
+) -> Vec<Finding> {
+    let sample = &result.sample;
+    if sample.row != case.row
+        || sample.variant.as_str() != case.variant
+        || sample.class != case.class
+    {
+        return vec![Finding::Failed("sandbox_case_identity")];
+    }
+    match sample.execution {
+        Execution::Completed => {}
+        Execution::Failed | Execution::Timeout => {
+            return vec![Finding::Failed("sandbox_case_execution")];
+        }
+        _ => return vec![Finding::Blocked("sandbox_case_execution")],
+    }
+
+    let mut stages = vec![
+        (Domain::M, Stage::Terminal),
+        (Domain::R, Stage::Terminal),
+        (Domain::K, Stage::Terminal),
+    ];
+    match case.variant {
+        "revive_pending_timeout" | "revive_message_timeout" | "update_paused_first_timeout" => {
+            stages.push((Domain::M, Stage::Followup));
+        }
+        "retire_bound_sandbox" => stages.push((Domain::G, Stage::Followup)),
+        "retire_immediate_recreate" => {
+            stages.extend(DOMAINS.map(|domain| (domain, Stage::Followup)));
+        }
+        "account_erasure" | "outbox_alert" => stages.push((Domain::M, Stage::Followup)),
+        _ => {}
+    }
+    let scope = reconcile::scope_complete(sample, &result.reconciliation, &stages);
+    let mut findings = Vec::new();
+    match scope.verdict {
+        Verdict::Pass => {}
+        Verdict::Fail => findings.push(Finding::Failed("sandbox_independent_scope")),
+        Verdict::Blocked => findings.push(Finding::Blocked("sandbox_independent_scope")),
+    }
+    for kind in case.expected_fault_kinds {
+        if !result.faults.iter().any(|fault| {
+            fault.kind == *kind
+                && fault.status == FaultStatus::Observed
+                && fault.sample_id == sample.sample_id
+                && fault.case_id == sample.case_id
+                && sample.fault_ids.contains(&fault.fault_id)
+        }) {
+            findings.push(Finding::Blocked("sandbox_operator_fault_receipt"));
+        }
+    }
+    if let Err(finding) = validate(case, observation, compound_cap_resolved) {
+        findings.push(finding);
+    }
+    findings
 }
 
 /// Evaluate observations after the common evidence reader verifies scope and provenance.
