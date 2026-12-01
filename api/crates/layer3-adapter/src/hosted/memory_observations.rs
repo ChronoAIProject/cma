@@ -72,7 +72,7 @@ struct PromptObservations {
 #[derive(Default)]
 pub(super) struct MemoryObservations {
     initialize_workspace: MutationTrace<InitializeWorkspaceRequest, InitializeWorkspaceResponse>,
-    workspace_source_refusals: Mutex<HashMap<String, &'static str>>,
+    pub(super) workspace_source_refusals: Mutex<HashMap<String, &'static str>>,
     open_agent_complete: MutationTrace<OpenAgentCompleteRequest, OpenAgentCompleteResponse>,
     prompts: Mutex<PromptObservations>,
 }
@@ -158,12 +158,9 @@ impl InMemoryHostedBackend {
                 request,
                 |runtime, payload| {
                     workspace::initialize(runtime, payload, || {
-                        if let Some(reason) = observations.and_then(|obs| {
-                            obs.workspace_source_refusals
-                                .lock()
-                                .unwrap()
-                                .remove(&workspace.workspace_id)
-                        }) {
+                        if let Some(reason) =
+                            self.take_workspace_source_refusal(&workspace.workspace_id)
+                        {
                             return Err(AdapterError::InitializeWorkspaceDiscarded(
                                 InitializeWorkspaceFailureEvidence {
                                     rt_op_id: payload.rt_op_id.clone(),
