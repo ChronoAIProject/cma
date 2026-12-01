@@ -86,7 +86,12 @@ impl AgentWorker {
         ) {
             return Ok(None);
         }
-        self.inspect_context(agent, sandbox, workspace, worktree, None)
+        let inspection_expiry = self
+            .config
+            .inspection_refusal
+            .as_ref()
+            .and_then(|control| control.process_close_expiry(&sandbox.id));
+        self.inspect_context(agent, sandbox, workspace, worktree, None, inspection_expiry)
             .await
             .map(Some)
     }
@@ -144,8 +149,26 @@ impl AgentWorker {
                 });
             return Err(failure);
         }
-        self.inspect_context(agent, sandbox, workspace, worktree, command_generation)
-            .await
+        let inspection_expiry =
+            self.config
+                .inspection_refusal
+                .as_ref()
+                .and_then(|control| match agent.work.step {
+                    AgentWorkStep::CloseProcess => control.process_close_expiry(&sandbox.id),
+                    AgentWorkStep::PublishConnection => {
+                        control.connection_publication_expiry(&sandbox.id)
+                    }
+                    _ => None,
+                });
+        self.inspect_context(
+            agent,
+            sandbox,
+            workspace,
+            worktree,
+            command_generation,
+            inspection_expiry,
+        )
+        .await
     }
 
     async fn read_parents(
@@ -184,13 +207,14 @@ impl AgentWorker {
         workspace: Workspace,
         worktree: Worktree,
         command_generation: Option<u64>,
+        inspection_expiry: Option<SystemTime>,
     ) -> Result<AgentContext, WorkerFailure> {
         let inspection = self.inspection_correlation(agent);
         let inspection_started = tokio::time::Instant::now();
         let attached = super::super::inspection_park::observe(
             agent,
             &sandbox,
-            self.config.inspection_refusal.as_ref(),
+            inspection_expiry,
             crate::sandbox::runtime_attachment::inspect_bound_runtime(
                 self.dependencies.adapter.as_ref(),
                 &sandbox,
