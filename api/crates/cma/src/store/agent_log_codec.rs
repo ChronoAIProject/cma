@@ -3,7 +3,7 @@
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 
 use super::sandbox_mongo::{
     i64_field_matches, read_record, record_bson, signed, string_field_matches,
@@ -68,6 +68,28 @@ pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxSt
         return Err(SandboxStoreError::Corrupt(
             "agent log query fields disagree with its record".into(),
         ));
+    }
+    let ordinal = match document.get("seq_no") {
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(Bson::Int64(value)) => Some(*value),
+        None | Some(Bson::Null) => None,
+        _ => return Err(SandboxStoreError::SequenceConflict),
+    };
+    if let Some(ordinal) = ordinal {
+        let turn = document.get_str("turn_id").ok().and_then(|value| {
+            let turn = value.parse::<u64>().ok()?;
+            (turn > 0 && turn.to_string() == value).then_some(turn)
+        });
+        if ordinal < 1
+            || turn.and_then(|turn| turn.checked_add(ordinal as u64 - 1)) != Some(entry.seq)
+        {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        if matches!(entry.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+            if ordinal != 1 || Some(turn_sequence) != turn)
+        {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
     }
     Ok(entry)
 }

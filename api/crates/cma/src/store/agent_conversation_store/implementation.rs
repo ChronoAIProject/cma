@@ -248,14 +248,14 @@ pub(super) mod mongo_cases {
             }],
         );
         let output = layer3_adapter::RuntimeOutputSource {
-            stream_id: "c6-fixture-stream".into(),
+            stream_id: "00000000-0000-4000-8000-000000000061".into(),
             cursor: 1,
             native_conversation_id: current.conversation.conversation_id.clone().unwrap(),
             payload_sha256: format!("{:x}", Sha256::digest("once Ω")),
         };
         let next = AgentMessageCheckpoint {
             version: 1,
-            update_id: "c6-fixture-output-1".into(),
+            update_id: "00000000-0000-4000-8000-000000000062".into(),
             update_fingerprint: output.payload_sha256.clone(),
             output: Some(output),
             native_conversation_id: current.conversation.conversation_id.clone().unwrap(),
