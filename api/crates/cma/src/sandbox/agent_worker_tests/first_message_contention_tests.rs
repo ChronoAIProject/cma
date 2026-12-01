@@ -123,6 +123,16 @@ pub(in crate::sandbox) mod scoped_startup {
             panic!("startup qualification must preserve the original runtime session")
         }
 
+        async fn publish_open_notice(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("the general startup fixture does not advertise a sign-in challenge")
+        }
+
         async fn schedule_startup_hold(
             &self,
             _: &AgentStartupClaim,
