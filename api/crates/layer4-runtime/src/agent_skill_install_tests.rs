@@ -40,6 +40,51 @@ fn cleanup(config: &RuntimeConfig) {
 }
 
 #[tokio::test]
+async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
+    let (config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let foreign = parent.join(&prefix);
+    std::fs::create_dir(&foreign).unwrap();
+    std::fs::write(foreign.join("owner"), b"retain").unwrap();
+    let evidence = Stage::evidence(&config, &request);
+    let client = reqwest::Client::new();
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let reject_publication = || {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 2 == 0 {
+            Ok(())
+        } else {
+            Err(rejected("home changed"))
+        }
+    };
+    for _ in 0..3 {
+        assert!(
+            install_guarded(&config, &client, &request, &reject_publication)
+                .await
+                .is_err()
+        );
+        assert!(!evidence.exists());
+        assert!(!parent.join(format!("{prefix}-1")).exists());
+    }
+    let interrupted = Stage::reserve(&evidence, &parent, &prefix).unwrap();
+    std::fs::write(interrupted.path.join("partial"), b"discard").unwrap();
+    let receipt = install(&config, &client, &request).await.unwrap();
+    assert!(!interrupted.path.exists());
+
+    let lost_reply = Stage::reserve(&evidence, &parent, &prefix).unwrap();
+    std::fs::rename(&lost_reply.path, parent.join("moved-stage")).unwrap();
+    std::fs::create_dir(&lost_reply.path).unwrap();
+    std::fs::write(lost_reply.path.join("owner"), b"replacement").unwrap();
+    assert_eq!(install(&config, &client, &request).await.unwrap(), receipt);
+    assert_eq!(
+        std::fs::read(lost_reply.path.join("owner")).unwrap(),
+        b"replacement"
+    );
+    assert_eq!(std::fs::read(foreign.join("owner")).unwrap(), b"retain");
+    cleanup(&config);
+}
+
+#[tokio::test]
 async fn live_skill_publishes_additively_and_recovers_lost_confirmation() {
     let (config, request) = fixture();
     preflight(&config, &request).unwrap();

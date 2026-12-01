@@ -6,7 +6,8 @@ use crate::{
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
-    io::Write as _,
+    io::{Read as _, Write as _},
+    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -142,28 +143,41 @@ pub(crate) async fn install_guarded(
     check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<AgentSkillInstallReceipt> {
     check()?;
+    validate(request)?;
     if request.upgrade.is_some() {
         return crate::agent_skill_upgrade::install_guarded(config, client, request, check).await;
     }
+    let parent = root(config, request)?;
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let evidence = Stage::evidence(config, request);
     if let Some(receipt) = recover(config, request)? {
+        if let Ok(Some(stage)) = Stage::read(&evidence, &parent, &prefix) {
+            let _ = stage.clean(&evidence);
+        }
         return Ok(receipt);
     }
-    let parent = root(config, request)?;
+    if let Some(stage) = Stage::read(&evidence, &parent, &prefix)? {
+        stage.clean(&evidence)?;
+    }
     let target = parent.join(&request.skill.id);
-    let prefix = format!(".cma-skill-{}", request.request_sha256);
-    let reservation = crate::agent_attachment::staging_names(prefix)
-        .find_map(|name| {
-            let path = parent.join(name);
-            match crate::fs_durability::create_dir(&path) {
-                Ok(()) => Some(Ok(path)),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
-                Err(error) => Some(Err(io_error(error))),
-            }
-        })
-        .ok_or_else(|| rejected("no vacant skill stage"))??;
-    let staging = reservation.join("candidate");
+    let reservation = Stage::reserve(&evidence, &parent, &prefix)?;
+    let result = prepare_and_publish(config, client, request, check, &reservation, &target).await;
+    let cleaned = reservation.clean(&evidence);
+    result.and_then(|receipt| cleaned.map(|()| receipt))
+}
+
+async fn prepare_and_publish(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
+    reservation: &Stage,
+    target: &Path,
+) -> Result<AgentSkillInstallReceipt> {
+    let staging = reservation.path.join("candidate");
     crate::skills::install_prepared(config, client, &request.skill, &staging).await?;
     check()?;
+    reservation.require_current()?;
     // The archive cannot supply or overwrite our publication proof.
     let receipt = AgentSkillInstallReceipt::from_request(request);
     let mut marker = std::fs::OpenOptions::new()
@@ -184,10 +198,123 @@ pub(crate) async fn install_guarded(
     crate::fs_durability::sync_tree(&staging).map_err(io_error)?;
     root(config, request)?;
     check()?;
-    rename_new(&staging, &target).map_err(io_error)?;
-    crate::fs_durability::sync_parent(&target).map_err(io_error)?;
-    crate::fs_durability::remove_dir(&reservation).map_err(io_error)?;
+    reservation.require_current()?;
+    rename_new(&staging, target).map_err(io_error)?;
+    crate::fs_durability::sync_parent(target).map_err(io_error)?;
     Ok(receipt)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct StageIdentity {
+    attempt: usize,
+    device: u64,
+    inode: u64,
+}
+
+pub(crate) struct Stage {
+    pub(crate) path: PathBuf,
+    identity: StageIdentity,
+}
+
+impl Stage {
+    const ATTEMPTS: usize = 32;
+
+    pub(crate) fn evidence(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> PathBuf {
+        config
+            .state_root
+            .join(format!("skill-stage-{}.json", request.request_sha256))
+    }
+
+    pub(crate) fn read(evidence: &Path, parent: &Path, prefix: &str) -> Result<Option<Self>> {
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(evidence)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(error)),
+        };
+        let metadata = file.metadata().map_err(io_error)?;
+        if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 1024 {
+            return Err(rejected("invalid skill stage reservation"));
+        }
+        let identity: StageIdentity = serde_json::from_reader(file.take(1024))
+            .map_err(|_| rejected("invalid skill stage reservation"))?;
+        if identity.attempt >= Self::ATTEMPTS {
+            return Err(rejected("invalid skill stage attempt"));
+        }
+        let name = crate::agent_attachment::staging_names(prefix.to_owned())
+            .nth(identity.attempt)
+            .expect("bounded attempt");
+        Ok(Some(Self {
+            path: parent.join(name),
+            identity,
+        }))
+    }
+
+    pub(crate) fn reserve(evidence: &Path, parent: &Path, prefix: &str) -> Result<Self> {
+        for (attempt, name) in crate::agent_attachment::staging_names(prefix.to_owned())
+            .take(Self::ATTEMPTS)
+            .enumerate()
+        {
+            let path = parent.join(name);
+            match crate::fs_durability::create_dir(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(io_error(error)),
+            }
+            let metadata = std::fs::symlink_metadata(&path).map_err(io_error)?;
+            if !metadata.is_dir() {
+                return Err(rejected("skill stage changed during reservation"));
+            }
+            let identity = StageIdentity {
+                attempt,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            };
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(evidence)
+                .map_err(io_error)?;
+            serde_json::to_writer(&mut file, &identity)
+                .map_err(std::io::Error::other)
+                .map_err(io_error)?;
+            file.sync_all().map_err(io_error)?;
+            crate::fs_durability::sync_parent(evidence).map_err(io_error)?;
+            return Ok(Self { path, identity });
+        }
+        Err(rejected("no vacant skill stage"))
+    }
+
+    fn current(&self, metadata: &std::fs::Metadata) -> bool {
+        metadata.is_dir()
+            && metadata.dev() == self.identity.device
+            && metadata.ino() == self.identity.inode
+    }
+
+    pub(crate) fn require_current(&self) -> Result<()> {
+        if std::fs::symlink_metadata(&self.path).is_ok_and(|metadata| self.current(&metadata)) {
+            Ok(())
+        } else {
+            Err(rejected("skill stage no longer belongs to the operation"))
+        }
+    }
+
+    pub(crate) fn clean(&self, evidence: &Path) -> Result<()> {
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) if self.current(&metadata) => {
+                crate::fs_durability::remove_dir_all(&self.path).map_err(io_error)?;
+            }
+            Ok(_) => return Err(rejected("skill stage no longer belongs to the operation")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(error)),
+        }
+        crate::fs_durability::remove_file(evidence).map_err(io_error)
+    }
 }
 
 // Publish atomically and refuse even an empty existing directory. A check followed

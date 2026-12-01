@@ -418,3 +418,19 @@ mod compatibility;
 
 #[path = "agent_skill_upgrade_recovery_tests.rs"]
 mod recovery;
+#[tokio::test]
+async fn upgrade_preserves_a_foreign_stage_through_publication_and_replay() {
+    let (config, request) = fixture(false).await;
+    let parent = root(&config, &request).unwrap();
+    let foreign = staging(&parent, &request);
+    retention::prepare(&foreign).unwrap();
+    std::fs::create_dir_all(foreign.join("previous")).unwrap();
+    let marker = foreign.join("previous/owner");
+    std::fs::write(&marker, b"retain").unwrap();
+    let client = reqwest::Client::new();
+    let receipt = install(&config, &client, &request).await.unwrap();
+    assert_eq!(install(&config, &client, &request).await.unwrap(), receipt);
+    assert_eq!(std::fs::read(marker).unwrap(), b"retain");
+    assert!(!Stage::evidence(&config, &request).exists());
+    cleanup(&config);
+}
