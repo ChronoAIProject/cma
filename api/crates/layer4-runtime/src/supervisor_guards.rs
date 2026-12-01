@@ -197,10 +197,11 @@ impl Supervisor {
         self.mutations.require_serving().await?;
         let _writer = self.removal_writer_guard()?;
         let ledger = self.mutations.mutation_ledger()?;
+        if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
+            return Ok(Err(refusal));
+        }
+        self.mutations.authorize_retired_mutation(&mutation).await?;
         if let Some(checks) = &checks {
-            if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
-                return Ok(Err(refusal));
-            }
             (checks.before_admission)(self, &payload)?;
         }
         let permit = match ledger.admit_mutation(fence, mutation).await? {
