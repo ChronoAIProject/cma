@@ -46,12 +46,9 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
             fault.insert("errorCode", 50_i32);
             fault.insert("errorLabels", vec!["UnknownTransactionCommitResult"]);
         }
-        admin
-            .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": { "times": 5_i32 }, "data": fault,
-            })
-            .await
-            .unwrap();
+        let fail_commit =
+            doc! { "configureFailPoint": "failCommand", "mode": { "times": 5_i32 }, "data": fault };
+        admin.run_command(fail_commit.clone()).await.unwrap();
         let request = RetireRequest {
             sandbox_id: &sandbox.id,
             owner: &sandbox.owner,
@@ -136,11 +133,16 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                 op_id: &receipt.op_id,
                 write_fence: receipt.op_fence,
             };
+            admin.run_command(fail_commit).await.unwrap();
+            let published = store
+                .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
+                .await;
+            admin
+                .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+                .await
+                .unwrap();
             assert!(matches!(
-                store
-                    .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
-                    .await
-                    .unwrap(),
+                published.unwrap(),
                 RetirementPublication::Retired { .. }
             ));
             assert!(matches!(
@@ -231,6 +233,18 @@ async fn assert_unqualified_retirement_readback(
         ))
         .await
         .is_err());
+    if status == "retired" {
+        let target = crate::sandbox::native_retire::RetireTarget {
+            sandbox_id: &outcome.receipt().sandbox_id,
+            owner: &outcome.receipt().owner,
+            op_id: &outcome.receipt().op_id,
+            write_fence: outcome.receipt().op_fence,
+        };
+        assert!(store
+            .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
+            .await
+            .is_err());
+    }
     parents
         .update_one(
             filter,

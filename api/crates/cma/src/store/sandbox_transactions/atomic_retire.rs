@@ -86,6 +86,23 @@ impl Parent {
 }
 
 impl Seal {
+    pub(in crate::store) fn read_snapshot(
+        row: &Document,
+    ) -> Result<(layer2_core::sandbox::Sandbox, ActiveOpLease, Self), SandboxStoreError> {
+        let invalid = || SandboxStoreError::Corrupt("invalid retirement lease".into());
+        let sandbox = crate::store::sandboxes::read_sandbox(row)?;
+        let lease = mongodb::bson::deserialize_from_document(
+            row.get_document("op_lease").map_err(|_| invalid())?.clone(),
+        )
+        .map_err(|_| invalid())?;
+        let seal =
+            Self::read(row, &sandbox.id, &sandbox.owner, &lease).map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
+            })?;
+        Ok((sandbox, lease, seal))
+    }
+
     pub(in crate::store) fn read(
         row: &Document,
         sandbox_id: &SandboxId,
@@ -340,8 +357,12 @@ pub(in crate::store) async fn publish_in_transaction(
     }
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     if parent.status == SandboxStatus::Retired {
+        let sandbox =
+            crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
         return Ok(Retired {
-            purge_after: parent.row.get_str("purge_after").map_err(corrupt)?.into(),
+            purge_after: sandbox
+                .purge_after
+                .ok_or_else(|| corrupt("retirement deadline is missing"))?,
         });
     }
     if !store

@@ -459,17 +459,7 @@ pub(super) fn qualify_retirement_snapshot(
 ) -> Result<RetirementOutcome, SandboxStoreError> {
     let invalid =
         || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
-    let sandbox = read_sandbox(row)?;
-    let lease = mongodb::bson::deserialize_from_document(
-        row.get_document("op_lease").map_err(|_| invalid())?.clone(),
-    )
-    .map_err(|_| invalid())?;
-    let seal = super::atomic_retire::Seal::read(row, &sandbox.id, &sandbox.owner, &lease).map_err(
-        |error| match error {
-            ApplyError::Domain(error) => error,
-            ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
-        },
-    )?;
+    let (sandbox, _, seal) = super::atomic_retire::Seal::read_snapshot(row)?;
     if &seal.receipt != outcome.receipt() {
         return Err(invalid());
     }
