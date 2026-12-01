@@ -228,7 +228,12 @@ async function localStreams(page: Page) {
   });
 }
 
-export async function setupActivity(page: Page, baseURL: string, theme: 'dark' | 'light' = 'dark') {
+export async function setupActivity(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+) {
   await page.clock.install({ time: new Date('2026-11-22T02:26:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(
@@ -240,7 +245,7 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
   await boundary.route(page, baseURL);
   const diagnostics = await captureActivityErrors(page, baseURL);
   const state = {
-    snapshot: activityPage(),
+    snapshot,
     reads: [] as string[],
     writes: [] as string[],
     status: 200,

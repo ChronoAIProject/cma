@@ -5,6 +5,8 @@ import {
   formatActivityTimestamp,
 } from './ChannelActivityStatus';
 import { deliveryLabel, deliveryStepLabel, deliveryTime } from './activityDelivery';
+import { Button } from '../ui/Button';
+import { canInspectRefusal, partitionRefusal } from './partitionRecovery';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from '../ui/icons';
 
 function ReceiptIcon({ tone }: { readonly tone: 'confirmed' | 'unknown' | 'failed' }) {
@@ -46,11 +48,13 @@ export function ChannelReceiptFacts({
   eventId,
   eventTime,
   consumerDisambiguator,
+  onInspectPartition,
 }: {
   readonly consumer: ActivityConsumer;
   readonly eventId?: string;
   readonly eventTime?: string;
   readonly consumerDisambiguator?: string;
+  readonly onInspectPartition?: () => void;
 }) {
   const produced =
     consumer.state === 'produced' ||
@@ -64,6 +68,9 @@ export function ChannelReceiptFacts({
     formatActivityTimestamp(consumer.dispatched_at) ??
     eventTime;
   const consumerLabel = consumerDisambiguator ? `${name} (${consumerDisambiguator})` : name;
+  const currentRefusal = consumer.state === 'refused' ? consumer.refusal_code : undefined;
+  const refusal = partitionRefusal(currentRefusal);
+  const previousRefusal = partitionRefusal(consumer.last_non_admission_code);
   const responseDetailsLabel = [
     `Response details for ${consumerLabel}`,
     eventId ? `event ${eventId}` : undefined,
@@ -89,7 +96,14 @@ export function ChannelReceiptFacts({
               <ActivityTimestamp value={consumer.produced_at ?? consumer.produced_by} />
             </p>
           ) : null}
-          {!produced ? <p>No response production time is recorded.</p> : null}
+          {refusal ? <p>{refusal}</p> : null}
+          {!refusal && previousRefusal ? <p>Earlier admission attempt: {previousRefusal}</p> : null}
+          {onInspectPartition && canInspectRefusal(currentRefusal) ? (
+            <Button variant="outline" size="sm" onClick={onInspectPartition}>
+              Inspect partition
+            </Button>
+          ) : null}
+          {!produced && !refusal ? <p>No response production time is recorded.</p> : null}
         </div>
       </div>
       {consumer.deliveries.length === 0 ? (
