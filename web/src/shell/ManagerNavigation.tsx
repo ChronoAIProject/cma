@@ -26,7 +26,11 @@ import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
 import type { NavigationState } from './navigation';
-import { NavigationFilters, type NavigationView } from './NavigationFilters';
+import {
+  NavigationFilters,
+  type NavigationFiltersHandle,
+  type NavigationView,
+} from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
 
@@ -141,6 +145,7 @@ function ViewerNavigation({
   const [environmentScope, setEnvironmentScope] = useState('');
   const sidebar = useContext(SidebarContext);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterControls = useRef<NavigationFiltersHandle>(null);
   const [environmentsOpened, setEnvironmentsOpened] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scrollport = useRef<HTMLDivElement>(null);
@@ -303,7 +308,10 @@ function ViewerNavigation({
               ) : null}
               <Tree
                 selectedRetired={retired}
-                onShowAll={() => filters.select('agent', 'all')}
+                onShowAll={() => {
+                  filterControls.current?.focusStatus();
+                  filters.select('agent', 'all');
+                }}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -376,6 +384,7 @@ function ViewerNavigation({
   return (
     <div ref={root} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
+        ref={filterControls}
         scope={
           client === undefined ? undefined : (
             <NavigationScopePicker

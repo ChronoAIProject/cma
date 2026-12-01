@@ -361,3 +361,48 @@ for (const width of [1440, 390, 320]) {
     });
   }
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Show all restores navigation focus at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const boundary = new LocalStartup();
+      await install(page, baseURL!, boundary, theme === 'dark');
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.goto('/agent-manager');
+      await navigation(page, true);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+
+      const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+      const tasks = sidebar.getByRole('treeitem');
+      await expect(tasks.first()).toBeVisible();
+      const count = await tasks.count();
+      const filter = sidebar.getByRole('button', { name: 'Filter', exact: true });
+      const status = sidebar.getByRole('button', { name: 'Agent status filter' });
+      const showAll = sidebar.getByRole('button', { name: 'Show all', exact: true });
+      await filter.click();
+      for (const activation of ['click', 'Enter', 'closed filter']) {
+        await status.click();
+        await page
+          .getByRole('menuitemradio', { name: 'Waiting for approval', exact: true })
+          .click();
+        await expect(tasks).toHaveCount(0);
+        await expect(showAll).toBeVisible();
+        if (activation === 'Enter') {
+          await showAll.focus();
+          await page.keyboard.press('Enter');
+        } else {
+          if (activation === 'closed filter') await filter.click();
+          await showAll.click();
+        }
+        await expect(showAll).toHaveCount(0);
+        await expect(activation === 'closed filter' ? filter : status).toBeFocused();
+        await expect(tasks).toHaveCount(count);
+      }
+      noEffects(boundary);
+    });
+  }
+}

@@ -149,6 +149,22 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
   screen.getByRole('button', { name: 'Show all' }).focus();
   await user.keyboard('{Enter}');
   expect(announcement).toBeEmptyDOMElement();
+  expect(picker).toHaveFocus();
+  expect(picker).toHaveTextContent('All statuses');
+  expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('treeitem')).toHaveLength(3);
+
+  await chooseOption(user, 'Agent status filter', 'Status unavailable');
+  await user.click(screen.getByRole('button', { name: 'Show all' }));
+  expect(picker).toHaveFocus();
+  expect(screen.getAllByRole('treeitem')).toHaveLength(3);
+
+  await chooseOption(user, 'Agent status filter', 'Status unavailable');
+  const filter = screen.getByRole('button', { name: 'Filter' });
+  await user.click(filter);
+  await user.click(screen.getByRole('button', { name: 'Show all' }));
+  expect(filter).toHaveFocus();
+  expect(screen.getAllByRole('treeitem')).toHaveLength(3);
 });
 
 it('uses human task titles and keeps an owner title ahead of runtime and configured titles', () => {

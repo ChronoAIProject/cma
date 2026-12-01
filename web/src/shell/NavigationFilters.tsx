@@ -1,12 +1,24 @@
-import { useId, useLayoutEffect, useRef } from 'react';
-import type { ReactNode } from 'react';
+import {
+  useCallback,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { Picker } from '../ui/Picker';
 import { Button } from '../ui/Button';
 import { IconPersonalizationOutline16 } from '../ui/icons';
 import { navigationStatuses, type NavigationView } from './navigationStatuses';
 export { navigationStatuses, type NavigationView } from './navigationStatuses';
 
+export interface NavigationFiltersHandle {
+  focusStatus(): void;
+}
+
 export function NavigationFilters({
+  ref,
   scope,
   scopeSummary,
   scopeActive = false,
@@ -19,6 +31,7 @@ export function NavigationFilters({
   onStatus,
   onClear,
 }: {
+  readonly ref?: Ref<NavigationFiltersHandle>;
   readonly scope?: ReactNode;
   /** The chosen scope in words, for the summary line when it is not the default. */
   readonly scopeSummary?: string;
@@ -40,15 +53,18 @@ export function NavigationFilters({
   const statusFieldRef = useRef<HTMLDivElement>(null);
   const restoreFocusAfterClear = useRef(false);
   const filtered = scopeActive || status !== 'all';
-  useLayoutEffect(() => {
-    if (!restoreFocusAfterClear.current || filtered) return;
-    restoreFocusAfterClear.current = false;
-    // Keep keyboard focus on a persistent filter control when Clear filters unmounts.
+  const focusStatus = useCallback(() => {
     const statusTrigger = open
       ? statusFieldRef.current?.querySelector<HTMLButtonElement>('.picker__anchor:not(:disabled)')
       : null;
     (statusTrigger ?? toggleRef.current)?.focus();
-  }, [filtered, open]);
+  }, [open]);
+  useImperativeHandle(ref, () => ({ focusStatus }), [focusStatus]);
+  useLayoutEffect(() => {
+    if (!restoreFocusAfterClear.current || filtered) return;
+    restoreFocusAfterClear.current = false;
+    focusStatus();
+  }, [filtered, focusStatus]);
   const summary = [
     scopeActive ? scopeSummary : undefined,
     status === 'all'
