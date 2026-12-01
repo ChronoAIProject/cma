@@ -329,6 +329,34 @@ it('clears the running composer state when the recorded turn completes', () => {
   expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument();
 });
 
+it('keeps focus and draft text when queueing becomes unavailable during a turn', async () => {
+  const actor = userEvent.setup();
+  const onSend = vi.fn();
+  const draw = (allowed: boolean) => (
+    <Composer
+      status="working"
+      running
+      queueWhileRunning
+      inputAvailability={{ allowed, notice: allowed ? undefined : 'Sandbox pause is in progress.' }}
+      busy={false}
+      onSend={onSend}
+      onStop={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  await actor.type(field, 'Draft follow-up');
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeEnabled();
+  rerender(draw(false));
+  expect(field).toHaveAttribute('placeholder', 'Keep a draft until sending is available');
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeDisabled();
+  expect(field).toHaveFocus();
+  await actor.keyboard('{Enter}');
+  expect(field).toHaveValue('Draft follow-up');
+  expect(field).toHaveFocus();
+  expect(onSend).not.toHaveBeenCalled();
+});
+
 it('keeps every control inside the box and offers steering only while a turn runs', async () => {
   const actor = userEvent.setup();
   const onSteeringModeChange = vi.fn();

@@ -25,7 +25,13 @@ export function canMessage(status: AgentStatus): boolean {
   return status === 'ready' || status === 'working' || status === 'paused';
 }
 
-export function placeholder(status: AgentStatus, restartAvailable = false): string {
+export function placeholder(
+  status: AgentStatus,
+  restartAvailable: boolean,
+  queueAvailable?: boolean,
+): string {
+  if (queueAvailable === false) return 'Keep a draft until sending is available';
+  if (queueAvailable === true) return "Add a follow-up — it'll be queued while the agent works";
   if (status === 'starting') return 'Message Agent';
   if (status === 'waiting_approval') return 'Resolve the approval to continue.';
   if (status === 'stopped')
