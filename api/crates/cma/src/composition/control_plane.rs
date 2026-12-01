@@ -171,9 +171,9 @@ impl ControlPlaneComposition {
             Arc::clone(&operations),
         )
         .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
-        .with_runtime_updates(runtime.updates)
-        .with_retained_recovery(runtime.recovery)
-        .with_retained_reopening(runtime.reopen)
+        .with_runtime_updates(runtime.updates.clone())
+        .with_retained_recovery(runtime.recovery.clone())
+        .with_retained_reopening(runtime.reopen.clone())
         .with_user_directory(Arc::clone(&users))
         .with_sandbox_colors(layer2_core::sandbox::colors::SandboxColorService::new(
             stores.sandbox_colors.clone(),
