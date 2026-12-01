@@ -1,7 +1,8 @@
 use super::tests::{add, close, remove, Fixture};
 use super::*;
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{Record, Status};
-use layer3_adapter::{wire::AgentCloseReceipt, AgentCloseRequest, AgentSlot};
+use layer3_adapter::{AgentCloseRequest, AgentSlot};
 
 fn named(name: &str) -> Operation {
     Operation::close_agent(&AgentCloseRequest::new(
@@ -9,11 +10,11 @@ fn named(name: &str) -> Operation {
         AgentSlot::new(name),
     ))
 }
-fn receipt(operation: &Operation) -> AgentCloseReceipt {
+fn receipt(operation: &Operation) -> HistoricalAgentRemoval {
     let crate::mutation_journal::Subject::CloseAgent { agent_id } = &operation.subject else {
         panic!("close")
     };
-    AgentCloseReceipt {
+    HistoricalAgentRemoval {
         operation_id: operation.operation_id.clone(),
         request_sha256: operation.request_sha256.clone(),
         agent_id: AgentSlot::new(agent_id),
@@ -102,7 +103,7 @@ async fn ten_thousand_resources_leave_only_started_work_in_bounded_indexed_recov
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt(&first)
     );
