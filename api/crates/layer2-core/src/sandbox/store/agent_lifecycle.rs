@@ -279,6 +279,7 @@ pub trait AgentWorkerStore: Send + Sync {
         &self,
         _mutation: AgentWorkMutation,
         _observed: super::PreparedAgentOpenContext,
+        _proof: &AgentStartupReady,
     ) -> Result<bool, SandboxStoreError> {
         Ok(false)
     }

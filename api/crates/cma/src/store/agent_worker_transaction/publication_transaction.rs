@@ -12,7 +12,11 @@ use tokio::time::{timeout_at, Instant};
 use crate::store::agent_capacity_recovery::observations::{cohort, Outcome, Stage};
 use crate::store::agent_write_coordination::CLEANUP_RETRY_DEADLINE;
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::store::{AgentWorkPublication, AgentWorkPublicationParents};
+use layer2_core::sandbox::store::{
+    AgentStartupReady, AgentWorkPublication, AgentWorkPublicationParents, PreparedAgentOpenContext,
+};
+
+pub(super) type PreparedPublication<'a> = (&'a PreparedAgentOpenContext, &'a AgentStartupReady);
 
 #[derive(Default)]
 pub(super) struct PublicationGuards<'a> {
@@ -59,7 +63,7 @@ pub(in crate::store) async fn commit_connection(
 pub(super) async fn commit(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     skill_guard: Option<&layer2_core::sandbox::store::AgentSkillResultGuard>,
 ) -> Result<bool, SandboxStoreError> {
@@ -130,7 +134,7 @@ enum TransactionAttempt {
 fn run<'a>(
     store: &'a MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&'a layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'a>>,
     repeated_marker: Option<&'a AgentLogEntry>,
     attempts: Attempts,
     skill_guard: Option<&'a layer2_core::sandbox::store::AgentSkillResultGuard>,
@@ -148,7 +152,7 @@ fn run<'a>(
 async fn run_transaction(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     attempts: Attempts,
     skill_guard: Option<&layer2_core::sandbox::store::AgentSkillResultGuard>,
@@ -372,7 +376,7 @@ async fn run_transaction(
                 }
                 history_cache.committed(store);
                 timing.committed();
-                if let Some(observed) = observed {
+                if let Some((observed, _)) = observed {
                     contention::diagnose_prepared_commit(&mutation, observed);
                 }
                 crate::telemetry::work::admission_writer_committed(

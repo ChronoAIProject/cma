@@ -3,9 +3,7 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxCheckpointMutation, SandboxStoreError};
-use layer2_core::sandbox::{
-    Sandbox, SandboxCheckpointHistory, SandboxCheckpointRef, SandboxEvent, SandboxEventKind,
-};
+use layer2_core::sandbox::{Sandbox, SandboxCheckpointHistory, SandboxCheckpointRef};
 use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
@@ -13,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::checkpoint_objects::{prune_evicted, RetentionError};
 use super::lifecycle_execution::LifecycleLoadError;
-use super::sandbox_events::{append_in_transaction, TransactionEventError};
+use super::sandbox_events::TransactionEventError;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction,
     wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
@@ -130,7 +128,6 @@ impl From<RetentionError> for PublishError {
 struct PublicationReceipt {
     sandbox: Sandbox,
     checkpoint: SandboxCheckpointRef,
-    event: SandboxEvent,
 }
 
 pub(super) async fn publish_checkpoint(

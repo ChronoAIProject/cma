@@ -9,31 +9,48 @@ use crate::store::{
         ApplyError as LifecycleError,
     },
 };
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::SandboxStatus;
-use layer2_core::DeterministicKeyTree;
-use mongodb::bson::{self, Document};
+use mongodb::bson;
 
-pub(super) enum MaintenanceTransaction<'session> {
+pub(in crate::store) struct MaintenancePlan(Plan);
+
+enum Plan {
+    Complete(Box<MaintenanceReceipt>),
+    Numbered(Box<NumberedAdmission>),
+}
+
+impl MaintenancePlan {
+    pub(super) fn complete(receipt: MaintenanceReceipt) -> Self {
+        Self(Plan::Complete(Box::new(receipt)))
+    }
+
+    pub(super) fn numbered(admission: NumberedAdmission) -> Self {
+        Self(Plan::Numbered(Box::new(admission)))
+    }
+
+    pub(super) fn refused(sandbox: Sandbox, refusal: Refusal) -> Self {
+        Self::complete(MaintenanceReceipt::refused(sandbox, refusal))
+    }
+
+    async fn apply(
+        self,
+        store: &MongoSandboxStore,
+        transaction: MaintenanceTransaction<'_>,
+        request: &MaintenanceRequest,
+    ) -> Result<MaintenanceReceipt, ApplyError> {
+        match self.0 {
+            Plan::Complete(receipt) => Ok(*receipt),
+            Plan::Numbered(admission) => admission.stage(store, transaction, request).await,
+        }
+    }
+}
+
+enum MaintenanceTransaction<'session> {
     Scoped(TransactionScope<'session>),
     Joined(&'session mut ClientSession),
 }
 
 impl<'session> MaintenanceTransaction<'session> {
-    pub(super) fn session(&mut self) -> &mut ClientSession {
-        match self {
-            Self::Scoped(scope) => scope.session(),
-            Self::Joined(session) => session,
-        }
-    }
-
-    fn into_session(self) -> &'session mut ClientSession {
-        match self {
-            Self::Scoped(scope) => scope.release(),
-            Self::Joined(session) => session,
-        }
-    }
-
     fn into_scope(self) -> Result<TransactionScope<'session>, ApplyError> {
         match self {
             Self::Scoped(scope) => Ok(scope),
@@ -70,13 +87,14 @@ pub(in crate::store::sandbox_maintenance) async fn apply_with_sources(
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
-    apply_in_transaction(
-        store,
+    MaintenancePreparation {
         request,
-        MaintenanceTransaction::Joined(session),
         sources,
         failure_policy,
-    )
+    }
+    .prepare(store, session)
+    .await?
+    .apply(store, MaintenanceTransaction::Joined(session), request)
     .await
 }
 
@@ -96,187 +114,132 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     } else {
         None
     };
-    apply_in_transaction(
-        store,
+    let preparation = MaintenancePreparation {
         request,
-        MaintenanceTransaction::Scoped(scope),
-        sources.as_ref(),
+        sources: sources.as_ref(),
         failure_policy,
-    )
-    .await
+    };
+    scope
+        .prepare_sandbox_maintenance(store, preparation)
+        .await?
+        .apply(store, MaintenanceTransaction::Scoped(scope), request)
+        .await
 }
 
-pub(super) struct Admission {
-    member: String,
-    epoch: u64,
-    id: String,
-    at_ms: i64,
+pub(super) struct NumberedAdmission {
+    pub(super) current: Sandbox,
+    pub(super) candidate: Sandbox,
+    pub(super) last_seq: u64,
+    pub(super) admission: Admission,
 }
 
-impl Admission {
-    pub(super) async fn observe(
+impl NumberedAdmission {
+    async fn stage(
+        self,
         store: &MongoSandboxStore,
-        row: &Document,
-        sandbox: &Sandbox,
+        transaction: MaintenanceTransaction<'_>,
         request: &MaintenanceRequest,
-    ) -> Result<Self, SandboxStoreError> {
-        let (scope, key) = match request {
-            MaintenanceRequest::Inactivity(_) => {
-                ("sandbox-maintenance-pause", request.requested_at())
+    ) -> Result<MaintenanceReceipt, ApplyError> {
+        let Self {
+            ref current,
+            candidate,
+            last_seq,
+            admission,
+        } = self;
+        let (session, sandbox) = match request {
+            MaintenanceRequest::Inactivity(pause) => {
+                let cause = if pause.cause.honours_keep_alive() {
+                    RetainedPauseCause::Inactivity {
+                        eligible_at: &pause.requested_at,
+                    }
+                } else {
+                    RetainedPauseCause::SpendStop
+                };
+                let (session, sandbox, _) = store
+                    .stage_retained_pause_with_agents(
+                        transaction.into_scope()?,
+                        current,
+                        RetainedPause {
+                            operation_id: &admission.id,
+                            owner_member: &admission.member,
+                            owner_epoch: admission.epoch,
+                            at: &pause.requested_at,
+                            cause,
+                            notice: candidate.lifecycle.paused_notice,
+                        },
+                    )
+                    .await
+                    .map_err(lifecycle_error)?;
+                (session, sandbox)
             }
-            MaintenanceRequest::Rotation(request)
-            | MaintenanceRequest::FleetRotation(request, _) => (
-                "sandbox-maintenance-image-update",
-                request.expected_runtime_version.as_str(),
-            ),
-            MaintenanceRequest::RetainedTransition { request, .. } => {
-                ("sandbox-retained-runtime-grant", request.grant_id.as_str())
+            MaintenanceRequest::Rotation(rotation)
+            | MaintenanceRequest::FleetRotation(rotation, _) => {
+                stage_rotation(store, transaction, current, candidate, rotation, admission).await?
             }
-            _ => return Err(SandboxStoreError::Conflict),
+            MaintenanceRequest::RetainedTransition { .. } => {
+                let lease = candidate
+                    .in_flight_operation()
+                    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+                let session = match transaction {
+                    MaintenanceTransaction::Scoped(mut scope) => {
+                        scope
+                            .stage_retained_runtime_transition(
+                                store,
+                                current,
+                                &candidate,
+                                lease,
+                                admission.epoch,
+                            )
+                            .await
+                            .map_err(lifecycle_error)?;
+                        scope.release()
+                    }
+                    MaintenanceTransaction::Joined(session) => {
+                        store
+                            .stage_retained_runtime_transition(
+                                session,
+                                current,
+                                &candidate,
+                                lease,
+                                admission.epoch,
+                            )
+                            .await
+                            .map_err(lifecycle_error)?;
+                        session
+                    }
+                };
+                (session, candidate)
+            }
+            _ => unreachable!("only numbered maintenance admissions reach staging"),
         };
-        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
-        let member = store
-            .sandbox_admission_routing()
-            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-            .and_then(|view| view.owner_of(shard).map(|owner| owner.instance_id.clone()))
-            .ok_or_else(|| {
-                SandboxStoreError::Unavailable(
-                    "Sandbox maintenance placement is unavailable".into(),
-                )
-            })?;
-        let epoch = match row.get("owner_epoch") {
-            Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
-            Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
-            None => 1,
-            _ => return Err(SandboxStoreError::Conflict),
-        };
-        let id = DeterministicKeyTree::ingress_scope_key(
-            sandbox.owner.as_str(),
-            scope,
-            &format!("{}:{}:{key}", sandbox.id.as_str(), sandbox.revision),
-        );
-        let at_ms = store
-            .sandbox_phases(sandbox.status.as_str())
-            .server_time_ms()
-            .await?;
-        Ok(Self {
-            member,
-            epoch,
-            id,
-            at_ms,
+        let event_seq = last_seq
+            .checked_add(1)
+            .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+        let event_row = store
+            .sandbox_events
+            .find_one(doc! { "_id": event_id(&current.id, event_seq) })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+        let event = read_event(&event_row).map_err(ApplyError::Domain)?;
+        if event.appended_at != sandbox.updated_at
+            || event.kind
+                != (layer2_core::sandbox::SandboxEventKind::StatusChanged {
+                    from: current.status,
+                    to: sandbox.status,
+                })
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
+        }
+        Ok(MaintenanceReceipt {
+            sandbox,
+            event: Some(event),
+            outcome: SandboxMaintenanceOutcome::Scheduled,
+            refusal: None,
+            next_legacy_proof: None,
         })
     }
-
-    fn operation_id(&self, sandbox: &Sandbox, kind: MajorOpKind) -> String {
-        if kind == MajorOpKind::ReviveSandbox {
-            return DeterministicKeyTree::new(sandbox.id.as_str(), &self.id, 0)
-                .supervisor_operation_key("maintenance.revive")
-                .to_string();
-        }
-        self.id.clone()
-    }
-
-    pub(super) fn lease(
-        &self,
-        sandbox: &Sandbox,
-        kind: MajorOpKind,
-    ) -> Result<ActiveOpLease, SandboxStoreError> {
-        ActiveOpLease::successor(
-            sandbox.operation_lease(),
-            self.operation_id(sandbox, kind),
-            kind,
-            self.member.clone(),
-            self.at_ms,
-        )
-        .ok_or(SandboxStoreError::Conflict)
-    }
-}
-
-pub(super) async fn stage(
-    store: &MongoSandboxStore,
-    transaction: MaintenanceTransaction<'_>,
-    request: &MaintenanceRequest,
-    current: &Sandbox,
-    candidate: Sandbox,
-    last_seq: u64,
-    admission: Admission,
-) -> Result<MaintenanceReceipt, ApplyError> {
-    let staged = match request {
-        MaintenanceRequest::Inactivity(pause) => {
-            let cause = if pause.cause.honours_keep_alive() {
-                RetainedPauseCause::Inactivity {
-                    eligible_at: &pause.requested_at,
-                }
-            } else {
-                RetainedPauseCause::SpendStop
-            };
-            let (session, sandbox, _) = store
-                .stage_retained_pause_with_agents(
-                    transaction.into_scope()?,
-                    current,
-                    RetainedPause {
-                        operation_id: &admission.id,
-                        owner_member: &admission.member,
-                        owner_epoch: admission.epoch,
-                        at: &pause.requested_at,
-                        cause,
-                        notice: candidate.lifecycle.paused_notice,
-                    },
-                )
-                .await
-                .map_err(lifecycle_error)?;
-            (session, sandbox)
-        }
-        MaintenanceRequest::Rotation(rotation) | MaintenanceRequest::FleetRotation(rotation, _) => {
-            stage_rotation(store, transaction, current, candidate, rotation, admission).await?
-        }
-        MaintenanceRequest::RetainedTransition { .. } => {
-            let lease = candidate
-                .in_flight_operation()
-                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-            let session = transaction.into_session();
-            store
-                .stage_retained_runtime_transition(
-                    session,
-                    current,
-                    &candidate,
-                    lease,
-                    admission.epoch,
-                )
-                .await
-                .map_err(lifecycle_error)?;
-            (session, candidate)
-        }
-        _ => unreachable!("only numbered maintenance admissions reach staging"),
-    };
-    let (session, sandbox) = staged;
-    let event_seq = last_seq
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let event_row = store
-        .sandbox_events
-        .find_one(doc! { "_id": event_id(&current.id, event_seq) })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let event = read_event(&event_row).map_err(ApplyError::Domain)?;
-    if event.appended_at != sandbox.updated_at
-        || event.kind
-            != (layer2_core::sandbox::SandboxEventKind::StatusChanged {
-                from: current.status,
-                to: sandbox.status,
-            })
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
-    }
-    Ok(MaintenanceReceipt {
-        sandbox,
-        event: Some(event),
-        outcome: SandboxMaintenanceOutcome::Scheduled,
-        refusal: None,
-        next_legacy_proof: None,
-    })
 }
 
 async fn stage_rotation<'session>(
