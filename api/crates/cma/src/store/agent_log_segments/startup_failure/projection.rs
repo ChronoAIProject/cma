@@ -9,7 +9,9 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Document};
 
-use super::{Failure, OperationContext, RollbackCause, TransactionScope, WITNESS};
+use super::{
+    invalid, Failure, OperationContext, RollbackCause, TransactionScope, SETTLED_OPERATION, WITNESS,
+};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
 use crate::store::agent_log_segments::{
@@ -88,8 +90,14 @@ impl FailedProjection {
         reservation: &Document,
     ) -> Result<Document, ApplyError> {
         let claim = failure.rollback.claim;
+        let lease = &failure.rollback.context.lease;
         Ok(doc! {
             "reservation": reservation,
+            (SETTLED_OPERATION): {
+                "operation_id": &lease.op_id,
+                "op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
+                "observation_generation": signed(self.agent.revision, "Agent revision").map_err(invalid)?,
+            },
             "purge_proof": serialize_to_bson(failure.proof.observation()).map_err(invalid)?,
             "rollback_cause": serialize_to_bson(&failure.cause).map_err(invalid)?,
             "first_command": record_bson(&claim.first_command).map_err(invalid)?,
@@ -343,10 +351,6 @@ impl From<GuardedWriteError> for ApplyError {
     }
 }
 
-pub(super) fn invalid(error: impl std::fmt::Display) -> ApplyError {
-    SandboxStoreError::Corrupt(error.to_string()).into()
-}
-
 impl ApplyError {
     pub(super) fn into_store(self) -> SandboxStoreError {
         match self {
@@ -414,6 +418,7 @@ impl Failure<'_> {
         };
         expected.insert("sandbox_event", record_bson(&event).map_err(invalid)?);
         if witness != &expected
+            || row.get(SETTLED_OPERATION) != expected.get(SETTLED_OPERATION)
             || read_agent(&row)? != projection.agent
             || !projection.side_writes_match(store, scope, &event).await?
         {
@@ -482,14 +487,9 @@ impl FailedProjection {
         {
             return Ok(logs == std::slice::from_ref(&self.log));
         }
-        let legacy = scope
-            .find_one(
-                &store.agent_log,
-                doc! {
-                    "_id": agent_log_codec::log_id(&self.agent.id, self.log.seq),
-                },
-            )
-            .await?
+        let filter = doc! {"_id": agent_log_codec::log_id(&self.agent.id, self.log.seq)};
+        let entry = scope.find_one(&store.agent_log, filter).await?;
+        let legacy = entry
             .as_ref()
             .map(agent_log_codec::read_entry)
             .transpose()?;

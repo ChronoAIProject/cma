@@ -14,6 +14,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, QuiescenceEvidence, QuiescenceProof,
     QuiescenceTarget, RollbackCause,
 };
+use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
 use crate::store::agent_worker_transaction::{
     fence_startup_receiver, pin_startup_hierarchy, startup_hierarchy,
 };
@@ -27,7 +28,7 @@ use crate::store::MongoSandboxStore;
 mod projection;
 #[cfg(test)]
 pub(crate) mod tests;
-use projection::{invalid, unavailable, ApplyError, FailedProjection};
+use projection::{unavailable, ApplyError, FailedProjection};
 
 const WITNESS: &str = "startup_failure_receipt";
 
@@ -260,7 +261,8 @@ impl Failure<'_> {
             &store.agents, scope.session(), id, fence, "failed",
             doc! {WITNESS: &witness, "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
             doc! {
-                "$set": {"startup_failure_receipt.sandbox_event": record_bson(&event).map_err(invalid)?},
+                "$set": {"startup_failure_receipt.sandbox_event": record_bson(&event).map_err(invalid)?,
+                    (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).map_err(invalid)?},
                 "$unset": {
                     "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
                     "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
@@ -470,6 +472,10 @@ impl MongoAgentStartupCustody {
     }
 }
 
+fn invalid(error: impl std::fmt::Display) -> ApplyError {
+    SandboxStoreError::Corrupt(error.to_string()).into()
+}
+
 fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> ApplyError {
     use crate::store::sandbox_events::TransactionEventError;
     match error {
@@ -484,11 +490,7 @@ async fn recorded_event_matches(
     event: &SandboxEvent,
 ) -> Result<bool, ApplyError> {
     use crate::store::sandbox_events::{event_id, read_event};
-    let row = scope
-        .find_one(
-            &store.sandbox_events,
-            doc! {"_id": event_id(&event.sandbox_id, event.seq)},
-        )
-        .await?;
+    let filter = doc! {"_id": event_id(&event.sandbox_id, event.seq)};
+    let row = scope.find_one(&store.sandbox_events, filter).await?;
     Ok(row.as_ref().map(read_event).transpose()?.as_ref() == Some(event))
 }

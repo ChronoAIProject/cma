@@ -88,6 +88,15 @@ pub(crate) async fn assert_publication(
         .unwrap()
         .unwrap();
     assert_eq!(row.contains_key(super::WITNESS), published);
+    let operation = doc! {
+        "operation_id": &claim.lease.op_id,
+        "op_fence": i64::try_from(claim.lease.op_fence).unwrap(),
+        "observation_generation": i64::try_from(agent.revision).unwrap(),
+    };
+    assert_eq!(
+        row.get_document(super::SETTLED_OPERATION).ok(),
+        published.then_some(&operation)
+    );
     assert_eq!(
         row.get_document("op_lease").unwrap().contains_key("op_id"),
         !published
