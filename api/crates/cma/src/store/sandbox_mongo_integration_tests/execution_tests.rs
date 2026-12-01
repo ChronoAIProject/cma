@@ -38,6 +38,25 @@ async fn execution_pins_survive_reopen_and_reject_cas_or_transaction_replacement
         reopened.get_workspace(&child.id).await.unwrap(),
         Some(pinned_child.clone())
     );
+    let before_events = reopened.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    let failure = TypedFailure {
+        class: "fixture_terminal_failure".into(),
+        detail: "fixture execution failed".into(),
+    };
+    let mut failed = pinned.clone();
+    failed
+        .transition(SandboxStatus::Failed, MINUTE.into(), Some(failure.clone()))
+        .unwrap();
+    let publish_failure = |sandbox| SandboxTransaction::SaveSandboxAndAppend {
+        command_revival: None,
+        released_runtime: None,
+        expected_revision: pinned.revision,
+        sandbox: Box::new(sandbox),
+        event_at: MINUTE.into(),
+        event: SandboxEventKind::Failed {
+            failure: failure.clone(),
+        },
+    };
     for replacement in [None, Some(ProvisioningExecution::default())] {
         let mut next = pinned.clone();
         next.work.execution = replacement;
@@ -46,19 +65,10 @@ async fn execution_pins_survive_reopen_and_reject_cas_or_transaction_replacement
             reopened.save_sandbox(pinned.revision, next.clone()).await,
             Err(SandboxStoreError::Conflict)
         );
+        let mut next = failed.clone();
+        next.work.execution = replacement;
         assert_eq!(
-            reopened
-                .commit(SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision: pinned.revision,
-                    sandbox: Box::new(next),
-                    event_at: NOW.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunInstall
-                    }
-                })
-                .await,
+            reopened.commit(publish_failure(next)).await,
             Err(SandboxStoreError::Conflict)
         );
         let mut next = pinned_child.clone();
@@ -93,6 +103,24 @@ async fn execution_pins_survive_reopen_and_reject_cas_or_transaction_replacement
     assert_eq!(
         reopened.get_workspace(&child.id).await.unwrap(),
         Some(pinned_child)
+    );
+    assert_eq!(
+        reopened.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        before_events
+    );
+    reopened
+        .commit(publish_failure(failed.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.get_sandbox(&parent.id).await.unwrap(),
+        Some(failed)
+    );
+    let events = reopened.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), before_events.len() + 1);
+    assert_eq!(
+        events.last().unwrap().kind,
+        SandboxEventKind::Failed { failure }
     );
     client.database(&name).drop().await.unwrap();
 }
