@@ -5,7 +5,6 @@ use layer2_core::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
         store::{AgentMessageSnapshot, StaleTurnSettlement},
         AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
-        SandboxWorkStep,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -247,12 +246,8 @@ impl StaleTurnStore {
         if parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
             || parent.lifecycle.operation.is_some()
-            || !matches!(
-                parent.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
+            || parent.lifecycle.checkpoint_capture.is_some()
         {
-            // Active parents normally retain an idle credential-rotation timer.
             return Ok(Observation::Hold("parent_control_pending"));
         }
         if parent
