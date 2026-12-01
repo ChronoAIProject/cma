@@ -237,6 +237,9 @@ impl Supervisor {
         let _writer = self.removal_writer_guard()?;
         let ledger = self.mutations.mutation_ledger()?;
         if let Some(checks) = &checks {
+            if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
+                return Ok(Err(refusal));
+            }
             (checks.before_admission)(self, &payload)?;
         }
         let permit = match ledger.admit_mutation(fence, mutation).await? {
@@ -429,12 +432,10 @@ mod mutation_tests {
             )
         };
         let good = fixture_mutation();
-        let bad = Mutation {
-            fingerprint: [2; 32],
-            ..good.clone()
-        };
+        let mut bad = good.clone();
+        bad.fingerprint = [2; 32];
         assert_eq!(
-            dispatch(1, bad, false).await.unwrap_err().code,
+            dispatch(1, bad.clone(), false).await.unwrap_err().code,
             "invalid_plan"
         );
         assert!(dispatch(1, good.clone(), true).await.unwrap().unwrap());
@@ -443,7 +444,7 @@ mod mutation_tests {
             "stale_receipt"
         );
         assert_eq!(
-            dispatch(1, good, true).await.unwrap(),
+            dispatch(1, bad, false).await.unwrap(),
             Err(MutationRefusal::StaleFence { current_fence: 2 })
         );
         drop(supervisor);
