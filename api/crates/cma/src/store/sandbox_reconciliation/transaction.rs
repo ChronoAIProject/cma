@@ -30,7 +30,6 @@ pub(super) use scoped::apply_scoped;
 #[derive(Debug)]
 pub(super) enum ApplyError {
     EventSequenceConflict,
-    StaleFence,
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -247,7 +246,13 @@ async fn persist_sandbox(
             .await?
         {
             FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Err(ApplyError::StaleFence),
+            FenceCheck::StaleFence => {
+                tracing::debug!(
+                    sandbox_id = %current.id,
+                    "Runtime loss publication lost its lifecycle fence"
+                );
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
             FenceCheck::Superseded => {
                 return Ok(RecoveryApplication::Complete(SandboxRuntimeLossOutcome::Superseded));
             }

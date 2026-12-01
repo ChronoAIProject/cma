@@ -342,17 +342,6 @@ async fn recover(
                 return Ok(outcome);
             }
             Ok(RecoveryApplication::Persist(receipt)) => receipt,
-            Err(ApplyError::StaleFence) => {
-                session
-                    .abort_guarded()
-                    .await
-                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-                tracing::debug!(
-                    sandbox_id = %request.sandbox_id,
-                    "Runtime loss publication lost its lifecycle fence"
-                );
-                return Err(SandboxStoreError::Conflict);
-            }
             Err(ApplyError::EventSequenceConflict) => {
                 let aborted = session.abort_guarded().await;
                 if !contain_event_gap {
