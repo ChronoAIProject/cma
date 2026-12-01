@@ -378,14 +378,21 @@ pub(super) async fn exercise_startup_release() {
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::admission::AdmissionCause;
+    use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
     use layer2_core::sandbox::{store::SandboxStore as _, AgentStatus};
+    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_command_startup");
     let mut agent = ready_agent(&parent, "agt_command_startup");
     agent.status = AgentStatus::Starting;
+    agent.capabilities = RuntimeCapabilities::new([
+        RuntimeCapability::Conversation,
+        RuntimeCapability::Interrupt,
+    ]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
+    configure_test_budget(&store, &agent.owner, 1000).await;
     let intent = request(&agent, &parent, "first-command");
     let first = ActiveOpLease::successor(
         None,
@@ -430,6 +437,74 @@ pub(super) async fn exercise_startup_release() {
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+
+    start_transaction(&mut tx).await.unwrap();
+    let hold = format!("command:{command_id}");
+    let failure = CommandFailure {
+        code: CommandFailureCode::RuntimeUnavailable,
+        at: agent.updated_at.clone(),
+    };
+    assert_eq!(
+        transition_with_fence(
+            &store.agents,
+            &mut tx,
+            agent.id.as_str(),
+            first.op_fence,
+            "starting",
+            doc! {"$set": {
+                "status": "failed",
+                "startup_command": mongodb::bson::serialize_to_bson(&command.receipt).unwrap(),
+                "startup_command_hold": &hold,
+            }},
+        )
+        .await
+        .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    assert!(matches!(
+        store
+            .settle_startup_failure(&mut tx, first.op_fence, &command.receipt, None, &failure)
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+    ));
+    for _ in 0..2 {
+        store
+            .settle_startup_failure(
+                &mut tx,
+                first.op_fence,
+                &command.receipt,
+                Some(&hold),
+                &failure,
+            )
+            .await
+            .unwrap();
+    }
+    let failed = store
+        .agent_commands
+        .find_one(doc! {"_id": command_id.as_str()})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    let failed = records::read(&failed).unwrap();
+    assert_eq!(failed.receipt, command.receipt);
+    assert_eq!(failed.revision, command.revision + 1);
+    assert_eq!(failed.work.failure, Some(failure));
+    let settled_hold = store
+        .model_budget
+        .find_one(doc! {"_id": &hold})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(settled_hold
+        .get_document("record")
+        .unwrap()
+        .get_document("reservation")
+        .unwrap()
+        .get_bool("settled")
+        .unwrap());
+    tx.abort_guarded().await.unwrap();
 
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(
