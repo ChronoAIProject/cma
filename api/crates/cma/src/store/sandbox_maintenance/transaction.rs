@@ -26,11 +26,13 @@ mod request;
 mod scoped;
 use keep_alive::keep_alive_and_fence_policy;
 pub(super) use reconciliation::reconcile;
+use request::Admission;
 pub(super) use request::MaintenanceRequest;
 #[cfg(test)]
 pub(super) use scoped::apply;
+pub(in crate::store) use scoped::MaintenancePlan;
+use scoped::NumberedAdmission;
 pub(super) use scoped::{apply_with_sources, attempt};
-use scoped::{Admission, MaintenanceTransaction};
 
 pub(super) struct MaintenanceReceipt {
     pub(super) sandbox: Sandbox,
@@ -53,46 +55,41 @@ impl MaintenanceReceipt {
 }
 
 #[derive(Debug)]
-pub(super) enum ApplyError {
+pub(in crate::store) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
 
-impl From<LifecycleLoadError> for ApplyError {
-    fn from(error: LifecycleLoadError) -> Self {
-        match error {
-            LifecycleLoadError::Domain(error) => Self::Domain(error),
-            LifecycleLoadError::Driver(error) => Self::Driver(error),
-        }
+pub(in crate::store) struct MaintenancePreparation<'a> {
+    request: &'a MaintenanceRequest,
+    sources: Option<&'a CapturedActivities>,
+    failure_policy: IntegrityFailurePolicy,
+}
+
+impl MaintenancePreparation<'_> {
+    pub(in crate::store) async fn prepare(
+        self,
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+    ) -> Result<MaintenancePlan, ApplyError> {
+        prepare(
+            store,
+            self.request,
+            session,
+            self.sources,
+            self.failure_policy,
+        )
+        .await
     }
 }
 
-impl From<TransactionEventError> for ApplyError {
-    fn from(error: TransactionEventError) -> Self {
-        match error {
-            TransactionEventError::Domain(error) => Self::Domain(error),
-            TransactionEventError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-impl From<TransactionLogError> for ApplyError {
-    fn from(error: TransactionLogError) -> Self {
-        match error {
-            TransactionLogError::Domain(error) => Self::Domain(error),
-            TransactionLogError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-async fn apply_in_transaction(
+async fn prepare(
     store: &MongoSandboxStore,
     request: &MaintenanceRequest,
-    mut transaction: MaintenanceTransaction<'_>,
+    session: &mut ClientSession,
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
-) -> Result<MaintenanceReceipt, ApplyError> {
-    let session = transaction.session();
+) -> Result<MaintenancePlan, ApplyError> {
     let document = store
         .sandboxes
         .find_one(doc! { "_id": request.sandbox_id().as_str() })
@@ -117,7 +114,7 @@ async fn apply_in_transaction(
         )
         .await?
     {
-        return Ok(MaintenanceReceipt::refused(current, Refusal::AlwaysOn));
+        return Ok(MaintenancePlan::refused(current, Refusal::AlwaysOn));
     }
     let last_seq = document
         .get_i64("last_seq")
@@ -140,13 +137,13 @@ async fn apply_in_transaction(
     };
     if let MaintenanceRequest::Custom(admission) = request {
         if admission.is_replay(&current).map_err(ApplyError::Domain)? {
-            return Ok(MaintenanceReceipt {
+            return Ok(MaintenancePlan::complete(MaintenanceReceipt {
                 sandbox: current,
                 event: None,
                 outcome: SandboxMaintenanceOutcome::AlreadyScheduled,
                 refusal: None,
                 next_legacy_proof: None,
-            });
+            }));
         }
     }
     let agents = load_sandbox_agents(store, &current.id, session).await?;
@@ -169,10 +166,7 @@ async fn apply_in_transaction(
             let bounded_legacy_log =
                 store.bounded_inactivity_legacy_log && request.auto_pause_enabled && !platform_stop;
             if super::evidence::queued_control(store, &current.id, session).await? {
-                return Ok(MaintenanceReceipt::refused(
-                    current,
-                    Refusal::PendingControl,
-                ));
+                return Ok(MaintenancePlan::refused(current, Refusal::PendingControl));
             }
             let mut certified = None;
             if bounded_legacy_log {
@@ -189,7 +183,7 @@ async fn apply_in_transaction(
                         Err(unproven) => {
                             let mut receipt = MaintenanceReceipt::refused(current, unproven.reason);
                             receipt.next_legacy_proof = unproven.next_agent;
-                            return Ok(receipt);
+                            return Ok(MaintenancePlan::complete(receipt));
                         }
                     }
                 }
@@ -206,7 +200,7 @@ async fn apply_in_transaction(
                 )
                 .await?
                 {
-                    return Ok(MaintenanceReceipt::refused(current, refusal));
+                    return Ok(MaintenancePlan::refused(current, refusal));
                 }
             }
             let activities = live_activities_with_sources(
@@ -228,12 +222,12 @@ async fn apply_in_transaction(
                 && activities.is_empty()
                 && open_session(store, &current, &request.requested_at, session).await?
             {
-                return Ok(MaintenanceReceipt::refused(current, Refusal::OpenSession));
+                return Ok(MaintenancePlan::refused(current, Refusal::OpenSession));
             }
             let Some(workspaces) =
                 super::evidence::idle_workspaces(store, &current, session).await?
             else {
-                return Ok(MaintenanceReceipt::refused(
+                return Ok(MaintenancePlan::refused(
                     current,
                     Refusal::PendingWorkspaceWork,
                 ));
@@ -294,7 +288,7 @@ async fn apply_in_transaction(
                 || !super::evidence::agent_commands_clear(store, &agents, session).await?
                 || open_session(store, &current, requested_at, session).await?
             {
-                return Ok(MaintenanceReceipt::refused(
+                return Ok(MaintenancePlan::refused(
                     current,
                     Refusal::EvidenceUnavailable,
                 ));
@@ -308,7 +302,7 @@ async fn apply_in_transaction(
             requested_at,
         } => {
             let Some(lease) = current.in_flight_operation() else {
-                return Ok(MaintenanceReceipt::refused(
+                return Ok(MaintenancePlan::refused(
                     current,
                     Refusal::EvidenceUnavailable,
                 ));
@@ -319,13 +313,13 @@ async fn apply_in_transaction(
     .map_err(ApplyError::Domain)?;
     let (expected_revision, sandbox, event) = match application {
         SandboxMaintenanceApplication::Complete(outcome) => {
-            return Ok(MaintenanceReceipt {
+            return Ok(MaintenancePlan::complete(MaintenanceReceipt {
                 sandbox: current,
                 event: None,
                 outcome,
                 refusal: inactivity_refusal,
                 next_legacy_proof: None,
-            });
+            }));
         }
         SandboxMaintenanceApplication::Persist {
             expected_revision,
@@ -338,7 +332,7 @@ async fn apply_in_transaction(
         .await
         .map_err(ApplyError::Driver)?
     {
-        return Ok(MaintenanceReceipt::refused(
+        return Ok(MaintenancePlan::refused(
             current,
             Refusal::PendingLegacyReuse,
         ));
@@ -357,10 +351,7 @@ async fn apply_in_transaction(
                 }
             })?
     {
-        return Ok(MaintenanceReceipt::refused(
-            current,
-            Refusal::SpendStopLifted,
-        ));
+        return Ok(MaintenancePlan::refused(current, Refusal::SpendStopLifted));
     }
     // Acquire the global settings write only for an eligible candidate, after
     // evidence reads. Snapshot isolation still conflicts with a policy change;
@@ -368,7 +359,7 @@ async fn apply_in_transaction(
     if let MaintenanceRequest::Inactivity(pause) = request {
         if pause.auto_pause_enabled && !platform_stop {
             if let Some(refusal) = super::policy_fence::fence(store, pause, session).await? {
-                return Ok(MaintenanceReceipt::refused(current, refusal));
+                return Ok(MaintenancePlan::refused(current, refusal));
             }
         }
     }
@@ -383,7 +374,7 @@ async fn apply_in_transaction(
             | MaintenanceRequest::RetainedTransition { .. }
     ) {
         if !super::evidence::fence_idle_workspaces(store, &current, session).await? {
-            return Ok(MaintenanceReceipt::refused(
+            return Ok(MaintenancePlan::refused(
                 current,
                 Refusal::PendingWorkspaceWork,
             ));
@@ -405,16 +396,12 @@ async fn apply_in_transaction(
             | MaintenanceRequest::FleetRotation(..)
             | MaintenanceRequest::RetainedTransition { .. }
     ) {
-        return scoped::stage(
-            store,
-            transaction,
-            request,
-            &current,
-            sandbox,
+        return Ok(MaintenancePlan::numbered(NumberedAdmission {
+            current,
+            candidate: sandbox,
             last_seq,
-            admission.map_err(ApplyError::Domain)?,
-        )
-        .await;
+            admission: admission.map_err(ApplyError::Domain)?,
+        }));
     }
     let mut revision_filter = doc! {
         "_id": current.id.as_str(),
@@ -489,11 +476,11 @@ async fn apply_in_transaction(
         event,
     )
     .await?;
-    Ok(MaintenanceReceipt {
+    Ok(MaintenancePlan::complete(MaintenanceReceipt {
         sandbox,
         event: Some(event),
         outcome: SandboxMaintenanceOutcome::Scheduled,
         refusal: None,
         next_legacy_proof: None,
-    })
+    }))
 }
