@@ -288,10 +288,7 @@ fn sandbox_uses(sandbox: &Sandbox, binding: &NativePoolBinding) -> bool {
     }
     if matches!(
         sandbox.status,
-        SandboxStatus::Provisioning
-            | SandboxStatus::Installing
-            | SandboxStatus::Reviving
-            | SandboxStatus::Rotating
+        SandboxStatus::Provisioning | SandboxStatus::Reviving | SandboxStatus::Rotating
     ) || lifecycle.runtime_provision.is_some()
         || lifecycle.failed_provision.is_some()
         || lifecycle.home_recovery.is_some()
