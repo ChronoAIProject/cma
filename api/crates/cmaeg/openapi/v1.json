@@ -11388,11 +11388,80 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "description": "Version 1 startup configuration",
+                  "properties": {
+                    "readback_v1": {
+                      "description": "When enabled, reports one captured runtime policy alongside the frozen startup snapshot.",
+                      "properties": {
+                        "catalog_digest": {
+                          "description": "Digest of the scoped catalog.",
+                          "type": "string"
+                        },
+                        "catalog_version": {
+                          "description": "Version of the readback catalog.",
+                          "type": "integer"
+                        },
+                        "coverage": {
+                          "description": "Complete and unknown runtime keys with reason codes.",
+                          "type": "object"
+                        },
+                        "deployment": {
+                          "description": "Deployment generation and binding. Without attestation, generation is null and binding is unknown.",
+                          "type": "object"
+                        },
+                        "observed_at": {
+                          "description": "Request observation time in RFC 3339.",
+                          "type": "string"
+                        },
+                        "process_instance": {
+                          "description": "Opaque incarnation allocated during process startup.",
+                          "type": "string"
+                        },
+                        "process_uptime_ms": {
+                          "description": "Monotonic process uptime in milliseconds.",
+                          "type": "integer"
+                        },
+                        "runtime": {
+                          "description": "Source, snapshot version, freshness, source age, observation time, effective digest, and consumed values. Admission decisions can deny a new send even when the stored value is true.",
+                          "type": "object"
+                        },
+                        "startup": {
+                          "description": "Original effective hash, capture time, and startup coverage.",
+                          "type": "object"
+                        },
+                        "startup_snapshot_id": {
+                          "description": "Identity of the original startup snapshot.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "catalog_version",
+                        "catalog_digest",
+                        "process_instance",
+                        "startup_snapshot_id",
+                        "observed_at",
+                        "process_uptime_ms",
+                        "deployment",
+                        "startup",
+                        "runtime",
+                        "coverage"
+                      ],
+                      "type": "object"
+                    }
+                  },
                   "type": "object"
                 }
               }
             },
-            "description": "Redacted Event Gateway startup configuration"
+            "description": "Redacted Event Gateway startup configuration with optional runtime readback (at most 256 KiB)",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "description": "A valid bearer token is required"
@@ -11401,7 +11470,7 @@
             "description": "The cma:admin:settings permission is required"
           },
           "503": {
-            "description": "Identity or startup configuration is unavailable"
+            "description": "Identity, startup configuration, or enabled runtime readback is unavailable"
           }
         },
         "security": [
@@ -11417,7 +11486,15 @@
         "operationId": "head",
         "responses": {
           "200": {
-            "description": "Startup configuration is available"
+            "description": "Effective configuration is available",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "description": "A valid bearer token is required"
@@ -11426,7 +11503,7 @@
             "description": "The cma:admin:settings permission is required"
           },
           "503": {
-            "description": "Identity or startup configuration is unavailable"
+            "description": "Identity, startup configuration, or enabled runtime readback is unavailable"
           }
         },
         "security": [

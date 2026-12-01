@@ -20,6 +20,7 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct ManagementState {
     pub(crate) effective_config: Arc<cma_effective_config::StartupSnapshotCell>,
+    pub(crate) effective_config_readback: Option<cma_effective_config::readback::ReadbackProcess>,
     pub managed_telegram_setup_enabled: bool,
     pub github: Arc<OnceLock<Arc<crate::github::Gateway>>>,
     pub native_lark_writes_enabled: bool,
@@ -203,6 +204,7 @@ impl ManagementState {
         );
         Self {
             effective_config: Arc::default(),
+            effective_config_readback: None,
             github: Arc::new(OnceLock::new()),
             activity: Arc::new(crate::activity::ActivityStore::new(
                 (*records).clone(),

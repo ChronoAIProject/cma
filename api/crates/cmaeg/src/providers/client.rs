@@ -142,6 +142,12 @@ impl ProviderClient {
         self.runtime_policy = Some(policy);
         self
     }
+    pub(crate) fn runtime_policy_reader(
+        &self,
+    ) -> Option<&dyn cma_runtime_policy::RuntimePolicyReader> {
+        self.runtime_policy.as_deref()
+    }
+
     pub(crate) fn runtime_policy_for_operation(
         &self,
     ) -> Option<cma_runtime_policy::OperationPolicy> {

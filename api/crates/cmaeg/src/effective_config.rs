@@ -6,6 +6,7 @@ use cma_effective_config::{
 use std::{cell::RefCell, env::VarError, ffi::OsString, future::Future};
 
 pub(crate) mod origins;
+pub(crate) mod readback;
 pub(crate) mod registry;
 mod sink;
 pub(crate) use sink::Completion;

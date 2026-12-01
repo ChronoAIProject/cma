@@ -35,6 +35,7 @@ async fn route_requires_exact_verified_settings_grant_for_get_and_head() {
         (Some("fixture-settings-expired"), 401),
         (Some("fixture-settings-revoked"), 401),
         (Some("token-alice"), 403),
+        (Some("token-alice-manager"), 403),
         (Some("fixture-settings-admin"), 403),
         (Some("fixture-settings-wildcard"), 403),
         (Some("nyx_fixture"), 403),
@@ -50,13 +51,36 @@ async fn route_requires_exact_verified_settings_grant_for_get_and_head() {
             assert_eq!(response.headers()["cache-control"], "no-store");
             if method == reqwest::Method::HEAD {
                 assert!(response.bytes().await.unwrap().is_empty());
+            } else if status == 503 {
+                assert_eq!(
+                    response.json::<serde_json::Value>().await.unwrap()["detail"],
+                    "effective_config_unavailable"
+                );
             }
         }
     }
     assert_eq!(client.post(&url).send().await.unwrap().status(), 405);
+    nyxid.close().await;
+    for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+        let response = client
+            .request(method.clone(), &url)
+            .bearer_auth("fixture-uncached-settings")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 503);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        if method == reqwest::Method::HEAD {
+            assert!(response.bytes().await.unwrap().is_empty());
+        } else {
+            assert_eq!(
+                response.json::<serde_json::Value>().await.unwrap()["detail"],
+                "NyxID authentication is temporarily unavailable."
+            );
+        }
+    }
     stop.send(()).unwrap();
     task.await.unwrap();
-    nyxid.close().await;
     cma.close().await;
     provider.close().await;
 }
