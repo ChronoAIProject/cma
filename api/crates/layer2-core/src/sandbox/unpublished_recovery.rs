@@ -9,12 +9,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::MajorOpKind;
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::SandboxStoreError;
 use super::{
     Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
-    SandboxEventKind, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxReviveCause,
-    SandboxRevivePhase, SandboxStatus, Workspace,
+    SandboxEventKind, SandboxStatus, Workspace,
 };
 use crate::{seconds_from_rfc3339, AgentId, SandboxId};
 
@@ -105,67 +104,68 @@ impl Sandbox {
     }
 
     pub(super) fn stalled_unpublished_revival(&self) -> bool {
+        let Some(lease) = self.in_flight_operation() else {
+            return false;
+        };
         self.status == SandboxStatus::Reviving
+            && lease.op_kind == MajorOpKind::ReviveSandbox
+            && lease.phase == OpExecPhase::Executing
             && self.runtime.is_none()
-            && self
-                .in_flight_operation()
-                .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
             && self.work.attempts > 0
-            && matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::RuntimeProvisioning,
-                    cause: SandboxReviveCause::RuntimeLost,
-                    ..
-                })
-            )
             && self
                 .lifecycle
                 .runtime_provision
                 .as_ref()
                 .is_some_and(|reservation| {
-                    self.lifecycle
-                        .suspended_runtime
-                        .as_ref()
-                        .and_then(|binding| binding.provision_generation)
-                        .is_some_and(|source| {
-                            source > 0
-                                && source < reservation.generation
-                                && self
-                                    .retained_home_recovery()
-                                    .is_some_and(|home| home.source_generation == source)
-                        })
+                    reservation.operation_id == lease.op_id
                         && reservation.generation == self.lifecycle.runtime_generation_high_water
+                        && self
+                            .lifecycle
+                            .suspended_runtime
+                            .as_ref()
+                            .is_some_and(|binding| {
+                                binding.provision_generation.is_some_and(|source| {
+                                    source > 0
+                                        && source < reservation.generation
+                                        && self.retained_home_recovery().is_some_and(|home| {
+                                            home.source_generation == source
+                                                && home.validate_for(self).is_ok()
+                                        })
+                                })
+                            })
                 })
             && self.lifecycle.unpublished_recovery.is_none()
             && !self.lifecycle.unpublished_recovery_attempted
     }
 
     fn stalled_unpublished_reopen(&self) -> bool {
-        self.runtime.is_some()
-            && self.in_flight_operation().is_some_and(|lease| {
-                matches!(
-                    lease.op_kind,
-                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                )
-            })
-            && self.work.attempts > 0
+        let Some(lease) = self.in_flight_operation() else {
+            return false;
+        };
+        let parked_update = lease.op_kind == MajorOpKind::UpdateSandboxImage
+            && lease.phase == OpExecPhase::FencingRollback
+            && self.runtime_update_request().is_some_and(|request| {
+                request.started_at.is_some()
+                    && request.completed_at.is_none()
+                    && request.failure.is_some()
+            });
+        (self.work.attempts > 0 || parked_update)
+            && (lease.phase == OpExecPhase::Executing || parked_update)
             && matches!(
-                (&self.status, &self.lifecycle.operation),
-                (
-                    SandboxStatus::Reviving,
-                    Some(SandboxLifecycleOperation::Revive {
-                        phase: SandboxRevivePhase::ConversationReopen,
-                        ..
-                    })
-                ) | (
-                    SandboxStatus::Rotating,
-                    Some(SandboxLifecycleOperation::ImageRotation {
-                        phase: SandboxImageRotationPhase::ConversationReopen,
-                        ..
-                    })
-                )
+                lease.op_kind,
+                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
             )
+            && self.lifecycle.runtime_provision.is_none()
+            && self.lifecycle.suspended_runtime.is_none()
+            && self.runtime.as_ref().is_some_and(|binding| {
+                binding.provision_generation == Some(self.lifecycle.runtime_generation_high_water)
+                    && binding.boot_id.is_some()
+                    && binding.valid_boot_id()
+                    && self.retained_home_recovery().is_some_and(|home| {
+                        home.source_generation < self.lifecycle.runtime_generation_high_water
+                            && home.validate_for(self).is_ok()
+                    })
+            })
     }
 
     /// Discovery and transactional admission share the same pinned target.
@@ -179,16 +179,14 @@ impl Sandbox {
             .unpublished_recovery_binding()?
             .runtime_version
             .as_str();
-        let target = self.admitted_runtime_update_target().unwrap_or(source);
         if !super::runtime_update::valid_version(source)
-            || !super::runtime_update::valid_version(target)
             || self.runtime_update_request().is_some_and(|request| {
-                request.completed_at.is_none() && request.target_version != target
+                request.completed_at.is_none() && request.target_version != source
             })
         {
             return None;
         }
-        Some(target)
+        Some(source)
     }
 
     /// Cheap preselection only; complete child and native proof is still required.
@@ -223,31 +221,15 @@ impl Sandbox {
         // A persisted retry at reopen can stall indefinitely without a parked
         // update failure. The lease guard above admits only between workers;
         // complete child/log and native proofs still decide whether it is safe.
-        if self.unpublished_allocation_source() || self.stalled_unpublished_reopen() {
-            return true;
-        }
-        match &self.lifecycle.operation {
-            Some(SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::ConversationReopen,
-                ..
-            })
-            | Some(SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::ConversationReopen,
-                ..
-            }) => self
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none() && request.failure.is_some()),
-            None => {
-                self.status == SandboxStatus::Failed
-                    && self.failure.as_ref().is_some_and(|failure| {
-                        matches!(
-                            failure.class.as_str(),
-                            "restore_failed" | "provisioning_failed"
-                        )
-                    })
-            }
-            _ => false,
-        }
+        self.unpublished_allocation_source()
+            || self.stalled_unpublished_reopen()
+            || (self.status == SandboxStatus::Failed
+                && self.failure.as_ref().is_some_and(|failure| {
+                    matches!(
+                        failure.class.as_str(),
+                        "restore_failed" | "provisioning_failed"
+                    )
+                }))
     }
 }
 
