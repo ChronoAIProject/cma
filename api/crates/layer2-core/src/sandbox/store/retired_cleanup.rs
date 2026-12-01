@@ -1,7 +1,6 @@
 use crate::sandbox::agent_worktree_recovery::exact_recorded_worktree_debt;
-use crate::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, Worktree, WorktreeStatus,
-};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Worktree, WorktreeStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetiredCleanupRefusal {
@@ -58,12 +57,8 @@ pub fn validate_retired_initial_worktree_cleanup(
         return Err(RetiredCleanupRefusal::PriorStartup);
     }
     if !matches!(
-        (agent.work.step, worktree.status),
-        (AgentWorkStep::EnsureProcessClosed, WorktreeStatus::Failed)
-            | (
-                AgentWorkStep::RemoveHome | AgentWorkStep::RemoveWorktree,
-                WorktreeStatus::Removing
-            )
+        worktree.status,
+        WorktreeStatus::Failed | WorktreeStatus::Removing
     ) {
         return Err(RetiredCleanupRefusal::WorktreeState);
     }
@@ -74,13 +69,10 @@ fn validate_retired_cleanup_parent(
     agent: &Agent,
     sandbox: &Sandbox,
 ) -> Result<(), RetiredCleanupRefusal> {
-    if !matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed)
-        || !matches!(
-            agent.work.step,
-            AgentWorkStep::EnsureProcessClosed
-                | AgentWorkStep::RemoveHome
-                | AgentWorkStep::RemoveWorktree
-        )
+    if agent.status != AgentStatus::Deleting
+        || agent.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::DeleteAgent || lease.phase != OpExecPhase::Executing
+        })
     {
         return Err(RetiredCleanupRefusal::AgentState);
     }
@@ -95,8 +87,9 @@ fn validate_retired_cleanup_parent(
         || sandbox.runtime.is_some()
         || sandbox.lifecycle.suspended_runtime.is_some()
         || sandbox.lifecycle.runtime_provision.is_some()
-        || sandbox.lifecycle.operation.is_some()
-        || sandbox.lifecycle.checkpoint_capture.is_some()
+        || sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind != MajorOpKind::RetireSandbox)
         || sandbox.validate().is_err()
     {
         return Err(RetiredCleanupRefusal::ParentNotFinal);

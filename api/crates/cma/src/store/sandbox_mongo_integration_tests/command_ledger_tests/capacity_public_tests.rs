@@ -196,7 +196,7 @@ async fn public_case(bytes: bool, refused: bool) {
         "agent_log_capacity_exceeded"
     );
     assert!(saved.work.lease.is_none());
-    assert_eq!(saved.work.step, AgentWorkStep::None);
+    assert!(saved.work.is_settled());
     assert_eq!(
         saved.conversation.observations.usage,
         full.conversation.observations.usage

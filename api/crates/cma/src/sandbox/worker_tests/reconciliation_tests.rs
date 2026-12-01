@@ -292,6 +292,7 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
 #[tokio::test]
 async fn startup_during_install_continues_on_the_adopted_old_image() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let mut installing = harness.stored(&created.id).await;
@@ -299,7 +300,13 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
         harness.run(&created.id, now).await;
         installing = harness.stored(&created.id).await;
     }
-    assert_eq!(installing.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(installing.status, SandboxStatus::Provisioning);
+    assert_eq!(
+        installing.in_flight_operation().unwrap().op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::ProvisionSandbox
+    );
+    assert!(!installing.credential.delivered);
+    assert!(harness.backend.bootstrap_requests().is_empty());
     let revision = installing.revision;
     installing.runtime.as_mut().unwrap().runtime_version =
         CodexSandboxSpec::default().deployment.image.uri;
@@ -514,9 +521,7 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         let revision = current.revision;
         current.runtime = None;
         current.status = status;
-        current
-            .work
-            .schedule(SandboxWorkStep::None, rfc3339_at(now));
+        current.work.settle(rfc3339_at(now));
         current.lifecycle.checkpoints.latest = Some(
             layer2_core::sandbox::SandboxCheckpointRef::seal(
                 &layer3_adapter::CheckpointReceipt {

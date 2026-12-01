@@ -1,3 +1,4 @@
+use super::relay_tests::{startup_lease, write_open_fence};
 use super::*;
 use crate::store::bindings::{admission_tests, mongo_tests};
 use base64::Engine as _;
@@ -42,7 +43,7 @@ pub(super) async fn setup_with_key(
     store.admit_sandbox(admission).await.unwrap();
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, mongo_tests::NOW.into());
+    parent.work = SandboxWorkState::settled(mongo_tests::NOW.into());
     parent.runtime = Some(RuntimeBinding {
         runtime_id: "provider-runtime".into(),
         runtime_version: "3".into(),
@@ -82,7 +83,7 @@ pub(super) async fn setup_with_key(
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(mongo_tests::NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, mongo_tests::NOW.into());
+    workspace.work = WorkspaceWorkState::new(mongo_tests::NOW.into());
     workspace.revision += 1;
     store.save_workspace(1, workspace.clone()).await.unwrap();
     binding.state = BindingState::Ready;
@@ -134,16 +135,11 @@ pub(super) async fn setup_with_key(
         .unwrap();
     let revision = agent.revision;
     // The worker opens the conversation before publishing the Worktree ready.
-    agent.work.step = AgentWorkStep::OpenConversation;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "provider-tool-test".into(),
-        fence: agent.work.next_fence,
-        expires_at: layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(300),
-        ),
-    });
+    let lease = startup_lease(&agent, "provider-tool-test");
+    agent.hydrate_operation_lease(Some(lease));
     agent.revision += 1;
-    store.save_agent(revision, agent).await.unwrap();
+    store.save_agent(revision, agent.clone()).await.unwrap();
+    write_open_fence(store, &agent).await;
 
     let snapshot = store
         .agent_provenance_snapshot(&conversation.agent_id)
@@ -175,7 +171,7 @@ async fn mongo_provider_tools_retain_successful_open_and_reject_stale_authority(
         .await
         .unwrap()
         .unwrap();
-    let fence = agent.work.next_fence;
+    let fence = agent.operation_fence();
     let snapshot = store
         .agent_provenance_snapshot(&conversation.agent_id)
         .await
@@ -267,6 +263,8 @@ async fn mongo_provider_tools_retain_successful_open_and_reject_stale_authority(
         recovered.provenance_sha256(),
         attachment.provenance_sha256()
     );
+    assert_eq!(recovered.scope(), attachment.scope());
+    assert_eq!(recovered.scope().1.operation_id, request.operation_id);
     let document = reopened
         .bindings
         .tool_opens
@@ -288,6 +286,24 @@ async fn mongo_provider_tools_retain_successful_open_and_reject_stale_authority(
         Some("invented-resume".into()),
     );
     assert!(source.resolve(&runtime, &changed, fence).await.is_err());
+    assert_eq!(
+        reopened
+            .bindings
+            .tool_opens
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        reopened
+            .bindings
+            .tool_opens
+            .find_one(doc! {"_id": attachment.provenance_sha256()})
+            .await
+            .unwrap(),
+        Some(document)
+    );
     let mut retired = conversation.clone();
     retired.state = BindingConversationState::Retiring;
     retired.revision += 1;
@@ -357,27 +373,28 @@ fn assert_provenance_fences(
             }
             11 => state.creation.as_mut().unwrap().created_by = None,
             12 => {
-                state.resource.lineage.agent.as_mut().unwrap().work.step =
-                    AgentWorkStep::MaterializeHome
+                let agent = state.resource.lineage.agent.as_mut().unwrap();
+                let mut lease = agent.operation_lease().unwrap().clone();
+                lease.phase = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+                agent.hydrate_operation_lease(Some(lease));
             }
             13 => state.resource.lineage.agent.as_mut().unwrap().status = AgentStatus::Ready,
             14 => state.resource.lineage.worktree.as_mut().unwrap().status = WorktreeStatus::Failed,
             15 => {
                 state.resource.lineage.worktree.as_mut().unwrap().status = WorktreeStatus::Removing
             }
-            16 => state.resource.lineage.agent.as_mut().unwrap().work.lease = None,
+            16 => state
+                .resource
+                .lineage
+                .agent
+                .as_mut()
+                .unwrap()
+                .hydrate_operation_lease(None),
             _ => {
-                state
-                    .resource
-                    .lineage
-                    .agent
-                    .as_mut()
-                    .unwrap()
-                    .work
-                    .lease
-                    .as_mut()
-                    .unwrap()
-                    .expires_at = mongo_tests::NOW.into()
+                let agent = state.resource.lineage.agent.as_mut().unwrap();
+                let mut lease = agent.operation_lease().unwrap().clone();
+                lease.lease_until_ms = 0;
+                agent.hydrate_operation_lease(Some(lease));
             }
         }
         assert!(
@@ -389,7 +406,6 @@ fn assert_provenance_fences(
     // authority; publishing ready changes lifecycle state, not that identity.
     let mut publishing = snapshot.clone();
     let agent = publishing.resource.lineage.agent.as_mut().unwrap();
-    agent.work.step = AgentWorkStep::PublishReady;
     agent.conversation.conversation_id = Some("native-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     let (scope, _) =
@@ -404,10 +420,14 @@ fn assert_provenance_fences(
         .status = WorktreeStatus::Ready;
     let agent = publishing.resource.lineage.agent.as_mut().unwrap();
     agent.status = AgentStatus::Ready;
-    agent.work.step = AgentWorkStep::PublishConnection;
-    let (scope, _) =
-        validation::validate(&publishing, binding, conversation, runtime, request, fence).unwrap();
+    agent.hydrate_operation_lease(None);
+    let (mut scope, _) = validation::identity(&publishing, binding, conversation, runtime).unwrap();
+    scope.request_sha256.clone_from(&request.request_sha256);
     assert_eq!(scope, initial);
+    assert!(crate::store::agent_tool_open::settled_initial_fence(
+        publishing.resource.lineage.agent.as_ref().unwrap(),
+        fence,
+    ));
     // Key rotation changes the proof requested from the running proxy, while
     // preserving the successful-open scope and the existing ACP descriptor.
     let mut rotated = snapshot.clone();

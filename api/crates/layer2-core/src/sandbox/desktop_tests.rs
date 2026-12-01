@@ -68,7 +68,7 @@ async fn desktop_service(
     a.profile.content.isolated_agent = isolated;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.work.ready_at.clone());
     store.create_agent(a).await.unwrap();
     DesktopService::new(
         AgentReadService::new(store.clone(), Arc::new(Resources)).with_sessions(store),

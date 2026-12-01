@@ -226,7 +226,7 @@ fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
     workspace.status = WorkspaceStatus::Preparing;
     workspace.ready_at = None;
     workspace.resolved_commit = None;
-    workspace.work = WorkspaceWorkState::pending(at.into());
+    workspace.work = WorkspaceWorkState::new(at.into());
     workspace
 }
 

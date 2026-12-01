@@ -80,7 +80,7 @@ fn platform_stop(id: &SandboxId) -> SandboxInactivityPauseRequest {
     }
 }
 
-pub(super) fn workspace(sandbox: &Sandbox, step: WorkspaceWorkStep) -> Workspace {
+pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
     Workspace {
         id: WorkspaceId(format!("wks_{}", sandbox.id)),
         sandbox_id: sandbox.id.clone(),
@@ -104,7 +104,7 @@ pub(super) fn workspace(sandbox: &Sandbox, step: WorkspaceWorkStep) -> Workspace
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(step, IDLE_AT.into()),
+        work: WorkspaceWorkState::new(IDLE_AT.into()),
         next_worktree_number: 1,
         created_at: IDLE_AT.into(),
         ready_at: Some(IDLE_AT.into()),
@@ -112,6 +112,15 @@ pub(super) fn workspace(sandbox: &Sandbox, step: WorkspaceWorkStep) -> Workspace
         removed_at: None,
         revision: 1,
     }
+}
+
+pub(super) fn preparing_workspace(sandbox: &Sandbox) -> Workspace {
+    let mut workspace = workspace(sandbox);
+    workspace.status = WorkspaceStatus::Preparing;
+    workspace.work = WorkspaceWorkState::new(IDLE_AT.into());
+    workspace.resolved_commit = None;
+    workspace.ready_at = None;
+    workspace
 }
 
 async fn assert_platform_pause(store: &MongoSandboxStore, before: &Sandbox) {
@@ -204,7 +213,7 @@ async fn a_platform_stop_pauses_an_agentless_sandbox_unless_a_workspace_or_sessi
     let preparing = active_sandbox("sbx_stop_preparing");
     store.create_sandbox(preparing.clone()).await.unwrap();
     store
-        .create_workspace(workspace(&preparing, WorkspaceWorkStep::Prepare))
+        .create_workspace(preparing_workspace(&preparing))
         .await
         .unwrap();
     assert_not_paused(&store, &preparing).await;
@@ -219,10 +228,9 @@ async fn a_platform_stop_pauses_an_agentless_sandbox_unless_a_workspace_or_sessi
 
     // Quiet Agents do not make pending Workspace work interruptible either.
     let (setting_up, _) = fixture(&store, "sbx_stop_setup").await;
-    store
-        .create_workspace(workspace(&setting_up, WorkspaceWorkStep::Setup))
-        .await
-        .unwrap();
+    let mut checked_out = preparing_workspace(&setting_up);
+    checked_out.resolved_commit = Some("a".repeat(40));
+    store.create_workspace(checked_out).await.unwrap();
     assert_not_paused(&store, &setting_up).await;
     client.database(&name).drop().await.unwrap();
 }

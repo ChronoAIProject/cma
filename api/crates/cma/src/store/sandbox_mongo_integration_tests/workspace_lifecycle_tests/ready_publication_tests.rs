@@ -8,7 +8,7 @@ use probe::{Fixture, Pause};
 pub(super) fn ready(original: &Workspace) -> Workspace {
     let mut next = original.clone();
     next.record_resolved_commit("a".repeat(40)).unwrap();
-    next.work.schedule(WorkspaceWorkStep::None, MINUTE.into());
+    next.work.reset_schedule(MINUTE.into());
     next.transition(WorkspaceStatus::Ready, MINUTE.into(), None)
         .unwrap();
     next
@@ -32,7 +32,15 @@ async fn retire(store: &MongoSandboxStore, id: &SandboxId, retired: bool) {
     let mut parent = store.get_sandbox(id).await.unwrap().unwrap();
     let from = parent.status;
     let expected_revision = parent.revision;
-    parent.begin_retirement(MINUTE.into()).unwrap();
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
+        "publication-retire".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        "fixture".into(),
+        (layer2_core::seconds_from_rfc3339(MINUTE).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    parent.begin_retirement(MINUTE.into(), lease).unwrap();
     store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
@@ -52,9 +60,7 @@ async fn retire(store: &MongoSandboxStore, id: &SandboxId, retired: bool) {
         parent
             .transition(SandboxStatus::Retired, TWO_MINUTES.into(), None)
             .unwrap();
-        parent
-            .work
-            .schedule(SandboxWorkStep::None, TWO_MINUTES.into());
+        parent.work.settle(TWO_MINUTES.into());
         store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
@@ -262,9 +268,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
         removing
             .transition(WorkspaceStatus::Removing, MINUTE.into(), None)
             .unwrap();
-        removing
-            .work
-            .schedule(WorkspaceWorkStep::Remove, MINUTE.into());
+        removing.work.reset_schedule(MINUTE.into());
         f.peer
             .save_workspace(f.original.revision, removing.clone())
             .await
@@ -278,9 +282,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
         removed
             .transition(WorkspaceStatus::Removed, TWO_MINUTES.into(), None)
             .unwrap();
-        removed
-            .work
-            .schedule(WorkspaceWorkStep::None, TWO_MINUTES.into());
+        removed.work.reset_schedule(TWO_MINUTES.into());
         f.store
             .commit(SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,

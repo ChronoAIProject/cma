@@ -24,51 +24,54 @@ async fn hierarchy(f: &Fixture) {
 
 async fn claim_fixture(f: &mut Fixture) {
     hierarchy(f).await;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     f.agent
-        .work
-        .schedule(AgentWorkStep::CloseProcess, NOW.into());
-    f.agent.requested_stop_reason = Some(AgentStopReason::Owner);
-    f.agent
-        .work
-        .claim("worker".into(), NOW, "2026-11-11T00:10:00Z".into())
+        .request_stop(AgentStopReason::Owner, NOW.into())
         .unwrap();
-    f.agent.revision += 1;
-    f.store
+    f.agent.work.ready_at = NOW.into();
+    let admitted_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    let lease = ActiveOpLease::successor(
+        f.agent.operation_lease(),
+        "stop-publication".into(),
+        MajorOpKind::StopAgent,
+        "worker".into(),
+        admitted_ms,
+    )
+    .unwrap();
+    f.agent.hydrate_operation_lease(Some(lease.clone()));
+    let mut fields = agent_replacement_fields(&f.agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&lease).unwrap(),
+    );
+    let updated = f
+        .store
         .agents
-        .update_one(
-            doc! {"_id":f.agent.id.as_str()},
-            doc! {"$set":agent_replacement_fields(&f.agent).unwrap()},
-        )
+        .update_one(doc! {"_id":f.agent.id.as_str()}, doc! {"$set":fields})
         .await
         .unwrap();
+    assert_eq!(updated.matched_count, 1);
 }
 
-fn retry(agent: &Agent) -> AgentWorkMutation {
-    let fence = agent.work.lease.as_ref().unwrap().fence;
-    let mut next = agent.clone();
-    next.work
-        .retry("worker", fence, "2026-11-11T00:02:00Z".into())
+async fn retry(f: &Fixture) -> AgentWorkMutation {
+    let agent = &f.agent;
+    let lease = agent.operation_lease().expect("numbered Stop custody");
+    let last = f
+        .store
+        .agent_log_entry(&agent.id, agent.conversation.last_seq)
+        .await
         .unwrap();
-    next.updated_at = NOW.into();
-    next.revision += 1;
-    next.conversation.last_seq += 1;
-    AgentWorkMutation {
-        expected_agent_revision: agent.revision,
-        holder: "worker".into(),
-        fence,
-        agent: next,
-        worktree: None,
-        appended_at: NOW.into(),
-        sandbox_event: None,
-        agent_logs: vec![AgentLogKind::Historical {
-            payload: serde_json::json!({
-                "type": "work_step_failed",
-                "step": "close_process",
-                "failure": {"class": "runtime_unavailable", "detail": "retry"},
-            }),
-            preparation_failure: None,
-        }],
-    }
+    AgentWorkMutation::plan_scoped_retry(
+        agent,
+        lease,
+        last.as_ref(),
+        last.as_ref(),
+        NOW,
+        "2026-11-11T00:02:00Z",
+    )
+    .unwrap()
 }
 
 async fn unknown(admin: &mongodb::Client, app: &str) {
@@ -92,7 +95,13 @@ async fn clear(admin: &mongodb::Client) {
 async fn worker_root_settles_segmented_publication_and_aborts_later_domain_refusal() {
     let mut f = fixture(2).await;
     claim_fixture(&mut f).await;
-    let mutation = retry(&f.agent);
+    let mutation = retry(&f).await;
+    assert!(mutation.agent_logs.is_empty());
+    assert_eq!(mutation.agent.work.attempts, f.agent.work.attempts + 1);
+    assert_eq!(
+        mutation.agent.conversation.last_seq,
+        f.agent.conversation.last_seq
+    );
     let mut invalid = mutation.clone();
     invalid.agent.title = Some("foreign domain change".into());
     assert!(f.store.commit_agent_work(invalid).await.is_err());
@@ -113,7 +122,7 @@ async fn worker_root_settles_segmented_publication_and_aborts_later_domain_refus
         f.store.get_agent(&f.agent.id).await.unwrap(),
         Some(mutation.agent)
     );
-    assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 3);
+    assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 2);
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
             .count_documents(doc! {})

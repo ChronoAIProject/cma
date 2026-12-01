@@ -1,32 +1,12 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{plan_agent_log_capacity_failure, AGENT_LOG_CAPACITY_FAILURE};
 use crate::sandbox::FirstMessageDelivery;
 
-fn ready_with_turn_custody() -> (Agent, Worktree) {
-    let (mut agent, worktree) = claimed(
-        AgentWorkStep::PublishConnection,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    agent.work.settle(NOW.into());
-    add_startup_receipts(&mut agent);
-    let admitted_at = i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000;
-    let lease = ActiveOpLease::successor(
-        None,
-        "capacity-turn".into(),
-        MajorOpKind::Turn,
-        "worker".into(),
-        admitted_at,
-    )
-    .unwrap();
-    agent.hydrate_operation_lease(Some(lease));
-    (agent, worktree)
-}
-
 #[test]
 fn capacity_settlement_preserves_skill_selection_and_fails_only_pending_installation() {
-    let (mut current, worktree) = ready_with_turn_custody();
+    let (mut current, worktree) =
+        claimed_operation(MajorOpKind::Turn, AgentStatus::Ready, WorktreeStatus::Ready);
+    retain_original_open(&mut current);
     current
         .work
         .live_skills
@@ -41,7 +21,7 @@ fn capacity_settlement_preserves_skill_selection_and_fails_only_pending_installa
         &current,
         &worktree,
         "worker",
-        current.operation_fence(),
+        operation_fence(&current),
         None,
         AT,
     )
@@ -62,7 +42,9 @@ fn capacity_settlement_preserves_skill_selection_and_fails_only_pending_installa
 #[test]
 fn capacity_settlement_is_exact_and_preserves_ambiguous_input_authority() {
     for dispatched in [false, true] {
-        let (mut current, worktree) = ready_with_turn_custody();
+        let (mut current, worktree) =
+            claimed_operation(MajorOpKind::Turn, AgentStatus::Ready, WorktreeStatus::Ready);
+        retain_original_open(&mut current);
         current.conversation.last_seq = 10_000;
         let mut first = FirstMessageRecord::new("capacity", "Retain this input", NOW).unwrap();
         if dispatched {
@@ -84,7 +66,7 @@ fn capacity_settlement_is_exact_and_preserves_ambiguous_input_authority() {
             &current,
             &worktree,
             "worker",
-            current.operation_fence(),
+            operation_fence(&current),
             None,
             AT,
         )
@@ -113,7 +95,7 @@ fn capacity_settlement_is_exact_and_preserves_ambiguous_input_authority() {
             match variant {
                 0 => invalid.holder = "replacement".into(),
                 1 => invalid.fence += 1,
-                2 => invalid.agent.work.receipts.clear(),
+                2 => invalid.agent.work.original_open = None,
                 3 => invalid.agent.conversation.first_message = None,
                 4 => invalid.agent.conversation.runtime_generation = Some(99),
                 5 => invalid.agent.failure.as_mut().unwrap().class = "ordinary_failure".into(),
@@ -130,12 +112,14 @@ fn capacity_settlement_is_exact_and_preserves_ambiguous_input_authority() {
 
 #[test]
 fn capacity_failure_does_not_relax_the_ordinary_transition_or_cleanup_graph() {
-    let (current, worktree) = ready_with_turn_custody();
+    let (mut current, worktree) =
+        claimed_operation(MajorOpKind::Turn, AgentStatus::Ready, WorktreeStatus::Ready);
+    retain_original_open(&mut current);
     let mutation = plan_agent_log_capacity_failure(
         &current,
         &worktree,
         "worker",
-        current.operation_fence(),
+        operation_fence(&current),
         None,
         AT,
     )
@@ -143,7 +127,7 @@ fn capacity_failure_does_not_relax_the_ordinary_transition_or_cleanup_graph() {
     assert_valid(&current, &worktree, &mutation);
     let mut expired = current.clone();
     let mut lease = expired.operation_lease().unwrap().clone();
-    lease.lease_until_ms = i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000;
+    lease.lease_until_ms = fixture_millis(AT);
     expired.hydrate_operation_lease(Some(lease));
     assert_conflict(&expired, &worktree, &mutation);
     let mut stopped = current.clone();

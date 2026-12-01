@@ -57,7 +57,7 @@ pub fn agentless_idle_refusal(
         if workspace.sandbox_id != sandbox.id || workspace.owner != sandbox.owner {
             return Some(Refusal::InvalidStoredEvidence);
         }
-        if workspace.work.step.is_pending() || workspace.work.lease.is_some() {
+        if !workspace.work_is_settled() {
             return Some(Refusal::PendingWorkspaceWork);
         }
         let settled = match workspace.status {

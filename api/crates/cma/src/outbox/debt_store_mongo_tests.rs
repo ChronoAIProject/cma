@@ -9,7 +9,7 @@ use cma_am_mongo_primitives::{
     guarded::{preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome},
     transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
 };
-use cma_service_migrations::{lifecycle_v2 as migration, operator_role, Release};
+use cma_service_migrations::{atomic_lifecycle, operator_role, Release};
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, OutboxStatus, SandboxId, SubjectId,
 };
@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     fn rows(&self) -> Collection<Document> {
-        cma_am_mongo_primitives::majority_collection(&self.db, migration::OUTBOX_DEBTS)
+        cma_am_mongo_primitives::majority_collection(&self.db, atomic_lifecycle::OUTBOX_DEBTS)
     }
 
     fn sandboxes(&self) -> Collection<Document> {
@@ -59,14 +59,14 @@ impl Fixture {
 
     async fn migrate(&self) {
         self.db
-            .run_command(operator_role(self.db.name(), migration::LEDGER))
+            .run_command(operator_role(self.db.name(), atomic_lifecycle::LEDGER))
             .await
             .unwrap();
         self.db
             .run_command(doc! {
                 "createUser": "fixture-operator", "pwd": FIXTURE_PASSWORD,
                 "roles": [
-                    {"role": format!("{}_operator", migration::LEDGER), "db": self.db.name()},
+                    {"role": format!("{}_operator", atomic_lifecycle::LEDGER), "db": self.db.name()},
                     {"role": "dbOwner", "db": self.db.name()},
                 ],
             })
@@ -84,15 +84,15 @@ impl Fixture {
         );
         let client = Client::with_options(options).unwrap();
         let database = client.database(self.db.name());
-        let manifest = migration::manifest(&database).await.unwrap();
-        let runner = migration::runner(&database).await.unwrap();
+        let manifest = atomic_lifecycle::manifest(&database).await.unwrap();
+        let runner = atomic_lifecycle::runner(&database).await.unwrap();
         runner.activate("disposable fixture").await.unwrap();
         let release = Release {
             source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         };
         assert_eq!(
-            migration::apply(&runner, &manifest.checksum(), release)
+            atomic_lifecycle::apply(&runner, &manifest.checksum(), release)
                 .await
                 .unwrap()["outcome"],
             "completed"
@@ -318,7 +318,7 @@ fn outbox_writer_pins_ws0_wire_key_and_shard_vectors() {
     ] {
         assert_eq!(kind.as_str(), value);
         assert_eq!(first.debt_key(kind), key);
-        assert_eq!(migration::debt_key("sandbox-a", value, 7), key);
+        assert_eq!(atomic_lifecycle::debt_key("sandbox-a", value, 7), key);
         let mut changed = first.clone();
         changed.op_id = "fixture-different-operation".into();
         assert_eq!(changed.debt_key(kind), key);
@@ -343,7 +343,7 @@ fn outbox_writer_pins_ws0_wire_key_and_shard_vectors() {
         ("☃", 852),
     ] {
         assert_eq!(sandbox_shard_id(id), bucket);
-        assert_eq!(migration::sandbox_shard_id(id), bucket);
+        assert_eq!(atomic_lifecycle::sandbox_shard_id(id), bucket);
     }
 }
 
@@ -427,7 +427,7 @@ async fn outbox_writer_duplicate_race_replays_outer_transaction() {
     let key = origin.debt_key(CHANNEL);
     fixture
         .db
-        .create_collection(migration::OUTBOX_DEBTS)
+        .create_collection(atomic_lifecycle::OUTBOX_DEBTS)
         .await
         .unwrap();
     let mut loser = fixture.tx().await;
@@ -1685,7 +1685,7 @@ async fn migration_roundtrip() {
     for id in ["legacy-prepared", "legacy-key-only", "legacy-unknown"] {
         buckets.push(sandbox_shard_id(id));
         let row = fixture
-            .row(&migration::debt_key(id, CREDENTIAL.as_str(), 7))
+            .row(&atomic_lifecycle::debt_key(id, CREDENTIAL.as_str(), 7))
             .await;
         assert_eq!(
             row.get_i32("shard_id").unwrap(),
@@ -1743,7 +1743,7 @@ async fn migration_roundtrip() {
     .await;
     assert_eq!(
         native.debt_key(CREDENTIAL),
-        migration::debt_key("sandbox-native", CREDENTIAL.as_str(), 7)
+        atomic_lifecycle::debt_key("sandbox-native", CREDENTIAL.as_str(), 7)
     );
     fixture
         .sandboxes()
@@ -1756,7 +1756,7 @@ async fn migration_roundtrip() {
         .settled_for_owner(&mut session, &native.owner_id)
         .await
         .unwrap();
-    assert!(gate.unresolved.contains(&migration::debt_key(
+    assert!(gate.unresolved.contains(&atomic_lifecycle::debt_key(
         "legacy-unknown",
         CREDENTIAL.as_str(),
         7

@@ -3,7 +3,7 @@ use crate::sandbox::lifecycle_test_support::{agent, log, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
     AgentStatus, RetainedRecoveryDisposition as D, RetainedRecoveryError,
-    RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot, SandboxWorkStep,
+    RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot, SandboxWorkState,
     TypedFailure,
 };
 use std::sync::{
@@ -21,7 +21,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
         class: "restore_failed".into(),
         detail: "private provider detail".into(),
     });
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let id = sandbox.id.clone();
     let caller = crate::Caller {
         subject: sandbox.owner.clone(),

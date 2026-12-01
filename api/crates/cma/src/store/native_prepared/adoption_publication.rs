@@ -169,11 +169,9 @@ impl MongoSandboxStore {
             settle_create_guard(self, &mut session, custody, parent, ctx, credential).await?;
             crate::store::fresh_machine_origin::activate(
                 self,
-                &current,
+                &snapshot,
                 &active,
-                current
-                    .operation_lease()
-                    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
+                &ctx.lease,
                 &mut session,
             )
             .await?;

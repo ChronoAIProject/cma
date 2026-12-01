@@ -138,7 +138,10 @@ impl InMemorySandboxStore {
                     retained.desktop = input.desktop;
                 }
                 if agent.status == crate::sandbox::AgentStatus::Ready {
-                    agent.work.step = crate::sandbox::AgentWorkStep::None;
+                    if !agent.work.is_settled() {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    agent.work.settle(admission.event_at.clone());
                 }
                 candidate
                     .agent_logs

@@ -136,7 +136,7 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
         let (client, name) = database("failed_lifecycle").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let mut original = sandbox("sbx_failed_lifecycle");
-        original.work.step = SandboxWorkStep::None;
+        original.hydrate_operation_lease(None);
         if status == SandboxStatus::Reviving {
             original.status = SandboxStatus::Paused;
             original.lifecycle.checkpoints.latest = Some(super::checkpoint_for_agents(&[], 1));
@@ -270,7 +270,7 @@ async fn retained_failure_without_history_is_explicit_stable_and_deletable() {
     let (client, name) = database("failed_legacy").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut legacy = sandbox("sbx_legacy_failure");
-    legacy.work.step = SandboxWorkStep::None;
+    legacy.hydrate_operation_lease(None);
     legacy.begin_pause(MINUTE.into(), None).unwrap();
     legacy
         .work

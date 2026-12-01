@@ -347,7 +347,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             let Some(mut workspace) = self.get_workspace(id).await? else {
                 return Ok(None);
             };
-            if !workspace.work.is_due(&now) {
+            if !workspace.operation_is_due(&now) {
                 return Ok(None);
             }
             let original = workspace.clone();
@@ -357,8 +357,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             }
             let expected = workspace.revision;
             workspace
-                .work
-                .claim(holder.to_string(), &now, lease_expires_at.clone())
+                .claim_work(holder.to_string(), &now, lease_expires_at.clone())
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             match persist(
@@ -386,7 +385,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
                             .lease
                             .as_ref()
                             .map(|lease| (&lease.holder, lease.fence))
-                        || stored.work.step != workspace.work.step
+                        || stored.status != workspace.status
                         || stored.owner != workspace.owner
                     {
                         return Err(SandboxStoreError::Conflict);

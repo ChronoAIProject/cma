@@ -314,7 +314,7 @@ pub(super) fn workspace(status: WorkspaceStatus) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "a".repeat(40)),
         status,
-        work: WorkspaceWorkState::settled(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,

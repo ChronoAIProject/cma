@@ -44,7 +44,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         let at = source.created_at.clone();
         if status != SandboxStatus::Provisioning {
             source.status = SandboxStatus::Active;
-            source.work.schedule(SandboxWorkStep::None, at.clone());
+            settle_fixture_sandbox_work(at.clone(), &mut source);
         }
         match status {
             SandboxStatus::Pausing => source.begin_pause(at, None).unwrap(),
@@ -56,7 +56,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
                     .transition(SandboxStatus::Paused, at.clone(), None)
                     .unwrap();
                 source.lifecycle.operation = None;
-                source.work.schedule(SandboxWorkStep::None, at.clone());
+                settle_fixture_sandbox_work(at.clone(), &mut source);
                 if status == SandboxStatus::Reviving {
                     source
                         .begin_revive(SandboxReviveCause::ExplicitRequest, at)

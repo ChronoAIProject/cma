@@ -17,10 +17,9 @@ pub(in crate::store) async fn renew_workspace_claim(
 
     let deadline = if short
         && store.workspace_authority_retry
-        && matches!(
-            claimed.work.step,
-            WorkspaceWorkStep::Prepare | WorkspaceWorkStep::Setup
-        ) {
+        && claimed.operation_kind() == Some(MajorOpKind::CreateWorkspace)
+        && claimed.work.prepare_recovery.is_none()
+    {
         workspace_deadline(claimed)?
             .map(|until| until.min(Instant::now() + Duration::from_secs(WORK_RENEW_SECONDS)))
     } else {

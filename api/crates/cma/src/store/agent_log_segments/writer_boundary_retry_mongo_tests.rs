@@ -19,11 +19,8 @@ mod takeover;
 type Trace = Arc<Mutex<Vec<Document>>>;
 
 async fn authority(f: &Fixture) -> Sandbox {
-    let mut parent = lifecycle_caller::parent(f).await;
-    parent
-        .work
-        .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into());
-    parent.revision += 1;
+    let mut parent = lifecycle_caller::native_pause_parent(f).await;
+    parent.begin_pause(now(), None).unwrap();
     f.store
         .save_sandbox(parent.revision - 1, parent.clone())
         .await

@@ -3,13 +3,13 @@
 use mongodb::{bson::doc, Database, IndexModel};
 use serde_json::Value;
 
-use crate::lifecycle_v2::{OUTBOX_DEBTS, SERVICE};
+use crate::atomic_lifecycle::{OUTBOX_DEBTS, SERVICE};
 use crate::{Manifest, Release, Result, Runner};
 
-pub(in crate::lifecycle_v2) async fn manifest(db: &Database) -> Result<Manifest> {
+pub(in crate::atomic_lifecycle) async fn manifest(db: &Database) -> Result<Manifest> {
     Ok(Manifest {
         id: Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID,
-        prerequisites: &[crate::lifecycle_v2::MIGRATION_ID],
+        prerequisites: &[crate::atomic_lifecycle::MIGRATION_ID],
         definition: "add the outbox debt owner and document ID index",
         schema_fingerprint: crate::describe(register(db)).await?,
     })
@@ -63,14 +63,14 @@ async fn register(db: &Database) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lifecycle_v2;
+    use crate::atomic_lifecycle;
 
     #[tokio::test]
     #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
     async fn forward_owner_index_preserves_the_convergence_receipt() {
         let db = crate::tests::fixture().await;
-        crate::tests::grant_fixture_operator(&db, lifecycle_v2::LEDGER).await;
-        let runner = lifecycle_v2::runner(&db).await.unwrap();
+        crate::tests::grant_fixture_operator(&db, atomic_lifecycle::LEDGER).await;
+        let runner = atomic_lifecycle::runner(&db).await.unwrap();
         runner.activate("Fixture writers drained").await.unwrap();
         let release = || {
             Release {
@@ -93,12 +93,12 @@ mod tests {
                 .unwrap_err(),
             "migration prerequisite is incomplete"
         );
-        let base = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
+        let base = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
         let before = base.checksum();
-        lifecycle_v2::apply(&runner, &before, release())
+        atomic_lifecycle::apply(&runner, &before, release())
             .await
             .unwrap();
-        let ledger = db.collection::<mongodb::bson::Document>(lifecycle_v2::LEDGER);
+        let ledger = db.collection::<mongodb::bson::Document>(atomic_lifecycle::LEDGER);
         let filter = doc! {"_id": format!("completed:{}", base.id)};
         let base_receipt = ledger.find_one(filter.clone()).await.unwrap().unwrap();
 
@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(replay["outcome"], "already_completed");
         assert_eq!(ledger.find_one(filter).await.unwrap(), Some(base_receipt));
         assert_eq!(
-            lifecycle_v2::manifest(&db).await.unwrap().checksum(),
+            atomic_lifecycle::manifest(&db).await.unwrap().checksum(),
             before
         );
         db.drop().await.unwrap();

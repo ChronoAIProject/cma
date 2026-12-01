@@ -10,6 +10,7 @@ use crate::store::agent_log_segments::{
     writer_bootstrap::BootstrapPlan,
     writer_gate, writer_plan, writer_reconcile,
 };
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     agent_capacity_recovery::{CapacityRecoveryContext, CapacityRecoveryDisposition},
     AgentLogKind, Workspace,
@@ -96,23 +97,34 @@ fn event_agent(kind: &layer2_core::sandbox::SandboxEventKind) -> Result<&str, Ap
 }
 
 fn is_publication(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    match mutation.agent_logs.as_slice() {
+    matches!(
+        mutation.agent_logs.as_slice(),
         [
             AgentLogKind::ConversationOpened { .. },
             AgentLogKind::StatusChanged {
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            },
-        ] => true,
-        [] => {
-            current.work.step == AgentWorkStep::PublishConnection
-                && mutation.agent.work.step == AgentWorkStep::DispatchFirstMessage
-                && current.conversation.last_seq == mutation.agent.conversation.last_seq
-                && mutation.worktree.is_none()
-                && mutation.sandbox_event.is_none()
-        }
-        _ => false,
-    }
+            }
+        ]
+    ) || is_connection_completion(current, mutation)
+}
+
+fn is_connection_completion(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    current.status == AgentStatus::Restarting
+        && current.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::RestartAgent
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence == mutation.fence
+                && lease.owner_member == mutation.holder
+        })
+        && mutation.agent.status == AgentStatus::Ready
+        && mutation.agent.operation_lease().is_none()
+        && current.conversation.conversation_id.is_some()
+        && current.conversation.conversation_id == mutation.agent.conversation.conversation_id
+        && mutation.agent_logs.is_empty()
+        && current.conversation.last_seq == mutation.agent.conversation.last_seq
+        && mutation.worktree.is_none()
+        && mutation.sandbox_event.is_none()
 }
 
 fn identity(

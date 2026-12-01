@@ -12,6 +12,7 @@ pub(super) struct StartupReadyWrite<'a> {
     pub next: &'a Agent,
     pub logs: &'a [AgentLogEntry; 2],
     pub witness: Document,
+    pub attachment: Document,
     pub claim: &'a layer2_core::sandbox::store::AgentStartupClaim,
 }
 
@@ -30,6 +31,7 @@ pub(super) async fn write_startup_ready(
         next,
         logs,
         witness,
+        attachment,
         claim,
     } = write;
     let mut fields = agent_replacement_fields(next).map_err(invalid_startup)?;
@@ -41,6 +43,7 @@ pub(super) async fn write_startup_ready(
     )
     .map_err(invalid_startup)?;
     fields.insert(READY_WITNESS, witness);
+    fields.insert("runtime_attachment", attachment);
     let filter = super::prepared_open_ready::startup_write_filter(row, claim)?;
     let pinned = scope
         .update_one(

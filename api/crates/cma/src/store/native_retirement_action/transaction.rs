@@ -6,7 +6,7 @@ use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus, WorkspaceWorkStep};
+use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus};
 use layer2_core::CompensationDebtKind;
 use layer2_core::WorkspaceId;
 use mongodb::bson::Bson;
@@ -212,7 +212,7 @@ pub(super) async fn close_hierarchy(
                 workspace.status = WorkspaceStatus::Removed;
                 workspace.removed_at = Some(at.into());
                 workspace.failed = None;
-                workspace.work.schedule(WorkspaceWorkStep::None, at.into());
+                workspace.work.reset_schedule(at.into());
                 crate::store::workspaces::workspace_replacement_fields(&workspace)
                     .map_err(ApplyError::Domain)?
             } else {

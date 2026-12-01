@@ -3,6 +3,7 @@ use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{prepare_control, scoped_receiver, ReceiverEffect};
 use super::*;
 use crate::sandbox::agent_worker::{ScheduleOutcome, WorkerFailure};
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -22,7 +23,35 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
     ] {
         let (fixture, receiver) = scoped_receiver().await;
         let h = &fixture.harness;
-        let (initial, admitted) = prepare_control(&fixture, "runtime-startup-hold", kind).await;
+        let (initial, admitted) = if kind == MajorOpKind::StartAgent {
+            configure_funding(&fixture.database, &h.workspace.owner).await;
+            h.backend.record_receiver_observations();
+            let agent = h
+                .admit_with_first_message(
+                    "runtime-startup-hold",
+                    Vec::new(),
+                    Some("Run after Ready"),
+                )
+                .await;
+            let lease = fixture.lease(&agent.id).await;
+            assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+            (agent, lease)
+        } else {
+            prepare_control(&fixture, "runtime-startup-hold", kind).await
+        };
+        let commands = fixture.database.collection::<Document>("agent_commands");
+        let command_filter = doc! {"agent_id": initial.id.as_str()};
+        let held_command = if kind == MajorOpKind::StartAgent {
+            let command = commands
+                .find_one(command_filter.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.get_str("status").unwrap(), "pending_startup");
+            Some(command)
+        } else {
+            None
+        };
         let original_tail = h
             .store
             .agent_log_entry(&initial.id, initial.conversation.last_seq)
@@ -33,7 +62,14 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
             MongoSandboxStore::agent_control_retry_tail_digest(&original_tail).unwrap();
         let initial_calls = receiver.count(effect);
         let mut previous_fence = None;
-        for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
+        // StartAgent can retry until its original 60-second deadline. The
+        // Stop and Delete regressions still exercise their full pacing policy.
+        let delays: &[i64] = if kind == MajorOpKind::StartAgent {
+            &[30, 60]
+        } else {
+            &[30, 60, 120, 240, 300, 300]
+        };
+        for (attempt, &delay) in delays.iter().enumerate() {
             let candidate = fixture.candidate(&initial.id).await;
             receiver.refuse(effect, startup_hold());
             let began = DateTime::now().timestamp_millis();
@@ -70,6 +106,15 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     (earliest..=latest).contains(&ready_at.timestamp_millis()),
                     "startup retry due at {ready_at} outside {earliest}..={latest} ms"
                 );
+                assert_eq!(
+                    commands
+                        .find_one(command_filter.clone())
+                        .await
+                        .unwrap()
+                        .as_ref(),
+                    held_command.as_ref()
+                );
+                assert!(h.backend.prompt_acceptances().is_empty());
                 assert_eq!(held.conversation.last_seq, original_tail.seq + 1);
                 let marker = h
                     .store
@@ -118,7 +163,29 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
             );
             assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
             assert_eq!(receiver.count(effect), initial_calls + attempt + 1);
-            make_retry_due(&fixture, &held, &lease).await;
+            if kind == MajorOpKind::StartAgent && attempt + 1 == delays.len() {
+                assert_eq!(ready_at.timestamp_millis(), admitted.deadline_at_ms);
+                let marker = fixture.row(&held.id).await;
+                let hold = marker.get_document("startup_runtime_hold").unwrap();
+                assert!(hold.get_i64("retry_not_before_ms").unwrap() > admitted.deadline_at_ms);
+                let purges = receiver.count(ReceiverEffect::Purge);
+                make_retry_due(&fixture, &held, &lease, true).await;
+                assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+                assert_eq!(
+                    receiver.count(ReceiverEffect::Open),
+                    initial_calls + delays.len()
+                );
+                assert_eq!(receiver.count(ReceiverEffect::Purge), purges + 1);
+                assert_eq!(h.stored(&held.id).await.status, AgentStatus::Failed);
+                assert!(h.backend.prompt_acceptances().is_empty());
+                assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+                assert_eq!(
+                    receiver.count(ReceiverEffect::Open),
+                    initial_calls + delays.len()
+                );
+            } else {
+                make_retry_due(&fixture, &held, &lease, false).await;
+            }
         }
         fixture.database.drop().await.unwrap();
     }
@@ -137,7 +204,7 @@ async fn retained_attachment_survives_startup_hold() {
     let ready = fixture.ready("retained-startup-hold").await;
     let scope = &fixture.scope;
     let harness = &scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let owner = scope
         .coordinator
@@ -173,11 +240,24 @@ async fn retained_attachment_survives_startup_hold() {
     scope.database.drop().await.unwrap();
 }
 
-async fn make_retry_due(fixture: &ScopedDeleteFixture, held: &Agent, lease: &ActiveOpLease) {
-    // Advance this fixture to its next admission without moving the original
-    // operation deadline or waiting through the real multi-minute backoff.
+async fn make_retry_due(
+    fixture: &ScopedDeleteFixture,
+    held: &Agent,
+    lease: &ActiveOpLease,
+    at_deadline: bool,
+) {
+    // Simulate the scheduled time without waiting for the wall clock. The
+    // deadline stays fixed for the retry that crosses worker custody.
     let now = DateTime::now();
     let due = layer2_core::now_rfc3339();
+    let mut fields = doc! {
+        "work_ready_at": &due,
+        "record.work.ready_at": &due,
+        "op_lease.lease_until_ms": now.timestamp_millis() - 1,
+    };
+    if at_deadline {
+        fields.insert("op_lease.deadline_at_ms", now.timestamp_millis() - 1);
+    }
     let result = fixture
         .database
         .collection::<Document>("agents")
@@ -189,11 +269,7 @@ async fn make_retry_due(fixture: &ScopedDeleteFixture, held: &Agent, lease: &Act
                 "op_lease.lease_until_ms": lease.lease_until_ms,
                 "work_ready_at": &held.work.ready_at,
             },
-            doc! {"$set": {
-                "work_ready_at": &due,
-                "record.work.ready_at": &due,
-                "op_lease.lease_until_ms": now.timestamp_millis() - 1,
-            }},
+            doc! {"$set": fields},
         )
         .await
         .unwrap();
@@ -212,7 +288,11 @@ async fn startup_hold_keeps_larger_bases_and_optional_policy_delays() {
     );
     // Stop uses the maintenance budget. Retained attachment uses the
     // interactive budget after the Agent has reached Ready.
-    for status in [AgentStatus::Stopping, AgentStatus::Ready] {
+    for status in [
+        AgentStatus::Starting,
+        AgentStatus::Stopping,
+        AgentStatus::Ready,
+    ] {
         observed.status = status;
         for enabled in [false, true] {
             let worker = super::work_retry_policy_tests::worker(&h, "startup-base", enabled);

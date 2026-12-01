@@ -192,7 +192,7 @@ impl MongoSandboxStore {
         suspended_runtime.runtime_version = claim.request.pool.spec.image.uri.clone();
         sandbox.lifecycle.suspended_runtime = Some(Box::new(suspended_runtime));
         sandbox.status = SandboxStatus::Paused;
-        sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, sandbox.updated_at.clone());
+        sandbox.work = SandboxWorkState::settled(sandbox.updated_at.clone());
         let mut raw = sandbox_document(&sandbox, 0).unwrap();
         raw.insert("document_schema_version", work_schema::RENEWED_VERSION);
         let record = raw.get_document_mut("record").unwrap();
@@ -361,13 +361,15 @@ async fn startup_event_gap_quarantines_only_the_damaged_binding() {
                 sandbox_id: broken.id.clone(),
                 seq,
                 appended_at: BEFORE.into(),
-                kind: if seq == 1 {
-                    SandboxEventKind::Created
-                } else {
-                    SandboxEventKind::StatusChanged {
+                kind: match seq {
+                    1 => SandboxEventKind::Created,
+                    2 => SandboxEventKind::CredentialChanged {
+                        key_generation: broken.credential.key_generation,
+                    },
+                    _ => SandboxEventKind::StatusChanged {
                         from: SandboxStatus::Provisioning,
-                        to: SandboxStatus::Installing,
-                    }
+                        to: SandboxStatus::Active,
+                    },
                 },
             };
             store

@@ -10,8 +10,7 @@ use layer1_public::{rest::agent_models_router, AuthenticatedSubject};
 use layer2_core::{
     sandbox::{
         store::{AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore},
-        AgentReadService, AgentStatus, AgentWorkState, AgentWorkStep, RuntimeBinding, SandboxHome,
-        WorktreeStatus,
+        AgentReadService, AgentStatus, AgentWorkState, RuntimeBinding, SandboxHome, WorktreeStatus,
     },
     AgentId, Authorization, Capability, SubjectId,
 };
@@ -158,7 +157,7 @@ async fn model_reads(root: Sandbox) -> (Arc<AgentReadService>, AgentId) {
     let mut agent = creation.agent;
     agent.status = AgentStatus::Ready;
     agent.ready_at = Some(agent.created_at.clone());
-    agent.work = AgentWorkState::new(AgentWorkStep::None, agent.created_at.clone());
+    agent.work = AgentWorkState::settled(agent.created_at.clone());
     agent.conversation.conversation_id = Some("fixture-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     let agent_id = agent.id.clone();

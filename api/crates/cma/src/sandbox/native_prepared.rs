@@ -111,7 +111,7 @@ async fn prepare_step_inner(
     validate_plan(record)?;
     if !matches!(
         record.state,
-        WarmSandboxState::Preparing | WarmSandboxState::Installing | WarmSandboxState::Ready
+        WarmSandboxState::Preparing | WarmSandboxState::Bootstrapping | WarmSandboxState::Ready
     ) {
         return Err(rejected(
             "native preparation no longer owns this reservation",
@@ -178,7 +178,7 @@ async fn prepare_step_inner(
             provision_generation: Some(1),
             bound_at: layer2_core::now_rfc3339(),
         });
-        next.state = WarmSandboxState::Installing;
+        next.state = WarmSandboxState::Bootstrapping;
         return Ok(next);
     }
 
@@ -421,7 +421,7 @@ async fn verify_runtime(
     {
         return Ok(None);
     }
-    if record.state == WarmSandboxState::Installing && record.workspaces[0].is_ready() {
+    if record.state == WarmSandboxState::Bootstrapping && record.workspaces[0].is_ready() {
         tracing::info!(
             sandbox_id = %record.id,
             boot_id = %status.boot_id,

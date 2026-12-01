@@ -5,9 +5,7 @@ use super::{
     AGENT_RUNTIME_STARTUP_HOLD,
 };
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, TypedFailure,
-};
+use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, TypedFailure};
 use crate::seconds_from_rfc3339;
 
 impl AgentWorkMutation {
@@ -110,7 +108,7 @@ pub fn plan_agent_repeated_failure(
     let Some(marker) = last.filter(|entry| {
         entry.agent_id == current.id
             && entry.seq == current.conversation.last_seq
-            && retained_step_failure(&entry.kind, current.work.step).is_some_and(|failure| {
+            && retained_operation_failure(&entry.kind, current).is_some_and(|failure| {
                 failure.class == failure_class
                     && !failure.class.is_empty()
                     && !matches!(
@@ -123,42 +121,13 @@ pub fn plan_agent_repeated_failure(
     }) else {
         return Ok(None);
     };
-    let stamp = seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
-    if current.work.step == AgentWorkStep::None
-        || holder.trim().is_empty()
-        || fence == 0
-        || !current.work.owns(holder, fence)
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| stamp >= expires)
-        })
-        || seconds_from_rfc3339(ready_at).is_none_or(|ready| ready <= stamp)
-        || seconds_from_rfc3339(&current.updated_at).is_none_or(|updated| updated > stamp)
-        || seconds_from_rfc3339(&current.work.ready_at).is_none_or(|ready| ready > stamp)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut agent = current.clone();
-    agent
-        .work
-        .retry(holder, fence, ready_at.into())
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    agent.updated_at = at.into();
-    agent.revision = current
-        .revision
-        .checked_add(1)
+    let lease = current
+        .operation_lease()
+        .filter(|lease| lease.owner_member == holder && lease.op_fence == fence)
         .ok_or(SandboxStoreError::Conflict)?;
     Ok(Some(AgentRepeatedFailure {
         marker: marker.clone(),
-        mutation: AgentWorkMutation {
-            expected_agent_revision: current.revision,
-            holder: holder.into(),
-            fence,
-            agent,
-            worktree: None,
-            appended_at: at.into(),
-            sandbox_event: None,
-            agent_logs: Vec::new(),
-        },
+        mutation: AgentWorkMutation::plan_scoped_retry(current, lease, last, last, at, ready_at)?,
     }))
 }
 
@@ -173,8 +142,8 @@ pub fn validate_agent_repeated_failure(
     if last != Some(observed) {
         return Err(SandboxStoreError::Conflict);
     }
-    let failure = retained_step_failure(&observed.kind, current.work.step)
-        .ok_or(SandboxStoreError::Conflict)?;
+    let failure =
+        retained_operation_failure(&observed.kind, current).ok_or(SandboxStoreError::Conflict)?;
     let expected = plan_agent_repeated_failure(
         current,
         last,
@@ -197,31 +166,57 @@ pub fn validate_agent_repeated_failure(
     Ok(())
 }
 
-/// Read the exact preparation diagnostic or validated historical failure.
-pub(super) fn retained_step_failure(
+/// Read a diagnostic associated with the retained operation.
+pub(super) fn retained_operation_failure(
     kind: &AgentLogKind,
-    step: AgentWorkStep,
+    agent: &Agent,
 ) -> Option<TypedFailure> {
-    if let AgentLogKind::InitialPreparationFailed { stage, failure } = kind {
-        return (Some(*stage) == super::agent_work_evidence_validation::preparation_stage(step))
-            .then(|| failure.clone());
+    let lease = agent.operation_lease()?;
+    match lease.op_kind {
+        MajorOpKind::StartAgent if agent.status == AgentStatus::Starting => {
+            let (stage, failure) = kind.initial_preparation_failure()?;
+            let applicable =
+                super::agent_work_evidence_validation::preparation_stage_applicable(agent, stage);
+            applicable.then(|| failure.clone())
+        }
+        MajorOpKind::StopAgent | MajorOpKind::DeleteAgent => {
+            let AgentLogKind::Historical { payload, .. } = kind else {
+                return None;
+            };
+            let step = payload["step"].as_str()?;
+            if payload["type"].as_str() != Some("work_step_failed")
+                || !match lease.op_kind {
+                    MajorOpKind::StopAgent => matches!(
+                        step,
+                        "fence_interaction" | "close_process" | "publish_stopped"
+                    ),
+                    MajorOpKind::DeleteAgent => matches!(
+                        step,
+                        "ensure_process_closed"
+                            | "remove_home"
+                            | "remove_worktree"
+                            | "publish_deleted"
+                    ),
+                    _ => false,
+                }
+            {
+                return None;
+            }
+            serde_json::from_value(payload["failure"].clone()).ok()
+        }
+        _ => None,
     }
-    let AgentLogKind::Historical { payload, .. } = kind else {
-        return None;
-    };
-    if payload["type"].as_str() != Some("work_step_failed")
-        || payload["step"].as_str() != Some(step.operation_name())
-    {
-        return None;
-    }
-    serde_json::from_value(payload["failure"].clone()).ok()
 }
 
 /// Selection only. Stores must validate explicit retained-marker evidence.
 pub(super) fn retry_shape(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    current.work.step != AgentWorkStep::None
-        && current.status == mutation.agent.status
-        && current.work.step == mutation.agent.work.step
-        && mutation.agent.work.lease.is_none()
-        && mutation.agent_logs.is_empty()
+    current.operation_lease().is_some_and(|lease| {
+        matches!(
+            lease.op_kind,
+            MajorOpKind::StartAgent | MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+        ) && mutation.agent.operation_lease() == Some(lease)
+            && mutation.agent.status == current.status
+            && mutation.agent.work.attempts == current.work.attempts.saturating_add(1)
+            && mutation.agent_logs.is_empty()
+    })
 }

@@ -5,9 +5,7 @@ use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
     SandboxMaintenanceOutcome, SandboxStoreError,
 };
-use layer2_core::sandbox::{
-    Sandbox, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus};
 use mongodb::bson::{doc, DateTime, Timestamp};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
@@ -312,7 +310,7 @@ async fn apply(
                 || current.lifecycle.operation.is_some()
                 || current.lifecycle.checkpoint_capture.is_some()
                 || current.runtime.is_some()
-                || current.work.step != SandboxWorkStep::None
+                || current.in_flight_operation().is_some()
                 || current.work.lease.is_some()
                 || current.credential.pending.is_some()
                 || !record

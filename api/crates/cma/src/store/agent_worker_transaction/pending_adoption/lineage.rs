@@ -84,16 +84,21 @@ impl Lineage {
     ) -> Result<(), ApplyError> {
         if !witness::pending_step(current)
             || current.revision != mutation.expected_agent_revision
-            || current.work.lease.as_ref().is_none_or(|lease| {
-                lease.holder != mutation.holder
-                    || lease.fence != mutation.fence
-                    || lease.expires_at.as_str() <= now
+            || current.operation_lease().is_none_or(|lease| {
+                lease.owner_member != mutation.holder
+                    || lease.op_fence != mutation.fence
+                    || layer2_core::seconds_from_rfc3339(now)
+                        .and_then(|seconds| i64::try_from(seconds).ok())
+                        .and_then(|seconds| seconds.checked_mul(1_000))
+                        .is_none_or(|now| {
+                            now >= lease.lease_until_ms || now >= lease.deadline_at_ms
+                        })
             })
             || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
             || current.conversation.runtime_generation
                 != mutation.agent.conversation.runtime_generation
             || current.work.receipts != mutation.agent.work.receipts
-            || !((current.work.step == AgentWorkStep::PublishReady
+            || !((witness::startup_publication(current)
                 && matches!(
                     mutation.agent_logs.as_slice(),
                     [
@@ -101,12 +106,7 @@ impl Lineage {
                         AgentLogKind::StatusChanged { .. }
                     ]
                 ))
-                || (current.work.step == AgentWorkStep::PublishConnection
-                    && mutation.agent.work.step == AgentWorkStep::DispatchFirstMessage
-                    && mutation.agent_logs.is_empty()
-                    && current.conversation.last_seq == mutation.agent.conversation.last_seq
-                    && mutation.worktree.is_none()
-                    && mutation.sandbox_event.is_none()))
+                || is_connection_completion(current, mutation))
         {
             return Err(witness::unresolved());
         }
@@ -120,9 +120,12 @@ impl Lineage {
         // The claimed lease was proved above. The dry-run classifier otherwise
         // treats every live lease as belonging to a previous holder.
         let mut agent = current.clone();
-        agent.work.lease = None;
-        let worktree = match (current.work.step, mutation.worktree.as_ref()) {
-            (AgentWorkStep::PublishReady, Some(change)) => &change.worktree,
+        agent.hydrate_operation_lease(None);
+        let worktree = match (
+            witness::startup_publication(current),
+            mutation.worktree.as_ref(),
+        ) {
+            (true, Some(change)) => &change.worktree,
             _ => &self.worktree,
         };
         let context = CapacityRecoveryContext {

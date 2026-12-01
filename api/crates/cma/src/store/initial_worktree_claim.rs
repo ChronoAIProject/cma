@@ -1,7 +1,8 @@
 //! Proof that the initial AddWorktree lease had an empty write-ahead journal.
 
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentStatus};
 use mongodb::bson::{Bson, Document};
 
 use super::agents::agent_replacement_fields;
@@ -54,17 +55,18 @@ fn unused_initial_claim(agent: &Agent) -> bool {
     // Old readers ignore the top-level proof. A revision change, including a
     // committed AddWorktree intent, invalidates it without a second write.
     agent.status == AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::AddWorktree
-        && agent
-            .work
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.fence == 1)
-        && agent.work.next_fence == 2
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StartAgent
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence == 1
+                && lease.originating_fence() == 1
+                && agent.operation_fence() == 1
+        })
         && agent.work.attempts == 0
         && agent.work.cleanup_not_before.is_none()
         && agent.work.cleanup_debt.is_empty()
         && agent.work.receipts.is_empty()
+        && agent.work.original_open.is_none()
         && agent.work.resolved_skills.is_none()
         && agent.work.warm_conversation_id.is_none()
         && agent.work.live_skills.is_empty()
