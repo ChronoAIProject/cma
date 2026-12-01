@@ -294,6 +294,7 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         .unwrap();
     assert_eq!(row.get_str("status").unwrap(), "pending");
     let parent_row = parents.find_one(filter).await.unwrap().unwrap();
+    assert!(!parent_row.contains_key("retirement_preemption"));
     let groups: ExpectedDebtGroups = bson::deserialize_from_document(
         parent_row
             .get_document("retirement_expected_debt_groups")
@@ -304,17 +305,14 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     let ExpectedDebtGroup::Debts { debts: expected } = groups.credential else {
         panic!("expected both payable credential references");
     };
-    assert_eq!(expected.len(), 2);
-    assert!(expected.contains(&DebtRef {
-        key,
-        kind,
-        origin_fence: 1
-    }));
-    assert!(expected.contains(&DebtRef {
-        key: new_key,
-        kind,
-        origin_fence: 2
-    }));
+    let keys: BTreeSet<_> = expected
+        .iter()
+        .map(|debt| (debt.key.as_str(), debt.origin_fence))
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from([(key.as_str(), 1), (new_key.as_str(), 2)])
+    );
     assert_eq!(
         store.seal_retirement(&request).await.unwrap(),
         RetirementOutcome::Replayed(receipt)

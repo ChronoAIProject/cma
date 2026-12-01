@@ -332,7 +332,7 @@ impl MongoSandboxStore {
     }
 }
 
-fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
+pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
