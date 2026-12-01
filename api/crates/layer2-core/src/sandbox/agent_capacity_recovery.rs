@@ -132,10 +132,8 @@ impl CapacityRecoveryContext<'_> {
         if original_failure.agent_id != agent.id
             || original_failure.seq != agent.conversation.last_seq
             || original_failure.seq < 2
-            || original_failure
-                .kind
-                .capacity_recovery_failure()
-                .is_none_or(|recorded| Some(recorded.as_ref()) != agent.failure.as_ref())
+            || original_failure.kind.capacity_recovery_failure().as_deref()
+                != agent.failure.as_ref()
             || seconds_from_rfc3339(&original_failure.appended_at).is_none_or(|stamp| {
                 Some(stamp) < seconds_from_rfc3339(&agent.created_at)
                     || Some(stamp) > seconds_from_rfc3339(&agent.updated_at)
