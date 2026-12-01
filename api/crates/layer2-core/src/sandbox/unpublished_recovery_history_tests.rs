@@ -95,6 +95,10 @@ fn production_shape_admits_older_publication_without_process_receipts() {
         .as_deref()
         .expect("durable recovery admission");
     assert_eq!(recovery.operation_id, lease.op_id);
+    assert_eq!(
+        recovery.identity,
+        SandboxRotationIdentity::capture(&held.sandbox, &held.agents).unwrap()
+    );
     assert_eq!(recovery.proof.as_ref(), &requested.proof);
     let [conversation] = recovery.proof.conversations.as_slice() else {
         panic!("recovery must retain exactly one live conversation");
