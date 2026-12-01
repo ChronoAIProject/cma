@@ -58,3 +58,97 @@ pub fn sample_latency(start: &Stamp, end: &Stamp, clocks: &[Clock]) -> Result<El
         upper_ns: elapsed + uncertainty,
     })
 }
+
+/// A sanitized proof-to-commit or same-transaction observation issued by an
+/// independent authority. The authorized intake pins the complete proof bytes.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CausalScope {
+    pub candidate_commit: Commit,
+    pub run_id: Id,
+    pub manifest_sha256: Sha,
+    pub case_id: Id,
+    pub sample_id: Id,
+    pub subject_ref: Id,
+    pub operation_ref: Id,
+    pub generation: UInt,
+    pub fence: UInt,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CausalReceipt {
+    pub scope: CausalScope,
+    pub predecessor: Artifact,
+    pub successor: Artifact,
+    pub source: Source,
+    pub source_ref: Id,
+    pub at: Stamp,
+}
+
+#[derive(Clone, Debug)]
+pub struct VerifiedCausalProof(CausalReceipt);
+
+impl VerifiedCausalProof {
+    pub fn read(
+        root: &std::path::Path,
+        artifact: &Artifact,
+        scope: &CausalScope,
+        clocks: &[Clock],
+    ) -> Result<Self> {
+        let path = super::artifact_path(root, artifact)?;
+        let bytes = crate::config::bounded_read(&path, 1024 * 1024)?;
+        if super::digest(&bytes) != artifact.sha256 {
+            return Err(Error::Invalid("causal receipt digest"));
+        }
+        let receipt: CausalReceipt = super::decode(&bytes)?;
+        if &receipt.scope != scope
+            || receipt.predecessor == receipt.successor
+            || receipt.predecessor == *artifact
+            || receipt.successor == *artifact
+            || !matches!(
+                receipt.source,
+                Source::MongoMajority | Source::Runtime | Source::K8sOperator
+            )
+        {
+            return Err(Error::Invalid("causal receipt scope"));
+        }
+        validate_stamp(&receipt.at, clocks)?;
+        let clock = clocks
+            .iter()
+            .find(|clock| clock.id == receipt.at.clock_id)
+            .ok_or(Error::Invalid("causal source clock"))?;
+        if clock.source != receipt.source || clock.incarnation_ref != receipt.source_ref {
+            return Err(Error::Invalid("causal source identity"));
+        }
+        super::verify_artifact(root, &receipt.predecessor)?;
+        super::verify_artifact(root, &receipt.successor)?;
+        Ok(Self(receipt))
+    }
+
+    pub fn proves(&self, scope: &CausalScope, predecessor: &Event, successor: &Event) -> bool {
+        &self.0.scope == scope
+            && self.0.predecessor == predecessor.witness.artifact
+            && self.0.successor == successor.witness.artifact
+    }
+}
+
+pub fn causal_order(
+    predecessor: &Event,
+    successor: &Event,
+    clocks: &[Clock],
+    scope: &CausalScope,
+    proof: Option<&VerifiedCausalProof>,
+) -> Verdict {
+    let Ok(bounds) = sample_latency(&predecessor.at, &successor.at, clocks) else {
+        return Verdict::Blocked;
+    };
+    let time = bounds.strictly_ordered();
+    if proof.is_some_and(|proof| !proof.proves(scope, predecessor, successor)) {
+        return Verdict::Fail;
+    }
+    if time == Verdict::Blocked && proof.is_some() {
+        return Verdict::Pass;
+    }
+    time
+}

@@ -273,3 +273,64 @@ fn frozen_bundle_preserves_failed_attempts_and_detects_duplicate_or_tampered_inp
     fs::write(target, b"changed").unwrap();
     assert!(EvidenceBundle::read(&output).is_err());
 }
+
+#[test]
+fn independent_causal_proof_resolves_only_its_matching_ambiguous_order() {
+    let source = tempfile::tempdir().unwrap();
+    let clocks = [
+        clock("mongo", Source::MongoMajority),
+        clock("runtime", Source::Runtime),
+    ];
+    let before = witness("mongo", Source::MongoMajority);
+    let after = witness("runtime", Source::Runtime);
+    let before = Event {
+        at: before.at.clone(),
+        witness: before,
+    };
+    let after = Event {
+        at: after.at.clone(),
+        witness: after,
+    };
+    let scope = CausalScope {
+        candidate_commit: Commit::new("a".repeat(40)).unwrap(),
+        run_id: id("run"),
+        manifest_sha256: digest(b"manifest"),
+        case_id: id("case"),
+        sample_id: id("sample"),
+        subject_ref: id("subject"),
+        operation_ref: id("operation"),
+        generation: uint(1),
+        fence: uint(2),
+    };
+    let receipt = clock::CausalReceipt {
+        scope: scope.clone(),
+        predecessor: before.witness.artifact.clone(),
+        successor: after.witness.artifact.clone(),
+        source: Source::MongoMajority,
+        source_ref: id("mongo"),
+        at: before.at.clone(),
+    };
+    let bytes = serde_json::to_vec(&receipt).unwrap();
+    let proof_artifact = Artifact {
+        path: "causal.json".into(),
+        sha256: digest(&bytes),
+        locator: Some(id("proof")),
+    };
+    fs::create_dir(source.path().join("artifacts")).unwrap();
+    fs::write(source.path().join(&receipt.predecessor.path), b"mongo").unwrap();
+    fs::write(source.path().join(&receipt.successor.path), b"runtime").unwrap();
+    fs::write(source.path().join(&proof_artifact.path), bytes).unwrap();
+    assert_eq!(
+        causal_order(&before, &after, &clocks, &scope, None),
+        Verdict::Blocked
+    );
+    let proof = VerifiedCausalProof::read(source.path(), &proof_artifact, &scope, &clocks).unwrap();
+    assert_eq!(
+        causal_order(&before, &after, &clocks, &scope, Some(&proof)),
+        Verdict::Pass
+    );
+    assert_eq!(
+        causal_order(&after, &before, &clocks, &scope, Some(&proof)),
+        Verdict::Fail
+    );
+}

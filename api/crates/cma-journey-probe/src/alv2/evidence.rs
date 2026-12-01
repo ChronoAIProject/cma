@@ -3,7 +3,9 @@ mod clock;
 mod encoding;
 mod validation;
 
-pub use clock::{sample_latency, validate_stamp, Elapsed};
+pub use clock::{
+    causal_order, sample_latency, validate_stamp, CausalScope, Elapsed, VerifiedCausalProof,
+};
 pub use encoding::decode;
 pub use validation::validate_manifest;
 
