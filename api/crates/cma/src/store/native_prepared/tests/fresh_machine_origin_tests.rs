@@ -133,9 +133,8 @@ async fn first_machine_activations(
         let original_image = sandbox.profile.content.runtime_image.clone();
         let original_home = sandbox.lifecycle.home.clone();
         let expected_revision = sandbox.revision;
-        sandbox
-            .transition(SandboxStatus::Installing, NOW.into(), None)
-            .unwrap();
+        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+        sandbox.revision += 1;
         sandbox.lifecycle.runtime_generation_high_water = 1;
         sandbox.credential.key_generation = 1;
         sandbox.credential.delivered = true;
@@ -153,17 +152,7 @@ async fn first_machine_activations(
             .claim("first-worker".into(), NOW, LATER.into())
             .unwrap();
         store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision,
-                sandbox: Box::new(sandbox.clone()),
-                event_at: NOW.into(),
-                event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Provisioning,
-                    to: SandboxStatus::Installing,
-                },
-            })
+            .save_sandbox(expected_revision, sandbox.clone())
             .await
             .unwrap();
         let mut transaction = activation(&sandbox, NOW);
@@ -206,7 +195,7 @@ async fn first_machine_activations(
                 .filter(|event| matches!(
                     event.kind,
                     SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Installing,
+                        from: SandboxStatus::Provisioning,
                         to: SandboxStatus::Active
                     }
                 ))
@@ -271,7 +260,7 @@ fn activation(sandbox: &Sandbox, at: &str) -> SandboxTransaction {
         sandbox: Box::new(next),
         event_at: at.into(),
         event: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Installing,
+            from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active,
         },
     }
