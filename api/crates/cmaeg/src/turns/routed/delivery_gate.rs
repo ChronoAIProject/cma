@@ -22,6 +22,7 @@ pub(super) struct DeliveryGate {
     deadline: Instant,
     boundary: DispatchBoundary,
     scope: Option<Arc<Scope>>,
+    acknowledgement_attempt: Option<AcknowledgementAttempt>,
 }
 impl DeliveryGate {
     pub fn new(
@@ -45,6 +46,7 @@ impl DeliveryGate {
             deadline: Instant::now() + SEND_WINDOW,
             boundary: DispatchBoundary::default(),
             scope: None,
+            acknowledgement_attempt: None,
         })
     }
     pub fn with_origin_webhook(
@@ -59,6 +61,20 @@ impl DeliveryGate {
     }
     pub fn with_scope(mut self: Arc<Self>, scope: Arc<Scope>) -> Arc<Self> {
         Arc::get_mut(&mut self).expect("unshared gate").scope = Some(scope);
+        self
+    }
+    pub(super) fn with_acknowledgement_attempt(
+        mut self: Arc<Self>,
+        id: String,
+        kind: &'static str,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("unshared gate")
+            .acknowledgement_attempt = Some(AcknowledgementAttempt {
+            id,
+            kind,
+            claimed: tokio::sync::OnceCell::new(),
+        });
         self
     }
     pub(super) fn close_dispatch(&self) -> AnswerDispatch {
@@ -127,13 +143,51 @@ impl SendGate for DeliveryGate {
     fn attempt<'a>(&'a self) -> BoxFuture<'a, Result<AttemptPermit, GateRefusal>> {
         Box::pin(async move {
             self.check().await?;
+            if let Some(attempt) = &self.acknowledgement_attempt {
+                attempt
+                    .claimed
+                    .get_or_try_init(|| async {
+                        // A fresh nonce distinguishes a lost write receipt
+                        // from a marker already claimed by another worker.
+                        self.journal
+                            .write_fenced(
+                                &self.lease.partition,
+                                &attempt.id,
+                                &self.plan.identity.owner,
+                                self.plan.retained_until,
+                                &(attempt.kind, uuid::Uuid::new_v4()),
+                                None,
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| {
+                                tracing::debug!(
+                                    ?error,
+                                    "readiness acknowledgement attempt unavailable"
+                                );
+                                refused()
+                            })
+                    })
+                    .await?;
+            }
             Ok(AttemptPermit::empty())
         })
     }
     fn commit(&self) -> bool {
-        self.live() && self.boundary.commit()
+        self.live()
+            && self
+                .acknowledgement_attempt
+                .as_ref()
+                .is_none_or(|attempt| attempt.claimed.initialized())
+            && self.boundary.commit()
     }
     fn progress(&self) {}
+}
+
+struct AcknowledgementAttempt {
+    id: String,
+    kind: &'static str,
+    claimed: tokio::sync::OnceCell<()>,
 }
 fn refused() -> GateRefusal {
     GateRefusal {

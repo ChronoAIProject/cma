@@ -42,6 +42,7 @@ pub(super) async fn submission_fixture() -> (Fixture, Arc<AgentCommandWorker>, A
         name,
         agent,
         meter,
+        response_read_standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
     };
     let worker =
         AgentCommandWorker::new(store, execution, "observation-submit-worker".into()).unwrap();

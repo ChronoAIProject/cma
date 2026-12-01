@@ -355,17 +355,6 @@ fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> Pub
     status.into()
 }
 
-pub(super) fn response_not_found() -> axum::response::Response {
-    use axum::http::{header, HeaderValue};
-
-    let mut response = layer1_public::responses::v2::resource_not_found();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    response
-}
-
 pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
     use axum::response::IntoResponse;
     let status = match error {

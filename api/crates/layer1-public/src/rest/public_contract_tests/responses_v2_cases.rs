@@ -1,5 +1,5 @@
 use super::Scenario;
-use crate::responses::v2::tests::{context, fixture, paged_fixture};
+use crate::responses::v2::tests::{context, fixture, fixture_with_standing, paged_fixture};
 use axum::Extension;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
@@ -19,10 +19,13 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "foreign",
         "anonymous",
         "failed",
-        "paged"
+        "paged",
+        "standing_unavailable"
     ]
     .contains(&mode));
-    let f = if mode == "paged" {
+    let f = if mode == "standing_unavailable" {
+        fixture_with_standing(std::sync::Arc::new(UnavailableStanding)).await
+    } else if mode == "paged" {
         paged_fixture().await
     } else {
         fixture().await
@@ -100,7 +103,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
             .unwrap();
     }
     let mut symbols = std::collections::BTreeMap::new();
-    if mode != "failed" {
+    if !matches!(mode, "failed" | "standing_unavailable") {
         let runtime = std::sync::Arc::new(super::agent_cases::ContractRuntime::completing());
         runtime.attach_store(f.store.clone());
         let operations = layer2_core::sandbox::AgentOperationService::new(f.store.clone(), runtime);
@@ -160,4 +163,16 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         authorization: caller.caller.authorization,
         symbols,
     })
+}
+
+struct UnavailableStanding;
+
+#[async_trait::async_trait]
+impl layer2_core::account_deletion::AccountStanding for UnavailableStanding {
+    async fn erasing(
+        &self,
+        _: &layer2_core::SubjectId,
+    ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
+        Err(layer2_core::account_deletion::AccountDeletionError::Unavailable)
+    }
 }
