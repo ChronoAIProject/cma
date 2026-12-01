@@ -122,12 +122,10 @@ fn workspace_completion_rejects_each_changed_receipt_and_contract_identity() {
 }
 
 pub(super) fn prepared_claim(parent: &Sandbox, holder: &str) -> ActiveOpLease {
-    let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
-        panic!("prepared lifecycle admission");
-    };
+    assert!(matches!(&parent.origin, SandboxOrigin::Lifecycle { .. }));
     ActiveOpLease::successor(
         None,
-        operation_id.clone(),
+        format!("create:{}", parent.id),
         MajorOpKind::ClaimPreparedSandbox,
         holder.into(),
         mongodb::bson::DateTime::now().timestamp_millis(),
@@ -168,7 +166,7 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     workspace.source = WorkspaceSource::Empty;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.work.execution = Some(record.payload.plan.execution);
     workspace
         .work
@@ -283,28 +281,12 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     let previous = parent.revision;
     assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent.credential = crate::store::agent_access_fixtures::sandbox("proof").credential;
-    parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let lease = prepared_claim(&parent, "proof-worker");
-    let seeded = store
-        .sandboxes
-        .update_one(
-            doc! {
-                "_id": parent.id.as_str(),
-                "revision": i64::try_from(parent.revision).unwrap(),
-                "status": "provisioning",
-                "op_lease": {"$exists": false},
-            },
-            doc! {"$set": {
-                "op_fence": i64::try_from(lease.op_fence).unwrap(),
-                "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
-            }},
-        )
-        .await
-        .unwrap();
-    assert_eq!(seeded.matched_count, 1);
-    parent.hydrate_operation_lease(Some(lease));
+    let lease = parent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_id, format!("create:{}", parent.id));
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "proof");
     candidate.profile = actual_profiles(&plan).1;
     candidate.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
@@ -314,7 +296,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -391,9 +373,8 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     let expected = claimed.revision;
     let mut next = claimed.clone();
     let fence = next.work.lease.as_ref().unwrap().fence;
-    next.work
-        .advance("proof-worker", fence, WorkspaceWorkStep::None, NOW.into())
-        .unwrap();
+    assert!(next.work.owns("proof-worker", fence));
+    next.work.reset_schedule(NOW.into());
     next.record_resolved_commit(completed.prepare.resolved_commit.clone())
         .unwrap();
     next.transition(WorkspaceStatus::Ready, NOW.into(), None)

@@ -104,7 +104,7 @@ async fn consented_revival_records_operation_atomically_and_replays_only_its_own
     active.lifecycle.operation = None;
     active.lifecycle.home_recovery = None;
     active.lifecycle.paused_notice = None;
-    active.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    active.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     active.revision += 1;
     save_parent(&store, &active).await;
     assert_eq!(

@@ -1,10 +1,11 @@
 //! A tool rebind is admitted only from the immutable claimed empty-session receipt.
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 #[cfg(test)]
 use layer2_core::sandbox::SandboxStoreError;
-use layer2_core::sandbox::{AgentOrigin, AgentStatus, AgentWorkStep};
+use layer2_core::sandbox::{AgentOrigin, AgentStatus};
 use layer3_adapter::AgentOpenRequest;
 use mongodb::ClientSession;
 
@@ -80,10 +81,12 @@ pub(in crate::store) async fn prepared_conversation_transaction(
                 operation_id: owned.operation_id.clone(),
             })
         || agent.work.warm_conversation_id.as_ref() != Some(conversation)
-        || !matches!(
-            agent.work.step,
-            AgentWorkStep::OpenConversation | AgentWorkStep::PublishReady
-        )
+        || agent.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::StartAgent
+                || lease.phase != OpExecPhase::Executing
+                || lease.op_fence != agent.operation_fence()
+                || lease.op_id != owned.operation_id
+        })
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
         || agent

@@ -247,7 +247,9 @@ impl Record {
         if self.payload.plan != self.plan.warm
             || (matches!(
                 self.payload.state,
-                WarmSandboxState::Installing | WarmSandboxState::Ready | WarmSandboxState::Claimed
+                WarmSandboxState::Bootstrapping
+                    | WarmSandboxState::Ready
+                    | WarmSandboxState::Claimed
             ) && (self.payload.home.is_none()
                 || self
                     .payload

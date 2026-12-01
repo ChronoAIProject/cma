@@ -236,8 +236,8 @@ fn allowed(old: WarmSandboxState, next: WarmSandboxState) -> bool {
     use WarmSandboxState::*;
     matches!(
         (old, next),
-        (Preparing, Preparing | Installing | Retiring)
-            | (Installing, Installing | Ready | Retiring)
+        (Preparing, Preparing | Bootstrapping | Retiring)
+            | (Bootstrapping, Bootstrapping | Ready | Retiring)
             | (Ready, Ready | Retiring)
             | (Retiring, Retiring | Retired)
     )

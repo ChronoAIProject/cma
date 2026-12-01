@@ -1,4 +1,6 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::AgentEffect;
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorktreeRequest};
 
 pub(crate) async fn hierarchy(store: &MongoSandboxStore) -> (Agent, Sandbox, Workspace, Worktree) {
@@ -78,7 +80,7 @@ async fn admit_hierarchy(
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(mut workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -102,7 +104,6 @@ async fn admit_hierarchy(
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
     workspace.revision += 1;
     store
         .save_workspace(workspace.revision - 1, workspace.clone())
@@ -111,7 +112,7 @@ async fn admit_hierarchy(
     parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.work.schedule(SandboxWorkStep::None, NOW.into());
+    parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
@@ -184,27 +185,26 @@ pub(crate) async fn hierarchy_with_plan(
     let open = AgentOpenRequest::new(format!("agent:{}:open:v1", current.id), options, None);
     current.work.receipts = [
         (
-            AgentWorkStep::AddWorktree,
+            AgentEffect::AddWorktree,
             add.operation_id,
             add.request_sha256,
         ),
         (
-            AgentWorkStep::MaterializeHome,
+            AgentEffect::MaterializeHome,
             home.operation_id,
             home.request_sha256,
         ),
     ]
     .into_iter()
-    .map(|(step, operation_id, request_sha256)| AgentWorkReceipt {
-        step,
+    .map(|(effect, operation_id, request_sha256)| AgentWorkReceipt {
+        effect,
         operation_id,
         request_sha256,
         completed_at: NOW.into(),
     })
     .collect();
-    current.work.step = AgentWorkStep::OpenConversation;
     current.work.cleanup_debt = vec![AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: open.operation_id,
         request_sha256: open.request_sha256,
     }];
@@ -216,19 +216,68 @@ pub(crate) async fn hierarchy_with_plan(
     (current, parent, workspace, tree)
 }
 
+pub(super) async fn seed_startup_custody(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    holder: &str,
+    fence: u64,
+) -> Agent {
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.owner_member, "unclaimed");
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    if fence == 1 {
+        lease.owner_member = holder.into();
+        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+        lease.lease_until_ms = now + lease_ms;
+    } else {
+        lease = lease.take_over(holder.into(), now).unwrap();
+    }
+    assert_eq!(lease.op_fence, fence);
+    let result = store
+        .agents
+        .update_one(
+            doc! {
+                "_id": agent.id.as_str(),
+                "revision": i64::try_from(agent.revision).unwrap(),
+                "op_lease.op_kind": "start_agent",
+                "op_lease.op_fence": 1_i64,
+                "op_lease.owner_member": "unclaimed",
+            },
+            doc! {"$set": {
+                "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+    store.get_agent(&agent.id).await.unwrap().unwrap()
+}
+
 pub(super) async fn seed_retained_claim(
     store: &MongoSandboxStore,
-    mut agent: Agent,
+    agent: Agent,
     holder: &str,
 ) -> Agent {
+    let mut agent = seed_startup_custody(store, &agent, holder, 1).await;
     let revision = agent.revision;
-    agent
-        .work
-        .claim(holder.into(), NOW, EXPIRED.into())
-        .unwrap();
+    // Retained publication fixtures also exercise the historical work envelope.
+    agent.work.next_fence = 2;
+    agent.work.lease = Some(AgentWorkLease {
+        holder: holder.into(),
+        fence: 1,
+        expires_at: EXPIRED.into(),
+    });
     agent.revision += 1;
-    // The historical publication tests start from an already claimed v1 row.
-    // Mirror its durable fields while keeping the admission's other witnesses.
     let fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
     let result = store
         .agents
@@ -236,13 +285,10 @@ pub(super) async fn seed_retained_claim(
             doc! {
                 "_id": agent.id.as_str(),
                 "revision": i64::try_from(revision).unwrap(),
-                "$or": [
-                    {"op_lease": {"$exists": false}},
-                    {"op_lease.op_kind": "start_agent", "op_lease.op_fence": 1_i64,
-                        "op_lease.owner_member": "unclaimed"}
-                ]
+                "op_lease.op_fence": 1_i64,
+                "op_lease.owner_member": holder,
             },
-            doc! {"$set": fields, "$unset": {"op_lease": ""}},
+            doc! {"$set": fields},
         )
         .await
         .unwrap();
@@ -253,8 +299,6 @@ pub(super) async fn seed_retained_claim(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_open_hierarchy_claims_the_admitted_startup_operation() {
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-
     let (client, database, store) = database().await;
     let claim = claim_hierarchy_with_plan(&store, plan()).await;
     let AgentOrigin::Lifecycle { operation_id } = &claim.agent.origin else {
@@ -288,21 +332,15 @@ pub(in crate::store) fn completion(agent: &Agent, tree: &Worktree) -> AgentWorkM
     let mut next = agent.clone();
     let debt = next.work.cleanup_debt.pop().unwrap();
     next.work.receipts.push(AgentWorkReceipt {
-        step: debt.step,
+        effect: debt.effect,
         operation_id: debt.operation_id,
         request_sha256: debt.request_sha256,
         completed_at: stamp.clone(),
     });
     next.conversation.conversation_id = next.work.warm_conversation_id.clone();
     next.conversation.runtime_generation = Some(1);
-    next.work
-        .advance(
-            "open-worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            stamp.clone(),
-        )
-        .unwrap();
+    assert!(next.work.owns("open-worker", fence));
+    next.work.settle(stamp.clone());
     next.transition(AgentStatus::Ready, stamp.clone(), None)
         .unwrap();
     next.conversation.last_seq += 3;

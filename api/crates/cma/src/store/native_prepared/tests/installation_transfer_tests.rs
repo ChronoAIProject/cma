@@ -87,7 +87,7 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
                 .reaches
                 .push(ServiceId::new("another-scope")),
             10 => foreign.credential.key_generation = 1,
-            11 => foreign.work.step = SandboxWorkStep::RunInstall,
+            11 => foreign.hydrate_operation_lease(None),
             12 => foreign.lifecycle.home.as_mut().unwrap().native_pool = None,
             13 => {
                 foreign
