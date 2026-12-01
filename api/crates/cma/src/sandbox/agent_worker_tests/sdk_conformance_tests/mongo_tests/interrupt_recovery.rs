@@ -199,7 +199,7 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
         // Receiver returns before queue_deadline via PublishConnection.
         harness.run(&working.id, SystemTime::now()).await;
         let attached = harness.stored(&working.id).await;
-        assert_eq!(attached.work.step, AgentWorkStep::None);
+        assert!(attached.work.is_settled());
         assert!(harness
             .registry
             .target_is_attached(&Harness::target(&attached)));

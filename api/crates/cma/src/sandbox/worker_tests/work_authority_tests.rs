@@ -172,7 +172,7 @@ mod b1_mongo_contracts {
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
             RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxStatus,
-            SandboxWorkStep,
+            SandboxWorkState,
         };
         use sha2::{Digest, Sha256};
         use std::sync::Arc;
@@ -223,7 +223,7 @@ mod b1_mongo_contracts {
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
             sandbox.status = SandboxStatus::Active;
-            sandbox.work.schedule(SandboxWorkStep::None, at.clone());
+            sandbox.work = SandboxWorkState::settled(at.clone());
             sandbox.runtime = Some(RuntimeBinding {
                 boot_id: Some(boot_id.clone()),
                 runtime_id: "credential-test-runtime".into(),
@@ -634,7 +634,7 @@ mod b1_mongo_contracts {
         use crate::store::MongoSandboxCredentialStore;
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
-            RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkStep,
+            RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
         };
         use std::sync::atomic::Ordering;
         use std::sync::Arc;
@@ -665,7 +665,7 @@ mod b1_mongo_contracts {
             let mut sandbox = managed_sandbox();
             sandbox.status = SandboxStatus::Active;
             sandbox.updated_at = at.clone();
-            sandbox.work.schedule(SandboxWorkStep::None, at.clone());
+            sandbox.work = SandboxWorkState::settled(at.clone());
             sandbox.runtime = Some(RuntimeBinding {
                 boot_id: Some("b".repeat(32)),
                 runtime_id: "credential-test-runtime".into(),

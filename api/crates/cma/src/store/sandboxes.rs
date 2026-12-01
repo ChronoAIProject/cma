@@ -337,6 +337,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     }
     let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
@@ -378,7 +379,6 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     crate::store::legacy_finalization::validate_document(document, &sandbox).map_err(|_| {
         SandboxStoreError::Corrupt("Channel retirement finalization is inconsistent".into())
     })?;
-    hydrate_sandbox_operation(&mut sandbox, document)?;
     Ok(sandbox)
 }
 
