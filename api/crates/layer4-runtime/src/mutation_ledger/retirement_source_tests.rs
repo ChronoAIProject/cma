@@ -348,9 +348,30 @@ async fn workspace_activation_takeover_cannot_reopen_a_later_removals_barrier() 
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;
     let old = activate(1);
-    admit_started(&ledger, 1, old.clone()).await;
-    let removal = remove_workspace(2);
-    admit_started(&ledger, 2, removal.clone()).await;
+    let older = admit_started(&ledger, 1, old.clone()).await;
+    let removal = remove_workspace(1);
+    admit_started(&ledger, 1, removal.clone()).await;
+    assert_eq!(
+        ledger
+            .publish_mutation::<()>(&older, || panic!("superseded initializer published"))
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_parent_superseded"
+    );
+    assert_eq!(
+        ledger
+            .finish_mutation(
+                &older,
+                MutationOutcome::Completed {
+                    receipt: serde_json::json!({})
+                },
+            )
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_parent_superseded"
+    );
     ledger.close().await.unwrap();
 
     let ledger = fixture.open(false).await;
