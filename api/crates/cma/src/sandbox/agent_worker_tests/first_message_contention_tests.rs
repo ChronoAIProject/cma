@@ -235,6 +235,7 @@ pub(super) mod scoped_startup {
         pub database: mongodb::Database,
         pub wake: tokio::sync::broadcast::Receiver<AgentId>,
         routing: DispatchRouting,
+        pub coordinator: Arc<OwnershipCoordinator>,
     }
 
     impl Fixture {
@@ -280,7 +281,7 @@ pub(super) mod scoped_startup {
                     operations: AgentOperationService::new(store, harness.registry.clone()),
                 },
                 AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
-                    .with_ownership(Some(coordinator))
+                    .with_ownership(Some(coordinator.clone()))
                     .with_command_wake(notify),
             );
             harness
@@ -304,6 +305,7 @@ pub(super) mod scoped_startup {
                 database,
                 wake,
                 routing: DispatchRouting::fixture(),
+                coordinator,
             }
         }
 
@@ -320,6 +322,12 @@ pub(super) mod scoped_startup {
         }
 
         pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
+            self.run_startup_if_due(id)
+                .await
+                .expect("expected due Agent startup")
+        }
+
+        pub async fn run_startup_if_due(&self, id: &AgentId) -> Option<ScheduleOutcome> {
             let now = SystemTime::now();
             let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
             let scope = placement.work_scope().unwrap();
@@ -329,17 +337,19 @@ pub(super) mod scoped_startup {
                 .due_work_in(now, 8, &scope)
                 .await
                 .unwrap();
-            let candidate = due.iter().find(|candidate| &candidate.id == id).unwrap();
-            self.harness
-                .worker
-                .run_scheduled_outcome_in(
-                    candidate,
-                    now,
-                    &LifecycleAttempt::new(Phase::Execution, Some(id)),
-                    &self.routing,
-                )
-                .await
-                .unwrap()
+            let candidate = due.iter().find(|candidate| &candidate.id == id)?;
+            Some(
+                self.harness
+                    .worker
+                    .run_scheduled_outcome_in(
+                        candidate,
+                        now,
+                        &LifecycleAttempt::new(Phase::Execution, Some(id)),
+                        &self.routing,
+                    )
+                    .await
+                    .unwrap(),
+            )
         }
 
         pub async fn command(&self, agent: &Agent) -> Option<Document> {
