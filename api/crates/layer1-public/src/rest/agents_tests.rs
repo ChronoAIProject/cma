@@ -422,37 +422,36 @@ pub(crate) async fn admit_fixture_pause(
     id: &SandboxId,
     requested_at: &str,
 ) -> Sandbox {
-    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::store::{
-        SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+    use layer2_core::sandbox::lifecycle::{
+        admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     };
 
     let active = store.get_sandbox(id).await.unwrap().unwrap();
-    let revision = active.revision;
-    let mut active =
-        super::instances_tests::runtime_update_tests::native_runtime_update_sandbox(active, false);
-    active.revision += 1;
-    store.save_sandbox(revision, active.clone()).await.unwrap();
-
-    let outcome = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            id.clone(),
-            active.owner.clone(),
-            requested_at.into(),
-            None,
-        ))
-        .await
+    assert_eq!(
+        admit(AdmissionState::new(active.status), AdmissionRequest::Pause),
+        AdmissionDecision::Admit
+    );
+    let requested_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(requested_at).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        format!("pause:{id}"),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        requested_ms,
+    )
+    .unwrap();
+    active
+        .validate_operation_successor(&lease, MajorOpKind::PauseSandbox)
         .unwrap();
-    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
-        panic!("expected Pause admission for the idle fixture Sandbox");
-    };
-    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
-    let lease = receipt
-        .sandbox
-        .in_flight_operation()
-        .expect("admitted Pause lease");
-    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
-    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let mut pausing = active.clone();
+    pausing
+        .transition(SandboxStatus::Pausing, requested_at.into(), None)
+        .unwrap();
+    pausing.hydrate_operation_lease(Some(lease.clone()));
+    store.save_sandbox(active.revision, pausing).await.unwrap();
+    let stored = store.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(stored.in_flight_operation(), Some(&lease));
     active
 }
 
