@@ -8,6 +8,37 @@ use super::reply::{valid_git_commit, valid_sha256, validate_command_receipts};
 use super::{HostedMutation, HostedMutationReceipt};
 use crate::wire::v4;
 
+pub(super) fn validate_mutation_home(
+    handle: &crate::RuntimeHandle,
+    request: &HostedMutation,
+    receipt: &HostedMutationReceipt,
+) -> crate::Result<()> {
+    let (plan, resources, operation) = match (request, receipt) {
+        (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => (
+            &request.request.resources,
+            &response.receipt.resources,
+            Some(request.request.rt_op_id.as_str()),
+        ),
+        (
+            HostedMutation::PrepareResources(request),
+            HostedMutationReceipt::PrepareResources(response),
+        ) => (
+            &request.request.resources,
+            &response.receipt.resources,
+            None,
+        ),
+        _ => return Ok(()),
+    };
+    let home = super::hosted_control_transport::current_mutation_home(handle);
+    // Direct transport fixtures use an explicit synthetic configured Home.
+    #[cfg(test)]
+    let home = home.or_else(|| Some("/home".into()));
+    let home = home.ok_or_else(|| {
+        AdapterError::Rejected("runtime mutation requires the configured Home".into())
+    })?;
+    super::adapter::validate_agent_resource_receipt(&home, plan, resources, operation)
+}
+
 pub(super) fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
@@ -125,6 +156,8 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 &response.receipt.resources,
                 None,
             ) && request.request.conversation_id == response.receipt.conversation_id
+                && super::acp_session_identity::validate(&response.receipt.conversation_id.0)
+                    .is_ok()
                 && !response.receipt.output_stream_id.is_nil()
         }
         (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {

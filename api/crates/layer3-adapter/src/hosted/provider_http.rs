@@ -164,6 +164,17 @@ pub(in crate::hosted) async fn serve_retained_open(
     token: &str,
     receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
 ) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    serve_retained_attachment(listener, token, receipt, uuid::Uuid::from_u128(1), false).await
+}
+
+#[cfg(test)]
+pub(in crate::hosted) async fn serve_retained_attachment(
+    listener: &tokio::net::TcpListener,
+    token: &str,
+    receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
+    stream_id: uuid::Uuid,
+    pinned: bool,
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
     use futures_util::{SinkExt as _, StreamExt as _};
     use serde_json::json;
     use tokio_tungstenite::tungstenite::{
@@ -176,16 +187,16 @@ pub(in crate::hosted) async fn serve_retained_open(
     let mut socket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
             assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
-            assert_eq!(
-                request.uri().query(),
-                Some(fixture_attachment_query(&receipt.rt_op_id).as_str())
-            );
+            let mut query = fixture_attachment_query(&receipt.rt_op_id);
+            if pinned {
+                query.push_str(&format!("&streamId={stream_id}"));
+            }
+            assert_eq!(request.uri().query(), Some(query.as_str()));
             assert_eq!(request.headers()["x-cma-runtime-token"], token);
             Ok(response)
         })
         .await
         .unwrap();
-    let stream_id = uuid::Uuid::from_u128(1);
     socket
         .send(Message::Text(
             json!({

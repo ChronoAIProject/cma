@@ -318,10 +318,10 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         use super::super::hosted_control_transport::observe_attachment_stream;
 
         let key = (handle.clone(), slot.clone());
+        let epochs = self.open_epochs(&key).await;
         let (identity, pinned_stream) = self
             .attachment_identity(&key, authority_fence, conversation_id)
             .await?;
-        let epochs = self.open_epochs(&key).await;
         let endpoint = self.endpoint(handle).await?;
         let ownership = self.receiver_lease(&endpoint).await?;
         let url = match &identity {
@@ -403,6 +403,9 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             state.bindings.remove(handle);
             state
                 .attachment_receipts
+                .retain(|(runtime, _), _| runtime != handle);
+            state
+                .attachment_order
                 .retain(|(runtime, _), _| runtime != handle);
             state.native_http.retain(|(runtime, _), slot| {
                 if runtime == handle {

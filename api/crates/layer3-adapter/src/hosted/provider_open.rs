@@ -24,7 +24,12 @@ impl ProviderHostedControlTransport {
         }
         let slot = mutation.slot();
         let close_target = match mutation {
-            HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_) => {
+            HostedMutation::PurgeSlot(_) => {
+                let key = (handle.clone(), slot.expect("slot-scoped mutation").clone());
+                let stamp = self.state.lock().await.link_stamp(&key);
+                Some((key, stamp))
+            }
+            HostedMutation::Stop(_) => {
                 let key = (handle.clone(), slot.expect("slot-scoped mutation").clone());
                 self.mutation_close_stamp(&key, provenance.originating_fence)
                     .await
@@ -32,8 +37,11 @@ impl ProviderHostedControlTransport {
             }
             _ => None,
         };
-        let runtime_epoch = self.state.lock().await.runtime_epochs.get(handle).copied();
+        let attachment = self
+            .attachment_mutation(handle, mutation, provenance, operation_id)
+            .await;
         let receipt = self.mutation_receipt(handle, mutation, provenance).await?;
+        control_correlation::validate_mutation_home(handle, mutation, &receipt)?;
         if matches!(mutation, HostedMutation::OpenComplete(_)) {
             if let Some(reply_loss) = self.open_reply_loss_for(handle).await {
                 if reply_loss.claim().await {
@@ -41,10 +49,21 @@ impl ProviderHostedControlTransport {
                 }
             }
         }
-        self.remember_attachment_receipts(handle, provenance, runtime_epoch, &receipt)
-            .await;
-        if let Some((key, stamp)) = close_target {
-            self.close_link_at(key, stamp).await;
+        if matches!(receipt, HostedMutationReceipt::PurgeSlot(_)) {
+            self.remember_attachment_receipts(
+                handle,
+                provenance,
+                attachment,
+                &receipt,
+                close_target,
+            )
+            .await?;
+        } else {
+            self.remember_attachment_receipts(handle, provenance, attachment, &receipt, None)
+                .await?;
+            if let Some((key, stamp)) = close_target {
+                self.close_link_at(key, stamp).await;
+            }
         }
         Ok(receipt)
     }

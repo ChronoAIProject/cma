@@ -218,7 +218,8 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
             let expected = request.clone();
             let retained = receipt.receipt.clone();
             let server = tokio::spawn(async move {
-                let retained = serve_open_replay(&listener, &token, expected, retained).await;
+                let retained =
+                    super::cases::serve_open_replay(&listener, &token, expected, retained).await;
                 serve_retained_open(&listener, &token, &retained).await;
             });
             let handle = handle();
@@ -283,63 +284,196 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
     }
 }
 
-async fn serve_open_replay(
-    listener: &tokio::net::TcpListener,
-    token: &str,
-    mut expected: crate::wire::v4::OpenAgentCompleteRequest,
-    receipt: crate::wire::v4::OpenAgentCompleteReceipt,
-) -> crate::wire::v4::OpenAgentCompleteReceipt {
-    use crate::wire::v4::{MutationRefusal, OPEN_AGENT_COMPLETE_PATH};
-    let mut recorded = BTreeMap::new();
-    for (attempt, fence) in [7, 7, 8, 8, 8].into_iter().enumerate() {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let request = runtime_fixture::read_request(&mut stream).await.unwrap();
-        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
-        assert_eq!(
-            headers.lines().next().unwrap(),
-            format!("POST {OPEN_AGENT_COMPLETE_PATH} HTTP/1.1")
+#[tokio::test]
+async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_output() {
+    use crate::hosted::hosted_control_transport::with_mutation_home;
+    use crate::hosted::provider_http::serve_retained_attachment;
+    use crate::wire::v4::{
+        ControlResponse, CredentialPlan, PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt,
+    };
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fixture = Fixture::start(
+            Mode::Forward(listener.local_addr().unwrap()),
+            NativeRuntimeTransport::KubernetesPortforward,
+        )
+        .await;
+        let token = fixture.endpoint().await.control_token().unwrap().to_owned();
+        let (open, opened) = super::super::super::open::open_fixture();
+        let stream = uuid::Uuid::from_u128(1);
+        let prepare = FencedRequest::new_v4(
+            7,
+            PrepareAgentResourcesPayload {
+                rt_op_id: open.request.rt_op_id.clone(),
+                credential: CredentialPlan {
+                    value: crate::RuntimeCredential::new("fixture"),
+                    custody_generation: Some(1),
+                    github_route: None,
+                },
+                resources: open.request.resources.clone(),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                launch: open.request.launch.clone(),
+            },
+            open.provenance.clone().unwrap(),
         );
-        assert!(headers
-            .lines()
-            .any(|line| line.split_once(": ").is_some_and(|(key, value)| {
-                key.eq_ignore_ascii_case("x-cma-runtime-token") && value == token
-            })));
-        let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
-        expected.authority_fence = fence;
-        assert_eq!(request, expected);
-        let key = request.request.rt_op_id;
-        if attempt == 0 {
-            assert!(recorded.insert(key, receipt.clone()).is_none());
-            stream.shutdown().await.unwrap();
-            continue;
-        }
-        let mut replay = recorded.get(&key).unwrap().clone();
-        let (status, body) = match attempt {
-            1 => (
-                "409 Conflict",
-                serde_json::to_vec(&MutationRefusal::StaleFence { current_fence: 8 }).unwrap(),
-            ),
-            2 => ("200 OK", b"malformed".to_vec()),
-            3 => {
-                replay.resources.agent_id = AgentSlot::new("different-agent");
-                (
-                    "200 OK",
-                    serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
-                )
+        let prepared = FencedReceipt::new(
+            7,
+            PrepareAgentResourcesReceipt {
+                rt_op_id: prepare.request.rt_op_id.clone(),
+                resources: opened.receipt.resources.clone(),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                output_stream_id: stream,
+            },
+        );
+        let wrap =
+            |value| serde_json::to_value(ControlResponse::PrepareAgentResources(value)).unwrap();
+        let mut conflicting = prepared.clone();
+        conflicting.receipt.output_stream_id = uuid::Uuid::from_u128(2);
+        let mut foreign_worktree = prepared.clone();
+        foreign_worktree
+            .receipt
+            .resources
+            .worktree_path
+            .insert_str(0, "/foreign");
+        let mut foreign_home = opened.clone();
+        foreign_home
+            .receipt
+            .resources
+            .home
+            .insert_str(0, "/foreign");
+        let mut successor = prepare.clone();
+        successor.request.rt_op_id = "e".repeat(64);
+        let mut successor_receipt = conflicting.clone();
+        successor_receipt.receipt.rt_op_id = successor.request.rt_op_id.clone();
+        let responses = [
+            wrap(prepared.clone()),
+            wrap(conflicting),
+            wrap(foreign_worktree),
+            serde_json::to_value(foreign_home).unwrap(),
+            wrap(successor_receipt.clone()),
+        ];
+        let mut successor_open = opened.receipt.clone();
+        successor_open.rt_op_id = successor.request.rt_op_id.clone();
+        let first = opened.receipt.clone();
+        let server = tokio::spawn(async move {
+            serve_response(&listener, &wrap(prepared)).await;
+            let first_socket =
+                serve_retained_attachment(&listener, &token, &first, stream, true).await;
+            for reply in responses {
+                serve_response(&listener, &reply).await;
             }
-            _ => (
-                "200 OK",
-                serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
-            ),
+            let next = serve_retained_attachment(
+                &listener,
+                &token,
+                &successor_open,
+                successor_receipt.receipt.output_stream_id,
+                true,
+            )
+            .await;
+            (first_socket, next)
+        });
+        let transport = fixture.transport.as_ref();
+        let handle = handle();
+        transport
+            .bind_runtime(&handle, "logical-sandbox")
+            .await
+            .unwrap();
+        let exchange = |mutation| {
+            with_mutation_home(
+                &handle,
+                "/home",
+                transport.exchange_mutation(&handle, mutation),
+            )
         };
-        let headers = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        stream.write_all(headers.as_bytes()).await.unwrap();
-        stream.write_all(&body).await.unwrap();
-        stream.shutdown().await.unwrap();
-    }
-    assert_eq!(recorded.len(), 1);
-    recorded.into_values().next().unwrap()
+        let prepared_mutation = HostedMutation::PrepareResources(prepare);
+        exchange(&prepared_mutation).await.unwrap();
+        let key = (handle.clone(), opened.receipt.resources.agent_id.clone());
+        let conversation = opened.receipt.conversation_id.0.as_ref();
+        let cwd = &opened.receipt.resources.worktree_path;
+        let attach = |updates| {
+            transport.attach_agent(
+                &handle,
+                &key.1,
+                7,
+                conversation,
+                cwd,
+                super::super::super::open::attachment_settings(),
+                updates,
+            )
+        };
+        let (updates, mut received) = tokio::sync::mpsc::channel(8);
+        let original = attach(updates).await.unwrap();
+        for cursor in 1..=3 {
+            assert_acknowledged_cursor(&mut received, stream, cursor).await;
+        }
+        let (identity, original_pin) = transport
+            .attachment_identity(&key, 7, conversation)
+            .await
+            .unwrap();
+        assert_eq!(identity.unwrap().stream_id, Some(stream));
+        let original_pin = original_pin.unwrap();
+        let bridge = transport.state.lock().await.links[&key].bridge.clone();
+        let progress = bridge.output_progress().await.unwrap();
+        for (mutation, succeeds) in [
+            (&prepared_mutation, true),
+            (&prepared_mutation, false),
+            (&prepared_mutation, false),
+            (&HostedMutation::OpenComplete(open), false),
+        ] {
+            assert_eq!(exchange(mutation).await.is_ok(), succeeds);
+            let (identity, pin) = transport
+                .attachment_identity(&key, 7, conversation)
+                .await
+                .unwrap();
+            assert_eq!(identity.unwrap().stream_id, Some(stream));
+            assert!(Arc::ptr_eq(&pin.unwrap(), &original_pin));
+            assert!(Arc::ptr_eq(
+                &transport.state.lock().await.links[&key].bridge,
+                &bridge
+            ));
+            assert_eq!(*progress.borrow(), 3);
+        }
+        exchange(&HostedMutation::PrepareResources(successor))
+            .await
+            .unwrap();
+        let (updates, mut received) = tokio::sync::mpsc::channel(8);
+        let replacement = attach(updates).await.unwrap();
+        for cursor in 1..=3 {
+            assert_acknowledged_cursor(&mut received, uuid::Uuid::from_u128(2), cursor).await;
+        }
+        let sockets = server.await.unwrap();
+        transport.retire(&handle).await.unwrap();
+        drop((sockets, original, replacement));
+        fixture.drained().await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn serve_response(listener: &tokio::net::TcpListener, reply: &serde_json::Value) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    runtime_fixture::read_request(&mut stream).await.unwrap();
+    let body = serde_json::to_vec(reply).unwrap();
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.write_all(&body).await.unwrap();
+    stream.shutdown().await.unwrap();
+}
+
+async fn assert_acknowledged_cursor(
+    received: &mut tokio::sync::mpsc::Receiver<crate::ConversationUpdate>,
+    stream: uuid::Uuid,
+    cursor: u64,
+) {
+    let crate::ConversationUpdate::RuntimeOutput { receipt, .. } = received.recv().await.unwrap()
+    else {
+        panic!("expected retained output");
+    };
+    assert_eq!(receipt.source.stream_id, stream.to_string());
+    assert_eq!(receipt.source.cursor, cursor);
+    receipt.acknowledge().await.unwrap();
 }

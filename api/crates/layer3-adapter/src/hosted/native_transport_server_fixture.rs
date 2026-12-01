@@ -26,7 +26,7 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
             conversation_id: crate::ConversationId::new(format!("conversation-{slot}")),
             resources: PreparedAgentResources {
                 worktree_path: format!(
-                    "/home/cma/{}/.worktrees/{}",
+                    "/home/{}/.worktrees/{}",
                     plan.worktree.workspace, plan.worktree.name
                 ),
                 branch,
@@ -35,7 +35,7 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
                 } else {
                     "b".repeat(40)
                 },
-                home: format!("/home/cma/.cma/agents/{slot}/home"),
+                home: format!("/home/.cma/agents/{slot}/home"),
                 agent_id: plan.agent_id,
             },
         },

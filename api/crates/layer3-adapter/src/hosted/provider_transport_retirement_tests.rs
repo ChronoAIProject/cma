@@ -101,3 +101,141 @@ async fn retained_opensandbox_reopens_without_archive_authority() {
         request
     );
 }
+
+#[tokio::test]
+async fn purge_and_retirement_remove_only_superseded_attachment_receipts() {
+    use crate::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
+
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        "http://localhost",
+        "fixture",
+    ))
+    .unwrap();
+    let handle = RuntimeHandle::new("runtime-1");
+    let (request, response) = super::super::open::open_fixture();
+    let provenance = request.provenance.clone().unwrap();
+    let slot = response.receipt.resources.agent_id.clone();
+    let conversation = response.receipt.conversation_id.clone();
+    let key = (handle.clone(), slot.clone());
+    let open_id = request.request.rt_op_id.clone();
+    let open = HostedMutation::OpenComplete(request.clone());
+    let open_receipt = HostedMutationReceipt::OpenComplete(response.clone());
+    let initial = transport
+        .attachment_mutation(&handle, &open, &provenance, &open_id)
+        .await;
+    let delayed = transport
+        .attachment_mutation(&handle, &open, &provenance, &open_id)
+        .await;
+    transport
+        .remember_attachment_receipts(&handle, &provenance, initial, &open_receipt, None)
+        .await
+        .unwrap();
+
+    let purge_id = "e".repeat(64);
+    let purge = |fence, provenance| {
+        HostedMutation::PurgeSlot(FencedRequest::new_v4(
+            fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: purge_id.clone(),
+                slot: slot.clone(),
+                worktree: None,
+            },
+            provenance,
+        ))
+    };
+    let purged = |fence| {
+        HostedMutationReceipt::PurgeSlot(FencedReceipt::new(
+            fence,
+            PurgeAgentSlotReceipt {
+                rt_op_id: purge_id.clone(),
+                slot: slot.clone(),
+            },
+        ))
+    };
+    let mut old_purge = provenance.clone();
+    old_purge.originating_fence -= 1;
+    let stamp = transport
+        .attachment_mutation(&handle, &purge(7, old_purge.clone()), &old_purge, &purge_id)
+        .await;
+    transport
+        .remember_attachment_receipts(&handle, &old_purge, stamp, &purged(7), None)
+        .await
+        .unwrap();
+    assert!(transport
+        .state
+        .lock()
+        .await
+        .attachment_receipts
+        .contains_key(&key));
+
+    let stamp = transport
+        .attachment_mutation(
+            &handle,
+            &purge(7, provenance.clone()),
+            &provenance,
+            &purge_id,
+        )
+        .await;
+    transport
+        .remember_attachment_receipts(&handle, &provenance, stamp, &purged(7), None)
+        .await
+        .unwrap();
+    transport
+        .remember_attachment_receipts(&handle, &provenance, delayed, &open_receipt, None)
+        .await
+        .unwrap();
+    assert!(!transport
+        .state
+        .lock()
+        .await
+        .attachment_receipts
+        .contains_key(&key));
+
+    let mut replacement = request;
+    replacement.request.rt_op_id = "f".repeat(64);
+    let replacement_id = replacement.request.rt_op_id.clone();
+    let mut replacement_receipt = response;
+    replacement_receipt.receipt.rt_op_id = replacement_id.clone();
+    let stamp = transport
+        .attachment_mutation(
+            &handle,
+            &HostedMutation::OpenComplete(replacement),
+            &provenance,
+            &replacement_id,
+        )
+        .await;
+    transport
+        .remember_attachment_receipts(
+            &handle,
+            &provenance,
+            stamp,
+            &HostedMutationReceipt::OpenComplete(replacement_receipt),
+            None,
+        )
+        .await
+        .unwrap();
+    let delayed = transport
+        .attachment_mutation(&handle, &open, &provenance, &open_id)
+        .await;
+    transport
+        .remember_attachment_receipts(&handle, &provenance, delayed, &open_receipt, None)
+        .await
+        .unwrap();
+    let (identity, _) = transport
+        .attachment_identity(&key, 7, conversation.0.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(identity.unwrap().rt_op_id, replacement_id);
+
+    let outstanding = transport
+        .attachment_mutation(&handle, &open, &provenance, &open_id)
+        .await;
+    transport.retire(&handle).await.unwrap();
+    transport
+        .remember_attachment_receipts(&handle, &provenance, outstanding, &open_receipt, None)
+        .await
+        .unwrap();
+    let state = transport.state.lock().await;
+    assert!(state.attachment_receipts.is_empty());
+    assert!(state.attachment_order.is_empty());
+}

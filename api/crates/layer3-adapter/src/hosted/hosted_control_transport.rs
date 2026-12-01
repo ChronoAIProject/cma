@@ -25,6 +25,24 @@ struct AttachmentContext {
 
 tokio::task_local! {
     static ATTACHMENT_CONTEXT: AttachmentContext;
+    static MUTATION_HOME: (RuntimeHandle, String);
+}
+
+pub(in crate::hosted) async fn with_mutation_home<F: std::future::Future>(
+    handle: &RuntimeHandle,
+    home_directory: &str,
+    mutation: F,
+) -> F::Output {
+    MUTATION_HOME
+        .scope((handle.clone(), home_directory.to_owned()), mutation)
+        .await
+}
+
+pub(super) fn current_mutation_home(handle: &RuntimeHandle) -> Option<String> {
+    MUTATION_HOME
+        .try_with(|(target, home)| (target == handle).then(|| home.clone()))
+        .ok()
+        .flatten()
 }
 
 /// Carry accepted receipt identity through the hosted backend to the WebSocket.

@@ -69,11 +69,13 @@ struct TransportState {
     native_http_telemetry: Option<Arc<native_pool::telemetry::Pool>>,
     desktop_challenges: BTreeMap<String, desktop::Pending>,
     next_link_id: u64,
+    next_attachment_mutation: u64,
     runtime_epochs: BTreeMap<RuntimeHandle, u64>,
     slot_epochs: BTreeMap<(RuntimeHandle, AgentSlot), u64>,
     bindings: BTreeMap<RuntimeHandle, BoundRuntime>,
     links: BTreeMap<(RuntimeHandle, AgentSlot), ActiveLink>,
     attachment_receipts: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentReceipt>,
+    attachment_order: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentOrder>,
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
 }
@@ -87,9 +89,14 @@ struct BoundRuntime {
 }
 
 struct AttachmentReceipt {
-    originating_fence: u64,
     identity: super::HostedAttachmentIdentity,
     stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
+}
+
+#[derive(Default)]
+struct AttachmentOrder {
+    accepted: Option<(u64, u64)>,
+    issued: BTreeMap<(u64, String, String), u64>,
 }
 
 #[derive(Clone)]
@@ -116,6 +123,29 @@ impl TransportState {
             slot_epoch: self.slot_epochs.get(key).copied().unwrap_or(0),
             attachment: self.links.get(key).map(|link| link.id),
         }
+    }
+
+    fn take_link_at(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        stamp: LinkStamp,
+    ) -> Option<ActiveLink> {
+        let current = self.link_stamp(key);
+        if current.runtime_epoch != stamp.runtime_epoch
+            || current.slot_epoch != stamp.slot_epoch
+            || current
+                .attachment
+                .is_some_and(|id| Some(id) != stamp.attachment)
+        {
+            return None;
+        }
+        self.advance_slot_epoch(key);
+        self.links.remove(key)
+    }
+
+    fn advance_slot_epoch(&mut self, key: &(RuntimeHandle, AgentSlot)) {
+        let epoch = self.slot_epochs.entry(key.clone()).or_default();
+        *epoch = epoch.wrapping_add(1);
     }
 }
 
@@ -282,21 +312,7 @@ impl ProviderHostedControlTransport {
     }
 
     async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {
-        let link = {
-            let mut state = self.state.lock().await;
-            let current = state.link_stamp(&key);
-            if current.runtime_epoch != stamp.runtime_epoch
-                || current.slot_epoch != stamp.slot_epoch
-                || current
-                    .attachment
-                    .is_some_and(|id| Some(id) != stamp.attachment)
-            {
-                return;
-            }
-            let epoch = state.slot_epochs.entry(key.clone()).or_default();
-            *epoch = epoch.wrapping_add(1);
-            state.links.remove(&key)
-        };
+        let link = self.state.lock().await.take_link_at(&key, stamp);
         if let Some(link) = link {
             link.stop().await;
         }

@@ -45,6 +45,15 @@ pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Opti
     agent_resources::worktree_branch_operation(name, branch)
 }
 
+pub(super) fn validate_agent_resource_receipt(
+    home: &str,
+    plan: &crate::wire::v4::AgentResourcePlan,
+    receipt: &crate::wire::v4::PreparedAgentResources,
+    operation: Option<&str>,
+) -> crate::Result<()> {
+    agent_resources::validate_receipt(home, plan, receipt, operation)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeState {
     own_credential: bool,
