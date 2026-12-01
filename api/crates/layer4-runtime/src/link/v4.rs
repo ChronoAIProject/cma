@@ -23,7 +23,7 @@ use super::{
     conversation::ownership_header,
     credential_identity,
     ownership::{invalid_target, MutationTarget as Target},
-    respond, runtime_failure,
+    respond, runtime_failure, IdentifiedPayload,
 };
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
@@ -367,35 +367,6 @@ pub(super) async fn control(
         }
     }
 }
-
-trait IdentifiedPayload {
-    fn rt_op_id(&self) -> &str;
-}
-
-macro_rules! identified_payloads {
-    ($($payload:ty),+ $(,)?) => {
-        $(impl IdentifiedPayload for $payload {
-            fn rt_op_id(&self) -> &str {
-                &self.rt_op_id
-            }
-        })+
-    }
-}
-
-identified_payloads!(
-    BootstrapRuntimePayload,
-    BootstrapPreparedRuntimePayload,
-    InitializeWorkspacePayload,
-    RemoveWorkspacePayload,
-    OpenAgentCompletePayload,
-    PurgeAgentSlotPayload,
-    RestoreAndReopenBatchPayload,
-    PrepareAgentResourcesPayload,
-    RestartAgentPayload,
-    StopAgentPayload,
-    InstallSkillPayload,
-    RotateCredentialPayload,
-);
 
 async fn direct<P, R>(
     supervisor: Arc<Supervisor>,

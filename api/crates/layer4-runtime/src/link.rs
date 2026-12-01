@@ -24,6 +24,35 @@ use layer3_adapter::agent_capacity_recovery::CapacityRecoveryRequest;
 
 const CONTROL_BODY_BYTES: usize = 384 * 1024 * 1024;
 
+trait IdentifiedPayload {
+    fn rt_op_id(&self) -> &str;
+}
+
+macro_rules! identified_payloads {
+    ($($payload:ty),+ $(,)?) => {
+        $(impl IdentifiedPayload for layer3_adapter::wire::v4::$payload {
+            fn rt_op_id(&self) -> &str {
+                &self.rt_op_id
+            }
+        })+
+    }
+}
+
+identified_payloads!(
+    BootstrapRuntimePayload,
+    BootstrapPreparedRuntimePayload,
+    InitializeWorkspacePayload,
+    RemoveWorkspacePayload,
+    OpenAgentCompletePayload,
+    PurgeAgentSlotPayload,
+    RestoreAndReopenBatchPayload,
+    PrepareAgentResourcesPayload,
+    RestartAgentPayload,
+    StopAgentPayload,
+    InstallSkillPayload,
+    RotateCredentialPayload,
+);
+
 pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
     let router = Router::new()
         .route("/livez", get(liveness))
