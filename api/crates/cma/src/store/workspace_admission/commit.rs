@@ -256,11 +256,13 @@ pub(in crate::store) async fn pin_effect_target(
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
     let phase = mongodb::bson::serialize_to_bson(&lease.phase)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let parent_status =
+        super::super::work_publication::workspace::effect_parent_status(claimed, parent)?;
     let parent_filter = crate::store::work_publication::parent(
         doc! {
             "_id": parent.id.as_str(),
             "owner": parent.owner.as_str(),
-            "status": "active",
+            "status": parent_status,
             "revision": signed(parent.revision, "Workspace effect parent revision").map_err(SandboxStoreError::Corrupt)?,
         },
         parent.id.as_str(),

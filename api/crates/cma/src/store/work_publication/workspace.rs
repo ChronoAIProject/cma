@@ -104,6 +104,31 @@ pub(in crate::store) enum WorkspaceEffect {
     Removed,
 }
 
+pub(in crate::store) fn effect_parent_status(
+    workspace: &Workspace,
+    parent: &Sandbox,
+) -> Result<&'static str, SandboxStoreError> {
+    use layer2_core::sandbox::{SandboxStatus, WorkspaceOrigin};
+
+    if !parent.credential.delivered
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || parent.retirement_archive_pending()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    match parent.status {
+        SandboxStatus::Active => Ok("active"),
+        SandboxStatus::Installing
+            if workspace.status == WorkspaceStatus::Preparing
+                && matches!(workspace.origin, WorkspaceOrigin::SandboxProfile { .. })
+                && workspace.origin_matches_sandbox_profile(parent) =>
+        {
+            Ok("installing")
+        }
+        _ => Err(SandboxStoreError::Conflict),
+    }
+}
+
 pub(in crate::store) async fn commit_effect(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -301,8 +326,10 @@ async fn publish_effect(
         .map_err(ApplyError::Driver)?
         .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
     let current = crate::store::sandboxes::read_sandbox(&parent_row).map_err(domain)?;
+    effect_parent_status(claimed, &current).map_err(domain)?;
     if current.owner != parent.owner
-        || current.status != layer2_core::sandbox::SandboxStatus::Active
+        || current.status != parent.status
+        || current.credential.key_generation != parent.credential.key_generation
         || current.runtime != parent.runtime
         || current.lifecycle.home != parent.lifecycle.home
         || current.lifecycle.runtime_generation_high_water

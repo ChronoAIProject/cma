@@ -37,9 +37,17 @@ pub(super) fn workspace_mutation_provenance(
     parent: &Sandbox,
     originating_fence: u64,
 ) -> Result<MutationProvenance, SandboxStoreError> {
+    let profile_bootstrap = workspace.status == layer2_core::sandbox::WorkspaceStatus::Preparing
+        && parent.status == SandboxStatus::Installing
+        && matches!(
+            workspace.origin,
+            layer2_core::sandbox::WorkspaceOrigin::SandboxProfile { .. }
+        )
+        && workspace.origin_matches_sandbox_profile(parent);
     if parent.id != workspace.sandbox_id
         || parent.owner != workspace.owner
-        || parent.status != SandboxStatus::Active
+        || (parent.status != SandboxStatus::Active && !profile_bootstrap)
+        || !parent.credential.delivered
         || parent.lifecycle.checkpoint_capture.is_some()
         || parent.retirement_archive_pending()
     {

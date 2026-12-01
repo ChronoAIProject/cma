@@ -64,10 +64,8 @@ pub(super) fn removal_tombstones(
         {
             return Err(corrupt());
         }
-        paths.push(IncarnationPath {
-            incarnation_id: worktree.id.to_string(),
-            path: worktree.path.clone(),
-        });
+        // The Workspace rename carries its exact descendant checkout and
+        // Worktree metadata. Only directories outside it need their own proof.
     }
     for agent in &children.agents {
         let slot = agent.id.as_str();
