@@ -3,6 +3,7 @@ use layer2_core::sandbox::store::{AgentConversationUpdateStore, SandboxLifecycle
 use layer2_core::sandbox::AgentOperationStore;
 
 mod numbered_create;
+pub(in crate::sandbox) use numbered_create::NumberedFixtureOperation;
 mod workspace_profiles;
 pub(in crate::sandbox) use workspace_profiles::FixtureWorkspaceProfiles;
 
@@ -143,6 +144,14 @@ impl Harness {
         worker
             .install_fixture_operations(self.numbered_create.clone())
             .unwrap();
+    }
+
+    pub(in crate::sandbox) fn register_numbered_fixture_operation(
+        &self,
+        kind: MajorOpKind,
+        effect: Arc<dyn NumberedFixtureOperation>,
+    ) {
+        self.numbered_create.register(kind, effect);
     }
 
     pub(in crate::sandbox) fn worker_without_numbered_fixture(&self) -> Arc<SandboxWorker> {

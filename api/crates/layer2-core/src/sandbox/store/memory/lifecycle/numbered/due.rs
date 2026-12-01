@@ -2,13 +2,66 @@ use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 
 impl InMemorySandboxStore {
-    /// Discover numbered cold Create under a current placement and store clock.
-    pub fn due_numbered_cold_creates(
+    /// Acquire the current numbered operation against the supplied store clock.
+    /// A takeover retains the admitted deadline and original effect keys.
+    pub fn claim_numbered_sandbox_operation(
+        &self,
+        id: &SandboxId,
+        member: &str,
+        now_ms: i64,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.claim_numbered_sandbox_operation_for(id, member, now_ms, |_| true)
+    }
+
+    /// Claim only a kind the scoped worker can execute. Check the kind under
+    /// the same lock as the lease change so discovery cannot authorize a later operation.
+    pub fn claim_numbered_sandbox_operation_for(
+        &self,
+        id: &SandboxId,
+        member: &str,
+        now_ms: i64,
+        supports: impl FnOnce(MajorOpKind) -> bool,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get_mut(id) else {
+            return Ok(None);
+        };
+        if current.retirement_archive_pending() || current.lifecycle.checkpoint_capture.is_some() {
+            return Ok(None);
+        }
+        let Some(lease) = current
+            .in_flight_operation()
+            .filter(|lease| supports(lease.op_kind))
+        else {
+            return Ok(None);
+        };
+        let ready_at = crate::seconds_from_rfc3339(&current.work.ready_at)
+            .ok_or_else(|| SandboxStoreError::Corrupt("invalid sandbox work time".into()))?;
+        if i128::from(ready_at) * 1_000 > i128::from(now_ms) {
+            return Ok(None);
+        }
+        let local = lease.owner_member == member;
+        if lease.lease_until_ms > now_ms && (local || !unassigned(lease)) {
+            return Ok(local.then(|| current.clone()));
+        }
+        let next = if local {
+            lease.reacquire_expired(now_ms)
+        } else {
+            lease.take_over(member.to_owned(), now_ms)
+        }
+        .ok_or(SandboxStoreError::Conflict)?;
+        current.hydrate_operation_lease(Some(next));
+        Ok(Some(current.clone()))
+    }
+
+    /// Discover supported numbered work under the current placement and store clock.
+    pub fn due_numbered_sandbox_operations(
         &self,
         scope: &WorkScope<'_>,
         now_ms: i64,
         after: Option<&ScopedCursor<(i64, SandboxId)>>,
         limit: u16,
+        supports: impl Fn(MajorOpKind) -> bool,
     ) -> Result<DuePage<SandboxId, (i64, SandboxId)>, SandboxStoreError> {
         if limit == 0
             || limit > MAX_PAGE_SIZE
@@ -21,7 +74,7 @@ impl InMemorySandboxStore {
         for sandbox in state.sandboxes.values() {
             let Some(lease) = sandbox
                 .in_flight_operation()
-                .filter(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+                .filter(|lease| supports(lease.op_kind))
             else {
                 continue;
             };
@@ -31,7 +84,7 @@ impl InMemorySandboxStore {
                 || sandbox.lifecycle.checkpoint_capture.is_some()
                 || (lease.lease_until_ms > now_ms
                     && lease.owner_member != scope.member_instance_id
-                    && lease.owner_member != CREATE_ADMISSION_MEMBER)
+                    && !unassigned(lease))
             {
                 continue;
             }
@@ -67,4 +120,10 @@ impl InMemorySandboxStore {
             .collect();
         Ok(DuePage { candidates, next })
     }
+}
+
+fn unassigned(lease: &ActiveOpLease) -> bool {
+    lease.owner_member == ADMISSION_MEMBER
+        && lease.op_fence == lease.originating_fence()
+        && lease.phase == OpExecPhase::Executing
 }

@@ -105,7 +105,6 @@ impl MongoSandboxStore {
         active.credential.delivered = true;
         active.credential.key_generation = 1;
         settle_create_work(&mut active, at);
-        // The numbered create's terminal write publishes a single successor.
         active.status = SandboxStatus::Active;
         active.revision = active
             .revision
@@ -287,8 +286,11 @@ impl MongoSandboxStore {
         let mut agent = crate::store::agents::read_agent(&agent_row).map_err(ApplyError::Domain)?;
         let provider = &completed.resources.receipt;
         let conversation: &str = provider.conversation_id.0.as_ref();
-        if workspace.owner != parent.owner
+        if workspace.status != WorkspaceStatus::Preparing
+            || workspace.owner != parent.owner
+            || tree.status != WorktreeStatus::Creating
             || tree.owner != parent.owner
+            || agent.status != AgentStatus::Starting
             || agent.owner != parent.owner
             || workspace.sandbox_id != parent.id
             || tree.sandbox_id != parent.id
@@ -387,8 +389,7 @@ impl MongoSandboxStore {
                 "stream_id": provider.output_stream_id.to_string(),
             },
         );
-        // Workspace removal derives its successor from the completed CreateWorkspace
-        // lease. Ready status and settled scheduling make the admitted pair inert.
+        // Keep the completed CreateWorkspace lease for removal's successor fence.
         for (collection, row, fence, status, fields) in [
             (
                 &self.workspaces,
@@ -451,8 +452,7 @@ impl MongoSandboxStore {
                 crate::store::agent_commands::ApplyError::Domain(_) => conflict(),
             })?;
         }
-        // Command release checks the executing StartAgent lease in this same
-        // transaction. Retain only its fence and completion witness afterward.
+        // Clear active custody after command release checks the StartAgent lease.
         let fence = signed(lease.op_fence)?;
         let revision = signed(agent.revision)?;
         let finished = transition_with_fence_where(

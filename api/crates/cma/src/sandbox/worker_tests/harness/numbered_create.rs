@@ -19,9 +19,23 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+#[async_trait::async_trait]
+pub(in crate::sandbox) trait NumberedFixtureOperation: Send + Sync {
+    fn target(&self, parent: &Sandbox) -> Result<(u64, QuiescenceTarget), SandboxStoreError>;
+
+    async fn execute(
+        &self,
+        worker: &SandboxWorker,
+        store: &InMemorySandboxStore,
+        claim: &OperationContext,
+        now: SystemTime,
+    ) -> Result<Outcome, SandboxStoreError>;
+}
+
 pub(super) struct NumberedCreateFixture {
     store: Arc<InMemorySandboxStore>,
     profiles: Arc<FixtureWorkspaceProfiles>,
+    effects: Mutex<Vec<(MajorOpKind, Arc<dyn NumberedFixtureOperation>)>>,
     rollback_causes: Mutex<HashMap<(SandboxId, String, u64), RollbackCause>>,
     cursors: Mutex<HashMap<String, ScopedCursor<(i64, SandboxId)>>>,
 }
@@ -34,9 +48,30 @@ impl NumberedCreateFixture {
         Arc::new(Self {
             store,
             profiles,
+            effects: Mutex::default(),
             rollback_causes: Mutex::default(),
             cursors: Mutex::default(),
         })
+    }
+
+    pub(super) fn register(&self, kind: MajorOpKind, effect: Arc<dyn NumberedFixtureOperation>) {
+        let mut effects = self.effects.lock().unwrap();
+        assert!(kind != MajorOpKind::ProvisionSandbox);
+        assert!(!effects.iter().any(|(registered, _)| *registered == kind));
+        effects.push((kind, effect));
+    }
+
+    fn effect(&self, kind: MajorOpKind) -> Option<Arc<dyn NumberedFixtureOperation>> {
+        self.effects
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(registered, _)| *registered == kind)
+            .map(|(_, effect)| Arc::clone(effect))
+    }
+
+    fn supports(&self, kind: MajorOpKind) -> bool {
+        kind == MajorOpKind::ProvisionSandbox || self.effect(kind).is_some()
     }
 
     fn pinned_workspaces(
@@ -145,9 +180,11 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
         let after = cursors
             .get(scope.member_instance_id)
             .filter(|cursor| scope.accepts_cursor(cursor));
-        let page = self
-            .store
-            .due_numbered_cold_creates(&scope, now_ms, after, 50)?;
+        let page =
+            self.store
+                .due_numbered_sandbox_operations(&scope, now_ms, after, 50, |kind| {
+                    self.supports(kind)
+                })?;
         if let Some(next) = &page.next {
             cursors.insert(
                 scope.member_instance_id.into(),
@@ -172,41 +209,40 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
         if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
             return Ok(None);
         }
-        let Some(parent) = self.store.get_sandbox(&candidate.id).await? else {
-            return Ok(None);
-        };
-        if !parent
-            .in_flight_operation()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
-        {
-            return Ok(None);
-        }
-        let Some(parent) = self.store.claim_numbered_sandbox_operation(
+        let Some(parent) = self.store.claim_numbered_sandbox_operation_for(
             &candidate.id,
             scope.member_instance_id,
             milliseconds(now)?,
+            |kind| self.supports(kind),
         )?
         else {
             return Ok(None);
         };
-        let Some(lease) = parent
-            .in_flight_operation()
-            .filter(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
-            .cloned()
-        else {
+        let Some(lease) = parent.in_flight_operation().cloned() else {
             return Ok(None);
         };
+        let (runtime_generation, quiescence_target) =
+            if let Some(effect) = self.effect(lease.op_kind) {
+                effect.target(&parent)?
+            } else {
+                (
+                    parent.lifecycle.runtime_generation_high_water.max(1),
+                    QuiescenceTarget::Allocation {
+                        allocation_id: DeterministicKeyTree::runtime_allocation_name(
+                            parent.id.as_str(),
+                        ),
+                        claim: None,
+                        controller: None,
+                    },
+                )
+            };
         Ok(Some(OperationContext {
             sandbox_id: parent.id.clone(),
             resource: OperationResource::Sandbox,
             owner_epoch: lease.op_fence,
             attempt: parent.work.attempts,
-            runtime_generation: parent.lifecycle.runtime_generation_high_water.max(1),
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
-                claim: None,
-                controller: None,
-            },
+            runtime_generation,
+            quiescence_target,
             lease,
         }))
     }
@@ -217,6 +253,12 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
         claim: &OperationContext,
         now: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
+        if claim.lease.op_kind != MajorOpKind::ProvisionSandbox {
+            let effect = self
+                .effect(claim.lease.op_kind)
+                .ok_or(SandboxStoreError::Conflict)?;
+            return effect.execute(worker, &self.store, claim, now).await;
+        }
         let admitted_now = milliseconds(now)?;
         let started = tokio::time::Instant::now();
         let clock = || {
