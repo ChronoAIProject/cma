@@ -32,7 +32,7 @@ pub(super) trait OrphanLeaseCheck: Send + Sync {
 type RuntimeScan = BoxFuture<'static, layer3_adapter::Result<Vec<RuntimeObservation>>>;
 
 struct PendingRuntimeScan {
-    started_at: Instant,
+    started_at: Option<Instant>,
     read: RuntimeScan,
 }
 
@@ -55,7 +55,6 @@ enum HomeInventoryPhase {
 }
 
 const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
-const RUNTIME_SCAN_AGE: Duration = Duration::from_secs(15);
 const RELEASES_PER_PROOF: usize = 32;
 
 struct RuntimeProof {
@@ -71,7 +70,7 @@ impl RuntimeProof {
                 .into_iter()
                 .map(|runtime| runtime.sandbox_id)
                 .collect(),
-            valid_until: (Instant::now() + RUNTIME_PROOF_AGE).min(started_at + RUNTIME_SCAN_AGE),
+            valid_until: started_at + RUNTIME_PROOF_AGE,
             remaining: RELEASES_PER_PROOF,
         }
     }
@@ -109,7 +108,7 @@ impl HomeInventory {
     #[cfg(test)]
     pub(super) fn install_runtime_scan(&mut self, scan: RuntimeScan) {
         self.runtime_scan = Some(PendingRuntimeScan {
-            started_at: Instant::now(),
+            started_at: None,
             read: scan,
         });
     }
@@ -230,16 +229,20 @@ impl HomeInventory {
         let scan = self.runtime_scan.get_or_insert_with(|| {
             let adapter = reconciler.adapter.clone();
             PendingRuntimeScan {
-                started_at: Instant::now(),
+                started_at: None,
                 read: Box::pin(async move { adapter.runtime_inventory().await }),
             }
         });
-        let started_at = scan.started_at;
+        let started_at = *scan.started_at.get_or_insert_with(Instant::now);
         let runtime = scan.read.as_mut().await;
         self.runtime_scan = None;
         let runtime = runtime.map_err(provider_error)?;
-        self.custody.include_runtime_aliases(&runtime);
-        self.runtime_proof = Some(RuntimeProof::new(runtime, started_at));
+        if Instant::now() < started_at + RUNTIME_PROOF_AGE {
+            self.custody.include_runtime_aliases(&runtime);
+            self.runtime_proof = Some(RuntimeProof::new(runtime, started_at));
+        } else {
+            self.runtime_proof = None;
+        }
         Ok(())
     }
 }
@@ -397,7 +400,7 @@ mod fixture_guard {
     #[tokio::test(start_paused = true)]
     async fn completed_inventory_expires_from_the_first_page() {
         let started = Instant::now();
-        tokio::time::advance(RUNTIME_SCAN_AGE - Duration::from_secs(1)).await;
+        tokio::time::advance(RUNTIME_PROOF_AGE - Duration::from_secs(1)).await;
         let proof = RuntimeProof::new(Vec::new(), started);
         assert!(proof.is_current());
         tokio::time::advance(Duration::from_secs(1)).await;

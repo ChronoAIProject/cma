@@ -252,6 +252,15 @@ async fn rank_change_invalidates_late_provision_proof_before_home_release() {
 
 #[tokio::test(start_paused = true)]
 async fn interrupted_runtime_inventory_resumes_before_releasing_a_home() {
+    interrupted_inventory(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_runtime_page_cannot_release_a_home_with_a_late_runtime() {
+    interrupted_inventory(true).await;
+}
+
+async fn interrupted_inventory(provision_late: bool) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let local = Homes::new("local", 1);
@@ -291,18 +300,38 @@ async fn interrupted_runtime_inventory_resumes_before_releasing_a_home() {
     assert_eq!(scans.load(Ordering::SeqCst), 1);
     assert!(!inventory.has_runtime_proof());
     assert!(local.removed.lock().unwrap().is_empty());
+    if provision_late {
+        tokio::time::advance(Duration::from_secs(5)).await;
+        reconciler
+            .adapter
+            .provision(&SandboxSpec {
+                sandbox_id: local.rows[0].request.sandbox_id.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
     release.send(()).unwrap();
     assert_eq!(
         inventory.advance(&reconciler, &authority).await.unwrap(),
         HomeInventoryStep::Yielded
     );
-    assert!(inventory.has_runtime_proof());
+    assert_eq!(inventory.has_runtime_proof(), !provision_late);
     assert_eq!(scans.load(Ordering::SeqCst), 1);
     assert!(local.removed.lock().unwrap().is_empty());
     assert_eq!(
         inventory.advance(&reconciler, &authority).await.unwrap(),
         HomeInventoryStep::Yielded
     );
+    if provision_late {
+        assert!(inventory.has_runtime_proof());
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+        assert!(local.removed.lock().unwrap().is_empty());
+        return;
+    }
     assert_eq!(
         *local.removed.lock().unwrap(),
         [local.rows[0].request.volume_id.clone()]
