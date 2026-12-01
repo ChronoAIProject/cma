@@ -285,8 +285,13 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    // A changed message intent under the same key violates the 422 contract from #4945.
+    // The #4945 contract returns 422 for a changed message under the same key.
     assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(changed.into_body(), 16 * 1024)
+        .await
+        .unwrap();
+    let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(error["error"]["code"], "agent_command_key_conflict");
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())
