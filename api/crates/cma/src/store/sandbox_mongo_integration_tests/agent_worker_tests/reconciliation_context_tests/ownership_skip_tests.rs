@@ -25,7 +25,7 @@ impl layer3_adapter::ConversationSettingsSupport for MaintenanceProbe {
     }
 }
 
-async fn manager(
+pub(super) async fn manager(
     store: &MongoSandboxStore,
     id: &str,
 ) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
@@ -77,10 +77,7 @@ fn configured_worker(
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: Arc::new(CodexAdapter::with_backend(
-                InMemoryHostedBackend::default(),
-                CodexSandboxSpec::default(),
-            )),
+            adapter: Arc::new(ReconnectAdapter::default()),
             skills: Arc::new(EmptyAgentSkillResolver),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
             operations: AgentOperationService::new(store, registry.clone()),
@@ -105,12 +102,12 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     }));
     let client = Client::with_options(options).unwrap();
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = idle_connection_fixture(&fixture, "foreign", AgentStatus::Paused).await;
+    let mut agent = retained_connection_agent(&fixture, "foreign", AgentStatus::Paused).await;
     let (left_store, left) = manager(&fixture, "left").await;
     let owner = left.acquire(&agent.id).await.unwrap().unwrap();
     for index in 0..7 {
         let name = format!("foreign_peer_{index}");
-        let peer = idle_connection_fixture(&fixture, &name, AgentStatus::Paused).await;
+        let peer = retained_connection_agent(&fixture, &name, AgentStatus::Paused).await;
         left.acquire(&peer.id).await.unwrap().unwrap();
     }
     let build = |store: Arc<MongoSandboxStore>, coordinator: Arc<OwnershipCoordinator>, enabled| {
@@ -202,8 +199,7 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
         0
     );
     let saved = fixture.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, agent.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(saved, agent);
     let successor = right.store.owner(&agent.id).await.unwrap().unwrap();
     assert_eq!(successor.token.instance_id, "right");
     assert!(successor.token.epoch > owner.token.epoch);
@@ -223,7 +219,7 @@ fn attach(
             agent.id.clone(),
             agent.conversation.conversation_id.clone().unwrap(),
             agent.conversation.runtime_generation.unwrap() + generation_offset,
-            agent.work.next_fence - 1,
+            agent.operation_fence(),
             RuntimeCapabilities::new([RuntimeCapability::Conversation]),
             input,
             receiver,
@@ -244,11 +240,12 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
     let (store, authority) = manager(&fixture, "owner").await;
     let ownership = store.agent_ownership.as_ref().unwrap();
     let registry = Arc::new(LiveAgentRegistry::default());
-    let staged = idle_connection_fixture(&fixture, "staged", AgentStatus::Paused).await;
-    let published = idle_connection_fixture(&fixture, "published", AgentStatus::Paused).await;
-    let detached = idle_connection_fixture(&fixture, "detached", AgentStatus::Paused).await;
-    let stale = idle_connection_fixture(&fixture, "mismatched", AgentStatus::Paused).await;
-    let mut maintained = idle_connection_fixture(&fixture, "maintained", AgentStatus::Ready).await;
+    let staged = retained_connection_agent(&fixture, "staged", AgentStatus::Paused).await;
+    let published = retained_connection_agent(&fixture, "published", AgentStatus::Paused).await;
+    let detached = retained_connection_agent(&fixture, "detached", AgentStatus::Paused).await;
+    let stale = retained_connection_agent(&fixture, "mismatched", AgentStatus::Paused).await;
+    let mut maintained =
+        retained_connection_agent(&fixture, "maintained", AgentStatus::Ready).await;
     let mut settings = maintained.settings();
     settings.model = "fixture-model".into();
     maintained.conversation.settings = Some(settings);
@@ -316,19 +313,21 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
 async fn ownership_skip_reloads_an_agent_changed_without_a_wake_and_fences_one_recovery() {
     let (client, name) = database("ownership_recovery").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = idle_connection_fixture(&fixture, "missed_wake", AgentStatus::Paused).await;
+    let mut agent = retained_connection_agent(&fixture, "missed_wake", AgentStatus::Paused).await;
     let (left_store, left_manager) = manager(&fixture, "left").await;
     let (right_store, right_manager) = manager(&fixture, "right").await;
+    let left_registry = Arc::new(LiveAgentRegistry::default());
+    let right_registry = Arc::new(LiveAgentRegistry::default());
     let left = worker(
         left_store.clone(),
         left_manager,
-        Arc::new(LiveAgentRegistry::default()),
+        left_registry.clone(),
         true,
     );
     let right = worker(
         right_store.clone(),
         right_manager,
-        Arc::new(LiveAgentRegistry::default()),
+        right_registry.clone(),
         true,
     );
     let ownership = left_store.agent_ownership.as_ref().unwrap();
@@ -374,17 +373,28 @@ async fn ownership_skip_reloads_an_agent_changed_without_a_wake_and_fences_one_r
     );
     assert_eq!(first.unwrap() + second.unwrap(), 1);
     let saved = fixture.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, agent.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(saved, agent);
     assert_eq!(saved.conversation, agent.conversation);
-    let owner = client
-        .database(&name)
-        .collection::<Document>(crate::store::agent_ownership::OWNERS)
-        .find_one(doc! {"_id": agent.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(owner.get_i64("effect_revision").unwrap(), 1);
+    let owner = ownership.owner(&agent.id).await.unwrap().unwrap();
+    let left_attached = records_under(&left_registry, &agent, &owner.token);
+    let right_attached = records_under(&right_registry, &agent, &owner.token);
+    assert_ne!(left_attached, right_attached);
+    assert_eq!(
+        left_attached,
+        owner.token.instance_id == left_scope.member_instance_id
+    );
+    assert_eq!(
+        right_attached,
+        owner.token.instance_id == right_scope.member_instance_id
+    );
+    assert_recording(
+        if left_attached {
+            &left_registry
+        } else {
+            &right_registry
+        },
+        &agent,
+    );
     let (again_left, again_right) = tokio::join!(
         left_connections.reconcile_in(&left_scope, now),
         right_connections.reconcile_in(&right_scope, now)

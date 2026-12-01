@@ -15,8 +15,10 @@ use super::{
 };
 use crate::{database_error, effects, schema, Manifest, Result, IO};
 
+const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence";
+
 pub(super) const MANIFEST: Manifest = Manifest {
-    id: "atomic-lifecycle-v2-convergence",
+    id: MIGRATION_ID,
     prerequisites: &[],
     definition: "register outbox and stream sequence indexes; converge legacy creation and revive; backfill CRC-32 shard buckets",
     // Freeze the Wave 1 descriptor hash so later schema edits cannot alter

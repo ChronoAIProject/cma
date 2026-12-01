@@ -8,20 +8,21 @@ async fn issue_1164_mongo_reopen_deadline_reads_first_failure_after_phase_progre
     let name = format!("reopen_deadline_{}", uuid::Uuid::new_v4().simple());
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let sandbox = SandboxId("sbx_reopen_deadline_fixture".into());
-    let failure = || SandboxEventKind::WorkStepFailed {
-        step: SandboxWorkStep::RunLifecycleOperation,
-        failure: TypedFailure {
-            class: "retryable_transient".into(),
-            detail: "synthetic retry".into(),
-        },
+    let failure = || {
+        SandboxEventKind::Historical(serde_json::json!({
+            "type": "work_step_failed",
+            "step": {"kind": "run_lifecycle_operation"},
+            "failure": {"class": "retryable_transient", "detail": "synthetic retry"},
+        }))
     };
     let events = [
         ("00", failure()),
         (
             "01",
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
+            SandboxEventKind::Historical(serde_json::json!({
+                "type": "work_step_completed",
+                "step": {"kind": "run_lifecycle_operation"},
+            })),
         ),
         ("02", failure()),
         ("03", failure()),

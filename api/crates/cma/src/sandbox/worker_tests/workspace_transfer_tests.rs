@@ -131,7 +131,7 @@ async fn owned(
     workspace.status = WorkspaceStatus::Preparing;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::pending(rfc3339_at(now));
+    workspace.work = WorkspaceWorkState::new(rfc3339_at(now));
     workspace.work.execution = Some(prepared.plan.execution);
     harness
         .store
@@ -201,7 +201,7 @@ async fn workspace_transfer_publishes_once_after_one_inspection_without_replays(
         ready.resolved_commit.as_deref(),
         Some(completed.prepare.resolved_commit.as_str())
     );
-    assert!(ready.work.is_settled());
+    assert!(ready.work_is_settled());
     assert!(ready.work.lease.is_none());
     let requests = harness.backend.requests().await;
     assert_eq!(

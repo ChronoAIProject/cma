@@ -23,13 +23,13 @@ async fn ready_admission(store: &MongoSandboxStore) -> (ProviderBinding, AgentAd
     store.save_binding(Some(1), value.clone()).await.unwrap();
     let mut parent = sandbox(&value);
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent).await.unwrap();
     let mut child = workspace(&value);
     child.status = WorkspaceStatus::Ready;
     child.resolved_commit = Some("a".repeat(40));
     child.ready_at = Some(NOW.into());
-    child.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    child.work = WorkspaceWorkState::new(NOW.into());
     store.create_workspace(child.clone()).await.unwrap();
     let conversation = BindingConversation::new(&value, "contended".into(), NOW.into()).unwrap();
     store

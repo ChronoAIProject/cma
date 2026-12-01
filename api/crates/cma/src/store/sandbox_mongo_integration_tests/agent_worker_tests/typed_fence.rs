@@ -1,8 +1,10 @@
 //! The worker publication root must retain typed ownership failures. Native
 //! effects precede this pure transaction; their durable receipts stay exact.
+use super::publication_tests::{ensure_startup_runtime, prepare_startup_ready};
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use layer2_core::agent_ownership::{Authority, OwnershipStore};
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
 use std::time::Duration;
 
 mod fixture;
@@ -11,75 +13,60 @@ use fixture::{assert_attempts, Fixture};
 struct Publication {
     fixture: Fixture,
     authority: Arc<Authority>,
-    before: Agent,
-    worktree: Worktree,
-    mutation: AgentWorkMutation,
+    claim: AgentStartupClaim,
+    proof: AgentStartupReady,
+    published_at: String,
 }
 
 impl Publication {
     async fn new() -> Self {
         let mut fixture = Fixture::new().await;
-        let (_, worktree, claimed) = claimed_agent_work_fixture(&fixture.store, "typed").await;
-        let before = ready_publication_claim(claimed, "completed-native-open");
-        replace_agent_fixture(&fixture.store, &before).await;
-        let fence = before.work.lease.as_ref().unwrap().fence;
-        let mut agent = before.clone();
-        agent
-            .work
-            .advance(
-                "worker",
-                fence,
-                AgentWorkStep::PublishConnection,
-                NOW.into(),
-            )
-            .unwrap();
-        agent
-            .transition(AgentStatus::Ready, NOW.into(), None)
-            .unwrap();
-        agent.conversation.last_seq += 2;
-        let mut next_worktree = worktree.clone();
-        next_worktree.transition(WorktreeStatus::Ready).unwrap();
-        let mutation = AgentWorkMutation {
-            expected_agent_revision: before.revision,
-            holder: "worker".into(),
-            fence,
-            agent,
-            worktree: Some(VersionedWorktree {
-                expected_revision: worktree.revision,
-                worktree: next_worktree,
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: before.id.clone(),
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }),
-            agent_logs: vec![
-                AgentLogKind::ConversationOpened {
-                    conversation_id: "completed-native-open".into(),
-                    runtime_generation: 1,
-                },
-                AgentLogKind::StatusChanged {
-                    from: AgentStatus::Starting,
-                    to: AgentStatus::Ready,
-                },
-            ],
-        };
-        let authority = fixture.own(&before.id).await;
+        let mut claim = claim_startup_fixture(&fixture.store, "typed").await;
+        ensure_startup_runtime(&fixture.store, &mut claim.sandbox).await;
+        let authority = fixture.own(&claim.agent.id).await;
+        claim
+            .lease
+            .owner_member
+            .clone_from(&authority.token.instance_id);
+        claim.lease.lease_until_ms = claim.lease.deadline_at_ms;
+        claim.receiver_epoch = Some(authority.token.epoch);
+        claim
+            .agent
+            .hydrate_operation_lease(Some(claim.lease.clone()));
+        assert_eq!(
+            fixture
+                .store
+                .agents
+                .update_one(
+                    doc! {"_id": claim.agent.id.as_str(), "op_lease.op_id": &claim.lease.op_id},
+                    doc! {"$set": {
+                        "op_lease": mongodb::bson::serialize_to_document(&claim.lease).unwrap(),
+                        "startup_receiver_epoch": i64::try_from(authority.token.epoch).unwrap(),
+                    }},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        let proof = prepare_startup_ready(&fixture.store, &claim, "completed-native-open").await;
         Self {
             fixture,
             authority,
-            before,
-            worktree,
-            mutation,
+            claim,
+            proof,
+            published_at: layer2_core::now_rfc3339(),
         }
     }
 
-    async fn publish(&self) -> Result<(), SandboxStoreError> {
+    async fn publish(&self) -> Result<AgentStartupPublication, SandboxStoreError> {
         tokio::time::timeout(
             Duration::from_secs(20),
-            self.authority
-                .run(self.fixture.store.commit_agent_work(self.mutation.clone())),
+            self.authority.run(self.fixture.store.publish_startup_ready(
+                &self.claim,
+                &self.proof,
+                &self.published_at,
+            )),
         )
         .await
         .expect("publication retry budget must remain bounded")
@@ -88,39 +75,57 @@ impl Publication {
 
     async fn verify(&self, committed: bool, commands: &[Document], attempts: usize) {
         assert_attempts(commands, attempts);
+        let before = &self.claim.agent;
         let agent = self
             .fixture
             .store
-            .get_agent(&self.before.id)
+            .get_agent(&before.id)
             .await
             .unwrap()
             .unwrap();
         let worktree = self
             .fixture
             .store
-            .get_worktree(&self.before.worktree_id)
+            .get_worktree(&before.worktree_id)
             .await
             .unwrap()
             .unwrap();
         let logs = self
             .fixture
             .store
-            .agent_log(&self.before.id, 0, 10)
+            .agent_log(&before.id, 0, 10)
             .await
             .unwrap();
         let events = self
             .fixture
             .store
-            .sandbox_events(&self.before.sandbox_id, 0, 10)
+            .sandbox_events(&before.sandbox_id, 0, 10)
             .await
             .unwrap();
         assert_eq!(
-            agent.work.receipts, self.before.work.receipts,
+            agent.work.receipts, before.work.receipts,
             "native effect receipts cannot be replayed or replaced"
         );
         if committed {
-            assert_eq!(agent, self.mutation.agent);
-            assert_eq!(worktree, self.mutation.worktree.as_ref().unwrap().worktree);
+            assert_eq!(agent.revision, before.revision + 1);
+            assert_eq!(agent.status, AgentStatus::Ready);
+            assert_eq!(
+                agent.conversation.conversation_id.as_deref(),
+                Some(self.proof.conversation_id.as_str())
+            );
+            assert_eq!(
+                agent.conversation.runtime_generation,
+                Some(self.proof.runtime_generation)
+            );
+            assert_eq!(agent.operation_fence(), self.claim.lease.op_fence);
+            assert_eq!(
+                agent.work.original_open.as_ref().unwrap().request_sha256,
+                self.proof.open_request_sha256
+            );
+            assert_eq!(worktree.status, WorktreeStatus::Ready);
+            assert_eq!(worktree.revision, self.claim.worktree.revision + 1);
+            assert_eq!(worktree.branch, self.proof.worktree_branch);
+            assert_eq!(worktree.base_commit, self.proof.worktree_base_commit);
             assert_eq!(
                 logs.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
                 [1, 2]
@@ -129,17 +134,30 @@ impl Publication {
                 logs.iter()
                     .map(|entry| entry.kind.clone())
                     .collect::<Vec<_>>(),
-                self.mutation.agent_logs
+                [
+                    AgentLogKind::ConversationOpened {
+                        conversation_id: self.proof.conversation_id.clone(),
+                        runtime_generation: self.proof.runtime_generation,
+                    },
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Starting,
+                        to: AgentStatus::Ready
+                    },
+                ]
             );
             assert_eq!(events.len(), 1);
-            assert_eq!(Some(&events[0].kind), self.mutation.sandbox_event.as_ref());
-        } else {
             assert_eq!(
-                agent, self.before,
-                "failed fence cannot publish Agent state"
+                events[0].kind,
+                SandboxEventKind::AgentStatusChanged {
+                    agent_id: before.id.clone(),
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Ready,
+                }
             );
+        } else {
+            assert_eq!(&agent, before, "failed fence cannot publish Agent state");
             assert_eq!(
-                worktree, self.worktree,
+                worktree, self.claim.worktree,
                 "failed fence cannot publish Worktree state"
             );
             assert!(
@@ -174,17 +192,17 @@ async fn worker_publication_fence_known_abort_retries_fresh_snapshot() {
     let result = p.publish().await;
     let (hits, commands) = p.fixture.clear().await;
     // Read back before dropping, but clean up even when the old adapter fails.
-    let agent = p.fixture.store.get_agent(&p.before.id).await.unwrap();
-    if result.is_ok() {
-        p.verify(true, &commands, 2).await;
-    }
+    p.verify(true, &commands, 2).await;
     p.fixture.cleanup().await;
     assert_eq!(hits, 1);
-    result.expect("M3_FENCE_KNOWN_ABORT: a known-aborted fence must retry publication");
-    assert_eq!(agent, Some(p.mutation.agent));
+    assert_eq!(result, Ok(AgentStartupPublication::Committed));
 }
 
-async fn refused(labels: &[&str], failures: usize, attempts: usize) -> SandboxStoreError {
+async fn refused(
+    labels: &[&str],
+    failures: usize,
+    attempts: usize,
+) -> Result<AgentStartupPublication, SandboxStoreError> {
     let p = Publication::new().await;
     p.fixture.arm(failures, labels, false).await;
     let result = p.publish().await;
@@ -192,7 +210,7 @@ async fn refused(labels: &[&str], failures: usize, attempts: usize) -> SandboxSt
     p.verify(false, &commands, attempts).await;
     p.fixture.cleanup().await;
     assert_eq!(hits, attempts);
-    result.expect_err("a refused ownership fence cannot succeed")
+    result
 }
 
 #[tokio::test]
@@ -204,14 +222,14 @@ async fn worker_publication_fence_exhaustion_is_bounded_without_partial_effects(
         TRANSACTION_ATTEMPTS,
     )
     .await;
-    assert_eq!(error, SandboxStoreError::Conflict);
+    assert_eq!(error, Ok(AgentStartupPublication::KnownAborted));
 }
 
 #[tokio::test]
 #[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn worker_publication_fence_unknown_label_never_retries() {
     let error = refused(&["UnknownTransactionCommitResult"], 1, 1).await;
-    assert!(matches!(error, SandboxStoreError::Unavailable(_)));
+    assert!(matches!(error, Err(SandboxStoreError::Unavailable(_))));
 }
 
 #[tokio::test]
@@ -226,7 +244,7 @@ async fn worker_publication_fence_unknown_dominates_both_labels() {
         1,
     )
     .await;
-    assert!(matches!(error, SandboxStoreError::Unavailable(_)));
+    assert!(matches!(error, Err(SandboxStoreError::Unavailable(_))));
 }
 
 #[tokio::test]
@@ -236,11 +254,17 @@ async fn worker_publication_fence_stale_epoch_after_abort_never_publishes() {
     p.fixture.arm(1, &["TransientTransactionError"], true).await;
     let (result, ()) = tokio::join!(p.publish(), p.fixture.takeover(&p.authority));
     let (hits, commands) = p.fixture.clear().await;
-    let owner = p.fixture.owners.owner(&p.before.id).await.unwrap().unwrap();
+    let owner = p
+        .fixture
+        .owners
+        .owner(&p.claim.agent.id)
+        .await
+        .unwrap()
+        .unwrap();
     p.verify(false, &commands, 2).await;
     p.fixture.cleanup().await;
     assert_eq!(hits, 1);
-    assert_eq!(result, Err(SandboxStoreError::Conflict));
+    assert_eq!(result, Ok(AgentStartupPublication::Superseded));
     assert!(owner.token.epoch > p.authority.token.epoch);
     assert_eq!(owner.token.instance_id, "m3-successor");
 }

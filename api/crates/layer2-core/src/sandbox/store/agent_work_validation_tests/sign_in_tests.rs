@@ -1,16 +1,30 @@
+use super::super::agent_work_evidence_validation::validate_evidence;
+use super::super::agent_work_transition_validation::PublicationKind;
 use super::*;
+use crate::sandbox::{SandboxSignInState, SandboxStatus};
 
 #[test]
 fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evidence() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::OpenConversation,
+    let (mut current, worktree) = claimed_operation(
+        MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
     );
+    let effect = current
+        .operation_lease()
+        .unwrap()
+        .effect_keys(current.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
     current
         .work
         .cleanup_debt
-        .push(debt(&current, AgentWorkStep::OpenConversation));
+        .push(AgentCleanupDebt::open(effect.to_string(), "a".repeat(64)));
+    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+    sandbox.id = current.sandbox_id.clone();
+    sandbox.owner = current.owner.clone();
+    sandbox.status = SandboxStatus::Active;
+    sandbox.profile.content.model_access = crate::profiles::ModelAccess::OwnCredentials;
+    sandbox.credential.sign_in = SandboxSignInState::NotRequired;
     let mutation = publication(
         &current,
         current.clone(),
@@ -22,70 +36,80 @@ fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evid
         None,
         None,
     );
-    assert_valid(&current, &worktree, &mutation);
-    for variant in 0..9 {
-        let mut wrong = mutation.clone();
-        match variant {
-            0 => wrong.fence += 1,
-            1 => wrong.agent.work.cleanup_debt.clear(),
-            2 => wrong.agent.work.lease = None,
-            3 => wrong.agent.conversation.conversation_id = Some("invented".into()),
-            4 => {
-                wrong.agent_logs = vec![AgentLogKind::ConversationOpened {
-                    conversation_id: "unpublished".into(),
-                    runtime_generation: 1,
-                }]
-            }
-            5 => {
-                wrong.agent_logs = vec![AgentLogKind::SignInRequired {
-                    url: "a".repeat(4097),
-                    code: None,
-                    message: None,
-                }]
-            }
-            6 => {
-                wrong.agent_logs = vec![AgentLogKind::SignInRequired {
-                    url: String::new(),
-                    code: None,
-                    message: None,
-                }]
-            }
-            7 => {
-                wrong.agent_logs = vec![AgentLogKind::SignInRequired {
-                    url: "https://login.example.test/".into(),
-                    code: Some("bad\0value".into()),
-                    message: None,
-                }]
-            }
-            _ => {
-                wrong.appended_at = LEASE_END.into();
-                wrong.agent.updated_at = LEASE_END.into();
-            }
-        }
-        assert_conflict(&current, &worktree, &wrong);
-    }
-    let mut without_intent = current.clone();
-    without_intent.work.cleanup_debt.clear();
-    let mut forged = publication(
-        &without_intent,
-        without_intent.clone(),
-        mutation.agent_logs.clone(),
-        None,
-        None,
+    let validation = |candidate: &AgentWorkMutation| {
+        validate_evidence(
+            &current,
+            &worktree,
+            candidate,
+            PublicationKind::StartupNotice,
+        )
+    };
+    assert_eq!(validation(&mutation), Ok(()));
+    let next = super::super::apply_agent_sign_in(&sandbox, &current, &mutation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.credential.sign_in, SandboxSignInState::Required);
+    assert_eq!(next.revision, sandbox.revision + 1);
+    assert!(
+        super::super::apply_agent_sign_in(&next, &current, &mutation)
+            .unwrap()
+            .is_none()
     );
-    assert_conflict(&without_intent, &worktree, &forged);
-    forged.agent.work.resolved_skills = Some(vec![]);
-    assert_conflict(&without_intent, &worktree, &forged);
 
-    let mut already_opened = current.clone();
-    already_opened.conversation.conversation_id = Some("existing-conversation".into());
-    already_opened.conversation.runtime_generation = Some(1);
-    let repeated = publication(
-        &already_opened,
-        already_opened.clone(),
-        mutation.agent_logs,
+    for field in [
+        "empty-url",
+        "long-url",
+        "code-control",
+        "long-message",
+        "foreign-log",
+    ] {
+        let mut forged = mutation.clone();
+        let AgentLogKind::SignInRequired { url, code, message } = &mut forged.agent_logs[0] else {
+            unreachable!();
+        };
+        match field {
+            "empty-url" => url.clear(),
+            "long-url" => *url = "a".repeat(4097),
+            "code-control" => *code = Some("bad\0value".into()),
+            "long-message" => *message = Some("a".repeat(4097)),
+            "foreign-log" => forged.agent_logs = vec![AgentLogKind::Deleted],
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            validation(&forged),
+            Err(SandboxStoreError::Conflict),
+            "{field}"
+        );
+    }
+
+    for debt in [
         None,
-        None,
+        Some(AgentCleanupDebt::open("foreign".into(), "a".repeat(64))),
+    ] {
+        let mut foreign = current.clone();
+        foreign.work.cleanup_debt = debt.into_iter().collect();
+        assert_eq!(
+            super::super::apply_agent_sign_in(&sandbox, &foreign, &mutation),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
+
+    let mut superseded = current.clone();
+    superseded.hydrate_operation_lease(None);
+    assert_eq!(
+        super::super::apply_agent_sign_in(&sandbox, &superseded, &mutation),
+        Err(SandboxStoreError::Conflict)
     );
-    assert_conflict(&already_opened, &worktree, &repeated);
+    let mut wrong_fence = mutation.clone();
+    wrong_fence.fence += 1;
+    assert_eq!(
+        super::super::apply_agent_sign_in(&sandbox, &current, &wrong_fence),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut wrong_member = mutation;
+    wrong_member.holder = "other-member".into();
+    assert_eq!(
+        super::super::apply_agent_sign_in(&sandbox, &current, &wrong_member),
+        Err(SandboxStoreError::Conflict)
+    );
 }

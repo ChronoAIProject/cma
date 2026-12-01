@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use mongodb::bson::{Bson, Document};
 
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{AgentStatus, SandboxStatus, WorkspaceStatus};
 
 pub(super) fn get<'a>(row: &'a Document, path: &str) -> Option<&'a Bson> {
     let (first, rest) = path.split_once('.').unwrap_or((path, ""));
@@ -130,17 +132,6 @@ pub(super) fn aggregate(
     } else if text(row, "_id")? != id.as_str() {
         return Err(invalid());
     }
-    let step = get(row, "record.work.step").ok_or_else(invalid)?;
-    if agent {
-        let _: layer2_core::sandbox::AgentWorkStep =
-            mongodb::bson::deserialize_from_bson(step.clone()).map_err(|_| invalid())?;
-    } else if row.contains_key("sandbox_id") {
-        let _: layer2_core::sandbox::WorkspaceWorkStep =
-            mongodb::bson::deserialize_from_bson(step.clone()).map_err(|_| invalid())?;
-    } else {
-        let _: layer2_core::sandbox::SandboxWorkStep =
-            mongodb::bson::deserialize_from_bson(step.clone()).map_err(|_| invalid())?;
-    }
     if layer2_core::seconds_from_rfc3339(text(row, "record.created_at")?).is_none() {
         return Err(invalid());
     }
@@ -158,94 +149,203 @@ pub(super) fn aggregate(
     {
         return Err(invalid());
     }
-    let step = step
-        .as_str()
-        .or_else(|| step.as_document().and_then(|row| row.get_str("kind").ok()))
-        .ok_or_else(invalid)?;
-    if row.get_bool("work_pending").map_err(|_| invalid())? != (step != "none") {
+    let ordinary_work =
+        row.get_bool("work_pending").map_err(|_| invalid())? || present(row, "record.work.lease");
+    let status = get(row, "status").ok_or_else(invalid)?.clone();
+    let active = if agent {
+        let status = mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
+        agent_activity(row, status)?
+    } else if row.contains_key("sandbox_id") {
+        let status: WorkspaceStatus =
+            mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
+        same(row, "next_worktree_number", "record.next_worktree_number")?;
+        numbered_lease(
+            row,
+            false,
+            &[MajorOpKind::CreateWorkspace, MajorOpKind::RemoveWorkspace],
+        )?;
+        matches!(
+            status,
+            WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+        )
+    } else {
+        let status = mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
+        sandbox_activity(row, status)?
+    };
+    record(row, ordinary_work || active)
+}
+
+fn numbered_lease(
+    row: &Document,
+    agent: bool,
+    allowed: &[MajorOpKind],
+) -> Result<Option<ActiveOpLease>, ApplyError> {
+    let value = match row.get("op_lease") {
+        None | Some(Bson::Null) => return Ok(None),
+        // Startup settlement retains the high-water fence for the next admission.
+        Some(Bson::Document(fence))
+            if agent && fence.len() == 1 && number(fence, "op_fence")? > 0 =>
+        {
+            return Ok(None);
+        }
+        Some(value @ Bson::Document(_)) => value,
+        Some(_) => return Err(invalid()),
+    };
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
+    text(row, "op_lease.op_id")?;
+    text(row, "op_lease.owner_member")?;
+    if !allowed.contains(&lease.op_kind)
+        || lease.op_fence == 0
+        || lease.originating_fence() == 0
+        || lease.originating_fence() > lease.op_fence
+        || lease.lease_until_ms < 0
+        || lease.deadline_at_ms < 0
+    {
         return Err(invalid());
     }
-    let mut active = !matches!(step, "none" | "wait_for_credential_rotation")
-        || present(row, "record.work.lease")
-        || (present(row, "record.lifecycle.operation") && !parked_update(row, step)?);
-    if !agent {
-        let status = get(row, "status").ok_or_else(invalid)?.clone();
-        if row.contains_key("sandbox_id") {
-            let _: layer2_core::sandbox::WorkspaceStatus =
-                mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
-            same(row, "next_worktree_number", "record.next_worktree_number")?;
-        } else {
-            let _: layer2_core::sandbox::SandboxStatus =
-                mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
+    Ok(Some(lease))
+}
+
+fn sandbox_activity(row: &Document, status: SandboxStatus) -> Result<bool, ApplyError> {
+    let lease = numbered_lease(
+        row,
+        false,
+        &[
+            MajorOpKind::ClaimPreparedSandbox,
+            MajorOpKind::ProvisionSandbox,
+            MajorOpKind::PauseSandbox,
+            MajorOpKind::ReviveSandbox,
+            MajorOpKind::UpdateSandboxImage,
+            MajorOpKind::RetireSandbox,
+        ],
+    )?;
+    if present(row, "pending_followup_update") {
+        text(row, "pending_followup_update")?;
+        if !matches!(status, SandboxStatus::Active | SandboxStatus::Reviving)
+            || lease.is_none_or(|lease| lease.op_kind != MajorOpKind::ReviveSandbox)
+        {
+            return Err(invalid());
+        }
+        return Ok(true);
+    }
+    // Retries and rollback keep the parent active until terminal publication
+    // records the admitted update target and stamp under the retained fence.
+    let moving = !matches!(
+        status,
+        SandboxStatus::Active
+            | SandboxStatus::Paused
+            | SandboxStatus::Failed
+            | SandboxStatus::Retired
+    );
+    Ok(moving
+        || lease.is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::UpdateSandboxImage
+                && !image_update_settled(row, status, &lease)
+        }))
+}
+
+fn image_update_settled(row: &Document, status: SandboxStatus, lease: &ActiveOpLease) -> bool {
+    let phase = match (status, get(row, "op_image_update_result.rollback")) {
+        (SandboxStatus::Active, Some(Bson::Boolean(false))) => OpExecPhase::Executing,
+        (SandboxStatus::Active | SandboxStatus::Paused, Some(Bson::Boolean(true))) => {
+            OpExecPhase::FencingRollback
+        }
+        _ => return false,
+    };
+    let committed_phase = get(row, "op_committed_phase")
+        .cloned()
+        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
+    lease.phase == phase
+        && committed_phase == Some(phase)
+        && number(row, "op_terminal_result.op_fence").ok() == Some(lease.op_fence)
+        && text(row, "op_image_update_target.operation_id").ok() == Some(lease.op_id.as_str())
+        && number(row, "op_image_update_target.origin_fence").ok()
+            == Some(lease.originating_fence())
+        && number(row, "op_image_update_result.origin_fence").ok()
+            == Some(lease.originating_fence())
+        && text(row, "op_image_update_target.target_image").is_ok_and(|target| {
+            text(row, "op_image_update_result.target_image").ok() == Some(target)
+        })
+}
+
+fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyError> {
+    for (envelope, field) in [
+        ("workspace_id", "record.workspace_id"),
+        ("worktree_id", "record.worktree_id"),
+        ("creation_key", "record.creation_key"),
+        ("creation_fingerprint", "record.creation_fingerprint"),
+        ("last_seq", "record.conversation.last_seq"),
+        ("work_next_fence", "record.work.next_fence"),
+    ] {
+        same(row, envelope, field)?;
+    }
+    for (envelope, field) in [
+        ("work_lease_holder", "record.work.lease.holder"),
+        ("work_lease_fence", "record.work.lease.fence"),
+    ] {
+        if get(row, envelope) != Some(get(row, field).unwrap_or(&Bson::Null)) {
+            return Err(invalid());
         }
     }
-    if agent {
-        for (envelope, field) in [
-            ("workspace_id", "record.workspace_id"),
-            ("worktree_id", "record.worktree_id"),
-            ("creation_key", "record.creation_key"),
-            ("creation_fingerprint", "record.creation_fingerprint"),
-            ("last_seq", "record.conversation.last_seq"),
-            ("work_next_fence", "record.work.next_fence"),
-        ] {
-            same(row, envelope, field)?;
-        }
-        for (envelope, field) in [
-            ("work_lease_holder", "record.work.lease.holder"),
-            ("work_lease_fence", "record.work.lease.fence"),
-        ] {
-            if get(row, envelope) != Some(get(row, field).unwrap_or(&Bson::Null)) {
-                return Err(invalid());
-            }
-        }
-        let queued = get(row, "record.conversation.queued_messages")
-            .and_then(Bson::as_array)
-            .ok_or_else(invalid)?;
-        let operation = if present(row, "record.conversation.operation") {
-            let state = text(row, "record.conversation.operation.state")?;
-            if !matches!(
-                state,
-                "dispatch_fenced"
-                    | "write_confirmed"
-                    | "execution_observed"
-                    | "pre_write_failed"
-                    | "recovery_required"
-                    | "runtime_lost"
-            ) {
-                return Err(invalid());
-            }
-            matches!(state, "dispatch_fenced" | "recovery_required")
-        } else {
-            false
-        };
-        let status = text(row, "status")?;
+    let queued = get(row, "record.conversation.queued_messages")
+        .and_then(Bson::as_array)
+        .ok_or_else(invalid)?;
+    let operation = if present(row, "record.conversation.operation") {
+        let state = text(row, "record.conversation.operation.state")?;
         if !matches!(
-            status,
-            "starting"
-                | "ready"
-                | "working"
-                | "waiting_approval"
-                | "paused"
-                | "stopped"
-                | "failed"
-                | "deleted"
+            state,
+            "dispatch_fenced"
+                | "write_confirmed"
+                | "execution_observed"
+                | "pre_write_failed"
+                | "recovery_required"
+                | "runtime_lost"
         ) {
             return Err(invalid());
         }
-        let cleanup = get(row, "record.work.cleanup_debt")
-            .and_then(Bson::as_array)
-            .ok_or_else(invalid)?;
-        let deleted_invalid = status == "deleted"
-            && (!cleanup.is_empty()
-                || layer2_core::seconds_from_rfc3339(text(row, "record.deleted_at")?).is_none());
-        active |= !queued.is_empty()
-            || (status != "deleted" && present(row, "record.conversation.active_turn"))
-            || operation
-            || deleted_invalid
-            || present(row, "record.requested_stop_reason")
-            || matches!(status, "starting" | "working" | "waiting_approval");
-    }
-    record(row, active)
+        matches!(state, "dispatch_fenced" | "recovery_required")
+    } else {
+        false
+    };
+    let cleanup = get(row, "record.work.cleanup_debt")
+        .and_then(Bson::as_array)
+        .ok_or_else(invalid)?;
+    let deleted_invalid = status == AgentStatus::Deleted
+        && (!cleanup.is_empty()
+            || layer2_core::seconds_from_rfc3339(text(row, "record.deleted_at")?).is_none());
+    let lease = numbered_lease(
+        row,
+        true,
+        &[
+            MajorOpKind::StartAgent,
+            MajorOpKind::Turn,
+            MajorOpKind::StopAgent,
+            MajorOpKind::RestartAgent,
+            MajorOpKind::DeleteAgent,
+        ],
+    )?;
+    let revision = number(row, "revision")?;
+    let active_lease = lease.is_some_and(|lease| {
+        text(row, "agent_settled_operation.operation_id").ok() != Some(lease.op_id.as_str())
+            || number(row, "agent_settled_operation.op_fence").ok() != Some(lease.op_fence)
+            || !number(row, "agent_settled_operation.observation_generation")
+                .is_ok_and(|observed| observed > 0 && observed <= revision)
+    });
+    Ok(!queued.is_empty()
+        || (status != AgentStatus::Deleted && present(row, "record.conversation.active_turn"))
+        || operation
+        || deleted_invalid
+        || present(row, "record.requested_stop_reason")
+        || active_lease
+        || !matches!(
+            status,
+            AgentStatus::Ready
+                | AgentStatus::Paused
+                | AgentStatus::Stopped
+                | AgentStatus::Failed
+                | AgentStatus::Deleted
+        ))
 }
 
 pub(super) fn command(row: &Document) -> Result<RuntimeActivityRecord, ApplyError> {
@@ -271,44 +371,4 @@ pub(super) fn command(row: &Document) -> Result<RuntimeActivityRecord, ApplyErro
         matches!(status, "queued" | "in_progress" | "waiting_action")
             || present(row, "record.work.lease"),
     )
-}
-
-fn parked_update(row: &Document, step: &str) -> Result<bool, ApplyError> {
-    if step != "none"
-        || present(row, "record.work.lease")
-        || !present(row, "record.lifecycle.runtime_update.request.failure")
-        || !present(row, "record.lifecycle.runtime_update.request.started_at")
-        || present(row, "record.lifecycle.runtime_update.request.completed_at")
-    {
-        return Ok(false);
-    }
-    let target = text(
-        row,
-        "record.lifecycle.runtime_update.request.target_version",
-    )?;
-    let purpose = text(row, "record.lifecycle.operation.purpose")?;
-    let phase = get(row, "record.lifecycle.operation.phase")
-        .ok_or_else(invalid)?
-        .clone();
-    if layer2_core::seconds_from_rfc3339(text(
-        row,
-        "record.lifecycle.runtime_update.request.started_at",
-    )?)
-    .is_none()
-    {
-        return Err(invalid());
-    }
-    Ok(match purpose {
-        "image_rotation" => {
-            let _: layer2_core::sandbox::SandboxImageRotationPhase =
-                mongodb::bson::deserialize_from_bson(phase).map_err(|_| invalid())?;
-            text(row, "record.lifecycle.operation.target_runtime_version")? == target
-        }
-        "revive" => {
-            let _: layer2_core::sandbox::SandboxRevivePhase =
-                mongodb::bson::deserialize_from_bson(phase).map_err(|_| invalid())?;
-            true
-        }
-        _ => false,
-    })
 }

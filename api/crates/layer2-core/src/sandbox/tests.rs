@@ -5,6 +5,7 @@ mod answer_deliverables;
 #[path = "lifecycle_transition_contract_tests.rs"]
 mod transition_contract;
 
+use super::lifecycle::{AdmissionDecision, AdmissionRequest, AdmissionState, admit};
 use super::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, SandboxTransaction,
     SandboxTransactionStore, WorkspaceStore, WorktreeStore,
@@ -105,7 +106,7 @@ pub(super) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -132,7 +133,7 @@ pub(super) fn workspace() -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -184,7 +185,7 @@ pub(super) fn agent() -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -384,9 +385,11 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     sandbox.status = SandboxStatus::Provisioning;
     sandbox.revision = u64::MAX;
     let original = sandbox.clone();
-    assert!(sandbox
-        .transition(SandboxStatus::Active, "later".into(), None)
-        .is_err());
+    assert!(
+        sandbox
+            .transition(SandboxStatus::Active, "later".into(), None)
+            .is_err()
+    );
     assert_eq!(sandbox, original);
 
     let mut workspace = workspace();
@@ -394,9 +397,11 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     workspace.ready_at = None;
     workspace.revision = u64::MAX;
     let original = workspace.clone();
-    assert!(workspace
-        .transition(WorkspaceStatus::Ready, "later".into(), None)
-        .is_err());
+    assert!(
+        workspace
+            .transition(WorkspaceStatus::Ready, "later".into(), None)
+            .is_err()
+    );
     assert_eq!(workspace, original);
 
     let mut worktree = worktree();
@@ -409,63 +414,44 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     let mut agent = agent();
     agent.revision = u64::MAX;
     let original = agent.clone();
-    assert!(agent
-        .transition(AgentStatus::Ready, "later".into(), None)
-        .is_err());
+    assert!(
+        agent
+            .transition(AgentStatus::Ready, "later".into(), None)
+            .is_err()
+    );
     assert_eq!(agent, original);
 }
 
 #[test]
 fn agent_control_model_schedules_stop_intent_before_terminal_publication() {
     let mut agent = agent();
-    let fence = agent
-        .work
-        .claim("old-worker".into(), NOW, "2026-09-05T00:01:00Z".into())
-        .unwrap();
-    assert!(agent.work.owns("old-worker", fence));
+    let stop_at = "2026-09-05T00:00:30Z";
+    assert_eq!(
+        admit(
+            AdmissionState::new(SandboxStatus::Active),
+            AdmissionRequest::StopAgent(agent.status),
+        ),
+        AdmissionDecision::Preempt,
+    );
     agent
-        .request_stop(AgentStopReason::Owner, "2026-09-05T00:00:30Z".into())
+        .request_stop(AgentStopReason::Owner, stop_at.into())
         .unwrap();
-    assert_eq!(agent.status, AgentStatus::Starting);
+    assert_eq!(agent.status, AgentStatus::Stopping);
+    assert_eq!(agent.updated_at, stop_at);
     assert_eq!(agent.requested_stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(agent.stop_reason, None);
     assert_eq!(agent.stopped_at, None);
-    assert_eq!(agent.work.step, AgentWorkStep::FenceInteraction);
-    assert_eq!(agent.work.ready_at, "2026-09-05T00:00:30Z");
-    assert_eq!(
-        agent.work.cleanup_not_before.as_deref(),
-        Some("2026-09-05T00:01:00Z")
-    );
-    assert!(agent.work.lease.is_none());
-
-    let fence = agent
-        .work
-        .claim(
-            "stop-worker".into(),
-            "2026-09-05T00:00:30Z",
-            "2026-09-05T00:01:30Z".into(),
-        )
-        .unwrap();
-    agent
-        .work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::CloseProcess,
-            "2026-09-05T00:00:30Z".into(),
-        )
-        .unwrap();
-    assert_eq!(agent.work.ready_at, "2026-09-05T00:01:00Z");
-    assert_eq!(agent.work.cleanup_not_before, None);
 
     let scheduled = agent.clone();
-    assert!(agent
-        .transition(
-            AgentStatus::Stopped,
-            "2026-09-05T00:01:00Z".into(),
-            Some(AgentStopReason::Operator),
-        )
-        .is_err());
+    assert!(
+        agent
+            .transition(
+                AgentStatus::Stopped,
+                "2026-09-05T00:01:00Z".into(),
+                Some(AgentStopReason::Operator),
+            )
+            .is_err()
+    );
     assert_eq!(agent, scheduled);
     agent
         .transition(
@@ -485,20 +471,22 @@ fn agent_control_model_schedules_delete_without_publishing_deleted() {
     stopped.status = AgentStatus::Stopped;
     stopped.stopped_at = Some(NOW.into());
     stopped.stop_reason = Some(AgentStopReason::Owner);
-    stopped.work.schedule(AgentWorkStep::None, NOW.into());
+    stopped.work.settle(NOW.into());
     let original_revision = stopped.revision;
     stopped
         .request_delete("2026-09-05T00:01:00Z".into())
         .unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.status, AgentStatus::Deleting);
     assert_eq!(stopped.deleted_at, None);
-    assert_eq!(stopped.work.step, AgentWorkStep::EnsureProcessClosed);
     assert_eq!(stopped.revision, original_revision + 1);
 
-    let mut live = agent();
-    let original = live.clone();
-    assert!(live.request_delete(NOW.into()).is_err());
-    assert_eq!(live, original);
+    assert_eq!(
+        admit(
+            AdmissionState::new(SandboxStatus::Active),
+            AdmissionRequest::DeleteAgent(AgentStatus::Ready),
+        ),
+        AdmissionDecision::Conflict409,
+    );
 }
 
 #[test]
@@ -506,9 +494,11 @@ fn agent_control_model_revision_overflow_is_atomic() {
     let mut stopping = agent();
     stopping.revision = u64::MAX;
     let original = stopping.clone();
-    assert!(stopping
-        .request_stop(AgentStopReason::Owner, NOW.into())
-        .is_err());
+    assert!(
+        stopping
+            .request_stop(AgentStopReason::Owner, NOW.into())
+            .is_err()
+    );
     assert_eq!(stopping, original);
 
     let mut deleting = agent();

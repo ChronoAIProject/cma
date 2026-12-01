@@ -1,8 +1,9 @@
 //! Preserve the exact retained home and all child records during failed-open recovery.
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     Agent, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
     SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
-    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState, SandboxWorkStep,
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState, SandboxWorkState,
 };
 
 impl Sandbox {
@@ -85,8 +86,33 @@ impl Sandbox {
             }),
         });
         next.preserve_custom_recovery_request(self)?;
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at.into());
+        let operation_id = next
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .ok_or_else(invalid)?
+            .operation_id
+            .clone();
+        let admitted_at_ms = crate::seconds_from_rfc3339(at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .ok_or_else(invalid)?;
+        let lease = ActiveOpLease::successor(
+            self.operation_lease(),
+            operation_id,
+            MajorOpKind::UpdateSandboxImage,
+            "unclaimed".into(),
+            admitted_at_ms,
+        )
+        .ok_or_else(invalid)?;
+        next.hydrate_operation_lease(Some(lease));
+        next.work = SandboxWorkState {
+            authority_protocol: self.work.authority_protocol,
+            execution: self.work.execution,
+            prepared_installation_digest: self.work.prepared_installation_digest.clone(),
+            next_fence: self.work.next_fence,
+            ..SandboxWorkState::settled(at.into())
+        };
         next.updated_at = at.into();
         next.revision = next.revision.checked_add(1).ok_or_else(invalid)?;
         next.validate()?;

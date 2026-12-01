@@ -114,7 +114,7 @@ async fn workspace_preparation_uses_the_exact_bound_replacement_runtime() {
     };
     workspace.resolved_commit = None;
     workspace.status = WorkspaceStatus::Preparing;
-    workspace.work = WorkspaceWorkState::pending(rfc3339_at(harness.now));
+    workspace.work = WorkspaceWorkState::new(rfc3339_at(harness.now));
     harness
         .store
         .create_workspace(workspace.clone())

@@ -3,16 +3,13 @@ use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixtu
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{Authority, OwnershipCoordinator};
 use layer2_core::sandbox::store::{
-    AgentConversationMutation, AgentConversationStore, AgentMessageCheckpoint, AgentStore,
-    AgentWorkerStore, SandboxStoreError,
+    AgentConversationMutation, AgentConversationStore, AgentMessageCheckpoint, AgentStartupClaim,
+    AgentStore, AgentWorkDiscovery, AgentWorkerStore, SandboxStoreError, StartupWorkFilter,
 };
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentMessageAssembly, AgentUpdateOutcome, AgentWorkStep,
-};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentMessageAssembly, AgentUpdateOutcome};
 use std::sync::Arc;
 
 const NOW: &str = "2026-11-05T00:00:00Z";
-const LONG_LEASE: &str = "2026-11-05T00:18:00Z";
 
 async fn members(store: &MongoSandboxStore, count: usize) -> Vec<Arc<OwnershipCoordinator>> {
     let ownership = store.agent_ownership.as_ref().unwrap();
@@ -164,28 +161,55 @@ async fn actual_conversation_and_checkpoint_writes_reject_missing_and_stale_owne
     }
 }
 
+pub(super) fn startup_scope<'a>(
+    member: &'a str,
+    shards: &'a [u16],
+) -> layer2_core::agent_ownership::WorkScope<'a> {
+    layer2_core::agent_ownership::WorkScope {
+        member_instance_id: member,
+        protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+        buckets: shards,
+        placement_revision: 1,
+    }
+}
+
+pub(super) async fn claim_startup(
+    store: &MongoSandboxStore,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+) -> Option<AgentStartupClaim> {
+    let now = std::time::SystemTime::now();
+    let holds = Default::default();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let page = store.due_in(scope, now, None, 10, filter).await.unwrap();
+    let candidate = page.candidates.first()?;
+    store.claim_in(scope, candidate, now, None).await.unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
-async fn takeover_discovers_and_reclaims_old_lifecycle_work_without_waiting_eighteen_minutes() {
-    let (client, name, off) = database().await;
-    let (_, mut agent) = fixture(&off, "ownership-work").await;
-    let revision = agent.revision;
-    agent
-        .work
-        .schedule(AgentWorkStep::PublishConnection, NOW.into());
-    agent.revision += 1;
-    off.save_agent(revision, agent.clone()).await.unwrap();
+async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+
+    let (client, name, off, admission, _) = c3b_startup_fixture("ownership-work").await;
+    let agent = off.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let shards = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let mut store = off.enable_agent_ownership("member-0".into()).await.unwrap();
+    store.fixture_agent_placement(&agent).await;
     let coordinators = members(&store, 3).await;
     let first = acquire(&store, &coordinators, &agent).await;
     store.agent_manager_instance = Some(first.token.instance_id.clone());
+    let original_scope = startup_scope(&first.token.instance_id, &shards);
     let original = first
-        .run(store.claim_agent_work(&agent.id, "old-worker", NOW.into(), LONG_LEASE.into()))
+        .run(claim_startup(&store, &original_scope))
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
-    assert!(store.due_agent_work(NOW, 10).await.unwrap().is_empty());
+    assert!(first
+        .run(claim_startup(&store, &original_scope))
+        .await
+        .unwrap()
+        .is_none());
+
     let ownership = store.agent_ownership.as_ref().unwrap();
     ownership
         .heartbeat(&first.token.instance_id, true)
@@ -194,27 +218,33 @@ async fn takeover_discovers_and_reclaims_old_lifecycle_work_without_waiting_eigh
     expire(ownership, &first.token).await;
     let successor = acquire(&store, &coordinators, &agent).await;
     store.agent_manager_instance = Some(successor.token.instance_id.clone());
-    assert_eq!(
-        store.due_agent_work(NOW, 10).await.unwrap(),
-        vec![agent.id.clone()]
-    );
+    let advanced = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "op_lease.op_id": &original.lease.op_id},
+            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(advanced.modified_count, 1);
+
+    let successor_scope = startup_scope(&successor.token.instance_id, &shards);
     let next = successor
-        .run(store.claim_agent_work(&agent.id, "new-worker", NOW.into(), LONG_LEASE.into()))
+        .run(claim_startup(&store, &successor_scope))
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
+    assert_eq!(next.agent.id, agent.id);
+    assert_eq!(next.lease.op_id, original.lease.op_id);
+    assert_eq!(next.lease.op_fence, original.lease.op_fence + 1);
     assert_eq!(
-        next.work.lease.unwrap().fence,
-        original.work.lease.unwrap().fence + 1
+        next.lease.originating_fence(),
+        original.lease.originating_fence()
     );
-    assert!(matches!(
-        first
-            .run(store.claim_agent_work(&agent.id, "old-worker", NOW.into(), LONG_LEASE.into()))
-            .await
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
+    assert!(first
+        .run(claim_startup(&store, &original_scope))
+        .await
+        .is_err());
     client.database(&name).drop().await.unwrap();
 }
 

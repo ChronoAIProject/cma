@@ -2,7 +2,6 @@
 
 use super::super::{retry_workspace_write, workspace_deadline, FenceError};
 use super::*;
-use layer2_core::sandbox::WorkspaceWorkStep;
 
 pub(in crate::store) async fn save(
     store: &MongoSandboxStore,
@@ -29,15 +28,13 @@ fn retry_stage(
 ) -> Option<&'static str> {
     let observe = workspace_authority_retry
         && current.work.authority_protocol.is_some()
-        && current.status == WorkspaceStatus::Preparing
-        && matches!(
-            current.work.step,
-            WorkspaceWorkStep::Prepare | WorkspaceWorkStep::Setup
-        );
+        && current.operation_kind() == Some(MajorOpKind::CreateWorkspace)
+        && current.work.prepare_recovery.is_none();
     if !observe {
         return None;
     }
-    let pin = current.work.step == workspace.work.step
+    let pin = current.status == workspace.status
+        && current.is_initial_preparation() == workspace.is_initial_preparation()
         && current.work.execution.is_none()
         && workspace.work.execution.is_some();
     Some(if pin {
@@ -82,7 +79,8 @@ async fn save_once(
                 let durable_target_observed = observe_publication(store, workspace).await;
                 tracing::warn!(
                     workspace_id = %workspace.id,
-                    target_step = ?workspace.work.step,
+                    target_status = ?workspace.status,
+                    target_operation = ?workspace.operation_kind(),
                     target_revision = workspace.revision,
                     durable_target_observed,
                     "Workspace publication commit remained unknown"
@@ -118,12 +116,13 @@ mod tests {
     };
     use layer2_core::sandbox::store::WorkAuthorityProtocol;
     use layer2_core::sandbox::{
-        ProvisioningExecution, WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
+        ProvisioningExecution, WorkspaceOrigin, WorkspacePrepareRecovery,
+        WorkspacePrepareRecoveryAttempt, WorkspaceSource, WorkspaceWorkState,
     };
     use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
 
-    fn sample_workspace(status: WorkspaceStatus, step: WorkspaceWorkStep) -> Workspace {
-        let mut work = WorkspaceWorkState::new(step, "2026-09-05T00:01:00Z".into());
+    fn sample_workspace(status: WorkspaceStatus) -> Workspace {
+        let mut work = WorkspaceWorkState::new("2026-09-05T00:01:00Z".into());
         work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
         Workspace {
             id: WorkspaceId("wks_retry_stage".into()),
@@ -160,8 +159,9 @@ mod tests {
 
     #[test]
     fn retry_stage_covers_pin_and_other_observed_preparing_saves() {
-        for step in [WorkspaceWorkStep::Prepare, WorkspaceWorkStep::Setup] {
-            let unpinned = sample_workspace(WorkspaceStatus::Preparing, step);
+        for resolved_commit in [None, Some("c".repeat(40))] {
+            let mut unpinned = sample_workspace(WorkspaceStatus::Preparing);
+            unpinned.resolved_commit = resolved_commit;
             let mut pinned = unpinned.clone();
             pinned.work.execution = Some(ProvisioningExecution::default());
             pinned.revision += 1;
@@ -176,17 +176,17 @@ mod tests {
             assert_eq!(retry_stage(true, &pinned, &retried), Some("workspace_save"));
         }
 
-        let mut prepare = sample_workspace(WorkspaceStatus::Preparing, WorkspaceWorkStep::Prepare);
+        let mut prepare = sample_workspace(WorkspaceStatus::Preparing);
         prepare.work.execution = Some(ProvisioningExecution::default());
         let mut setup = prepare.clone();
-        setup.work.step = WorkspaceWorkStep::Setup;
+        setup.resolved_commit = Some("c".repeat(40));
         setup.revision += 1;
         assert_eq!(retry_stage(true, &prepare, &setup), Some("workspace_save"));
     }
 
     #[test]
     fn retry_stage_returns_none_when_disabled_or_not_observed_preparing_work() {
-        let unpinned = sample_workspace(WorkspaceStatus::Preparing, WorkspaceWorkStep::Prepare);
+        let unpinned = sample_workspace(WorkspaceStatus::Preparing);
         let mut pinned = unpinned.clone();
         pinned.work.execution = Some(ProvisioningExecution::default());
         pinned.revision += 1;
@@ -197,17 +197,34 @@ mod tests {
         legacy.work.authority_protocol = None;
         assert_eq!(retry_stage(true, &legacy, &pinned), None);
 
-        for (status, step) in [
-            (WorkspaceStatus::Removing, WorkspaceWorkStep::Remove),
-            (
-                WorkspaceStatus::Preparing,
-                WorkspaceWorkStep::RecoverPrepare,
-            ),
-            (WorkspaceStatus::Ready, WorkspaceWorkStep::None),
-            (WorkspaceStatus::Failed, WorkspaceWorkStep::None),
-            (WorkspaceStatus::Removed, WorkspaceWorkStep::None),
+        let mut recovering = pinned.clone();
+        recovering.work.prepare_recovery = Some(Box::new(WorkspacePrepareRecovery {
+            binding_sha256: "d".repeat(64),
+            original: recovering.original_prepare_request().unwrap(),
+            attempts: vec![WorkspacePrepareRecoveryAttempt {
+                operation_id: "recover-prepare".into(),
+                requested_by: recovering.owner.clone(),
+                admitted_at: recovering.created_at.clone(),
+                original_failure: TypedFailure {
+                    class: "prepare_failed".into(),
+                    detail: "Fixture failure".into(),
+                },
+                failed: None,
+                completion: None,
+                observations: None,
+            }],
+        }));
+        let mut next = recovering.clone();
+        next.revision += 1;
+        assert_eq!(retry_stage(true, &recovering, &next), None);
+
+        for status in [
+            WorkspaceStatus::Removing,
+            WorkspaceStatus::Ready,
+            WorkspaceStatus::Failed,
+            WorkspaceStatus::Removed,
         ] {
-            let current = sample_workspace(status, step);
+            let current = sample_workspace(status);
             let mut next = current.clone();
             next.revision += 1;
             assert_eq!(retry_stage(true, &current, &next), None);

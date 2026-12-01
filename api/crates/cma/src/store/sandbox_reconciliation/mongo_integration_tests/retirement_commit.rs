@@ -119,7 +119,7 @@ async fn retirement_finality_child_write_invalidates_transaction_snapshot() {
             .work
             .cleanup_debt
             .push(layer2_core::sandbox::AgentCleanupDebt {
-                step: AgentWorkStep::DispatchFirstMessage,
+                effect: AgentEffect::CloseProcess,
                 operation_id: "concurrent-external".into(),
                 request_sha256: "c".repeat(64),
             });

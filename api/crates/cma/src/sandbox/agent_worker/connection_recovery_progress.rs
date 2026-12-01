@@ -1,5 +1,4 @@
 //! Adopt only output progress of the original turn when releasing a reconnect claim.
-use super::connection_retry::same_connection_claim;
 use layer2_core::sandbox::{Agent, AgentStatus, FirstMessageDelivery};
 use std::time::SystemTime;
 
@@ -12,6 +11,26 @@ pub(in crate::sandbox) fn same_recovery_claim(
     let Some(turn) = claimed.conversation.active_turn else {
         return false;
     };
+    let previous_preferences = &claimed.conversation.preferences;
+    let preferences = &current.conversation.preferences;
+    if current.revision < claimed.revision
+        || current.conversation.last_seq < claimed.conversation.last_seq
+        || preferences.revision < previous_preferences.revision
+        || (preferences.title != previous_preferences.title
+            && preferences.revision == previous_preferences.revision)
+        || preferences.validate().is_err()
+        || current.work != claimed.work
+        || current.work.lease.as_ref().is_none_or(|lease| {
+            lease.holder != holder
+                || lease.fence == 0
+                || layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| {
+                    now.duration_since(SystemTime::UNIX_EPOCH)
+                        .map_or(true, |age| age.as_secs() >= expires)
+                })
+        })
+    {
+        return false;
+    }
     if !matches!(
         claimed.status,
         AgentStatus::Working | AgentStatus::WaitingApproval
@@ -113,5 +132,11 @@ pub(in crate::sandbox) fn same_recovery_claim(
         }
         *after = before.clone();
     }
-    same_connection_claim(claimed, &normalized, holder, now)
+    normalized.revision = claimed.revision;
+    normalized.updated_at = claimed.updated_at.clone();
+    normalized.title = claimed.title.clone();
+    normalized.conversation.last_seq = claimed.conversation.last_seq;
+    normalized.conversation.preferences.title = previous_preferences.title.clone();
+    normalized.conversation.preferences.revision = previous_preferences.revision;
+    normalized == *claimed
 }

@@ -6,8 +6,8 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{AgentStore, SandboxWorkerStore};
 use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOrigin,
-    AgentStatus, AgentUpdateRecorder, AgentWorkState, AgentWorkStep, ConversationState,
-    QueuedMessageState, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
+    AgentStatus, AgentUpdateRecorder, AgentWorkState, ConversationState, QueuedMessageState,
+    SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
 use layer2_core::{AgentId, AgentProfileId, RuntimeCapability};
@@ -539,7 +539,7 @@ pub(super) mod b3_mongo_contracts {
         use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
         use crate::sandbox::worker::fenced_timeout::Outcome;
         use crate::sandbox::SandboxCredentialCustody;
-        use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+        use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
         use layer3_adapter::{RuntimeCredential, RuntimeStatus};
         use mongodb::bson::{doc, Document};
 
@@ -1797,7 +1797,21 @@ async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_w
         let now = start_time(&created);
         harness.drive_active(&created.id, now).await;
         let mut agent = ready_agent(&created, now);
-        agent.work.step = AgentWorkStep::PublishConnection;
+        agent.hydrate_operation_lease(Some(
+            ActiveOpLease::successor(
+                None,
+                "fixture-reconnect".into(),
+                MajorOpKind::RestartAgent,
+                "fixture-worker".into(),
+                i64::try_from(
+                    now.duration_since(SystemTime::UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        ));
         harness.store.create_agent(agent.clone()).await.unwrap();
         let queue_at = now + Duration::from_secs(1);
         begin_queue_phase(&harness, &created.id, queue_at).await;
@@ -1816,7 +1830,7 @@ async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_w
         assert!(!harness.worker.run_one(&created.id, queue_at).await.unwrap());
 
         let revision = agent.revision;
-        agent.work.step = AgentWorkStep::None;
+        agent.hydrate_operation_lease(None);
         agent.revision += 1;
         harness.store.save_agent(revision, agent).await.unwrap();
         harness.run(&created.id, retry_at).await;
@@ -2070,7 +2084,7 @@ pub(super) fn ready_agent(sandbox: &Sandbox, now: SystemTime) -> Agent {
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, stamp.clone()),
+        work: AgentWorkState::settled(stamp.clone()),
         failure: None,
         title: None,
         created_at: stamp.clone(),
@@ -2120,7 +2134,7 @@ pub(super) async fn begin_queue_phase(harness: &Harness, id: &SandboxId, now: Sy
     next.lifecycle.checkpoints.publish(checkpoint).unwrap();
     next.status = SandboxStatus::Paused;
     next.runtime = None;
-    next.work.schedule(SandboxWorkStep::None, stamp.clone());
+    settle_fixture_sandbox_work(stamp.clone(), &mut next);
     next.begin_revive(SandboxReviveCause::AgentMessage, stamp.clone())
         .unwrap();
     let Some(SandboxLifecycleOperation::Revive { phase, .. }) = next.lifecycle.operation.as_mut()

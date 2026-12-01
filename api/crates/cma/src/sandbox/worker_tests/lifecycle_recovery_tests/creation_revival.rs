@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     AgentOrigin, FirstMessageDelivery, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 
 #[tokio::test]
@@ -164,7 +164,16 @@ async fn paused_create_scenario() {
         .unwrap()
         .unwrap();
     assert_eq!(waiting.status, AgentStatus::Starting);
-    assert_eq!(waiting.work.step, AgentWorkStep::AddWorktree);
+    assert_eq!(
+        waiting.operation_lease().unwrap().op_kind,
+        MajorOpKind::StartAgent
+    );
+    assert!(!waiting
+        .work
+        .receipts
+        .iter()
+        .any(|receipt| receipt.effect == AgentEffect::AddWorktree));
+    assert!(waiting.conversation.conversation_id.is_none());
     let start_at = revive_at + Duration::from_secs(2);
     for _ in 0..3 {
         agent_worker.run_one(&cancelled.id, start_at).await.unwrap();
@@ -189,7 +198,10 @@ async fn paused_create_scenario() {
         .unwrap()
         .unwrap();
     assert_eq!(started.status, AgentStatus::Working);
-    assert_eq!(started.work.step, AgentWorkStep::None);
+    assert!(started
+        .operation_lease()
+        .is_none_or(|lease| lease.op_kind != MajorOpKind::StartAgent));
+    assert!(started.work.cleanup_debt.is_empty());
     let message = started.conversation.first_message.as_ref().unwrap();
     assert_eq!(message.state, FirstMessageDelivery::WriteConfirmed);
     assert_eq!(message.attempt, 1);
@@ -234,7 +246,7 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, rfc3339_at(now)),
+        work: WorkspaceWorkState::new(rfc3339_at(now)),
         next_worktree_number: 2,
         created_at: rfc3339_at(now),
         ready_at: Some(rfc3339_at(now)),
@@ -285,7 +297,7 @@ async fn paused_workspace_create_scenario() {
     workspace.status = WorkspaceStatus::Preparing;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, rfc3339_at(revive_at));
+    workspace.work = WorkspaceWorkState::new(rfc3339_at(revive_at));
     workspace.profile.content.setup_commands = vec!["mkdir -p local".into()];
     workspace.profile.digest =
         layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();

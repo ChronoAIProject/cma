@@ -1,4 +1,4 @@
-use super::{RuntimeBinding, Workspace, WorkspaceWorkStep};
+use super::{RuntimeBinding, Workspace};
 use crate::profiles::content_digest;
 use layer3_adapter::workspace_prepare_observation::Observation;
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ impl Workspace {
         sample: WorkspacePrepareObservation,
         terminal: bool,
     ) {
-        if self.work.step != WorkspaceWorkStep::Prepare {
+        if !self.is_initial_preparation() {
             return;
         }
         let Ok(request) = self.original_prepare_request() else {

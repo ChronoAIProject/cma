@@ -129,7 +129,7 @@ fn external_debt(child: &Agent) -> Agent {
     let mut next = child.clone();
     next.revision += 1;
     next.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::DispatchFirstMessage,
+        effect: AgentEffect::CloseProcess,
         operation_id: "fixture-concurrent-external-work".into(),
         request_sha256: "c".repeat(64),
     });

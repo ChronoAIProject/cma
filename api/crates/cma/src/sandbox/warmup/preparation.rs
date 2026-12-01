@@ -81,9 +81,9 @@ pub(in crate::sandbox) async fn prepare_environment(
                 provision_generation: Some(1),
                 bound_at: now_rfc3339(),
             });
-            next.state = WarmSandboxState::Installing;
+            next.state = WarmSandboxState::Bootstrapping;
         }
-        WarmSandboxState::Installing | WarmSandboxState::Ready => {
+        WarmSandboxState::Bootstrapping | WarmSandboxState::Ready => {
             let runtime = record.runtime.as_ref().ok_or_else(|| {
                 layer3_adapter::AdapterError::Rejected("warm runtime binding missing".into())
             })?;

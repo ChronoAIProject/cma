@@ -32,11 +32,7 @@ pub struct AgentWorkMutation {
 }
 
 mod connection_recovery;
-pub use connection_recovery::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest,
-};
+pub use connection_recovery::AgentConnectionRecoveryCandidate;
 
 /// Work admission and authority observed before a failed read-only attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,22 +298,6 @@ pub trait AgentWorkerStore: Send + Sync {
             "scoped recovery discovery is unsupported",
         ))
     }
-
-    async fn schedule_agent_connection_recovery_in(
-        &self,
-        _scope: &WorkScope<'_>,
-        _candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
-        _request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        Err(SandboxStoreError::InvalidTransaction(
-            "scoped recovery admission is unsupported",
-        ))
-    }
-
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError>;
 
     async fn due_agent_work(
         &self,

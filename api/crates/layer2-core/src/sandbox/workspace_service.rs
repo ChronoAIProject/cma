@@ -13,7 +13,6 @@ use super::store::{
 };
 use super::{
     Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
 };
 use crate::profiles::store::{ProfileStoreError, ProfileUseRecorder, WorkspaceProfileStore};
 use crate::profiles::{
@@ -279,7 +278,7 @@ impl WorkspaceService {
         .await
     }
 
-    /// Parent-authorized provisioning path used while the sandbox is Installing.
+    /// Parent-authorized creation for a declared Workspace while its Sandbox is Provisioning.
     pub async fn create_profile_workspace(
         &self,
         sandbox: &Sandbox,

@@ -29,19 +29,24 @@ pub(in crate::store) async fn validate_and_fence(
         let revision = super::signed(agent.revision, "restart output Agent revision")
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?;
-        let fence = super::signed(restart.lease.fence, "restart output fence")
+        let fence = super::signed(restart.lease.op_fence, "restart output fence")
+            .map_err(SandboxStoreError::Corrupt)
+            .map_err(ApplyError::Domain)?;
+        let lease = crate::store::sandbox_mongo::record_bson(&restart.lease)
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?;
         let locked = store.agents.update_one(
             doc! {
                 "_id": agent.id.as_str(),
                 "revision": revision,
-                "work_lease_holder": &restart.lease.holder,
-                "work_lease_fence": fence,
-                "work_lease_expires_at": &restart.lease.expires_at,
+                "op_lease": lease,
+                "status": "restarting",
+                "owner": agent.owner.as_str(),
                 "control_restart_active_v1.operation_id": &restart.restart_operation,
-                "control_restart_dispatch_v1.operation_id": &restart.open_operation,
-                "control_restart_dispatch_v1.request_sha256": &restart.open_request_sha256,
+                "agent_restart_dispatch.operation_id": &restart.restart_operation,
+                "agent_restart_dispatch.write_fence": fence,
+                "agent_restart_dispatch.attachment.operation_id": &restart.open_operation,
+                "agent_restart_dispatch.attachment.request_sha256": &restart.open_request_sha256,
                 "$expr": crate::store::agent_control_transaction::restart_live_lease_expression(),
             },
             doc! {"$inc": {"agent_conversation_reopen_fence": 1_i64}},

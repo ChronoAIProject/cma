@@ -40,7 +40,7 @@ impl MongoSandboxStore {
         let revision = signed(workspace.revision, "orphaned workspace revision")
             .map_err(SandboxStoreError::Corrupt)?;
         let next_revision = revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        let step = mongodb::bson::serialize_to_bson(&workspace.work.step)
+        let status = mongodb::bson::serialize_to_bson(&workspace.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let lease_expiry = workspace
             .work
@@ -60,7 +60,11 @@ impl MongoSandboxStore {
                         "document_schema_version": work_schema::versions(),
                         "revision": revision,
                         "record.revision": revision,
-                        "record.work.step": step,
+                        "status": &status,
+                        "record.status": &status,
+                        // Admitted rows use the scoped claim path. An unadmitted
+                        // observation must not defer custody acquired since its read.
+                        "op_lease": {"$exists": false},
                         "work_ready_at": &workspace.work.ready_at,
                         "record.work.ready_at": &workspace.work.ready_at,
                         "work_lease_expires_at": &lease_expiry,

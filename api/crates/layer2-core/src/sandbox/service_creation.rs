@@ -19,7 +19,6 @@ use super::store::{
 use super::{
     InitialServiceConnection, Sandbox, SandboxCredentialSource, SandboxCredentialState,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
-    SandboxWorkStep,
 };
 
 struct ResolvedProfile {
@@ -407,7 +406,7 @@ impl SandboxService {
                 revoke_debt: Vec::new(),
                 sign_in,
             },
-            work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone()),
+            work: SandboxWorkState::settled(now.clone()),
             limits: SandboxLimits {
                 max_workspaces: profile.revision.content.max_workspaces,
                 max_agents_per_workspace: profile.revision.content.max_agents_per_workspace,

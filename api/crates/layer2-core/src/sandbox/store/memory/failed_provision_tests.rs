@@ -54,9 +54,7 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
 
 fn pending_workspace(sandbox: &Sandbox) -> crate::sandbox::Workspace {
     use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-    use crate::sandbox::{
-        WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
-    };
+    use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
     crate::sandbox::Workspace {
         id: crate::WorkspaceId("wks_retained_pending".into()),
         sandbox_id: sandbox.id.clone(),
@@ -80,7 +78,7 @@ fn pending_workspace(sandbox: &Sandbox) -> crate::sandbox::Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,

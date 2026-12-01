@@ -223,7 +223,7 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
         if status == SandboxStatus::Paused {
             parent.status = SandboxStatus::Paused;
             parent.runtime = None;
-            parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+            parent.work = SandboxWorkState::settled(NOW.into());
             parent.lifecycle.checkpoints.latest = Some(checkpoint(1));
             parent.lifecycle.checkpoint_epoch_high_water = 1;
             store.create_sandbox(parent.clone()).await.unwrap();
@@ -236,9 +236,18 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
                 bound_at: NOW.into(),
             });
             parent.lifecycle.runtime_generation_high_water = 1;
+            retain_test_home(&mut parent);
             store.create_sandbox(parent.clone()).await.unwrap();
             let rev = parent.revision;
-            parent.begin_pause(NOW.into(), None).unwrap();
+            let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                parent.operation_lease(),
+                "removal-pause".into(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox,
+                "fixture".into(),
+                (layer2_core::seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
+            )
+            .unwrap();
+            parent.begin_pause(NOW.into(), None, lease).unwrap();
             store.save_sandbox(rev, parent.clone()).await.unwrap();
         }
 
@@ -282,7 +291,7 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let mut parent = sandbox("sbx_paused_cascade");
     parent.status = SandboxStatus::Paused;
-    parent.work.schedule(SandboxWorkStep::None, NOW.into());
+    parent.work.settle(NOW.into());
     parent.lifecycle.checkpoints.latest = Some(checkpoint(1));
     parent.lifecycle.checkpoint_epoch_high_water = 1;
     retain_test_home(&mut parent);
@@ -405,7 +414,7 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
     let mut paused = parent.clone();
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, at.clone());
+    paused.work = SandboxWorkState::settled(at.clone());
     paused.revision += 1;
     store
         .save_sandbox(parent.revision, paused.clone())

@@ -135,7 +135,6 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
     use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
     use crate::sandbox::{
         WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
-        WorkspaceWorkStep,
     };
     let mut held = snapshot();
     held.workspaces.push(Workspace {
@@ -161,7 +160,7 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -178,11 +177,9 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
                 workspace.status = WorkspaceStatus::Preparing;
                 workspace.ready_at = None;
                 workspace.resolved_commit = None;
-                workspace.work = WorkspaceWorkState::pending(NOW.into());
             }
             1 => {
                 workspace.status = WorkspaceStatus::Removing;
-                workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
             }
             2 => {
                 workspace.work.next_fence = 2;

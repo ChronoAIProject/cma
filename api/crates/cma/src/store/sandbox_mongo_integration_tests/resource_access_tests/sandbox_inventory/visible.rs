@@ -59,7 +59,7 @@ async fn visible_inventory_filters_org_and_shared_candidates_before_hidden_looka
             root.status = SandboxStatus::Retired;
             root.credential.delivered = false;
             root.credential.current = None;
-            root.work = SandboxWorkState::new(SandboxWorkStep::Purge, NOW.into());
+            root.work = SandboxWorkState::settled(NOW.into());
             root.retired_at = Some(NOW.into());
             root.purge_after = Some(NOW.into());
             root.revision += 1;

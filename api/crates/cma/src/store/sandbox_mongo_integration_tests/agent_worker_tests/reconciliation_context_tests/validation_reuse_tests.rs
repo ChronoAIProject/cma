@@ -7,10 +7,7 @@ fn worker(store: Arc<MongoSandboxStore>, registry: Arc<LiveAgentRegistry>) -> Ar
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: Arc::new(CodexAdapter::with_backend(
-                InMemoryHostedBackend::default(),
-                CodexSandboxSpec::default(),
-            )),
+            adapter: Arc::new(ReconnectAdapter::default()),
             skills: Arc::new(EmptyAgentSkillResolver),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
@@ -39,8 +36,8 @@ async fn fresh_bytes_preserve_mutation_errors_lookahead_and_consumed_accounting(
     let (client, name) = database("validation_reuse").await;
     let baseline = MongoSandboxStore::open(&client, &name).await.unwrap();
     let cached = baseline.clone().with_agent_connection_observations(true);
-    let first = idle_connection_fixture(&baseline, "row_a", AgentStatus::Ready).await;
-    let second = idle_connection_fixture(&baseline, "row_b", AgentStatus::Ready).await;
+    let first = retained_connection_agent(&baseline, "row_a", AgentStatus::Ready).await;
+    let second = retained_connection_agent(&baseline, "row_b", AgentStatus::Ready).await;
     let expected = page(&baseline, 1).await;
     crate::store::mongo_read_telemetry::isolated_test(async {
         let before = crate::store::mongo_read_telemetry::snapshot(AGENTS);
@@ -141,7 +138,7 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
             .unwrap()
             .with_agent_connection_observations(true),
     );
-    let agent = idle_connection_fixture(&store, "attachment", AgentStatus::Ready).await;
+    let agent = retained_connection_agent(&store, "attachment", AgentStatus::Ready).await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     let attachment = registry
@@ -149,7 +146,7 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
             agent.id.clone(),
             agent.conversation.conversation_id.clone().unwrap(),
             agent.conversation.runtime_generation.unwrap(),
-            agent.work.next_fence - 1,
+            agent.operation_fence(),
             RuntimeCapabilities::new([RuntimeCapability::Conversation]),
             ConversationInputSender::spawn(1, |_| async { Ok(()) }),
             receiver,
@@ -193,7 +190,7 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
         (1, 2),
         "attachment loss is checked on the identical cached observation"
     );
-    let raced = idle_connection_fixture(&store, "second_replica", AgentStatus::Ready).await;
+    let raced = retained_connection_agent(&store, "second_replica", AgentStatus::Ready).await;
     let other = Arc::new(
         MongoSandboxStore::open(&client, &name)
             .await
@@ -212,11 +209,9 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
         "each replica still uses the durable CAS"
     );
     let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(current.revision, agent.revision + 1);
-    assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(current, agent);
     let recovered = store.get_agent(&raced.id).await.unwrap().unwrap();
-    assert_eq!(recovered.revision, raced.revision + 1);
-    assert_eq!(recovered.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(recovered, raced);
     assert_eq!(
         counts(&other).0,
         2,

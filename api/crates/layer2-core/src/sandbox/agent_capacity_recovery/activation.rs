@@ -69,7 +69,7 @@ impl RecoveryActivation {
             || s.lifecycle.failed_provision.is_some()
             || w.status != WorkspaceStatus::Ready
             || w.removed_at.is_some()
-            || !w.work.is_settled()
+            || !w.work_is_settled()
             || context.worktree.status != WorktreeStatus::Ready
             || a.validate_prerequisites(context.worktree).is_err()
             || context.worktree.validate_prerequisites(w).is_err()

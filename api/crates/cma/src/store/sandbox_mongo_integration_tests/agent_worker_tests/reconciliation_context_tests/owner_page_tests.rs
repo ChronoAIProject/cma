@@ -9,9 +9,9 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
     let control = Client::with_uri_str(&uri).await.unwrap();
     crate::store::schema::floor_indexes::prepare_test_database(&control.database(&name)).await;
     let fixture = MongoSandboxStore::open(&control, &name).await.unwrap();
-    let first = idle_connection_fixture(&fixture, "001_foreign", AgentStatus::Ready).await;
+    let first = retained_connection_agent(&fixture, "001_foreign", AgentStatus::Ready).await;
     paused_rows(&fixture, 32).await;
-    let tail = idle_connection_fixture(&fixture, "900_tail", AgentStatus::Ready).await;
+    let tail = retained_connection_agent(&fixture, "900_tail", AgentStatus::Ready).await;
     let (_, left) = manager(&fixture, "left").await;
     let foreign = left.acquire(&first.id).await.unwrap().unwrap();
     left.begin_drain().await;
@@ -21,11 +21,12 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
     let client = Client::with_options(options).unwrap();
     let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (store, right) = manager(&reader, "right").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
     let worker = configured_worker(
         store.clone(),
-        Arc::new(LiveAgentRegistry::default()),
+        registry.clone(),
         AgentWorkerConfig::new("reconcile-owner-page", "reconcile-owner-page")
-            .with_ownership(Some(right))
+            .with_ownership(Some(right.clone()))
             .with_skip_ineligible_reconciliation(true)
             .with_defer_foreign_reconciliation(true),
     );
@@ -68,16 +69,11 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
     }
 
     let saved = fixture.get_agent(&tail.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, tail.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
-    let owner = control
-        .database(&name)
-        .collection::<Document>(crate::store::agent_ownership::OWNERS)
-        .find_one(doc! {"_id": tail.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(owner.get_i64("effect_revision").unwrap(), 1);
+    assert_eq!(saved, tail);
+    let owner = right.store.owner(&tail.id).await.unwrap().unwrap();
+    assert_eq!(owner.token.instance_id, scope.member_instance_id);
+    assert!(records_under(&registry, &tail, &owner.token));
+    assert_recording(&registry, &tail);
     assert_eq!(fixture.get_agent(&first.id).await.unwrap(), Some(first));
     left.handoff(&foreign, async { Ok(()) }).await.unwrap();
     control.database(&name).drop().await.unwrap();

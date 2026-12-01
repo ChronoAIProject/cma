@@ -1,9 +1,10 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::{ActiveOpLease, OpExecPhase};
 use super::{
-    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxLifecycleOperation, SandboxModelError,
-    SandboxStatus, SandboxWorkStep, TypedFailure,
+    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxReviveCause,
+    SandboxStatus, TypedFailure,
 };
 use crate::seconds_from_rfc3339;
 
@@ -57,6 +58,33 @@ impl SandboxRuntimeUpdateState {
 }
 
 impl Sandbox {
+    /// Admit the same-image Revive and remember the exact requested image for
+    /// a separate UpdateSandboxImage operation after the Sandbox is Active.
+    pub fn begin_revive_with_followup_update(
+        &mut self,
+        target: String,
+        at: String,
+        lease: ActiveOpLease,
+    ) -> Result<(), SandboxModelError> {
+        if !self.supports_retained_runtime_update()
+            || self.requires_retained_runtime_transition()
+            || self.pending_followup_update().is_some()
+            || self
+                .retained_runtime_binding()
+                .is_none_or(|runtime| runtime.runtime_version == target)
+        {
+            return Err(SandboxModelError::invalid_value(
+                "sandbox.pending_followup_update",
+            ));
+        }
+        let mut next = self.clone();
+        next.begin_revive(SandboxReviveCause::ExplicitRequest, at, lease)?;
+        next.hydrate_pending_followup_update(Some(target))?;
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
         self.runtime
             .as_ref()
@@ -91,17 +119,12 @@ impl Sandbox {
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        match self.lifecycle.operation.as_ref()? {
-            SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            } => Some(target_runtime_version),
-            SandboxLifecycleOperation::Revive { .. } => self
-                .runtime_update_request()
-                .filter(|request| request.started_at.is_some() && request.completed_at.is_none())
-                .map(|request| request.target_version.as_str()),
-            _ => None,
+        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
+            return None;
         }
+        self.runtime_update_request()
+            .filter(|request| request.started_at.is_some() && request.completed_at.is_none())
+            .map(|request| request.target_version.as_str())
     }
 
     /// Queueing does not stop a turn or alter runtime authority.
@@ -131,22 +154,9 @@ impl Sandbox {
             }
             // Retained scoped clearance authorizes the original attempt only.
             // An ordinary explicit retry cannot renew that activity admission.
-            if self.lifecycle.runtime_migration_admission.is_some()
-                || self.work.lease.is_some()
-                || self.admitted_runtime_update_target() != Some(target.as_str())
-            {
-                return Err(invalid());
-            }
-            self.lifecycle
-                .runtime_update
-                .as_mut()
-                .and_then(|s| s.request.as_mut())
-                .ok_or_else(invalid)?
-                .failure = None;
-            self.work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
-            self.touch_runtime_update(at)?;
-            return Ok(true);
+            // Once rollback is required the store owns its continuation under
+            // the original lease. An owner replay cannot renew that authority.
+            return Err(invalid());
         }
         if self
             .retained_runtime_binding()
@@ -258,33 +268,34 @@ impl Sandbox {
         self.validate()
     }
 
-    /// A failed update retains its precise phase and storage authority for retry.
+    /// Record failure under the exact admitted update without moving its deadline.
     pub fn park_failed_runtime_update(
         &mut self,
         failure: TypedFailure,
-        holder: &str,
-        fence: u64,
+        lease: &ActiveOpLease,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.admitted_runtime_update_target().is_none() {
+        if self.admitted_runtime_update_target().is_none()
+            || self.in_flight_operation() != Some(lease)
+            || lease.phase != OpExecPhase::Executing
+            || crate::seconds_from_rfc3339(&at).is_none()
+        {
             return Err(invalid());
         }
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::None,
-            at.clone(),
-            at,
-            |next| {
-                next.lifecycle
-                    .runtime_update
-                    .as_mut()
-                    .and_then(|s| s.request.as_mut())
-                    .ok_or_else(invalid)?
-                    .failure = Some(failure);
-                Ok(())
-            },
-        )
+        let mut next = self.clone();
+        let mut rollback = lease.clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        next.hydrate_operation_lease(Some(rollback));
+        next.work.reset_schedule(at.clone());
+        next.lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .ok_or_else(invalid)?
+            .failure = Some(failure);
+        next.touch_runtime_update(at)?;
+        *self = next;
+        Ok(())
     }
 }
 
@@ -312,15 +323,19 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
         // and cleanup finish, that historical sequence cannot be dispatched.
         // Keep every real queue, operation, lease and cleanup fence below.
         let deleted = agent.status == AgentStatus::Deleted;
-        (!agent.status.is_live()
-            || matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused))
-            && (!deleted
-                || (agent
-                    .deleted_at
-                    .as_deref()
-                    .and_then(seconds_from_rfc3339)
-                    .is_some()
-                    && agent.work.cleanup_debt.is_empty()))
+        matches!(
+            agent.status,
+            AgentStatus::Ready
+                | AgentStatus::Paused
+                | AgentStatus::Stopped
+                | AgentStatus::Failed
+                | AgentStatus::Deleted
+        ) && (!deleted
+            || (agent
+                .deleted_at
+                .as_deref()
+                .and_then(seconds_from_rfc3339)
+                .is_some()))
             && (deleted || agent.conversation.active_turn.is_none())
             && agent
                 .conversation
@@ -328,7 +343,7 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
                 .as_ref()
                 .is_none_or(|op| !op.blocks_dispatch())
             && agent.conversation.queued_messages.is_empty()
-            && !agent.work.step.is_pending()
+            && agent.work.is_settled()
             && agent.work.lease.is_none()
             && agent.requested_stop_reason.is_none()
     })

@@ -88,9 +88,7 @@ fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publicat
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     };
     validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
     let mut forged = mutation;
