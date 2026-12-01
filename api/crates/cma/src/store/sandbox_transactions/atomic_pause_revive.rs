@@ -6,6 +6,7 @@ use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
+    SandboxStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxReviveCause, SandboxWorkStep};
@@ -40,11 +41,16 @@ impl MongoSandboxStore {
             .map_err(ApplyError::Driver)?
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
         let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let status = row
+            .get("status")
+            .cloned()
+            .ok_or_else(|| corrupt("Sandbox status is absent".into()))?;
+        let status = bson::deserialize_from_bson::<SandboxStatus>(status).ok();
         if current != *expected
-            || admit(
-                AdmissionState::new(current.status),
-                AdmissionRequest::Revive,
-            ) != AdmissionDecision::Admit
+            || status.is_none_or(|status| {
+                admit(AdmissionState::new(status), AdmissionRequest::Revive)
+                    != AdmissionDecision::Admit
+            })
             || row
                 .get("pending_followup_update")
                 .is_some_and(|value| value != &Bson::Null)
