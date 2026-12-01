@@ -27,11 +27,14 @@ fn scoped_hold_keeps_numbered_authority_and_reuses_only_the_exact_tail() {
                 detail: AGENT_RUNTIME_LEDGER_HOLD_DETAIL.into(),
             }
         };
-        let tail = marker(
-            &current,
-            AgentPreparationStage::OpenConversation,
-            &failure.class,
-        );
+        let tail = AgentLogEntry {
+            agent_id: current.id.clone(),
+            seq: current.conversation.last_seq,
+            appended_at: NOW.into(),
+            kind: AgentLogKind::LifecycleCapacityExhausted {
+                failure: failure.clone(),
+            },
+        };
         let retry = AgentWorkMutation::plan_scoped_capacity_retry(
             &current,
             lease,
@@ -102,11 +105,12 @@ fn scoped_hold_keeps_numbered_authority_and_reuses_only_the_exact_tail() {
 
 #[test]
 fn changing_hold_class_or_startup_stage_requires_a_fresh_tail_observation() {
-    let (current, _) = claimed_operation(
+    let (mut current, _) = claimed_operation(
         MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
     );
+    current.conversation.last_seq = 10_000;
     let lease = current.operation_lease().unwrap();
     let startup = marker(
         &current,
