@@ -215,6 +215,26 @@ def signature(node):
     return hashlib.sha256(compact(node).encode()).hexdigest()
 
 
+def registered_name_discovery(node):
+    call = node.parent
+    if (compact(node) != "std::env::vars_os" or call is None
+            or call.type != "call_expression" or compact(call) != "std::env::vars_os()"):
+        return False
+    invocation = call.parent.parent
+    if (invocation is None or invocation.type != "call_expression"
+            or compact(invocation) != "prefixed_names(std::env::vars_os(),prefix)"):
+        return False
+    function = call.parent
+    while function is not None and function.type != "function_item":
+        function = function.parent
+    if function is None or compact(function.child_by_field_name("name")) != "names_with_prefix":
+        return False
+    implementation = function.parent.parent
+    return (implementation is not None and implementation.type == "impl_item"
+            and implementation.child_by_field_name("trait") is None
+            and compact(implementation.child_by_field_name("type")) == "ProcessEnv")
+
+
 def read_sites(path, source, *, tree=None, external_test=False):
     tree = tree if tree is not None else parse(source, RUST)
     entries = Counter()
@@ -227,6 +247,8 @@ def read_sites(path, source, *, tree=None, external_test=False):
             attribute = node.parent
             if attribute is not None and compact(attribute) in {"std::env::var(name)", "std::env::var_os(name)"}:
                 continue
+        if path == ADAPTER and registered_name_discovery(node):
+            continue
         if node.parent and node.parent.type in {"scoped_identifier", "scoped_use_list"}:
             continue
         context = phase(node, kind, path)

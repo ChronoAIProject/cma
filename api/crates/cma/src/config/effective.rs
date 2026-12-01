@@ -236,11 +236,13 @@ where
 }
 
 pub(crate) fn parse(log_filter: Origin) -> Result<(StartupConfig, Recorder), String> {
-    parse_with_names(
-        ProcessEnv::unicode(),
-        super::feature_switches::env_names(),
-        log_filter,
-    )
+    let mut input = CapturedInput::new(ProcessEnv::unicode());
+    let names = ProcessEnv::names_with_prefix(
+        &NUMBERED_FEATURE_BUNDLES,
+        super::feature_switches::PART_PREFIX,
+        &mut input.registration,
+    );
+    parse_with_names(input, names, log_filter)
 }
 
 #[cfg(test)]
@@ -248,15 +250,15 @@ fn parse_from(
     lookup: RegisteredLookup<impl FnMut(&str) -> Result<String, VarError>>,
     log_filter: Origin,
 ) -> Result<(StartupConfig, Recorder), String> {
-    parse_with_names(lookup, [], log_filter)
+    parse_with_names(CapturedInput::new(lookup), [], log_filter)
 }
 
 fn parse_with_names(
-    lookup: RegisteredLookup<impl FnMut(&str) -> Result<String, VarError>>,
+    input: CapturedInput<impl FnMut(&str) -> Result<String, VarError>>,
     names: impl IntoIterator<Item = String>,
     log_filter: Origin,
 ) -> Result<(StartupConfig, Recorder), String> {
-    let input = RefCell::new(CapturedInput::new(lookup));
+    let input = RefCell::new(input);
     let config = StartupConfig::parse(
         |name| input.borrow_mut().read(name),
         names,

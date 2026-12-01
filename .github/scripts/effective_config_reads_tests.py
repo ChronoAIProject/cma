@@ -47,6 +47,21 @@ class GateTests(unittest.TestCase):
         self.assertTrue(old)
         self.assertFalse(new)
 
+    def test_only_registered_adapter_can_discover_environment_keys(self):
+        adapter = b"""impl ProcessEnv {
+            fn names_with_prefix(prefix: &str) { prefixed_names(std::env::vars_os(), prefix); }
+        }"""
+        self.assertFalse(gate.read_sites(gate.ADAPTER, adapter))
+        self.assertTrue(gate.read_sites(PROBE, adapter))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(b"ProcessEnv", b"Other")))
+        self.assertTrue(gate.read_sites(
+            gate.ADAPTER, adapter.replace(b"names_with_prefix", b"unregistered"),
+        ))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(
+            b"std::env::vars_os()", b"{ let read = std::env::vars_os; read() }",
+        )))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(b"prefixed_names", b"collect")))
+
     def test_test_attributes_do_not_bless_neighboring_runtime_reads(self):
         cases = gate.read_sites(PROBE, b"""
         #[cfg(test)]

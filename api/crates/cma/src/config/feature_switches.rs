@@ -179,10 +179,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_WORK_RETRY_POLICY_ENABLED",
 ];
 
-pub(super) fn env_names() -> impl Iterator<Item = String> {
-    std::env::vars_os().filter_map(|(name, _)| name.into_string().ok())
-}
-
 /// Parse the original bundle and the numbered parts in ascending order. A
 /// standalone setting can override the original bundle. Numbered entries
 /// require one source per switch.
