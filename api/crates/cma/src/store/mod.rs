@@ -26,7 +26,7 @@ mod agent_control_receipt;
 mod agent_control_store;
 mod agent_control_transaction;
 mod agent_conversation_store;
-mod agent_failure_pacing;
+pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
 mod cancel_output_revisions;
