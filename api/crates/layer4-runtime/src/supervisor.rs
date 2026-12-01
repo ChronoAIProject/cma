@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
-use layer3_adapter::{AgentLaunch, AgentSlot, InstallRequest};
+use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
@@ -179,57 +179,6 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
-        if let RequestFrame::WorkspaceRemovalSupport(request) = request {
-            return match self.workspace_removal_support(request).await {
-                Ok(support) => ResponseFrame::WorkspaceRemovalSupport(support),
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::ReconcileWorkspaceRemoval(request) = request {
-            return match self.reconcile_workspace_removal(request).await {
-                Ok(observation) => ResponseFrame::ReconcileWorkspaceRemoval(observation),
-                Err(error) => error.response(operation),
-            };
-        }
-        if matches!(
-            request,
-            RequestFrame::PrepareWorkspace(_)
-                | RequestFrame::WorkspaceSetup(_)
-                | RequestFrame::RemoveWorkspace(_)
-        ) {
-            // Keep recovery, the idle check and the detached mutation in one
-            // critical section so an Agent cannot open between them.
-            let operation_guard = Arc::clone(&self.operation_gate).lock_owned().await;
-            if let Err(error) = self.mutations.require_serving().await {
-                return error.response(operation);
-            }
-            if let Err(error) = self.recover_journals_locked().await {
-                return error.response(operation);
-            }
-            if let Err(error) = self.authorize_preparation(&request).await {
-                return error.response(operation);
-            }
-            let removal_writer = match self.removal_writer_guard() {
-                Ok(guard) => guard,
-                Err(error) => return error.response(operation),
-            };
-            if let RequestFrame::RemoveWorkspace(reference) = &request {
-                if let Err(error) = self.ensure_workspace_idle(&reference.name).await {
-                    return error.response(operation);
-                }
-            }
-            return match crate::workspace_runtime::dispatch(
-                self.config.clone(),
-                operation_guard,
-                removal_writer,
-                request,
-            )
-            .await
-            {
-                Ok(response) => response,
-                Err(error) => error.response(operation),
-            };
-        }
         let _operation = self.operation_gate.lock().await;
         if let Err(error) = self.mutations.require_serving().await {
             return error.response(operation);
@@ -244,15 +193,6 @@ impl Supervisor {
             Ok(response) => response,
             Err(error) => error.response(operation),
         }
-    }
-
-    async fn install(&self, request: InstallRequest) -> Result<ResponseFrame> {
-        let phase = *self.phase.read().await;
-        let receipt = crate::install::run(&self.config, &request).await?;
-        if phase == Phase::Provisioned {
-            *self.phase.write().await = Phase::Installed;
-        }
-        Ok(ResponseFrame::Install(receipt))
     }
 
     async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {

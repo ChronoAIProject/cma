@@ -7,10 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    ConversationSnapshot, CredentialFrame, InstallReceipt, InstallRequest, ResourceReading,
-    SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt,
-    WorktreeRequest,
+    ConversationSnapshot, CredentialFrame, ResourceReading, SetupReceipt, WorkspaceReceipt,
+    WorkspaceRemoveReceipt, WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest,
+    WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
 };
 
 /// Opt in to the additive Agent resource capability in RuntimeStatus responses.
@@ -169,7 +168,6 @@ pub enum WireOperation {
     ToolProxyStatus,
     WorkspaceRemovalSupport,
     ReconcileWorkspaceRemoval,
-    Install,
     PrepareWorkspace,
     WorkspaceSetup,
     RemoveWorkspace,
@@ -213,7 +211,6 @@ pub enum RequestFrame {
     ToolProxyStatus(crate::ToolProxyRequest),
     WorkspaceRemovalSupport(crate::RuntimeStatusRequest),
     ReconcileWorkspaceRemoval(crate::WorkspaceRemovalRequest),
-    Install(InstallRequest),
     PrepareWorkspace(WorkspaceRequest),
     WorkspaceSetup(WorkspaceSetupRequest),
     RemoveWorkspace(WorkspaceRemoveRequest),
@@ -251,7 +248,6 @@ impl RequestFrame {
             Self::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
             Self::WorkspaceRemovalSupport(_) => WireOperation::WorkspaceRemovalSupport,
             Self::ReconcileWorkspaceRemoval(_) => WireOperation::ReconcileWorkspaceRemoval,
-            Self::Install(_) => WireOperation::Install,
             Self::PrepareWorkspace(_) => WireOperation::PrepareWorkspace,
             Self::WorkspaceSetup(_) => WireOperation::WorkspaceSetup,
             Self::RemoveWorkspace(_) => WireOperation::RemoveWorkspace,
@@ -287,7 +283,6 @@ pub enum ResponseFrame {
     ToolProxyStatus(crate::ToolProxyStatus),
     WorkspaceRemovalSupport(crate::WorkspaceRemovalSupport),
     ReconcileWorkspaceRemoval(crate::WorkspaceRemovalObservation),
-    Install(InstallReceipt),
     PrepareWorkspace(WorkspaceReceipt),
     WorkspaceSetup(SetupReceipt),
     RemoveWorkspace(WorkspaceRemoveReceipt),
