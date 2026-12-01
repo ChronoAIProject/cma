@@ -4,20 +4,28 @@ use std::{
 };
 
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+#[cfg(test)]
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{
-    AgentStartupReady, AgentWorkMutation, SandboxStoreError, MAX_AGENT_CLEANUP_DEBT,
-};
-use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentWorkStep, ResolvedAgentSkill, Sandbox};
-use layer2_core::{rfc3339_at, AgentId, SubjectId, WorkspaceId, WorktreeId};
+use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+#[cfg(test)]
+use layer2_core::sandbox::store::{AgentWorkMutation, MAX_AGENT_CLEANUP_DEBT};
+use layer2_core::sandbox::{Agent, AgentWorkStep};
+#[cfg(test)]
+use layer2_core::sandbox::{AgentCleanupDebt, ResolvedAgentSkill, Sandbox};
+use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
     OpenAgentCompleteRequest, OpenAgentCompleteResponse, PurgeAgentSlotRequest,
     PurgeAgentSlotResponse, WorktreeTarget,
 };
 
-use super::{claimed_fence, lifecycle_failure::ScopedTimeout, RequestEvidence};
-use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep};
+#[cfg(test)]
+use super::claimed_fence;
+use super::{lifecycle_failure::ScopedTimeout, RequestEvidence};
+#[cfg(test)]
+use crate::sandbox::agent_worker::AgentWorker;
+use crate::sandbox::agent_worker::ConnectionSweep;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     PhaseBError, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
@@ -350,6 +358,7 @@ impl AgentOperationClaim {
     }
 }
 
+#[cfg(test)]
 impl AgentWorker {
     pub(in crate::sandbox::agent_worker) async fn prepare_side_effect(
         &self,

@@ -2,14 +2,17 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::{AgentWorkPublicationParents, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery, SandboxStatus, WorkspaceStatus,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery};
+#[cfg(test)]
+use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
 
 use super::attempt::scoped_store_unavailable;
 use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
+#[cfg(test)]
 use super::startup_support::{live_target, registry_failure};
-use super::support::{claimed_fence, AgentContext, WorkerFailure};
+use super::support::claimed_fence;
+#[cfg(test)]
+use super::support::{AgentContext, WorkerFailure};
 use super::{AgentWorker, ConnectionSweep};
 
 const MAX_PUBLICATION_RETRIES: usize = 8;
@@ -54,6 +57,7 @@ impl AgentWorker {
             .await
     }
 
+    #[cfg(test)]
     pub(super) async fn publish_connection(
         &self,
         agent: Agent,
@@ -121,6 +125,7 @@ impl AgentWorker {
         .await
     }
 
+    #[cfg(test)]
     pub(super) async fn connection_context(
         &self,
         agent: &Agent,
