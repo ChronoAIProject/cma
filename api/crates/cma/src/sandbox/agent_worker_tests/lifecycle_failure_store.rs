@@ -1,6 +1,7 @@
 //! A real in-memory lifecycle store with failures at selected I/O boundaries.
 use super::*;
-use layer2_core::agent_ownership::Authority;
+use layer2_core::agent_ownership::{Authority, DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
 
@@ -42,6 +43,14 @@ impl Store {
         }
         Ok(())
     }
+    async fn cancel_after_claim(&self) {
+        let cancel = self.cancel_claim.lock().unwrap().take();
+        if let Some(authority) = cancel {
+            authority.revoke();
+            std::future::pending::<()>().await;
+        }
+    }
+
     fn observe(&self, method: &'static str) -> Result<usize, SandboxStoreError> {
         let mut calls = self.calls.lock().unwrap();
         let count = calls.entry(method).or_default();
@@ -200,6 +209,65 @@ impl AgentLogStore for Store {
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for Store {
+    async fn due_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        after: Option<&ScopedCursor<(String, AgentId)>>,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<DuePage<AgentId, (String, AgentId)>, SandboxStoreError> {
+        self.observe_read("due_agent_work").await?;
+        self.inner.due_in(scope, now, after, limit, filter).await
+    }
+
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        self.observe("claim_agent_work")?;
+        let claim = self
+            .inner
+            .claim_in(scope, candidate, now, retry_revision)
+            .await?;
+        if claim.is_some() {
+            self.cancel_after_claim().await;
+        }
+        Ok(claim)
+    }
+
+    async fn startup_custody(
+        &self,
+        claim: &AgentStartupClaim,
+        renew: Option<&ActiveOpLease>,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        self.observe_read("startup_custody").await?;
+        self.inner.startup_custody(claim, renew).await
+    }
+
+    async fn startup_recovery_custody(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        self.observe_read("startup_recovery_custody").await?;
+        self.inner.startup_recovery_custody(claim).await
+    }
+
+    async fn publish_startup_ready(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &AgentStartupReady,
+        appended_at: &str,
+    ) -> Result<AgentStartupPublication, SandboxStoreError> {
+        self.observe("commit_agent_work")?;
+        self.inner
+            .publish_startup_ready(claim, proof, appended_at)
+            .await
+    }
+
     async fn live_agent_connections(
         &self,
         page: &PageRequest,
@@ -242,11 +310,7 @@ impl AgentWorkerStore for Store {
             .inner
             .claim_agent_work(id, holder, now, lease_expires_at)
             .await;
-        let cancel = self.cancel_claim.lock().unwrap().take();
-        if let Some(authority) = cancel {
-            authority.revoke();
-            std::future::pending::<()>().await;
-        }
+        self.cancel_after_claim().await;
         result
     }
     async fn commit_agent_work(
