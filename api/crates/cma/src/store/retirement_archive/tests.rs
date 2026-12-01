@@ -4,6 +4,7 @@ use crate::retirement_archive::{
     tests::{qualify, request, Custody, Temp},
     verify,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, SandboxHome};
 use layer3_adapter::{permanent_custody::PermanentCustody, HomeVolumePolicy, HomeVolumeReceipt};
@@ -67,7 +68,20 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     request.home_identity = home.attachment().unwrap().identity().unwrap();
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.validate().unwrap();
-    let source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
+    let mut source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        request.operation_id.clone(),
+        MajorOpKind::RetireSandbox,
+        "fixture-manager".into(),
+        1_000,
+    )
+    .unwrap();
+    source.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    source.insert("owner_slot_released", true);
     let event = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: sandbox.id,
         seq: 1,
