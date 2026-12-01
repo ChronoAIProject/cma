@@ -1,5 +1,5 @@
 use super::{BindingState, BindingWork, ProviderBinding};
-use crate::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxWorkStep};
+use crate::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use crate::CoreError;
 
 impl ProviderBinding {
@@ -37,9 +37,6 @@ impl ProviderBinding {
                 sandbox.status,
                 SandboxStatus::Active | SandboxStatus::Paused
             )
-            || sandbox.work.step != SandboxWorkStep::None
-            || sandbox.work.lease.is_some()
-            || sandbox.lifecycle.operation.is_some()
             || sandbox.lifecycle.background_checkpoint.is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || sandbox.credential.pending.is_some()

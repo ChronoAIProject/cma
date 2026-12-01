@@ -2,20 +2,22 @@ use super::*;
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+const CLEANUP_CASES: [(AgentWorkStep, MajorOpKind); 4] = [
+    (AgentWorkStep::CloseProcess, MajorOpKind::StopAgent),
+    (AgentWorkStep::EnsureProcessClosed, MajorOpKind::DeleteAgent),
+    (AgentWorkStep::RemoveHome, MajorOpKind::DeleteAgent),
+    (AgentWorkStep::RemoveWorktree, MajorOpKind::DeleteAgent),
+];
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn repeated_failure_scan_baseline() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+    for (step, operation) in CLEANUP_CASES {
         for conflict in [false, true] {
             let mut f = Fixture::new(1_000).await;
             position(&mut f, step).await;
             let initial_head = f.agent.conversation.last_seq;
-            let caller = ScanCaller::WorkerPublication(step);
+            let caller = ScanCaller::WorkerPublication(operation);
             f.store = f.store.with_bounded_close_retries(false);
             let admin =
                 Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())

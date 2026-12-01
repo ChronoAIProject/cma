@@ -3,17 +3,17 @@ use super::*;
 pub(super) async fn agent(harness: &Harness<MongoSandboxStore>, id: &AgentId) -> String {
     read(async {
         Ok(harness.store.get_agent(id).await?.map(|agent| {
-            let lease = agent
-                .work
-                .lease
-                .as_ref()
-                .map(|lease| lease.expires_at.as_str());
+            let lease = agent.operation_lease();
             format!(
-                "status={:?} step={:?} attempts={} {}",
+                "status={:?} operation={:?} attempts={} {}",
                 agent.status,
-                agent.work.step,
+                lease.map(|lease| (lease.op_kind, lease.phase)),
                 agent.work.attempts,
-                timing(&agent.work.ready_at, lease, SystemTime::now())
+                timing(
+                    &agent.work.ready_at,
+                    lease.map(|lease| lease.lease_until_ms),
+                    SystemTime::now()
+                )
             )
         }))
     })
@@ -23,17 +23,17 @@ pub(super) async fn agent(harness: &Harness<MongoSandboxStore>, id: &AgentId) ->
 pub(super) async fn sandbox(harness: &Harness<MongoSandboxStore>, id: &SandboxId) -> String {
     read(async {
         Ok(harness.store.get_sandbox(id).await?.map(|sandbox| {
-            let lease = sandbox
-                .work
-                .lease
-                .as_ref()
-                .map(|lease| lease.expires_at.as_str());
+            let lease = sandbox.operation_lease();
             format!(
-                "status={:?} step={:?} attempts={} {}",
+                "status={:?} operation={:?} attempts={} {}",
                 sandbox.status,
-                sandbox.work.step,
+                lease.map(|lease| (lease.op_kind, lease.phase)),
                 sandbox.work.attempts,
-                timing(&sandbox.work.ready_at, lease, SystemTime::now())
+                timing(
+                    &sandbox.work.ready_at,
+                    lease.map(|lease| lease.lease_until_ms),
+                    SystemTime::now()
+                )
             )
         }))
     })
@@ -51,17 +51,22 @@ pub(super) async fn read(
     }
 }
 
-fn timing(ready: &str, lease: Option<&str>, now: SystemTime) -> String {
-    let relative = |stamp: &str| {
-        let seconds = layer2_core::seconds_from_rfc3339(stamp)?;
-        let now_ms = now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as i128;
-        Some(i128::from(seconds) * 1000 - now_ms)
-    };
+fn timing(ready: &str, lease: Option<i64>, now: SystemTime) -> String {
+    let now_ms = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .map(|age| age.as_millis() as i128);
+    let due_in_ms = layer2_core::seconds_from_rfc3339(ready)
+        .zip(now_ms)
+        .map(|(seconds, now_ms)| i128::from(seconds) * 1000 - now_ms);
+    let lease_in_ms = lease
+        .zip(now_ms)
+        .map(|(expiry, now_ms)| i128::from(expiry) - now_ms);
     format!(
         "due_in_ms={:?} lease_present={} lease_in_ms={:?}",
-        relative(ready),
+        due_in_ms,
         lease.is_some(),
-        lease.and_then(relative)
+        lease_in_ms
     )
 }
 
