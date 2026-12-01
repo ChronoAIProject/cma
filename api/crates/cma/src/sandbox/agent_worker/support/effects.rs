@@ -17,11 +17,12 @@ use layer2_core::sandbox::{Agent, AgentWorkStep};
 #[cfg(test)]
 use layer2_core::sandbox::{AgentCleanupDebt, ResolvedAgentSkill, Sandbox};
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
+use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
-    OpenAgentCompleteRequest, OpenAgentCompleteResponse, PreparedAgentResources, WorktreeTarget,
+    MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+    PreparedAgentResources, WorktreeTarget,
 };
-use layer3_adapter::{AdapterError, RuntimeHandle};
+use layer3_adapter::{AdapterError, AgentHomeRequest, AgentSkill, RuntimeHandle};
 
 #[cfg(test)]
 use super::claimed_fence;
@@ -45,8 +46,8 @@ pub(crate) struct AgentOperationClaim {
 
 pub(crate) struct AgentOpenPlan {
     pub(crate) provenance: MutationProvenance,
-    pub(crate) resources: AgentResourcePlan,
-    pub(crate) launch: AgentProcessPlan,
+    pub(crate) config: CodexConfig,
+    pub(crate) skills: Vec<AgentSkill>,
 }
 
 pub(crate) struct AgentPurgePlan {
@@ -402,28 +403,36 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Superseded);
         }
         let expected = self.expected_open_resources().ok_or(PhaseBError::Fatal)?;
-        if !self.matches_provenance(&plan.provenance, *authority_fence)
-            || plan.resources.agent_id.as_str() != slot
-            || plan.resources.worktree != self.worktree
-            || plan.resources.base != expected.base_commit
-        {
+        if !self.matches_provenance(&plan.provenance, *authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
-        let request = OpenAgentCompleteRequest::new_v4(
-            *authority_fence,
-            OpenAgentCompletePayload {
-                rt_op_id: key.as_str().to_owned(),
-                resources: plan.resources,
-                launch: plan.launch,
-            },
-            plan.provenance,
-        );
-        let runtime = self.inspect_claimed_runtime(worker).await?;
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let options = crate::sandbox::runtime_mapping::runtime_options(
+            &startup.agent,
+            &startup.sandbox,
+            &startup.worktree,
+        );
+        let home = AgentHomeRequest::new(
+            key.as_str(),
+            options,
+            &startup.agent.profile.content.system_prompt,
+            plan.skills,
+        );
+        let payload = render_open_agent_plan(
+            &home,
+            self.worktree.clone(),
+            expected.base_commit.clone(),
+            &plan.config,
+        )?;
+        if payload.resources.agent_id.as_str() != slot {
+            return Err(PhaseBError::Fatal.into());
+        }
+        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, plan.provenance);
+        let runtime = self.inspect_claimed_runtime(worker).await?;
         let custody = worker
             .dependencies
             .store
