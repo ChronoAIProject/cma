@@ -88,7 +88,7 @@ for (const width of [390, 1600]) {
         );
         await expect(alert).toHaveCount(0);
         await comments.click();
-        await expect(page.getByRole('complementary', { name: 'Document comments' })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Document comments' })).toBeVisible();
         expect(fixture.writes).toEqual([]);
       });
 
