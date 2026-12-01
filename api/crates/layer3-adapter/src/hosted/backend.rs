@@ -1,3 +1,4 @@
+use super::adapter::hosted_backend;
 use super::{HostedMutation, HostedMutationReceipt, RuntimeRecoveryCommand};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4;
@@ -6,30 +7,6 @@ use crate::{ConversationChannel, ConversationUpdate, Result, RuntimeHandle, Runt
 use tokio::sync::mpsc;
 mod agent_runtime;
 pub use agent_runtime::{HostedAgentOpenSettings, HostedAgentRuntime};
-macro_rules! hosted_backend {
-    ($($method:ident($request:ident) -> $response:ident as $variant:ident;)* {
-        $($methods:tt)*
-    }) => {
-        /// Provider lifecycle and supervisor transport used by a hosted adapter.
-        #[async_trait::async_trait]
-        pub trait HostedBackend: Send + Sync {
-            $(
-                async fn $method(
-                    &self,
-                    handle: &RuntimeHandle,
-                    request: &v4::$request,
-                ) -> Result<v4::$response> {
-                    match self.exchange_mutation(handle, &HostedMutation::$variant(request.clone())).await? {
-                        HostedMutationReceipt::$variant(receipt) => Ok(receipt),
-                        _ => Err(crate::AdapterError::unexpected_reply(stringify!($variant))),
-                    }
-                }
-            )*
-            $($methods)*
-        }
-    };
-}
-
 hosted_backend! {
     bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
     initialize_workspace(InitializeWorkspaceRequest) -> InitializeWorkspaceResponse as InitializeWorkspace;

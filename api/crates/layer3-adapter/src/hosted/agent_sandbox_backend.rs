@@ -38,8 +38,7 @@ mod status;
 use context::observation;
 pub use context::NativeStatusInspection;
 
-#[async_trait::async_trait]
-impl HostedBackend for AgentSandboxBackend {
+super::adapter::native_hosted_backend! {
     fn stale_turn_producer(
         &self,
         _: &RuntimeHandle,
@@ -226,12 +225,7 @@ impl HostedBackend for AgentSandboxBackend {
         next: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.client.resume(handle, previous, next).await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn resume_with_home(
         &self,
@@ -243,12 +237,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .resume_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn upgrade_with_home(
         &self,
@@ -260,12 +249,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .upgrade_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn provision_receipted(
         &self,

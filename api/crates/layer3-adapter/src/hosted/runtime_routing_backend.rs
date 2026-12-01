@@ -15,8 +15,7 @@ pub struct RuntimeBackends {
     pub routing: Arc<dyn RuntimeRoutingStore>,
     pub home_routes: Option<Arc<crate::RoutedHomeVolumes>>,
 }
-#[async_trait::async_trait]
-impl HostedBackend for RuntimeBackends {
+super::super::adapter::routing_hosted_backend! {
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         // Count the whole batch against every selected owner; never sum capacities.
         let mut headroom = usize::MAX;
@@ -306,46 +305,8 @@ impl HostedBackend for RuntimeBackends {
     async fn teardown_retained(&self, handle: &RuntimeHandle) -> Result<()> {
         self.for_handle(handle)?.teardown_retained(handle).await
     }
-    async fn suspend(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?.suspend(handle, request).await
-    }
-    async fn verify_suspended(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-        for_retirement: bool,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .verify_suspended(handle, request, for_retirement)
-            .await
-    }
     fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::HostedRetainedStartupPolicy> {
         Some(self)
-    }
-    async fn resume(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume(handle, previous, next)
-            .await
-    }
-    async fn resume_with_home(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-        home: &HomeVolumeAttachment,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume_with_home(handle, previous, next, home)
-            .await
     }
     async fn upgrade_with_home(
         &self,
