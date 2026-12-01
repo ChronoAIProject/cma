@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::worker::credential_rotation::{
-    credential_delivery_projection, CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
+    credential_delivery_projection, retained_pending_requires_replacement,
+    CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
 };
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -151,7 +152,8 @@ impl MongoSandboxStore {
         at: String,
     ) -> Result<bool, SandboxStoreError> {
         if !before.credential.source.is_managed()
-            || before.credential.pending.is_some()
+            || (before.credential.pending.is_some()
+                && !retained_pending_requires_replacement(before)?)
             || before.credential.next_generation() != Some(authority.generation)
             || layer2_core::profiles::content_digest(&before.credential.effective_reaches())
                 .map_err(unavailable)?
@@ -161,7 +163,18 @@ impl MongoSandboxStore {
         }
         let mut next = before.clone();
         next.credential.key_generation = authority.generation;
-        next.credential.pending = Some(authority);
+        if let Some(displaced) = next.credential.pending.replace(authority) {
+            if next
+                .credential
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.provider_key_id == displaced.provider_key_id)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            next.credential
+                .queue_revoke(displaced.provider_key_id, at.clone());
+        }
         advance_revision(&mut next, at)?;
         self.commit_credential_state(before, &next, grant, None)
             .await
