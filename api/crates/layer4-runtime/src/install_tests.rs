@@ -37,11 +37,22 @@ fn state_path(config: &RuntimeConfig) -> PathBuf {
 #[tokio::test]
 async fn completed_install_replays_after_recovery_without_rerunning() {
     let config = config("completed-replay");
-    let request = request("completed-replay", "printf 'ran\\n' >> runs");
-    let first = run(&config, &request).await.unwrap();
+    let operation = "a".repeat(64);
+    let plan = CommandPlan {
+        commands: vec!["printf 'ran\\n' >> runs".into()],
+        timeout_seconds: 2,
+        total_timeout_seconds: 3,
+        output_limit_bytes: 1024,
+    };
+    let first = run_bootstrap(&config, &operation, plan.clone())
+        .await
+        .unwrap();
+    let bytes = std::fs::read(state_path(&config)).unwrap();
     recover(&config).unwrap();
-    let replay = run(&config, &request).await.unwrap();
+    let replay = run_bootstrap(&config, &operation, plan).await.unwrap();
     assert_eq!(replay, first);
+    assert_eq!(replay.operation_id, operation);
+    assert_eq!(std::fs::read(state_path(&config)).unwrap(), bytes);
     assert_eq!(
         std::fs::read_to_string(config.home.join("runs")).unwrap(),
         "ran\n"

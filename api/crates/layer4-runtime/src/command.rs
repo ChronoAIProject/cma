@@ -72,6 +72,12 @@ pub(crate) async fn run_workspace_setup(
     plan: &CommandPlan,
 ) -> Result<Vec<CommandReceipt>> {
     validate_setup_directory(config, operation, cwd)?;
+    if !crate::paths::path_is_directory(cwd) {
+        return Err(RuntimeError::rejected(
+            "workspace_setup_path_invalid",
+            "workspace setup checkout is absent or unsafe",
+        ));
+    }
     run_shell_commands(
         &plan.commands,
         cwd,
@@ -111,11 +117,13 @@ fn validate_setup_directory(
         .join(".cma/staging")
         .join(operation)
         .join("checkout");
+    let name = cwd.file_name().and_then(|name| name.to_str());
     if operation.len() != 64
         || !operation
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || cwd.parent() != Some(checkout.as_path())
+        || name.is_none_or(|name| crate::paths::safe_component(name, "workspace name").is_err())
     {
         return Err(RuntimeError::rejected(
             "workspace_setup_path_invalid",

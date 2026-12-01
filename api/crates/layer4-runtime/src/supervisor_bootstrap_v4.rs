@@ -4,7 +4,7 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeReceipt, CommandPlan, CredentialPlan,
     InitializeWorkspacePayload,
 };
-use layer3_adapter::{CredentialFrame, InstallRequest};
+use layer3_adapter::CredentialFrame;
 
 use super::{Phase, Supervisor};
 use crate::failure::{Result, RuntimeError};
@@ -43,15 +43,8 @@ impl Supervisor {
         if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
             return Ok(Err(refusal));
         }
-        let install = InstallRequest::with_timeouts(
-            &rt_op_id,
-            install.commands,
-            install.timeout_seconds,
-            install.total_timeout_seconds,
-            install.output_limit_bytes,
-        );
         let since = Instant::now();
-        let outcome = crate::install::run(&self.config, &install).await;
+        let outcome = crate::install::run_bootstrap(&self.config, &rt_op_id, install).await;
         tracing::info!(
             event = "bootstrap_phase",
             phase = "install",
