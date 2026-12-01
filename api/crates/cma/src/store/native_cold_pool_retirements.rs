@@ -111,6 +111,7 @@ impl MongoColdPoolRetirements {
                 "_id": &id,
                 "document_schema_version": VERSION,
                 "$expr": {"$and": [
+                    {"$in": [{"$type": "$document_schema_version"}, ["int", "long"]]},
                     {"$in": [{"$type": "$generation"}, ["int", "long"]]},
                     {"$lt": ["$generation", i64::MAX]},
                     {"$or": [
