@@ -2,6 +2,38 @@ use super::*;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupReady};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 
+#[tokio::test]
+async fn startup_custody_refuses_a_live_lease_at_the_hard_deadline() {
+    use crate::sandbox::store::AgentWorkerStore;
+    use std::time::SystemTime;
+
+    let store = super::super::agent_admission_tests::ready_store(2).await;
+    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    let mut admission = super::super::agent_admission_tests::admission("hard-deadline");
+    admission.event_at = crate::rfc3339_at(SystemTime::now());
+    let created = store.admit_agent(admission).await.unwrap();
+    let agent = &created.creation().agent;
+    let (mut claim, _) = super::tests::claim_for_ready(&store, agent).await;
+    let prior = store.startup_custody(&claim, None).await.unwrap().unwrap();
+    assert_eq!(prior, claim.lease);
+
+    let deadline = super::super::agent_lifecycle::startup::millis(SystemTime::now());
+    claim.lease.deadline_at_ms = deadline;
+    claim.lease.lease_until_ms = deadline + 60_000;
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
+
+    assert!(store.startup_custody(&claim, None).await.unwrap().is_none());
+    assert!(store
+        .startup_custody(&claim, Some(&claim.lease))
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.lock().agent_startup[&agent.id].lease,
+        Some(claim.lease)
+    );
+}
+
 pub(in crate::sandbox::store::memory) fn bind_fixture_runtime(parent: &mut Sandbox) {
     parent.lifecycle.runtime_generation_high_water = 1;
     let mut home = crate::sandbox::SandboxHome::reserve(
