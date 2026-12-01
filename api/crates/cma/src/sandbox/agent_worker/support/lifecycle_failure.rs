@@ -8,7 +8,6 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
-use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
@@ -17,7 +16,6 @@ use cma_am_mongo_primitives::transactions::{
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::execution_authority;
-use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
@@ -27,27 +25,25 @@ use mongodb::bson::{doc, serialize_to_bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
-/// Companion writes for guarded Agent failure publication.
+/// Store-owned publication of an Agent startup failure proved by the receiver.
 #[async_trait::async_trait]
 pub(crate) trait AgentStartupWriteCustody: Send + Sync {
-    /// Return the Failed Agent projection and append its lifecycle records.
-    /// Retain the active operation for same-session command settlement.
-    async fn settle_failed_startup(
+    /// Own the transaction and resolve its outcome before reporting settlement.
+    async fn publish_failed_startup(
         &self,
         claim: &AgentStartupClaim,
+        context: &OperationContext,
         proof: &QuiescenceProof,
-        failure: TypedFailure,
-        session: &mut ClientSession,
-    ) -> Result<Option<Document>, SandboxStoreError>;
+        cause: RollbackCause,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
 
 pub(crate) struct AgentStartupWrites {
     client: Client,
     agents: Collection<Document>,
-    worktrees: Collection<Document>,
     custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
     ownership: std::sync::Arc<MongoAgentOwnership>,
-    commands: std::sync::Arc<MongoSandboxStore>,
 }
 
 impl AgentStartupWrites {
@@ -56,18 +52,12 @@ impl AgentStartupWrites {
         agents: Collection<Document>,
         custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
         ownership: std::sync::Arc<MongoAgentOwnership>,
-        commands: std::sync::Arc<MongoSandboxStore>,
     ) -> Self {
-        let worktrees = client
-            .database(&agents.namespace().db)
-            .collection("worktrees");
         Self {
             client,
             agents,
-            worktrees,
             custody,
             ownership,
-            commands,
         }
     }
 
@@ -113,58 +103,6 @@ impl AgentStartupWrites {
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
             })
             .transpose()
-    }
-    async fn remove_startup_worktree(
-        &self,
-        claim: &AgentStartupClaim,
-        session: &mut ClientSession,
-    ) -> Result<bool, SandboxStoreError> {
-        let original = &claim.worktree;
-        if original.agent_id.as_ref() != Some(&claim.agent.id)
-            || original.workspace_id != claim.workspace.id
-            || original.sandbox_id != claim.sandbox.id
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent failure does not identify its admitted Worktree",
-            ));
-        }
-        let mut removed = original.clone();
-        if removed.status == WorktreeStatus::Creating {
-            removed.remove_abandoned_agent_worktree()
-        } else {
-            removed.transition(WorktreeStatus::Removing)
-        }
-        .and_then(|()| removed.transition(WorktreeStatus::Removed))
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let original_revision = i64::try_from(original.revision)
-            .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Worktree revision".into()))?;
-        let removed_revision = i64::try_from(removed.revision)
-            .map_err(|_| SandboxStoreError::Corrupt("Invalid removed Worktree revision".into()))?;
-        let record = serialize_to_bson(&removed)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let changed = self
-            .worktrees
-            .update_one(
-                doc! {
-                    "_id": original.id.as_str(),
-                    "owner": original.owner.as_str(),
-                    "workspace_id": original.workspace_id.as_str(),
-                    "sandbox_id": original.sandbox_id.as_str(),
-                    "revision": original_revision,
-                    "status": original.status.name(),
-                    "record.agent_id": claim.agent.id.as_str(),
-                    "record.path": &original.path,
-                },
-                doc! {"$set": {
-                    "status": removed.status.name(),
-                    "revision": removed_revision,
-                    "record": record,
-                }},
-            )
-            .session(session)
-            .await
-            .map_err(write_unavailable)?;
-        Ok(changed.matched_count == 1)
     }
 }
 
@@ -310,48 +248,83 @@ impl ScopedTimeout<'_> {
         session: &mut ClientSession,
         predicate: Document,
         mutation: Document,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let confirmed = self
-            .write(ctx, session, "starting", predicate, mutation)
-            .await?;
-        if confirmed == Confirmed::Applied(()) {
-            self.commit(session).await?;
-        }
-        Ok(confirmed)
-    }
-
-    async fn write(
-        &self,
-        ctx: &OperationContext,
-        session: &mut ClientSession,
-        status: &str,
-        predicate: Document,
-        mutation: Document,
+        witness: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        transition_with_fence_where(
+        let confirmed = transition_with_fence_where(
             &self.writes.agents,
             session,
             ctx.resource_id(),
             ctx.lease.op_fence,
-            status,
+            "starting",
             predicate,
             mutation,
         )
         .await
-        .map(Into::into)
-        .map_err(write_guard_error)
+        .map(Confirmed::from)
+        .map_err(write_guard_error)?;
+        if confirmed != Confirmed::Applied(()) {
+            return Ok(confirmed);
+        }
+        match commit_with(&mut StartupCommit(session)).await {
+            CommitResolution::Committed => Ok(confirmed),
+            CommitResolution::Retry(_) => Err(SandboxStoreError::Conflict),
+            CommitResolution::Unknown(error) => self.reconcile_update(ctx, witness, error).await,
+            CommitResolution::Failed(error) => Err(write_unavailable(error)),
+        }
     }
 
-    async fn commit(&self, session: &mut ClientSession) -> Result<(), SandboxStoreError> {
-        match commit_with(&mut StartupCommit(session)).await {
-            CommitResolution::Committed => Ok(()),
-            CommitResolution::Unknown(error)
-            | CommitResolution::Retry(error)
-            | CommitResolution::Failed(error) => Err(write_unavailable(error)),
+    async fn reconcile_update(
+        &self,
+        context: &OperationContext,
+        witness: Document,
+        commit_error: mongodb::error::Error,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let mut session = self.writes.begin().await?;
+        let result = async {
+            match check_fence(
+                &self.writes.agents,
+                &mut session,
+                context.resource_id(),
+                context.lease.op_fence,
+            )
+            .await
+            .map_err(write_guard_error)?
+            {
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+                FenceCheck::Current => {}
+            }
+            let observed = self
+                .writes
+                .agents
+                .find_one(doc! {"$and": [
+                    doc! {
+                        "_id": context.resource_id(),
+                        "status": "starting",
+                        "op_lease.op_id": &context.lease.op_id,
+                        "op_lease.owner_member": &context.lease.owner_member,
+                        "startup_receiver_epoch": serialize_to_bson(&self.claim.receiver_epoch)
+                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                    },
+                    witness,
+                ]})
+                .projection(doc! {"_id": 1})
+                .session(&mut session)
+                .await
+                .map_err(write_unavailable)?;
+            observed
+                .map(|_| Confirmed::Replayed(()))
+                .ok_or_else(|| write_unavailable(commit_error))
         }
+        .await;
+        session
+            .abort_transaction()
+            .await
+            .map_err(write_unavailable)?;
+        result
     }
 
     pub(super) async fn open_material(
@@ -427,7 +400,8 @@ impl ScopedTimeout<'_> {
             context,
             &mut session,
             predicate,
-            doc! {"$set": {"startup_open_payload": encoded}},
+            doc! {"$set": {"startup_open_payload": &encoded}},
+            doc! {"op_lease.phase": "executing", "startup_open_payload": encoded},
         )
         .await
     }
@@ -446,113 +420,10 @@ impl ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let mut session = self.writes.begin().await?;
-        let confirmed = self.check(context, &mut session).await?;
-        if confirmed != Confirmed::Applied(()) {
-            return Ok(confirmed);
-        }
-        let mut filter = self.filter(StartupTiming::RollingBack)?;
-        filter.insert(
-            "op_rollback_cause",
-            serialize_to_bson(&cause)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-        );
-        if self
-            .writes
-            .agents
-            .find_one(filter.clone())
-            .session(&mut session)
-            .await
-            .map_err(write_unavailable)?
-            .is_none()
-        {
-            return Ok(Confirmed::Superseded);
-        }
-        let failure = match cause {
-            RollbackCause::Deadline => TypedFailure {
-                class: "agent_startup_timeout".into(),
-                detail: "Agent did not open before its admitted deadline".into(),
-            },
-            RollbackCause::EffectRefused => TypedFailure {
-                class: "agent_startup_refused".into(),
-                detail: "Runtime refused the admitted Agent open".into(),
-            },
-        };
-        let mutation = self
-            .writes
+        self.writes
             .custody
-            .settle_failed_startup(self.claim, &proof, failure, &mut session)
-            .await?;
-        let Some(mutation) = mutation else {
-            return Ok(Confirmed::Superseded);
-        };
-        let applied = self
-            .write(context, &mut session, "starting", filter.clone(), mutation)
-            .await?;
-        if applied != Confirmed::Applied(()) {
-            return Ok(applied);
-        }
-        if !self
-            .writes
-            .remove_startup_worktree(self.claim, &mut session)
-            .await?
-        {
-            return Ok(Confirmed::Superseded);
-        }
-        if let Some(receipt) = self.claim.first_command.as_ref() {
-            self.writes
-                .commands
-                .settle_startup_failure(
-                    &mut session,
-                    context.lease.op_fence,
-                    receipt,
-                    self.claim.first_command_hold.as_deref(),
-                    &CommandFailure {
-                        code: CommandFailureCode::AgentUnavailable,
-                        at: rfc3339_at(SystemTime::now()),
-                    },
-                )
-                .await
-                .map_err(|error| {
-                    SandboxStoreError::Unavailable(format!(
-                        "Agent startup command settlement failed: {error:?}"
-                    ))
-                })?;
-        } else if self.claim.first_command_hold.is_some() {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent startup funding has no original command",
-            ));
-        }
-        let observation = serialize_to_bson(proof.observation())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        filter.insert("status", "failed");
-        filter.remove("revision");
-        let cleared = self
-            .write(
-                context,
-                &mut session,
-                "failed",
-                filter,
-                doc! {
-                    "$set": {"startup_failure_proof": observation},
-                    "$unset": {
-                        "op_lease.op_id": "",
-                        "op_lease.op_kind": "",
-                        "op_lease.owner_member": "",
-                        "op_lease.lease_until_ms": "",
-                        "op_lease.deadline_at_ms": "",
-                        "op_lease.phase": "",
-                        "op_lease.admitted_fence": "",
-                        "startup_receiver_epoch": "",
-                        "startup_open_payload": "",
-                    }
-                },
-            )
-            .await?;
-        if cleared == Confirmed::Applied(()) {
-            self.commit(&mut session).await?;
-        }
-        Ok(cleared)
+            .publish_failed_startup(self.claim, context, &proof, cause, self.scope_is_current)
+            .await
     }
 }
 
@@ -602,8 +473,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 self.filter(timing)?,
                 doc! {"$set": {
                     "op_lease.phase": "fencing_rollback",
-                    "op_rollback_cause": encoded,
+                    "op_rollback_cause": &encoded,
                 }},
+                doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded},
             )
             .await?;
         Ok(match outcome {
@@ -649,6 +521,13 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 "$set": {"work_ready_at": &ready_at, "record.work.ready_at": &ready_at},
                 "$min": {"op_lease.lease_until_ms": ready_at_ms},
                 "$inc": {"record.work.attempts": 1_i64},
+            },
+            doc! {
+                "op_lease.phase": "executing",
+                "op_lease.lease_until_ms": {"$lte": ready_at_ms},
+                "work_ready_at": &ready_at,
+                "record.work.ready_at": &ready_at,
+                "record.work.attempts": i64::from(context.attempt) + 1,
             },
         )
         .await

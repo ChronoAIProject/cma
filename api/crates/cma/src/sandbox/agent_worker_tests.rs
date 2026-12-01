@@ -60,7 +60,7 @@ mod lifecycle_mongo {
     use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
     use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof,
+        Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
     };
     use crate::store::agent_ownership::MongoAgentOwnership;
     use crate::store::MongoSandboxStore;
@@ -164,13 +164,14 @@ mod lifecycle_mongo {
 
     #[async_trait::async_trait]
     impl AgentStartupWriteCustody for StartupEffects {
-        async fn settle_failed_startup(
+        async fn publish_failed_startup(
             &self,
             _: &AgentStartupClaim,
+            _: &OperationContext,
             _: &QuiescenceProof,
-            _: layer2_core::sandbox::TypedFailure,
-            _: &mut mongodb::ClientSession,
-        ) -> Result<Option<Document>, SandboxStoreError> {
+            _: RollbackCause,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
             panic!("the scenario must never publish Failed")
         }
     }
@@ -238,13 +239,7 @@ mod lifecycle_mongo {
             worker
                 .install_scoped_operations(
                     effects.clone(),
-                    AgentStartupWrites::new(
-                        client,
-                        agents,
-                        effects.clone(),
-                        ownership,
-                        store.clone(),
-                    ),
+                    AgentStartupWrites::new(client, agents, effects.clone(), ownership),
                     layer3_adapter::codex::CodexConfig::default(),
                 )
                 .unwrap();
