@@ -1,10 +1,9 @@
 use super::*;
-use layer2_core::sandbox::AgentEffect;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
     fill_normal_capacity, fingerprint,
 };
 use layer2_core::agent_ownership::{
-    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+    Authority, OwnershipToken, PROTOCOL_VERSION, ScopedCandidate, WorkScope,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use std::time::{Duration, SystemTime};
@@ -72,7 +71,15 @@ async fn retain_native_home(store: &MongoSandboxStore, agent: &Agent) {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let home =
         crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id);
-    let runtime = parent.runtime.as_mut().unwrap();
+    let runtime = parent
+        .runtime
+        .get_or_insert_with(|| layer2_core::sandbox::RuntimeBinding {
+            boot_id: None,
+            runtime_id: String::new(),
+            runtime_version: String::new(),
+            provision_generation: Some(1),
+            bound_at: NOW.into(),
+        });
     runtime.boot_id = Some("a".repeat(32));
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.runtime_version = home
@@ -85,6 +92,10 @@ async fn retain_native_home(store: &MongoSandboxStore, agent: &Agent) {
         .image
         .uri
         .clone();
+    parent.lifecycle.runtime_generation_high_water = parent
+        .lifecycle
+        .runtime_generation_high_water
+        .max(runtime.provision_generation.unwrap());
     parent.lifecycle.home = Some(Box::new(home));
     parent.revision += 1;
     let updated = store
@@ -132,7 +143,7 @@ async fn settle_stop(
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
-    use layer3_adapter::{wire::v4::StopAgentReceipt, wire::FencedReceipt, AgentSlot};
+    use layer3_adapter::{AgentSlot, wire::FencedReceipt, wire::v4::StopAgentReceipt};
 
     let (agent, parent, workspace, tree, lease) = claim;
     let parents = AgentWorkPublicationParents {
@@ -214,6 +225,13 @@ async fn deletion_byte_ceiling_accepts_exactly_and_refuses_one_over() {
 }
 
 pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Option<bool>) {
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer3_adapter::wire::v4::{
+        PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
+        PurgeAgentSlotResponse, WorktreeTarget,
+    };
+
     let (client, name) = database(if bytes {
         "capacity_bytes"
     } else {
@@ -222,132 +240,71 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
     .await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = ready_conversation_fixture(&store, "full_log_cleanup").await;
+    retain_native_home(&store, &agent).await;
     let agent = fill_normal_capacity(&store, agent, bytes).await;
     let original_head = agent.conversation.last_seq;
     let original_history = fingerprint(&store, &agent.id, original_head).await;
-    let claimed = claim(&store, &agent.id, NOW).await;
-    let publication = advance(&claimed, AgentWorkStep::None, NOW);
     for _ in 0..2 {
         assert_eq!(
-            store.commit_agent_work(publication.clone()).await,
+            store
+                .append_agent_log(
+                    &agent.id,
+                    layer2_core::now_rfc3339(),
+                    AgentLogKind::ConversationGap { frames: 1 },
+                )
+                .await,
             Err(SandboxStoreError::AgentLogCapacityExceeded)
         );
         assert_eq!(
-            store.get_agent(&agent.id).await.unwrap(),
-            Some(claimed.clone())
+            store.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(&agent)
         );
     }
-    assert!(!store
-        .due_agent_work(MINUTE, 200)
-        .await
-        .unwrap()
-        .contains(&agent.id));
 
-    // Owner stop supersedes the failed connection claim, using the published
-    // process's original close identity. No replacement conversation is created.
     store
         .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&claimed),
+            target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
-            requested_at: MINUTE.into(),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    let fenced = claim_interaction_fence(&store, &agent.id).await;
-    store
-        .commit_agent_work(advance(&fenced, AgentWorkStep::CloseProcess, MINUTE))
-        .await
-        .unwrap();
-    let closing = claim(&store, &agent.id, MINUTE).await;
-    let mut closed = advance(&closing, AgentWorkStep::PublishStopped, MINUTE);
-    add_receipt(&mut closed, AgentEffect::CloseProcess);
-    let mut unproved = closed.clone();
-    unproved.agent.work.receipts = closing.work.receipts.clone();
-    assert_eq!(
-        store.commit_agent_work(unproved).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let mut wrong_holder = closed.clone();
-    wrong_holder.holder = "replaced-worker".into();
-    assert_eq!(
-        store.commit_agent_work(wrong_holder).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(closing));
-    store.commit_agent_work(closed).await.unwrap();
+    let control = ScopedControl::new(&agent);
+    let stop = control.claim(&store, SystemTime::now()).await;
+    assert_eq!(stop.4.op_kind, MajorOpKind::StopAgent);
+    settle_stop(&store, &control, &stop).await;
 
-    let publishing = claim(&store, &agent.id, MINUTE).await;
-    let mut stopped = advance(&publishing, AgentWorkStep::None, MINUTE);
-    // advance already accounts for the single publication revision.
-    stopped.agent.revision -= 1;
-    stopped
-        .agent
-        .transition(
-            AgentStatus::Stopped,
-            MINUTE.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    stopped.agent_logs = vec![AgentLogKind::Stopped {
-        reason: "owner".into(),
-    }];
-    stopped.sandbox_event = Some(SandboxEventKind::AgentStatusChanged {
-        agent_id: agent.id.clone(),
-        from: publishing.status,
-        to: AgentStatus::Stopped,
-    });
-    store.commit_agent_work(stopped.clone()).await.unwrap();
-    assert!(stopped.agent.work.lease.is_none());
-    assert!(stopped.agent.work.is_settled());
+    let mut stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+    assert_eq!(stopped.conversation, agent.conversation);
+    assert_eq!(
+        store
+            .read_owner_stop_acknowledgement(&stopped)
+            .await
+            .unwrap()
+            .unwrap()
+            .stop
+            .originating_fence,
+        stop.4.originating_fence()
+    );
 
-    store
-        .schedule_agent_delete(AgentDeleteRequest {
-            target: AgentControlTarget::from(&stopped.agent),
-            requested_at: TWO_MINUTES.into(),
-        })
-        .await
-        .unwrap();
-    for next in [
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-    ] {
-        let current = claim(&store, &agent.id, TWO_MINUTES).await;
-        let mut publication = advance(&current, next, TWO_MINUTES);
-        match current.work.step {
-            AgentWorkStep::EnsureProcessClosed => {
-                // The existing CloseProcess receipt proves the process effect.
-                change_worktree(&store, &mut publication, WorktreeStatus::Removing).await;
-            }
-            AgentWorkStep::RemoveHome => add_receipt(&mut publication, AgentEffect::RemoveHome),
-            AgentWorkStep::RemoveWorktree => {
-                add_receipt(&mut publication, AgentEffect::RemoveWorktree);
-                change_worktree(&store, &mut publication, WorktreeStatus::Removed).await;
-                publication.sandbox_event = Some(SandboxEventKind::WorktreeRemoved {
-                    workspace_id: current.workspace_id.clone(),
-                    worktree_id: current.worktree_id.clone(),
-                });
-            }
-            _ => panic!("unexpected cleanup step"),
-        }
-        store.commit_agent_work(publication).await.unwrap();
-    }
-    let mut publishing = claim(&store, &agent.id, TWO_MINUTES).await;
+    let final_count = 10_128;
     if let Some(over) = boundary {
         let pending_bytes = log_document(&AgentLogEntry {
             agent_id: agent.id.clone(),
-            seq: 10_128,
-            appended_at: TWO_MINUTES.into(),
+            seq: final_count,
+            appended_at: NOW.into(),
             kind: AgentLogKind::Deleted,
         })
         .unwrap()
         .to_vec()
         .unwrap()
         .len();
-        publishing = crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_to(
+        stopped = crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_to(
             &store,
-            publishing,
-            (!bytes).then_some(10_127 + u64::from(over)),
+            stopped,
+            (!bytes).then_some(final_count - 1 + u64::from(over)),
             bytes.then_some(
                 crate::store::agent_log_integrity::PHYSICAL_AGENT_LOG_BYTES - pending_bytes
                     + usize::from(over),
@@ -355,33 +312,103 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
         )
         .await;
     }
-    let mut deleted = advance(&publishing, AgentWorkStep::None, TWO_MINUTES);
-    deleted.agent.revision -= 1;
-    deleted
-        .agent
-        .transition(AgentStatus::Deleted, TWO_MINUTES.into(), None)
+    store
+        .schedule_agent_delete(AgentDeleteRequest {
+            target: AgentControlTarget::from(&stopped),
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
         .unwrap();
-    deleted.agent_logs = vec![AgentLogKind::Deleted];
-    deleted.sandbox_event = Some(SandboxEventKind::AgentDeleted {
-        agent_id: agent.id.clone(),
-    });
-    let result = store.commit_agent_work(deleted.clone()).await;
+    let (deleting, parent, workspace, tree, lease) = control.claim(&store, SystemTime::now()).await;
+    let terminal_at = layer2_core::now_rfc3339();
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    let effect_key = lease
+        .effect_keys(deleting.id.as_str())
+        .supervisor_operation_key("purge_agent_slot")
+        .to_string();
+    let slot = layer3_adapter::AgentSlot::new(deleting.id.as_str());
+    let request = PurgeAgentSlotRequest::new_v4(
+        lease.op_fence,
+        PurgeAgentSlotPayload {
+            rt_op_id: effect_key.clone(),
+            slot: slot.clone(),
+            worktree: Some(WorktreeTarget {
+                workspace: workspace.name.clone(),
+                name: tree.name.clone(),
+            }),
+        },
+        control_provenance(&parent, &workspace, &lease),
+    );
+    let response = |fence| {
+        PurgeAgentSlotResponse::new(
+            fence,
+            PurgeAgentSlotReceipt {
+                rt_op_id: effect_key.clone(),
+                slot: slot.clone(),
+            },
+        )
+    };
+    let wrong = response(lease.op_fence + 1);
+    assert_eq!(
+        control
+            .authority
+            .run(store.finish_active_agent_delete(
+                &deleting,
+                &lease,
+                &request,
+                &wrong,
+                &terminal_at
+            ))
+            .await
+            .unwrap(),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&deleting.id).await.unwrap().as_ref(),
+        Some(&deleting)
+    );
+    let exact = response(lease.op_fence);
+    let result = control
+        .authority
+        .run(store.finish_active_agent_delete(&deleting, &lease, &request, &exact, &terminal_at))
+        .await
+        .unwrap();
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        fingerprint(&reopened, &agent.id, original_head).await,
+        original_history
+    );
     if boundary == Some(true) {
         assert_eq!(result, Err(SandboxStoreError::AgentLogCapacityExceeded));
-        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(publishing));
+        assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(deleting));
+        assert_eq!(reopened.get_worktree(&tree.id).await.unwrap(), Some(tree));
+    } else {
+        assert_eq!(result.unwrap(), TransitionOutcome::Applied);
+        let deleted = reopened.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert!(deleted.work.is_settled());
         assert_eq!(
-            fingerprint(&store, &agent.id, original_head).await,
-            original_history
+            deleted.conversation.last_seq,
+            deleting.conversation.last_seq + 1
         );
-        client.database(&name).drop().await.unwrap();
-        return;
-    }
-    result.unwrap();
-    if boundary == Some(false) {
-        assert!(deleted.agent.work.lease.is_none());
-        if bytes {
-            use futures_util::TryStreamExt;
-            let mut rows = store
+        assert_eq!(
+            reopened
+                .get_worktree(&tree.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorktreeStatus::Removed
+        );
+        let tail = reopened
+            .agent_log(&agent.id, deleting.conversation.last_seq, 2)
+            .await
+            .unwrap();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].kind, AgentLogKind::Deleted);
+        if boundary == Some(false) && bytes {
+            use futures_util::TryStreamExt as _;
+            let mut rows = reopened
                 .agent_log
                 .find(doc! {"agent_id":agent.id.as_str()})
                 .await
@@ -394,38 +421,25 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
                 total,
                 crate::store::agent_log_integrity::PHYSICAL_AGENT_LOG_BYTES
             );
-        } else {
-            assert_eq!(deleted.agent.conversation.last_seq, 10_128);
         }
-        assert_eq!(
-            fingerprint(&store, &agent.id, original_head).await,
-            original_history
+        if boundary == Some(false) && !bytes {
+            assert_eq!(deleted.conversation.last_seq, final_count);
+        }
+        let buckets = [control.candidate.shard_id];
+        let scope = WorkScope {
+            member_instance_id: &control.authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: control.candidate.placement_revision,
+        };
+        assert!(
+            reopened
+                .due_scoped_agent_controls(&scope, SystemTime::now(), 10, &Default::default())
+                .await
+                .unwrap()
+                .is_empty()
         );
-        client.database(&name).drop().await.unwrap();
-        return;
     }
-
-    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert_eq!(
-        reopened.get_agent(&agent.id).await.unwrap(),
-        Some(deleted.agent.clone())
-    );
-    assert_eq!(
-        fingerprint(&reopened, &agent.id, original_head).await,
-        original_history
-    );
-    let tail = reopened
-        .agent_log(&agent.id, original_head, 200)
-        .await
-        .unwrap();
-    assert_eq!(tail.len(), 7);
-    assert_eq!(tail.last().unwrap().seq, original_head + 7);
-    assert_eq!(tail.last().unwrap().kind, AgentLogKind::Deleted);
-    assert!(reopened
-        .due_agent_work(TWO_MINUTES, 200)
-        .await
-        .unwrap()
-        .is_empty());
     client.database(&name).drop().await.unwrap();
 }
 
@@ -459,38 +473,4 @@ fn advance(current: &Agent, next: AgentWorkStep, at: &str) -> AgentWorkMutation 
             current.work.step.operation_name(),
         )],
     }
-}
-
-fn add_receipt(publication: &mut AgentWorkMutation, effect: AgentEffect) {
-    let agent = &mut publication.agent;
-    let operation_id = match effect {
-        AgentEffect::CloseProcess => format!("agent:{}:close:v1", agent.id),
-        AgentEffect::RemoveHome => format!("agent:{}:home:remove:v1", agent.id),
-        AgentEffect::RemoveWorktree => format!("worktree:{}:remove:v1", agent.worktree_id),
-        _ => panic!("unexpected cleanup receipt"),
-    };
-    agent.work.receipts.push(AgentWorkReceipt {
-        effect,
-        operation_id,
-        request_sha256: "b".repeat(64),
-        completed_at: publication.appended_at.clone(),
-    });
-}
-
-async fn change_worktree(
-    store: &MongoSandboxStore,
-    publication: &mut AgentWorkMutation,
-    to: WorktreeStatus,
-) {
-    let mut worktree = store
-        .get_worktree(&publication.agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let expected_revision = worktree.revision;
-    worktree.transition(to).unwrap();
-    publication.worktree = Some(VersionedWorktree {
-        expected_revision,
-        worktree,
-    });
 }
