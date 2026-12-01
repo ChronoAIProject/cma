@@ -19,6 +19,7 @@ export default defineConfig({
     'computer-guidance.check.ts',
     'task-help.check.ts',
     'command-search-selection.check.ts',
+    'gateway-docs-fragment.check.ts',
   ],
   workers: 1,
   retries: 0,

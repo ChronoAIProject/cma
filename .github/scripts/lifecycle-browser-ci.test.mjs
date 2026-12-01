@@ -186,7 +186,10 @@ const desktopConfig = readFileSync(
   "utf8",
 );
 const desktopCommand = "npx playwright test --config e2e/desktop-conversation.config.ts";
-const keyboardFiles = ["command-search-selection.check.ts"];
+const keyboardFiles = [
+  "command-search-selection.check.ts",
+  "gateway-docs-fragment.check.ts",
+];
 
 function verifyDesktopKeyboard(workflow, config) {
   const name = "Desktop and conversation browser layout";
