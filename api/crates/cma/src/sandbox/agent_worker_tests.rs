@@ -57,7 +57,7 @@ mod cleanup_scheduling_tests;
 mod connection_contention_tests;
 mod connection_failure_tests;
 mod create_completion_tests;
-mod first_message_contention_tests;
+pub(in crate::sandbox) mod first_message_contention_tests;
 mod first_message_publication_tests;
 mod ledger_hold_tests;
 mod lifecycle_connection_tests;
