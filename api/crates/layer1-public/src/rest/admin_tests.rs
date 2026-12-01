@@ -291,7 +291,7 @@ async fn response_json(response: Response) -> Value {
 }
 
 pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
         name: format!("Sandbox {id}"),
@@ -341,17 +341,16 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox
 }
 
 pub(crate) fn agent_profile(id: &str, owner: &str, visibility: ProfileVisibility) -> AgentProfile {
