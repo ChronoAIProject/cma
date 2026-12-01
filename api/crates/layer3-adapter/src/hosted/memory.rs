@@ -105,6 +105,17 @@ pub struct InMemoryHostedBackend {
     inventory_unavailable: Arc<AtomicBool>,
 }
 
+impl InMemoryHostedBackend {
+    fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
+        self.observations
+            .get()?
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .remove(workspace_id)
+    }
+}
+
 #[async_trait::async_trait]
 impl HostedBackend for InMemoryHostedBackend {
     async fn exchange_mutation(
@@ -187,7 +198,21 @@ impl HostedBackend for InMemoryHostedBackend {
                 MutationScope::Runtime,
                 "bootstrap",
                 request,
-                bootstrap::bootstrap,
+                |runtime, payload| {
+                    bootstrap::bootstrap(runtime, payload, || {
+                        if let Some(reason) = self
+                            .take_workspace_source_refusal(&payload.default_workspace.workspace_id)
+                        {
+                            return Err(
+                                crate::ingress_budget::diagnostic::make_preserving_category(
+                                    AdapterError::Rejected,
+                                    format_args!("{reason}"),
+                                ),
+                            );
+                        }
+                        Ok(())
+                    })
+                },
             )
             .await?;
         if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
