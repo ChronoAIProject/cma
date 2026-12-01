@@ -8,8 +8,8 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageDelivery,
-    FirstMessageFailure,
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, AgentWorkStep,
+    FirstMessageDelivery, FirstMessageFailure,
 };
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -137,15 +137,34 @@ pub(crate) fn terminal_agent(
     if let Some(turn_sequence) = next.conversation.active_turn.take() {
         events.push(AgentLogKind::TurnInterrupted { turn_sequence });
     }
+    let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
+        SandboxStoreError::Corrupt(error.to_string())
+    };
+    if let Some(operation) = next
+        .conversation
+        .operation
+        .as_mut()
+        .filter(|operation| operation.blocks_dispatch())
+    {
+        let failure = AgentOperationFailure::new(
+            "runtime_lost",
+            "The Sandbox was retired before the command completed.",
+            at,
+        )
+        .map_err(corrupt)?;
+        operation.retire_lost_runtime(failure).map_err(corrupt)?;
+        events.push(AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: operation.sequence,
+            operation: operation.intent.kind(),
+            state: operation.state,
+        });
+    }
     if let Some(first) = next
         .conversation
         .first_message
         .as_mut()
         .filter(|first| !first.is_terminal())
     {
-        let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
-            SandboxStoreError::Corrupt(error.to_string())
-        };
         first.validate().map_err(corrupt)?;
         // The existing runtime_lost disposition also covers a queued retry
         // whose prior attempt is recorded and whose dispatch fence was cleared.
@@ -372,8 +391,24 @@ mod tests {
 
     #[test]
     fn retiring_a_starting_agent_clears_claimed_work_and_advances_its_fence() {
+        use layer2_core::sandbox::{
+            AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord,
+        };
         let at = "2026-11-01T00:00:00Z";
         let mut agent = starting_agent(at);
+        agent.conversation.last_seq = 1;
+        agent.conversation.operation = Some(
+            AgentOperationRecord::new(
+                1,
+                1,
+                1,
+                AgentOperationIntent::SendMessage {
+                    payload_sha256: "a".repeat(64),
+                },
+                at.into(),
+            )
+            .unwrap(),
+        );
         let fence = agent
             .work
             .claim("test-worker".into(), at, "2026-11-01T00:00:01Z".into())
@@ -387,6 +422,18 @@ mod tests {
         let first = terminal.conversation.first_message.as_ref().unwrap();
         assert_eq!(first.state, FirstMessageDelivery::Failed);
         assert_eq!(first.attempt, 0);
+        assert_eq!(
+            terminal.conversation.operation.as_ref().unwrap().state,
+            AgentOperationDelivery::RuntimeLost
+        );
+        assert!(events.iter().any(|entry| matches!(
+            entry.kind,
+            AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: 1,
+                state: AgentOperationDelivery::RuntimeLost,
+                ..
+            }
+        )));
         assert!(events.iter().any(|entry| matches!(
             entry.kind,
             AgentLogKind::FirstMessageChanged {
