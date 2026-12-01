@@ -2,8 +2,7 @@
 use serde::Serialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{Sandbox, SandboxLifecycleOperation, SandboxStatus};
+use super::{Sandbox, SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep};
 
 mod admission;
 pub use admission::SandboxLifecycleAdmission;
@@ -17,9 +16,7 @@ impl super::SandboxService {
         caller: &crate::Caller,
         sandbox: &Sandbox,
     ) -> Option<SandboxLifecycleResult> {
-        if sandbox.owner != caller.subject
-            || (sandbox.status != SandboxStatus::Rotating && !runtime_update_parked(sandbox))
-        {
+        if sandbox.owner != caller.subject || sandbox.status != SandboxStatus::Rotating {
             return None;
         }
         SandboxLifecycleResult::observe_with_admission(
@@ -131,19 +128,24 @@ impl SandboxLifecycleResult {
     ) -> Option<Self> {
         if sandbox.status == SandboxStatus::Retiring {
             let exhausted = sandbox.retirement_retry_exhausted();
-            let lease = sandbox.in_flight_operation();
-            let observation = if let Some(lease) = lease {
-                Self::from_lease(lease, now, exhausted)
-            } else {
-                retirement_admitted_at.and_then(|at| {
+            let mut result = retirement_admitted_at
+                .and_then(|at| {
                     Self::from_admission(format!("{}:retire:{at}", sandbox.id), at, now, exhausted)
                 })
-            };
-            let mut result = observation.unwrap_or_else(Self::unknown_failure);
+                .unwrap_or_else(Self::unknown_failure);
             result.owner_slot_released = Some(sandbox.retirement_released_owner_slot());
             if exhausted {
                 result.code = Some("retirement_retry_exhausted");
-            } else if lease.is_none() && retirement_admitted_at.is_none() {
+                result.blocked_retirement_step = match sandbox.work.step {
+                    SandboxWorkStep::StopAgents => Some("stop_agents"),
+                    SandboxWorkStep::RevokeRetirementCredentials => {
+                        Some("revoke_retirement_credentials")
+                    }
+                    SandboxWorkStep::TeardownRuntime => Some("teardown_runtime"),
+                    SandboxWorkStep::MarkRetired => Some("mark_retired"),
+                    _ => None,
+                };
+            } else if retirement_admitted_at.is_none() {
                 result.state = SandboxLifecycleResultState::InProgress;
                 result.code = None;
                 result.continuing = true;
@@ -163,21 +165,22 @@ impl SandboxLifecycleResult {
                 })
                 .unwrap_or_else(Self::unknown_failure)
         } else {
-            let parked = runtime_update_parked(sandbox);
-            let mut result = if let Some(lease) = sandbox.in_flight_operation() {
-                Self::from_lease(lease, now, false)
-            } else if parked {
-                Self::from_lease(sandbox.operation_lease()?, now, true)
+            let (operation_id, started_at) = if let Some(operation) = &sandbox.lifecycle.operation {
+                let authority = operation.authority();
+                (
+                    authority.operation_id.clone(),
+                    authority.requested_at.as_str(),
+                )
             } else if sandbox.status == SandboxStatus::Provisioning {
-                Self::from_admission(
+                (
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
-                    &sandbox.created_at,
-                    now,
-                    false,
+                    sandbox.created_at.as_str(),
                 )
             } else {
-                None
-            }?;
+                return None;
+            };
+            let parked = runtime_update_parked(sandbox);
+            let mut result = Self::from_admission(operation_id, started_at, now, parked)?;
             if parked {
                 result.code = Some("runtime_update_parked");
             } else if result.state == SandboxLifecycleResultState::RecoverablePending
@@ -265,13 +268,6 @@ impl SandboxLifecycleResult {
             retry_after_seconds: (!failed).then_some(5),
         })
     }
-
-    fn from_lease(lease: &ActiveOpLease, now: SystemTime, failed: bool) -> Option<Self> {
-        // Takeover preserves the original hard deadline. Lease expiry only
-        // measures how long the current worker holds custody.
-        let started_at = crate::rfc3339_at(UNIX_EPOCH.checked_add(lease_started_at(lease)?)?);
-        Self::from_admission(lease.op_id.clone(), &started_at, now, failed)
-    }
 }
 
 // Use the same model and successor checks as owner DELETE and its commit.
@@ -285,10 +281,21 @@ fn retirement_admissible(sandbox: &Sandbox) -> bool {
 }
 
 fn stalled_runtime_rotation(sandbox: &Sandbox) -> bool {
+    use super::work_retry::{WORK_RETRY_EXTERNAL_BUDGET, WORK_RETRY_PROBE_INTERVAL};
     sandbox.status == SandboxStatus::Rotating
-        && sandbox
-            .in_flight_operation()
-            .is_some_and(|lease| lease.phase == OpExecPhase::FencingRollback)
+        && matches!(
+            sandbox.lifecycle.operation,
+            Some(SandboxLifecycleOperation::ImageRotation { .. })
+        )
+        && sandbox.lifecycle.checkpoint_capture.is_none()
+        && sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
+        && sandbox.work.lease.is_none()
+        && sandbox.work.attempts >= WORK_RETRY_EXTERNAL_BUDGET
+        && crate::seconds_from_rfc3339(&sandbox.updated_at)
+            .zip(crate::seconds_from_rfc3339(&sandbox.work.ready_at))
+            .is_some_and(|(updated, ready)| {
+                ready.saturating_sub(updated) >= WORK_RETRY_PROBE_INTERVAL.as_secs()
+            })
 }
 
 impl SandboxLifecycleOperation {
@@ -305,30 +312,67 @@ pub fn runtime_update_parked(sandbox: &Sandbox) -> bool {
     let Some(request) = sandbox.runtime_update_request() else {
         return false;
     };
-    let Some(lease) = sandbox.operation_lease() else {
+    let Some(started_at) = request.started_at.as_deref() else {
         return false;
     };
-    // A failed update becomes a settled result after the original runtime returns
-    // to Active or after the rollback worker confirms absence and publishes Paused.
-    matches!(
-        sandbox.status,
-        SandboxStatus::Active | SandboxStatus::Paused
-    ) && lease.op_kind == MajorOpKind::UpdateSandboxImage
-        && lease.phase == OpExecPhase::FencingRollback
-        && request.completed_at.is_none()
-        && request.failure.is_some()
-        && request
-            .started_at
-            .as_deref()
-            .and_then(crate::seconds_from_rfc3339)
-            .zip(lease_started_at(lease))
-            .is_some_and(|(started, admitted)| started == admitted.as_secs())
-}
-
-fn lease_started_at(lease: &ActiveOpLease) -> Option<Duration> {
-    let budget_ms = i64::try_from(lease.op_kind.hard_deadline().as_millis()).ok()?;
-    let admitted_ms = u64::try_from(lease.deadline_at_ms.checked_sub(budget_ms)?).ok()?;
-    Some(Duration::from_millis(admitted_ms))
+    if request.completed_at.is_some()
+        || request.failure.is_none()
+        || sandbox.work.step != SandboxWorkStep::None
+        || sandbox.work.lease.is_some()
+        || sandbox.admitted_runtime_update_target() != Some(request.target_version.as_str())
+    {
+        return false;
+    }
+    match (&sandbox.status, &sandbox.lifecycle.operation) {
+        (
+            SandboxStatus::Rotating,
+            Some(SandboxLifecycleOperation::ImageRotation { authority, .. }),
+        ) => {
+            started_at == authority.requested_at
+                || (sandbox
+                    .lifecycle
+                    .interruption
+                    .as_ref()
+                    .is_some_and(|interruption| interruption.detected_at == authority.requested_at)
+                    && matches!(
+                        (
+                            crate::seconds_from_rfc3339(&request.requested_at),
+                            crate::seconds_from_rfc3339(started_at),
+                            crate::seconds_from_rfc3339(&authority.requested_at),
+                        ),
+                        (Some(requested), Some(started), Some(recovery))
+                            if requested <= started && started < recovery
+                    ))
+                || (!request.automatic
+                    && sandbox
+                        .lifecycle
+                        .unpublished_recovery
+                        .as_ref()
+                        .is_some_and(|recovery| {
+                            recovery.operation_id == authority.operation_id
+                                && recovery.validate_for(sandbox).is_ok()
+                        })
+                    && sandbox
+                        .lifecycle
+                        .custom_runtime
+                        .as_ref()
+                        .is_some_and(|custom| custom.completed_at.is_none())
+                    && sandbox
+                        .validate_custom_recovery_target(&request.target_version)
+                        .is_ok()
+                    && matches!(
+                        (
+                            crate::seconds_from_rfc3339(&request.requested_at),
+                            crate::seconds_from_rfc3339(started_at),
+                            crate::seconds_from_rfc3339(&authority.requested_at),
+                        ),
+                        (Some(requested), Some(started), Some(recovery))
+                            if requested <= started && started < recovery
+                    ))
+        }
+        (SandboxStatus::Reviving, Some(SandboxLifecycleOperation::Revive { .. })) => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
