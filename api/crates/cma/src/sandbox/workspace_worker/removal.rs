@@ -66,7 +66,9 @@ impl WorkspaceWorker {
             .get_workspace(&workspace.id)
             .await
             .map_err(|_| WorkerFailure::retryable("workspace removal authority is unavailable"))?;
-        if current.as_ref() != Some(workspace) || workspace.status != WorkspaceStatus::Removing {
+        if !layer2_core::sandbox::store::workspace_content_matches(current.as_ref(), workspace)
+            || workspace.status != WorkspaceStatus::Removing
+        {
             return Err(WorkerFailure::retryable(
                 "workspace removal authority changed",
             ));
