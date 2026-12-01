@@ -1,12 +1,16 @@
 //! Do not strand a newly claimed connection lease after known-aborted publication.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{AgentWorkPublicationParents, SandboxStoreError};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::sandbox::store::{
+    AgentConnectionRecoveryCandidate, AgentWorkPublicationParents, SandboxStoreError,
+};
 use layer2_core::sandbox::{Agent, AgentWorkStep, FirstMessageRecord};
 
 use super::support::WorkerFailure;
 use super::AgentWorker;
-use crate::sandbox::live_agents::LiveAgentAttachment;
+use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentTarget};
+use crate::store::MongoSandboxStore;
 
 const MAX_RELEASE_RETRIES: usize = 8;
 
@@ -30,6 +34,66 @@ pub(super) fn publication_retry_backoff(attempt: usize) -> Duration {
 }
 
 impl AgentWorker {
+    pub(super) async fn reconcile_retained_connection(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
+    ) -> Result<bool, SandboxStoreError> {
+        let observed = &candidate.id;
+        if !scope.accepts(candidate)
+            || observed.sandbox_id != candidate.sandbox_id
+            || !observed.recovery_eligible
+            || self
+                .dependencies
+                .store
+                .agent_inspection_parked(&observed.agent_id)
+                .await?
+        {
+            return Ok(false);
+        }
+        let coordinator = self
+            .config
+            .ownership
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let Some(authority) = coordinator
+            .acquire(&observed.agent_id)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(false);
+        };
+        let target = LiveAgentTarget {
+            agent_id: observed.agent_id.clone(),
+            conversation_id: observed.conversation_id.clone(),
+            runtime_generation: observed.runtime_generation,
+        };
+        if self
+            .dependencies
+            .registry
+            .owned_target_is_recording(&target, &authority.token)
+        {
+            return Ok(false);
+        }
+        authority
+            .run(async {
+                match self
+                    .attach_runtime_witness(store, &authority, &target, &candidate.sandbox_id, None)
+                    .await
+                {
+                    Ok(()) => {
+                        self.wake_command_scheduler(&target.agent_id);
+                        Ok(true)
+                    }
+                    Err(SandboxStoreError::Conflict) => Ok(false),
+                    Err(error) => Err(error),
+                }
+            })
+            .await
+            .map_err(|_| SandboxStoreError::Conflict)?
+    }
+
     pub(in crate::sandbox) async fn finish_connection_publication(
         &self,
         agent: Agent,
