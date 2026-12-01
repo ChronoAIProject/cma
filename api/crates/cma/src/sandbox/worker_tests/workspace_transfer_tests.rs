@@ -27,11 +27,12 @@ async fn owned(
     SystemTime,
 ) {
     let pools = pools(harness, &[]);
+    let receiver = adapter(harness, pools.clone());
     let mut prepared = reservation(harness).await;
     let mut proof: Option<NativePreparedWorkspaceProof> = None;
     for _ in 0..20 {
         (prepared, proof) = crate::sandbox::native_prepared::prepare_step_with_proof(
-            adapter(harness, pools.clone()).as_ref(),
+            receiver.as_ref(),
             "test",
             &prepared,
             &home_tests::home_policy(),
@@ -98,7 +99,7 @@ async fn owned(
         },
     )
     .unwrap();
-    let response = adapter(harness, pools.clone())
+    let response = receiver
         .prepare_agent_resources(&runtime, &request)
         .await
         .unwrap();
