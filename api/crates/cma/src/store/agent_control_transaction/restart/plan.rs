@@ -6,7 +6,7 @@ use crate::store::{
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+use layer2_core::sandbox::{AgentLogEntry, SandboxStatus, WorkspaceStatus};
 use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
 use layer3_adapter::AgentOpenRequest;
 use mongodb::bson::Document;
@@ -217,7 +217,7 @@ pub(super) fn retained_stream(
 pub(super) fn plan(
     current: &ControlSnapshot,
     request: &AgentRestartRequest,
-) -> Result<(Agent, AgentRestartAcceptance), AgentControlStoreError> {
+) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogEntry>), AgentControlStoreError> {
     let source = request
         .observed_process
         .as_ref()
@@ -250,19 +250,39 @@ pub(super) fn plan(
         .runtime_generation
         .and_then(|generation| generation.checked_add(1))
         .ok_or(AgentControlStoreError::Conflict)?;
-    if agent.conversation.active_turn.is_some()
-        || agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_some_and(|first| !first.is_terminal())
+    if agent
+        .conversation
+        .first_message
+        .as_ref()
+        .is_some_and(|first| !first.is_terminal())
     {
         return Err(AgentControlStoreError::RestartTurnUnsettled);
     }
-    let (next, interruption) = agent
+    let (mut next, interruption) = agent
         .plan_owner_restart(&current.worktree, request.requested_at.clone())
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    debug_assert!(interruption.is_none());
+        .map_err(|_| {
+            if agent.conversation.active_turn.is_some() {
+                AgentControlStoreError::RestartTurnUnsettled
+            } else {
+                AgentControlStoreError::Conflict
+            }
+        })?;
+    let mut logs = interruption
+        .into_iter()
+        .map(|kind| AgentLogEntry {
+            agent_id: next.id.clone(),
+            seq: next.conversation.last_seq,
+            appended_at: request.requested_at.clone(),
+            kind,
+        })
+        .collect();
+    crate::store::agent_conversation_store::checkpoint::finish_published_text(
+        &current.row,
+        agent,
+        &mut next,
+        &mut logs,
+    )
+    .map_err(store_error)?;
     // The acceptance reserves the successor; Ready advances the Agent log and
     // the published conversation generation together after verified attachment.
     let acceptance = AgentRestartAcceptance {
@@ -275,7 +295,7 @@ pub(super) fn plan(
         next_incarnation,
         predecessor_stop_operation: source.stop.operation_id.clone(),
     };
-    Ok((next, acceptance))
+    Ok((next, acceptance, logs))
 }
 
 #[cfg(test)]

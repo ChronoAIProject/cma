@@ -123,7 +123,7 @@ async fn apply(
             AgentControlStoreError::RestartEvidenceRequired,
         ));
     }
-    let (mut next, acceptance) = plan(&current, request).map_err(ApplyError::Domain)?;
+    let (mut next, acceptance, logs) = plan(&current, request).map_err(ApplyError::Domain)?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current
             .row
@@ -283,8 +283,12 @@ async fn apply(
             operation: &identity,
             current: &current.agent,
             next: &next,
-            logs: &[],
-            capacity: AppendCapacity::Normal,
+            logs: &logs,
+            capacity: if logs.is_empty() {
+                AppendCapacity::Normal
+            } else {
+                AppendCapacity::StopOrFailure
+            },
             result_digest: publication::result_digest(&acceptance)
                 .map_err(store_error)
                 .map_err(ApplyError::Domain)?,
