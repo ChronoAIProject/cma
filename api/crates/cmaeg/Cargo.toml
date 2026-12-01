@@ -10,6 +10,7 @@ publish = false
 test-support = []
 
 [dependencies]
+cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
@@ -26,6 +27,8 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 image = { workspace = true }
 infer = { workspace = true }
+linkify = "0.10"
+pulldown-cmark = { version = "0.13", default-features = false }
 moka = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }

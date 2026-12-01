@@ -10,6 +10,7 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
+import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
@@ -360,6 +361,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                     ? 'Exporting saved JSON…'
                     : 'Export saved JSON'}
                 </Button>
+              ) : null}
+              {owner ? (
+                <DocumentDeletion
+                  client={client}
+                  document={loaded.document}
+                  disabled={Boolean(dirty || busy || intent || conflict || exporting)}
+                  onDeleted={() => onNavigate({ kind: 'artifacts' })}
+                  onReload={reloadLatest}
+                />
               ) : null}
               {owner ? (
                 <DocumentSaveButton unavailable={!canSave} pending={!!intent} onSave={save} />

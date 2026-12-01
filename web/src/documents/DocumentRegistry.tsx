@@ -319,7 +319,6 @@ export function DocumentRegistry({
             </a>
             {quota.snapshot?.state === 'ready' &&
             quota.snapshot.deletion_available &&
-            client.delete &&
             document.access === 'owner' &&
             document.owner_subject === viewer ? (
               <Button

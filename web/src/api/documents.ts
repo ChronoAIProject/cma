@@ -1,5 +1,5 @@
 import type { CommandOptions, ReadOptions } from './client';
-import type { DocumentDeletionReceipt, DocumentQuota, DocumentShareRecipient } from '@cma/client';
+import type { DocumentQuota, DocumentShareRecipient } from '@cma/client';
 
 export type DocumentPermission = 'read' | 'comment';
 export interface DocumentView {
@@ -14,6 +14,11 @@ export interface DocumentView {
   readonly updated_at: string;
   readonly origin_agent_id: string | null;
   readonly access: 'owner' | DocumentPermission;
+}
+export interface DocumentDeletionReceipt {
+  readonly id: string;
+  readonly revision: number;
+  readonly deleted_at: string;
 }
 export interface DocumentSource {
   readonly id: string;
@@ -62,11 +67,6 @@ export interface DocumentPageOptions extends DocumentReadOptions {
 }
 export interface DocumentsClient {
   quota?(options?: ReadOptions & { readonly deletedDocumentId?: string }): Promise<DocumentQuota>;
-  delete?(
-    id: string,
-    body: { readonly expected_revision: number },
-    options: CommandOptions,
-  ): Promise<DocumentDeletionReceipt>;
   list(
     options?: DocumentPageOptions & {
       readonly scope?: 'all' | 'owned' | 'shared';
@@ -91,6 +91,11 @@ export interface DocumentsClient {
     },
     options: CommandOptions,
   ): Promise<DocumentView>;
+  delete(
+    id: string,
+    expectedRevision: number,
+    options: CommandOptions,
+  ): Promise<DocumentDeletionReceipt>;
   revisions(id: string, options?: DocumentPageOptions): Promise<DocumentPage<DocumentRevision>>;
   shares(id: string, options?: ReadOptions): Promise<readonly DocumentShare[]>;
   shareRecipients(

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '@cma/client';
-import type { DocumentsClient, DocumentView } from '../api/documents';
+import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -22,20 +21,19 @@ export function DocumentDeleteDialog({
   const busy = phase === 'pending';
   useEffect(() => () => request.current?.abort(), []);
   const remove = async () => {
-    if (!client.delete || request.current || phase === 'refused') return;
+    if (request.current || phase === 'refused') return;
     const controller = new AbortController();
     request.current = controller;
     setPhase('pending');
     try {
-      const receipt = await client.delete(
-        document.id,
-        { expected_revision: document.revision },
-        { idempotencyKey: key, signal: controller.signal },
-      );
+      const receipt = await client.delete(document.id, document.revision, {
+        idempotencyKey: key,
+        signal: controller.signal,
+      });
       if (!controller.signal.aborted) onDeleted(receipt.id);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      const status = cause instanceof ApiError ? cause.status : undefined;
+      const status = cause instanceof DocumentError ? cause.status : undefined;
       console.warn('Document deletion did not return a receipt.', { status });
       setPhase(status && status >= 400 && status < 500 && status !== 408 ? 'refused' : 'uncertain');
     } finally {
