@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+use crate::sandbox::worker::ScopedSandboxOperations;
 use crate::sandbox::worker_tests::harness::Harness;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -119,7 +120,7 @@ async fn single_manager_claims_the_next_sandbox_after_a_delayed_first_page() {
         first_row_delay: Some(delay),
         ..Pages::default()
     });
-    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    worker.install_fixture_operations(pages.clone()).unwrap();
     let started = tokio::time::Instant::now();
     assert_eq!(
         worker
@@ -139,7 +140,7 @@ async fn due_sweep_continues_after_one_sandbox_returns_a_store_error() {
         first_row_error: true,
         ..Pages::default()
     });
-    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    worker.install_fixture_operations(pages.clone()).unwrap();
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
@@ -175,7 +176,10 @@ async fn diagnostics_preserve_errors_at_the_scoped_claim_and_execution_boundarie
             execution_error,
             ..Pages::default()
         });
-        assert!(harness.worker.scoped_operations.set(pages.clone()).is_ok());
+        harness
+            .worker
+            .install_fixture_operations(pages.clone())
+            .unwrap();
         let failure = harness
             .worker
             .run_one_diagnostic(&SandboxId("sandbox-ready".into()), SystemTime::now())
@@ -195,7 +199,7 @@ async fn diagnostics_preserve_errors_at_the_scoped_claim_and_execution_boundarie
 async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
     let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
     let pages = Arc::new(Pages::default());
-    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    worker.install_fixture_operations(pages.clone()).unwrap();
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &DispatchRouting::fixture())

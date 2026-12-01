@@ -26,7 +26,7 @@ pub(super) struct SealedRetirements {
 }
 
 #[async_trait::async_trait]
-pub(super) trait ScopedSandboxOperations: Send + Sync {
+pub(in crate::sandbox) trait ScopedSandboxOperations: Send + Sync {
     async fn next_due_page(
         &self,
         routing: &DispatchRouting,
@@ -201,6 +201,25 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
 
 impl SandboxWorker {
     #[cfg(test)]
+    pub(in crate::sandbox) fn install_fixture_operations(
+        &self,
+        operations: Arc<dyn ScopedSandboxOperations>,
+    ) -> Result<(), SandboxStoreError> {
+        self.register_scoped_operations(operations)
+    }
+
+    fn register_scoped_operations(
+        &self,
+        operations: Arc<dyn ScopedSandboxOperations>,
+    ) -> Result<(), SandboxStoreError> {
+        self.scoped_operations.set(operations).map_err(|_| {
+            SandboxStoreError::InvalidTransaction(
+                "Sandbox operation handlers are already registered",
+            )
+        })
+    }
+
+    #[cfg(test)]
     pub(super) async fn run_fixture_operation(
         &self,
         id: &SandboxId,
@@ -274,18 +293,12 @@ impl SandboxWorker {
         E: SandboxOperationEffects + 'static,
     {
         let custody: Arc<dyn SandboxReceiverCustody> = Arc::new(custody);
-        self.scoped_operations
-            .set(Arc::new(RegisteredSandboxOperations {
-                store: store.clone(),
-                custody: custody.clone(),
-                effects,
-                cursor: AsyncMutex::default(),
-            }))
-            .map_err(|_| {
-                SandboxStoreError::InvalidTransaction(
-                    "Sandbox operation handlers are already registered",
-                )
-            })?;
+        self.register_scoped_operations(Arc::new(RegisteredSandboxOperations {
+            store: store.clone(),
+            custody: custody.clone(),
+            effects,
+            cursor: AsyncMutex::default(),
+        }))?;
         self.credential_receiver
             .get_or_init(|| RegisteredCredentialReceiver::new(store, custody));
         Ok(())
