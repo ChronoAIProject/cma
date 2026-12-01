@@ -243,7 +243,7 @@ async fn admit_failure_fixture(store: &MongoSandboxStore, status: SandboxStatus)
         doc! { "$set": fields },
     ).session(&mut session).await.unwrap();
     assert_eq!(wrote.modified_count, 1);
-    crate::store::sandbox_events::append_in_transaction(
+    let appended = crate::store::sandbox_events::append_in_transaction(
         store,
         &mut session,
         &admitted.id,
@@ -253,8 +253,11 @@ async fn admit_failure_fixture(store: &MongoSandboxStore, status: SandboxStatus)
             to: status,
         },
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        appended.is_ok(),
+        "failed lifecycle fixture must record its admission event"
+    );
     assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
