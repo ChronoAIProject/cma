@@ -14,7 +14,7 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tokio::{sync::watch, time::Instant};
 
 #[path = "reconciliation_startup_batch.rs"]
@@ -26,6 +26,7 @@ pub(super) mod targets;
 
 const BINDING_CONCURRENCY: usize = 8;
 const PAGE_SIZE: u16 = 32;
+const PAGE_ADMISSION: Duration = Duration::from_secs(8);
 
 #[async_trait::async_trait]
 pub(super) trait ScopedBindingStore: Send + Sync {
@@ -101,6 +102,7 @@ impl SandboxReconciler {
         if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
             return Ok(StartupPage::AuthorityLost);
         }
+        let admit_until = Instant::now() + PAGE_ADMISSION;
         let request = PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?;
         let page = self
             .store
@@ -125,7 +127,7 @@ impl SandboxReconciler {
         let report = batch::run(
             page.items.iter(),
             limit,
-            || !current(),
+            || !current() || Instant::now() >= admit_until,
             |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, &current),
         )
         .await;
@@ -143,11 +145,16 @@ impl SandboxReconciler {
         if let Some(error) = report.error {
             return Err(error);
         }
-        if report.deferred != 0 {
+        if report.deferred != 0 || (report.settled_prefix == 0 && !page.items.is_empty()) {
             return Ok(StartupPage::Retry);
         }
+        let after = if report.settled_prefix < page.items.len() {
+            Some(page.items[report.settled_prefix - 1].id.to_string())
+        } else {
+            page.next
+        };
         Ok(StartupPage::Settled {
-            next: page.next.map(|after| ScopedCursor {
+            next: after.map(|after| ScopedCursor {
                 placement_revision: scope.placement_revision,
                 after,
             }),

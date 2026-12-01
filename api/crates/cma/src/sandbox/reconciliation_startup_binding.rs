@@ -12,10 +12,11 @@ use layer3_adapter::binding_diagnostics::{measure, Stage};
 use layer3_adapter::RuntimeObservation;
 use layer3_adapter::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection};
 use sha2::{Digest, Sha256};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 const ATTEMPTS: usize = 3;
+const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl SandboxReconciler {
     pub(crate) fn with_startup_native_home_hold(mut self, enabled: bool) -> Self {
@@ -61,15 +62,29 @@ impl SandboxReconciler {
             return Ok(false);
         }
         let observed_at = SystemTime::now();
-        let (inspection, failure) =
-            transient::classify(self.inspect_retained_binding(sandbox, generation)).await;
+        let observed = tokio::time::timeout(
+            OBSERVATION_TIMEOUT,
+            transient::classify(self.inspect_retained_binding(sandbox, generation)),
+        )
+        .await;
+        let (inspection, failure) = match observed {
+            Ok(observed) => observed,
+            Err(_) => {
+                hold.unavailable();
+                return Err(SandboxStoreError::Unavailable(
+                    "startup binding observation deadline exceeded".into(),
+                ));
+            }
+        };
         let inspection = match inspection {
             Ok(Some(inspection)) => inspection,
             Err(SandboxStoreError::Unavailable(_))
                 if failure == Some(transient::StartupFailure::Unavailable) =>
             {
                 hold.unavailable();
-                return Ok(false);
+                return Err(SandboxStoreError::Unavailable(
+                    "startup binding observation is unavailable".into(),
+                ));
             }
             Err(SandboxStoreError::Conflict) | Ok(None) => {
                 hold.raced();

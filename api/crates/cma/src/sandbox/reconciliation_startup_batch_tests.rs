@@ -63,6 +63,7 @@ async fn thirty_four_bindings_overlap_at_eight_and_keep_each_chain_in_order() {
         (34, 34, 1)
     );
     assert_eq!(report.peak, 8);
+    assert_eq!(report.settled_prefix, 7);
     assert_eq!(*counts.borrow(), (0, 8));
     assert!(report.error.is_none());
     assert_eq!(started.elapsed(), Duration::from_secs(15));
