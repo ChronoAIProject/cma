@@ -120,7 +120,7 @@ async fn seed_failure_fence(store: &MongoSandboxStore, ctx: &OperationContext) {
     assert_eq!(result.modified_count, 1);
 }
 
-async fn commit_failure(
+pub(super) async fn commit_failure(
     store: &MongoSandboxStore,
     in_flight: &'static str,
     ctx: &OperationContext,
