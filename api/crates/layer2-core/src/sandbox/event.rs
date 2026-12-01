@@ -73,6 +73,10 @@ pub enum AgentLogKind {
         step: AgentWorkStep,
         failure: TypedFailure,
     },
+    InitialPreparationFailed {
+        stage: AgentPreparationStage,
+        failure: TypedFailure,
+    },
     TurnStarted {
         turn_sequence: u64,
         /// Exact owner-selected runtime model fenced with this turn. Absent on
@@ -222,7 +226,8 @@ pub enum AgentLogKind {
     Deleted,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AgentPreparationStage {
     WaitForWorkspace,
     AddWorktree,
@@ -248,8 +253,10 @@ impl AgentPreparationStage {
 impl AgentLogKind {
     /// Project recorded initial preparation evidence for the owner diagnostic.
     pub fn initial_preparation_failure(&self) -> Option<(AgentPreparationStage, &TypedFailure)> {
-        let Self::WorkStepFailed { step, failure } = self else {
-            return None;
+        let (step, failure) = match self {
+            Self::InitialPreparationFailed { stage, failure } => return Some((*stage, failure)),
+            Self::WorkStepFailed { step, failure } => (step, failure),
+            _ => return None,
         };
         let stage = match step {
             AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
@@ -473,6 +480,16 @@ mod tests {
                 expected.map(|stage| (stage, &failure)),
                 "{step}"
             );
+            if let Some(stage) = expected {
+                let document = json!({
+                    "type": "initial_preparation_failed",
+                    "stage": step,
+                    "failure": failure
+                });
+                let entry: AgentLogKind = serde_json::from_value(document.clone()).unwrap();
+                assert_eq!(entry.initial_preparation_failure(), Some((stage, &failure)));
+                assert_eq!(serde_json::to_value(entry).unwrap(), document);
+            }
         }
     }
 }
