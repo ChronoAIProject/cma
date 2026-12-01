@@ -18,7 +18,6 @@ impl Sandbox {
                 .as_ref()
                 .is_some_and(|f| f.class == "provisioning_failed")
             && self.lifecycle.failed_provision.is_none()
-            && self.lifecycle.operation.is_none()
             && self.lifecycle.runtime_provision.is_none()
             && self.lifecycle.home_recovery.is_none()
             && self.lifecycle.checkpoint_capture.is_none()

@@ -1,25 +1,25 @@
 use super::*;
 use crate::sandbox::store::{
-    SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
+    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
+    SandboxMutationGuard,
 };
-
-const HOLDER: &str = "allocation-worker";
-const END: &str = "2026-09-05T01:00:00Z";
 
 async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
     let store = Arc::new(InMemorySandboxStore::default());
     let mut current = native();
     current.recover_runtime_loss(&[], true, NOW.into()).unwrap();
-    let source = current.retained_home_recovery().unwrap().clone();
-    let fence = current.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    current.lifecycle.interruption = Some(crate::sandbox::SandboxInterruption {
+        cause: crate::sandbox::SandboxInterruptionCause::RuntimeUnavailable,
+        detected_at: NOW.into(),
+        memory_limit_mib: current.profile.content.memory_mib,
+    });
+    let lease = current.in_flight_operation().unwrap().clone();
     current
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
+        .verify_revive_home(current.retained_home_recovery().unwrap(), &lease)
         .unwrap();
-    let fence = current.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     current
-        .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
+        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
-    let fence = current.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     store
         .lock()
         .sandboxes
@@ -29,25 +29,53 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
         .lock()
         .workspaces
         .insert(workspace.id.clone(), workspace);
+    // An existing failed allocation keeps its original numbered custody and reservation.
+    // The live Revive path now settles through the dedicated fenced rollback transaction.
     let mut failed = current.clone();
-    let failure = failed
-        .fail_lifecycle("runtime startup failed".into(), HOLDER, fence, NOW.into())
+    let evidence = current.failed_provision_evidence().unwrap();
+    failed.lifecycle.cancel_operation();
+    failed.lifecycle.failed_provision = Some(evidence);
+    failed.work.settle(NOW.into());
+    let failure = crate::sandbox::TypedFailure {
+        class: "provisioning_failed".into(),
+        detail: "runtime startup failed".into(),
+    };
+    failed
+        .transition(SandboxStatus::Failed, NOW.into(), Some(failure.clone()))
         .unwrap();
+    failed.validate().unwrap();
     assert!(store
         .save_sandbox(current.revision, failed.clone())
         .await
         .is_err());
-    store
+    assert_eq!(
+        store.get_sandbox(&current.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert!(store
         .commit_sandbox_lifecycle(SandboxLifecycleMutation {
             guard: SandboxMutationGuard::capture(&current),
             sandbox: failed.clone(),
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: NOW.into(),
-            events: vec![SandboxEventKind::Failed { failure }],
+            events: vec![SandboxEventKind::Failed {
+                failure: failure.clone()
+            }],
         })
         .await
+        .is_err());
+    {
+        let mut state = store.lock();
+        state.sandboxes.insert(current.id.clone(), failed.clone());
+        append_sandbox_event(
+            &mut state,
+            &current.id,
+            NOW.into(),
+            SandboxEventKind::Failed { failure },
+        )
         .unwrap();
+    }
     assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(failed));
     (store, current.id)
 }
