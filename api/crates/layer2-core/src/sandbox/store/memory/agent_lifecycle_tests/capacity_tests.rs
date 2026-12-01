@@ -27,10 +27,12 @@ async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() 
         .await
         .unwrap()
         .unwrap();
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let first =
-        plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, NOW, MINUTE).unwrap();
+    let lease = current.operation_lease().unwrap();
+    let fence = lease.op_fence;
     let original = store.agent_log(&current.id, 0, 200).await.unwrap();
+    let first =
+        plan_agent_cleanup_capacity_retry(&current, original.last(), "worker", fence, NOW, MINUTE)
+            .unwrap();
     let mut unproved = first.clone();
     unproved.agent_logs.clear();
     unproved.agent.conversation.last_seq -= 1;
@@ -54,10 +56,20 @@ async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() 
         .unwrap()
         .pop()
         .unwrap();
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let duplicate =
-        plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, MINUTE, TWO_MINUTES)
-            .unwrap();
+    let lease = current.operation_lease().unwrap();
+    let fence = lease.op_fence;
+    let mut wrong_tail = last.clone();
+    wrong_tail.kind = original.last().unwrap().kind.clone();
+    let duplicate = plan_agent_cleanup_capacity_retry(
+        &current,
+        Some(&wrong_tail),
+        "worker",
+        fence,
+        MINUTE,
+        TWO_MINUTES,
+    )
+    .unwrap();
+    assert_eq!(duplicate.agent_logs.len(), 1);
     assert_eq!(
         store.commit_agent_work(duplicate).await,
         Err(SandboxStoreError::Conflict)

@@ -1,19 +1,36 @@
 use super::*;
 use crate::sandbox::event::AgentPreparationStage;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
-    plan_agent_runtime_startup_hold_retry, SandboxStoreError, AGENT_RUNTIME_STARTUP_HOLD,
-    AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
+    plan_agent_runtime_startup_hold_retry, SandboxStore, SandboxStoreError, WorkspaceStore,
+    AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
 };
 use crate::sandbox::{AgentLogEntry, TypedFailure};
+use std::time::{Duration, SystemTime};
 
 #[tokio::test]
 async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work() {
     let store = ready_store(1).await;
-    let creation = created(store.admit_agent(admission("startup-hold")).await.unwrap());
+    let now = SystemTime::now();
+    let mut request = admission("startup-hold");
+    request.event_at = crate::rfc3339_at(now);
+    let workspace = store
+        .get_workspace(&request.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut parent = store
+        .get_sandbox(&workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let revision = parent.revision;
+    super::super::startup_commands::bind_fixture_runtime(&mut parent);
+    parent.revision += 1;
+    store.save_sandbox(revision, parent).await.unwrap();
+    let creation = created(store.admit_agent(request).await.unwrap());
     {
         let mut state = store.lock();
-        // This fixture exercises retry for Agents with persisted step-based startup.
-        state.agent_startup.remove(&creation.agent.id);
         let logs = state.agent_logs.get_mut(&creation.agent.id).unwrap();
         for seq in logs.len() as u64 + 1..=10_000 {
             logs.push(AgentLogEntry {
@@ -37,13 +54,16 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             .last_seq = 10_000;
     }
     let original = store.lock().agent_logs[&creation.agent.id].clone();
-    let mut at = NOW;
-    for due in [MINUTE, TWO_MINUTES, "2026-09-05T00:03:00Z"] {
-        let current = store
-            .claim_agent_work(&creation.agent.id, "worker", at.into(), due.into())
+    let mut claim_at = now;
+    for _ in 0..3 {
+        let claim = claim_startup(&store, &creation.agent, "worker", claim_at)
             .await
-            .unwrap()
-            .unwrap();
+            .expect("eligible numbered Startup operation");
+        assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+        assert_eq!(claim.agent.operation_lease(), Some(&claim.lease));
+        let current = claim.agent;
+        let at = crate::rfc3339_at(claim_at);
+        let due = crate::rfc3339_at(claim_at + Duration::from_secs(1));
         let tail = store
             .agent_log_entry(&current.id, current.conversation.last_seq)
             .await
@@ -52,9 +72,9 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             &current,
             tail.as_ref(),
             "worker",
-            current.work.lease.as_ref().unwrap().fence,
-            at,
-            due,
+            claim.lease.op_fence,
+            &at,
+            &due,
         )
         .unwrap();
         assert_eq!(mutation.agent.conversation.last_seq, 10_001);
@@ -83,6 +103,6 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
                 },
             }
         );
-        at = due;
+        claim_at += ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
     }
 }

@@ -217,6 +217,5 @@ pub(super) fn retry_shape(current: &Agent, mutation: &AgentWorkMutation) -> bool
         ) && mutation.agent.operation_lease() == Some(lease)
             && mutation.agent.status == current.status
             && mutation.agent.work.attempts == current.work.attempts.saturating_add(1)
-            && mutation.agent_logs.is_empty()
     })
 }

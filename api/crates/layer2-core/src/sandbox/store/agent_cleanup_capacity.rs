@@ -53,20 +53,36 @@ impl AgentWorkMutation {
             MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
         );
         let startup = lease.op_kind == MajorOpKind::StartAgent;
-        let allowed = match failure.class.as_str() {
-            AGENT_LOG_CAPACITY_FAILURE => control && failure.detail == DETAIL,
-            AGENT_RUNTIME_LEDGER_HOLD => {
-                (control || startup) && failure.detail == AGENT_RUNTIME_LEDGER_HOLD_DETAIL
+        let kind = match failure.class.as_str() {
+            AGENT_LOG_CAPACITY_FAILURE if control && failure.detail == DETAIL => {
+                MarkerKind::Capacity
             }
-            AGENT_RUNTIME_STARTUP_HOLD => {
-                startup && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+            AGENT_RUNTIME_LEDGER_HOLD
+                if (control || startup) && failure.detail == AGENT_RUNTIME_LEDGER_HOLD_DETAIL =>
+            {
+                MarkerKind::LedgerHold
             }
-            _ => false,
+            AGENT_RUNTIME_STARTUP_HOLD
+                if startup && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL =>
+            {
+                MarkerKind::StartupHold
+            }
+            _ => return Err(SandboxStoreError::Conflict),
         };
-        if !allowed {
-            return Err(SandboxStoreError::Conflict);
+        let mut mutation = Self::plan_scoped_retry(current, lease, tails.0, tails.1, at, ready_at)?;
+        if !retained_marker(current, tails.1, kind) {
+            mutation.agent.conversation.last_seq = current
+                .conversation
+                .last_seq
+                .checked_add(1)
+                .ok_or(SandboxStoreError::SequenceConflict)?;
+            mutation
+                .agent_logs
+                .push(AgentLogKind::LifecycleCapacityExhausted {
+                    failure: failure.clone(),
+                });
         }
-        Self::plan_scoped_retry(current, lease, tails.0, tails.1, at, ready_at)
+        Ok(mutation)
     }
 }
 
@@ -74,6 +90,10 @@ impl AgentWorkMutation {
 /// separately proves the retained marker; this shape alone grants no authority.
 pub fn agent_cleanup_capacity_retry(current: &Agent, mutation: &AgentWorkMutation) -> bool {
     super::agent_repeated_failure::retry_shape(current, mutation)
+        && (mutation.agent_logs.is_empty()
+            || MarkerKind::ALL
+                .into_iter()
+                .any(|kind| marker(&mutation.agent_logs, current, kind)))
 }
 
 /// Validate the retained evidence authorizing a metadata-only retry. Stores
