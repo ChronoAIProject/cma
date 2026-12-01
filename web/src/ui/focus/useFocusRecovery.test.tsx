@@ -14,6 +14,8 @@ interface FixtureProps {
   readonly hidden?: boolean;
   readonly active?: boolean;
   readonly missingFallback?: boolean;
+  readonly loading?: boolean;
+  readonly rootKey?: string;
 }
 
 function List({
@@ -24,12 +26,15 @@ function List({
   hidden,
   active = true,
   missingFallback,
+  loading,
+  rootKey,
 }: FixtureProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const fallbackRef = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({ rootRef, keys, fallbackRef, active });
+  if (loading) return <p>Loading</p>;
   return (
-    <div ref={rootRef} tabIndex={-1} hidden={hidden} aria-label="List">
+    <div key={rootKey} ref={rootRef} tabIndex={-1} hidden={hidden} aria-label="List">
       {keys.map((key) => (
         <div ref={itemRef(key)} key={key}>
           <button>{key} name</button>
@@ -114,6 +119,69 @@ describe('useFocusRecovery', () => {
     expect(button('Add')).toHaveFocus();
     await keyboard.tab();
     expect(button('Finish')).toHaveFocus();
+  });
+
+  it('binds a root mounted after loading and tracks the next Tab', async () => {
+    const keyboard = userEvent.setup();
+    const { rerender } = render(<List loading />);
+    rerender(<List />);
+    button('Alpha remove').focus();
+    rerender(<List keys={['Beta', 'Gamma']} />);
+    expect(button('Beta name')).toHaveFocus();
+    await keyboard.tab();
+    expect(button('Beta remove')).toHaveFocus();
+  });
+
+  it('clears the old owner and tracks focus on a replacement root', async () => {
+    const keyboard = userEvent.setup();
+    const { rerender } = render(<List rootKey="first" />);
+    const first = screen.getByLabelText('List');
+    button('Alpha remove').focus();
+
+    rerender(<List rootKey="replacement" keys={['Beta', 'Gamma']} />);
+    expect(first).not.toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+
+    button('Beta remove').focus();
+    rerender(<List rootKey="replacement" keys={['Gamma']} />);
+    expect(button('Gamma name')).toHaveFocus();
+    await keyboard.tab();
+    expect(button('Gamma remove')).toHaveFocus();
+  });
+
+  it('disconnects each observer and document listener on replacement or removal', () => {
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe');
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    try {
+      const { rerender, unmount } = render(<List rootKey="first" />);
+      const first = screen.getByLabelText('List');
+      rerender(<List rootKey="first" />);
+      expect(observe.mock.calls.map(([target]) => target)).toEqual([first]);
+
+      rerender(<List rootKey="replacement" />);
+      const replacement = screen.getByLabelText('List');
+      expect(observe.mock.calls.map(([target]) => target)).toEqual([first, replacement]);
+      expect(disconnect.mock.contexts).toEqual([observe.mock.contexts[0]]);
+      const listeners = add.mock.calls.filter(([name]) => name === 'focusin');
+      expect(listeners).toHaveLength(2);
+      expect(remove).toHaveBeenCalledWith('focusin', listeners[0]?.[1]);
+
+      rerender(<List loading />);
+      expect(disconnect.mock.contexts).toEqual(observe.mock.contexts);
+      expect(remove).toHaveBeenCalledWith('focusin', listeners[1]?.[1]);
+      rerender(<List rootKey="returned" />);
+      const latest = add.mock.calls.filter(([name]) => name === 'focusin').at(-1);
+      unmount();
+      expect(disconnect.mock.contexts).toEqual(observe.mock.contexts);
+      expect(remove).toHaveBeenCalledWith('focusin', latest?.[1]);
+    } finally {
+      observe.mockRestore();
+      disconnect.mockRestore();
+      add.mockRestore();
+      remove.mockRestore();
+    }
   });
 
   it('leaves focus on a guarded ARIA-disabled control and recovers a native-disabled control', () => {

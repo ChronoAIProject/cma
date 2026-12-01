@@ -328,7 +328,7 @@ export function StringList({
     active: !exiting,
   });
   return (
-    <Section title={label} path={path} focusRootRef={rootRef}>
+    <Section key={list.scope} title={label} path={path} focusRootRef={rootRef}>
       {error ? (
         <p id={errorId} className="channel-field-error">
           {error}

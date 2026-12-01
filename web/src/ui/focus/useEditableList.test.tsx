@@ -30,15 +30,28 @@ it('preserves edited identity and allocates a new key when an item is added', ()
   expect(result.current.keys[0]).toBe(first);
 });
 
-it('uses retained identities and distinct new keys on an external replacement', () => {
+it('starts a new editing scope when the owner replaces a draft containing equal values', () => {
   const onChange = vi.fn();
   const { result, rerender } = renderHook(({ values }) => useEditableList(values, onChange), {
     initialProps: { values: ['alpha', 'beta', 'alpha'] },
   });
-  const [first, second, third] = result.current.keys;
+  const oldKeys = result.current.keys;
   act(() => result.current.remove(1));
   rerender({ values: ['beta', 'alpha', 'alpha', 'new'] });
-  expect(result.current.keys.slice(0, 3)).toEqual([second, first, third]);
+  expect(result.current.keys.some((key) => oldKeys.includes(key))).toBe(false);
   expect(new Set(result.current.keys).size).toBe(4);
-  expect(result.current.keys[3]).toBeDefined();
+});
+
+it('preserves identity for an unchanged controlled value copy and an accepted edit', () => {
+  const onChange = vi.fn();
+  const { result, rerender } = renderHook(({ values }) => useEditableList(values, onChange), {
+    initialProps: { values: ['alpha', 'alpha'] },
+  });
+  const keys = result.current.keys;
+  rerender({ values: ['alpha', 'alpha'] });
+  expect(result.current.keys).toEqual(keys);
+
+  act(() => result.current.update(0, 'edited'));
+  rerender({ values: ['edited', 'alpha'] });
+  expect(result.current.keys).toEqual(keys);
 });

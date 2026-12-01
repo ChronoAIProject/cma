@@ -34,6 +34,7 @@ export function QuickMessageFields({
   };
   return (
     <section
+      key={list.scope}
       ref={rootRef}
       tabIndex={-1}
       className="trigger-quick-messages"

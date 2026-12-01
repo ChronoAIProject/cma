@@ -22,21 +22,27 @@ function verifyWorkflow(source) {
   assert.match(source, /node --test [^\n]*ui-primitives-ci\.test\.mjs/);
 }
 
-function verifyConfig(source) {
+function migratedFocusEntries(entries) {
+  const focusEntries = entries.filter((entry) => entry.primitive === "useFocusRecovery");
+  for (const entry of focusEntries)
+    assert.ok(["planned", "migrated"].includes(entry.status), entry.source);
+  const migrated = focusEntries.filter((entry) => entry.status === "migrated");
+  assert.ok(migrated.length, "Register at least one migrated focus contract");
+  return migrated;
+}
+
+function verifyConfig(source, entries) {
   assert.match(source, /\bworkers: 1\b/);
   assert.match(source, /\bretries: 0\b/);
   assert.match(source, /\bforbidOnly: true\b/);
   const selection = source.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
   assert.ok(selection, "The browser config must name each contract file");
-  for (const entry of inventory) {
-    assert.ok(["planned", "migrated"].includes(entry.status));
-    if (entry.status === "migrated")
-      assert.ok(selection.includes(`'${entry.browserSpec}'`), entry.browserSpec);
-  }
+  for (const entry of entries)
+    assert.ok(selection.includes(`'${entry.browserSpec}'`), entry.browserSpec);
 }
 
-function verifyDiscovery(list) {
-  for (const entry of inventory.filter((item) => item.status === "migrated")) {
+function verifyDiscovery(list, entries) {
+  for (const entry of entries) {
     assert.ok(
       list.split("\n").some((line) => line.includes(entry.browserSpec) && line.includes(entry.scenario)),
       `The runner must discover ${entry.scenario}`,
@@ -44,33 +50,63 @@ function verifyDiscovery(list) {
   }
 }
 
-test("the Web gate executes the browser contracts with strict runner settings", () => {
-  verifyWorkflow(workflow);
-  verifyConfig(config);
-  for (const entry of inventory.filter((item) => item.status === "migrated")) {
+function verifyFocusSuite(entries, discovery) {
+  const migrated = migratedFocusEntries(entries);
+  verifyConfig(config, migrated);
+  verifyDiscovery(discovery, migrated);
+  for (const entry of migrated) {
     const implementation = read(`../../web/${entry.source}`);
     assert.ok(implementation.includes(`${entry.primitive}(`), entry.source);
     assert.ok(eslintConfig.includes(`'${entry.source}'`), entry.source);
   }
   assert.match(eslintConfig, /['"]ui-contracts\/no-local-focus-recovery['"]:\s*['"]error['"]/);
+}
+
+const discovery = execFileSync(
+  process.execPath,
+  ["node_modules/playwright/cli.js", "test", "--config", "e2e/ui-primitives.config.ts", "--list"],
+  { cwd: new URL("../../web/", import.meta.url), encoding: "utf8" },
+);
+
+test("the Web gate executes the focus contracts with strict runner settings", () => {
+  verifyWorkflow(workflow);
+  verifyFocusSuite(inventory, discovery);
 });
 
 test("CI rejects omission, retries, permissive failure and undiscovered scenarios", () => {
-  const browserSpec = inventory[0].browserSpec;
-  assert.throws(() => verifyConfig(config.replace(`'${browserSpec}'`, "")));
-  assert.throws(() => verifyConfig(config.replace("retries: 0", "retries: 1")));
+  const migrated = migratedFocusEntries(inventory);
+  const { browserSpec, scenario } = migrated[0];
+  assert.throws(() => verifyConfig(config.replace(`'${browserSpec}'`, ""), migrated));
+  assert.throws(() => verifyConfig(config.replace("retries: 0", "retries: 1"), migrated));
   assert.throws(() => verifyWorkflow(workflow.replace(command, "")));
   assert.throws(() =>
     verifyWorkflow(workflow.replace(`run: "${command}"`, `continue-on-error: true\n        run: "${command}"`)),
   );
-
-  const discovery = execFileSync(
-    process.execPath,
-    ["node_modules/playwright/cli.js", "test", "--config", "e2e/ui-primitives.config.ts", "--list"],
-    { cwd: new URL("../../web/", import.meta.url), encoding: "utf8" },
-  );
-  verifyDiscovery(discovery);
   assert.throws(() =>
-    verifyDiscovery(discovery.split("\n").filter((line) => !line.includes(inventory[0].scenario)).join("\n")),
+    verifyDiscovery(discovery.split("\n").filter((line) => !line.includes(scenario)).join("\n"), migrated),
   );
+});
+
+test("Focus and Actions can share the inventory while each suite owns its contracts", () => {
+  const mixed = [
+    {
+      issue: 4930,
+      source: "src/operator/BindingHolds.tsx",
+      primitive: "useAsyncAction",
+      browserSpec: "binding-holds.check.ts",
+      scenario: "LOCAL binding refresh admits one activation and preserves the next Tab stop",
+      status: "migrated",
+    },
+    ...inventory,
+    {
+      issue: 5174,
+      source: "src/operator/records.tsx",
+      primitive: "useAsyncAction",
+      browserSpec: "operations-activity-refresh.check.ts",
+      scenario: "Operations Activity keeps keyboard focus through a failed refresh and retry",
+      status: "migrated",
+    },
+  ];
+  verifyFocusSuite(mixed, discovery);
+  assert.throws(() => verifyFocusSuite(mixed, ""), /The runner must discover/);
 });

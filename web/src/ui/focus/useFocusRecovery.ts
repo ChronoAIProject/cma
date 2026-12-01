@@ -28,6 +28,9 @@ export function useFocusRecovery<K extends string>({
   const items = useRef(new Map<K, HTMLElement>());
   const owner = useRef<FocusOwner<K> | undefined>(undefined);
   const committedKeys = useRef(keys);
+  const binding = useRef<{ readonly root: HTMLElement; readonly dispose: () => void } | undefined>(
+    undefined,
+  );
   const recover = useRef<() => void>(() => {});
   const itemRef = useCallback(
     (key: K): RefCallback<HTMLElement> =>
@@ -38,12 +41,18 @@ export function useFocusRecovery<K extends string>({
     [],
   );
 
+  const releaseBinding = useCallback(() => {
+    binding.current?.dispose();
+    binding.current = undefined;
+    owner.current = undefined;
+  }, []);
+
   useLayoutEffect(() => {
     committedKeys.current = keys;
     recover.current = () => {
-      const root = rootRef.current;
+      const root = binding.current?.root;
       const previous = owner.current;
-      if (!active || !root || !previous) return;
+      if (!root || root !== rootRef.current || !previous) return;
       const document = root.ownerDocument;
       const focused = document.activeElement;
       const currentItem = items.current.get(previous.key);
@@ -89,12 +98,14 @@ export function useFocusRecovery<K extends string>({
         throw new Error('Focus recovery requires a connected, focusable fallback within its root.');
       root.focus();
     };
-    recover.current();
-  });
-
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!active || !root) return;
+    const root = active ? rootRef.current : null;
+    if (binding.current?.root === root) {
+      recover.current();
+      return;
+    }
+    // The ref object survives DOM replacement. Only the same root may keep its focus owner.
+    releaseBinding();
+    if (!root) return;
     const document = root.ownerDocument;
     const track = (target: EventTarget | null) => {
       if (
@@ -122,12 +133,16 @@ export function useFocusRecovery<K extends string>({
       attributes: true,
       attributeFilter: ['disabled', 'hidden', 'inert', 'style', 'class', 'open', 'tabindex'],
     });
-    return () => {
-      observer.disconnect();
-      document.removeEventListener('focusin', onFocusIn);
-      owner.current = undefined;
+    binding.current = {
+      root,
+      dispose: () => {
+        observer.disconnect();
+        document.removeEventListener('focusin', onFocusIn);
+      },
     };
-  }, [active, rootRef]);
+  });
+
+  useLayoutEffect(() => releaseBinding, [releaseBinding]);
 
   return { itemRef };
 }
