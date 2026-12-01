@@ -1,11 +1,12 @@
 use layer3_adapter::{
     HomeSnapshotConversationIdentity, HomeSnapshotObservation, HomeSnapshotReceipt,
     HomeSnapshotRequest, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest, InstallReceipt, InstallRequest,
+    HomeVolumeRequest,
 };
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::install::{InstallCompletion, InstallIntent};
 
 struct Fixture {
     root: PathBuf,
@@ -90,11 +91,11 @@ impl Fixture {
         )
         .unwrap();
         crate::persistent_home::initialize(&config).unwrap();
-        let install = InstallRequest::new("export-install", vec![]);
+        let install = InstallIntent::new("export-install", vec![]);
         let record = crate::install_state::InstallRecord::completed(
             &config,
             &install,
-            InstallReceipt {
+            InstallCompletion {
                 operation_id: install.operation_id.clone(),
                 request_sha256: install.request_sha256.clone(),
                 commands: vec![],
