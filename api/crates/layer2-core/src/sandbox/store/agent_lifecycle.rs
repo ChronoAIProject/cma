@@ -2,7 +2,10 @@ use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{AgentId, SandboxId};
+use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind, Worktree};
+use crate::sandbox::{Sandbox, Workspace};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
@@ -138,9 +141,58 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
+/// Original startup custody and hierarchy read in the claim transaction.
+#[derive(Debug, Clone)]
+pub struct AgentStartupClaim {
+    pub lease: ActiveOpLease,
+    pub agent: Agent,
+    pub sandbox: Sandbox,
+    pub sandbox_fence: Option<u64>,
+    pub workspace: Workspace,
+    pub workspace_fence: Option<u64>,
+    pub worktree: Worktree,
+    pub first_command: Option<AdmissionReceipt>,
+    pub first_command_hold: Option<String>,
+}
+
+/// Verified outcome of opening the original Agent and its Worktree.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentStartupReady {
+    pub agent_id: AgentId,
+    pub effect_key: String,
+    pub authority_fence: u64,
+    pub runtime_generation: u64,
+    pub conversation_id: String,
+    pub worktree_path: String,
+    pub worktree_branch: String,
+    pub worktree_base_commit: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStartupPublication {
+    Committed,
+    Replayed,
+    KnownAborted,
+    Unresolved,
+    StaleFence,
+    Superseded,
+}
+
 /// Durable agent work discovery, lease fencing, and atomic publication.
 #[async_trait]
 pub trait AgentWorkerStore: Send + Sync {
+    /// Atomically publish a verified startup and release its original command.
+    async fn publish_startup_ready(
+        &self,
+        _claim: &AgentStartupClaim,
+        _proof: &AgentStartupReady,
+        _appended_at: &str,
+    ) -> Result<AgentStartupPublication, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "startup publication is unsupported",
+        ))
+    }
+
     /// Read the restart admission and any immutable dispatch from this claim.
     async fn agent_restart_work(
         &self,

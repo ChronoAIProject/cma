@@ -209,8 +209,7 @@ impl Hint {
             && hint.receiver_lease_ms == RECEIVER_LEASE_MS as i64
             && hint.owner_epoch > 0
             && hint.claimed_revision > 0
-            && uuid::Uuid::parse_str(&hint.observation)
-                .is_ok_and(|id| id.to_string() == hint.observation)
+            && valid_observation_id(&hint.observation)
             && hint.key.valid()
             && hint
                 .until
@@ -222,6 +221,14 @@ impl Hint {
     fn active(&self, now: DateTime) -> bool {
         self.observed_at <= now && now < self.until
     }
+}
+
+fn valid_observation_id(value: &str) -> bool {
+    (value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        || uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
 }
 
 pub(in crate::store) fn holds(
