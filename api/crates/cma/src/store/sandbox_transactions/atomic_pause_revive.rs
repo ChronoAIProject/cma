@@ -95,8 +95,8 @@ impl MongoSandboxStore {
         use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
         use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::AgentStatus;
 
         if ctx.resource != OperationResource::Sandbox
@@ -270,8 +270,8 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::start_transaction;
-        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
         use crate::store::worktrees::read_worktree;
         use layer2_core::sandbox::{AgentStatus, WorktreeStatus};
 
@@ -493,8 +493,8 @@ impl MongoSandboxStore {
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
         use layer3_adapter::RuntimeTransitionAction;
 
         let (status, source, action, effect) = match (&purpose, ctx.lease.op_kind) {
@@ -678,8 +678,8 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::AgentStatus;
 
         if ctx.resource != OperationResource::Sandbox
@@ -868,7 +868,7 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use crate::store::sandboxes::sandbox_phase_filter;
+        use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
 
         if ctx.resource != OperationResource::Sandbox
@@ -1336,8 +1336,8 @@ impl MongoSandboxStore {
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.sandbox_id != sandbox.id
@@ -2098,7 +2098,7 @@ fn retained_publication_filter(
     status: SandboxStatus,
     receipt: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let mut filter = crate::store::sandboxes::sandbox_phase_filter(
+    let mut filter = crate::store::work_schema::sandbox_phase_filter(
         status.as_str(),
         ctx,
         OpExecPhase::Executing,
