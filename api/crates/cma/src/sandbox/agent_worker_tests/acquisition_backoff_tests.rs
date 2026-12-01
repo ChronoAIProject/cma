@@ -1,12 +1,19 @@
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::sandbox::agent_scheduler::AgentScheduler;
-use layer2_core::agent_ownership::{Membership, OwnershipError, OwnershipLease, OwnershipToken};
+use layer2_core::agent_ownership::{
+    Membership, OwnershipError, OwnershipLease, OwnershipToken, ParentPlacement,
+};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::store::{AgentStopRequest, MAX_PAGE_SIZE};
+use layer2_core::sandbox::store::{
+    AgentStopRequest, AgentWorkDiscovery, StartupWorkFilter, MAX_PAGE_SIZE,
+};
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use tokio::time::Instant;
+
+#[path = "acquisition_backoff_fixture.rs"]
+mod scoped_fixture;
 
 struct AcquisitionFault {
     inner: MemoryOwnershipStore,
@@ -42,6 +49,30 @@ impl OwnershipStore for AcquisitionFault {
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        let target = self
+            .placement_target(id)
+            .await?
+            .ok_or(OwnershipError::Stale)?;
+        self.acquire_target(&target, instance).await
+    }
+
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.inner.placement_target(id).await
+    }
+
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        self.inner.parent_placement()
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        let id = &target.agent_id;
         if self.targets.contains(id) {
             self.attempts
                 .lock()
@@ -51,7 +82,7 @@ impl OwnershipStore for AcquisitionFault {
                 return Err(OwnershipError::Stale);
             }
         }
-        self.inner.acquire(id, instance).await
+        self.inner.acquire_target(target, instance).await
     }
 
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
@@ -70,15 +101,20 @@ impl OwnershipStore for AcquisitionFault {
 async fn fault(
     h: &Harness,
     store: Arc<fixture::Store>,
-    targets: BTreeSet<AgentId>,
+    targets: &[Agent],
+    healthy: Option<&Agent>,
 ) -> (
     Arc<AgentWorker>,
     Arc<OwnershipCoordinator>,
     Arc<AcquisitionFault>,
 ) {
+    let inner = MemoryOwnershipStore::at_fixed_time(1);
+    for agent in targets.iter().chain(healthy) {
+        inner.set_parent(agent.id.clone(), agent.sandbox_id.clone());
+    }
     let ownership = Arc::new(AcquisitionFault {
-        inner: MemoryOwnershipStore::at_fixed_time(1),
-        targets,
+        inner,
+        targets: targets.iter().map(|agent| agent.id.clone()).collect(),
         stale: AtomicBool::new(true),
         attempts: Mutex::default(),
     });
@@ -96,19 +132,36 @@ async fn fault(
     )
     .await
     .unwrap();
-    let worker = runner(h, store, Some(coordinator.clone()));
+    let worker = runner(h, store.clone(), Some(coordinator.clone()));
+    scoped_fixture::install(&worker, store.inner.clone(), targets);
     (worker, coordinator, ownership)
+}
+
+fn routing(coordinator: &Arc<OwnershipCoordinator>) -> DispatchRouting {
+    let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+    let membership = coordinator.subscribe_membership().borrow().clone();
+    router
+        .replace_membership(&membership, Instant::now())
+        .unwrap();
+    DispatchRouting::new(coordinator.clone(), router)
+}
+
+async fn live_clock_harness() -> Harness {
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
+    harness
 }
 
 #[tokio::test(start_paused = true)]
 async fn repeated_stale_acquisition_is_bounded_and_the_same_work_completes() {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let h = live_clock_harness().await;
     let pending = h.admit("repeated-stale-acquisition", vec![]).await;
     let healthy = h.admit("independent-agent", vec![]).await;
     let (worker, coordinator, ownership) = fault(
         &h,
         fixture::Store::new(h.store.clone()),
-        BTreeSet::from([pending.id.clone()]),
+        std::slice::from_ref(&pending),
+        Some(&healthy),
     )
     .await;
     let start = Instant::now();
@@ -121,14 +174,17 @@ async fn repeated_stale_acquisition_is_bounded_and_the_same_work_completes() {
         if second % 5 == 0 {
             coordinator.maintain().await.unwrap();
         }
-        let now = h.now + Duration::from_secs(second);
-        let due = worker.due_work(now, 100).await.unwrap();
+        // Acquisition pacing uses paused Tokio time. Numbered custody uses the store's wall clock.
+        let now = SystemTime::now();
+        let view = routing(&coordinator).snapshot(Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        let due = worker.due_work_in(now, 100, &scope).await.unwrap();
         assert_eq!(
-            due.contains(&pending.id),
+            due.iter().any(|candidate| candidate.id == pending.id),
             failed_at.contains(&second) || second == 121
         );
         if second == 2 {
-            assert!(due.contains(&healthy.id));
+            assert!(due.iter().any(|candidate| candidate.id == healthy.id));
             assert!(worker.run_scheduled(&healthy.id, now).await.unwrap());
             assert_eq!(h.stored(&healthy.id).await.status, AgentStatus::Ready);
         }
@@ -165,12 +221,13 @@ async fn repeated_stale_acquisition_is_bounded_and_the_same_work_completes() {
 
 #[tokio::test(start_paused = true)]
 async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap() {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let h = live_clock_harness().await;
     let pending = h.admit("stop-during-acquisition-backoff", vec![]).await;
     let (worker, _, ownership) = fault(
         &h,
         fixture::Store::new(h.store.clone()),
-        BTreeSet::from([pending.id.clone()]),
+        std::slice::from_ref(&pending),
+        None,
     )
     .await;
     for _ in 0..2 {
@@ -202,7 +259,7 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
     for (seconds, attempts) in [(1, 3), (2, 4), (5, 4), (6, 5), (9, 5), (10, 6)] {
         tokio::time::advance(Duration::from_secs(seconds - elapsed)).await;
         elapsed = seconds;
-        let at = h.now + Duration::from_secs(seconds);
+        let at = SystemTime::now();
         let result = worker.run_scheduled(&pending.id, at).await;
         if matches!(seconds, 2 | 6 | 10) {
             assert_eq!(result, Err(SandboxStoreError::Conflict));
@@ -216,35 +273,59 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
 
 #[tokio::test(start_paused = true)]
 async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_control() {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let mut admitted = [
-        h.admit("first-scheduler-agent", vec![]).await,
-        h.admit("second-scheduler-agent", vec![]).await,
-    ];
-    admitted.sort_by(|left, right| left.id.cmp(&right.id));
-    let [control, healthy] = admitted;
-    let mut cooled = Vec::new();
-    for index in 1..MAX_PAGE_SIZE {
-        let mut agent = healthy.clone();
-        let key = format!("000-cooled-{index:03}");
-        agent.id = AgentId(key.clone());
-        agent.creation_key = key;
-        agent.worktree_id = WorktreeId(format!("fixture-tree-{index:03}"));
-        h.store.create_agent(agent.clone()).await.unwrap();
-        cooled.push(agent);
+    let h = live_clock_harness().await;
+    let mut parent = h
+        .store
+        .get_sandbox(&h.workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    parent.limits.max_agents_per_workspace = u8::try_from(MAX_PAGE_SIZE + 1).unwrap();
+    let previous_revision = parent.revision;
+    parent.revision += 1;
+    h.store
+        .save_sandbox(previous_revision, parent)
+        .await
+        .unwrap();
+
+    let mut admitted = Vec::with_capacity(usize::from(MAX_PAGE_SIZE) + 1);
+    for index in 0..=MAX_PAGE_SIZE {
+        admitted.push(
+            h.admit(&format!("scheduler-agent-{index:03}"), vec![])
+                .await,
+        );
     }
-    cooled.push(control.clone());
+    admitted.sort_by(|left, right| left.id.cmp(&right.id));
+    let healthy = admitted.pop().unwrap();
+    let cooled = admitted;
+    let control = cooled.last().unwrap();
     let store = fixture::Store::new(h.store.clone());
-    let (worker, _, ownership) = fault(
-        &h,
-        store.clone(),
-        cooled.iter().map(|agent| agent.id.clone()).collect(),
-    )
-    .await;
+    let (worker, coordinator, ownership) = fault(&h, store.clone(), &cooled, Some(&healthy)).await;
+    let routing = routing(&coordinator);
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let page = h
+        .store
+        .due_in(
+            &scope,
+            h.now,
+            None,
+            MAX_PAGE_SIZE,
+            AgentWorkDiscovery::new(&BTreeSet::new(), StartupWorkFilter::All),
+        )
+        .await
+        .unwrap();
     let full_page: Vec<_> = cooled.iter().map(|agent| agent.id.clone()).collect();
     assert_eq!(
-        worker.due_work(h.now, MAX_PAGE_SIZE).await.unwrap(),
+        page.candidates
+            .into_iter()
+            .map(|candidate| candidate.id)
+            .collect::<Vec<_>>(),
         full_page
+    );
+    assert!(
+        page.next.is_some(),
+        "the healthy Agent is beyond the first page"
     );
     for agent in &cooled {
         for _ in 0..2 {
@@ -258,7 +339,7 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
 
     h.store
         .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&control),
+            target: AgentControlTarget::from(control),
             reason: AgentStopReason::Owner,
             requested_at: rfc3339_at(h.now),
         })
@@ -267,12 +348,8 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
 
     let (shutdown, signal) = tokio::sync::watch::channel(false);
     let started = Instant::now();
-    let scheduler = AgentScheduler::new(
-        worker,
-        Arc::new(tokio::sync::Notify::new()),
-        DispatchRouting::fixture(),
-    )
-    .spawn(signal);
+    let scheduler =
+        AgentScheduler::new(worker, Arc::new(tokio::sync::Notify::new()), routing).spawn(signal);
     for _ in 0..200 {
         if h.stored(&healthy.id).await.status == AgentStatus::Ready
             && ownership.attempts.lock().unwrap().len() > usize::from(MAX_PAGE_SIZE) * 2
