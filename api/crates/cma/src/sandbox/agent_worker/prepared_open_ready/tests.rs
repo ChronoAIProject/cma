@@ -96,11 +96,10 @@ impl Fixture {
             workspace: self.context.workspace.clone(),
             worktree: self.context.worktree.clone(),
         };
+        let (mutation, proof) =
+            MongoSandboxStore::prepared_open_test_publication(&self.agent, &observed.worktree);
         self.store
-            .commit_prepared_agent_open_ready(
-                retained_ready_proposal(&self.agent, &observed.worktree, "2026-09-05T00:00:00Z"),
-                observed,
-            )
+            .commit_prepared_agent_open_ready(mutation, observed, &proof)
             .await
     }
 
