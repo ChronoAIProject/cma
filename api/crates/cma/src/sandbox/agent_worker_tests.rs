@@ -50,7 +50,7 @@ use super::live_agents::{
 
 mod lifecycle_mongo {
     use super::*;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::agent_worker::support::effects::{
         AgentOperationClaim, AgentPurgePlan, ScopedAgentOperations,
     };
@@ -68,6 +68,7 @@ mod lifecycle_mongo {
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
         ScopedCandidate, WorkScope, PROTOCOL_VERSION,
     };
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
     use layer3_adapter::wire::v4::{StopAgentPayload, StopAgentRequest};
     use mongodb::bson::{doc, Document};
@@ -234,6 +235,20 @@ mod lifecycle_mongo {
                 effects,
             }
         }
+
+        async fn admitted_lease(&self, agent_id: &AgentId) -> ActiveOpLease {
+            let document = self
+                .database
+                .collection::<Document>("agents")
+                .find_one(doc! {"_id": agent_id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            mongodb::bson::deserialize_from_document(
+                document.get_document("op_lease").unwrap().clone(),
+            )
+            .unwrap()
+        }
     }
 
     const MEMBER: &str = "fixture-member";
@@ -265,18 +280,7 @@ mod lifecycle_mongo {
         }
     }
 
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn c3_withdrawn_scope_cannot_start_open() {
-        let skills = Arc::new(HeldSkillResolution::default());
-        let StartupFixture {
-            database,
-            harness,
-            worker,
-            effects,
-            ..
-        } = StartupFixture::new(skills.clone()).await;
-        let admitted = harness.admit("withdrawn-scope", Vec::new()).await;
+    fn withdrawable_routing() -> (Arc<ShardRouter>, DispatchRouting) {
         let (router, routing) = DispatchRouting::standalone(MEMBER.into());
         let now = tokio::time::Instant::now();
         router
@@ -302,7 +306,23 @@ mod lifecycle_mongo {
                 now,
             )
             .unwrap();
-        let placement = routing.snapshot(now).unwrap();
+        (router, routing)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_withdrawn_scope_cannot_start_open() {
+        let skills = Arc::new(HeldSkillResolution::default());
+        let StartupFixture {
+            database,
+            harness,
+            worker,
+            effects,
+            ..
+        } = StartupFixture::new(skills.clone()).await;
+        let admitted = harness.admit("withdrawn-scope", Vec::new()).await;
+        let (router, routing) = withdrawable_routing();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
         let scope = placement.work_scope().unwrap();
         let now = SystemTime::now();
         let candidates = worker.due_work_in(now, 1, &scope).await.unwrap();
@@ -337,6 +357,56 @@ mod lifecycle_mongo {
             .unwrap();
         assert!(!agent_row.contains_key("startup_open_payload"));
         database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_withdrawn_scope_cannot_publish_an_open_receipt() {
+        let fixture = StartupFixture::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let harness = &fixture.harness;
+        let worker = &fixture.worker;
+        let admitted = harness
+            .admit("open-reply-after-withdrawal", Vec::new())
+            .await;
+        let lease = fixture.admitted_lease(&admitted.id).await;
+        let key = lease
+            .effect_keys(admitted.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let (settled, release) = harness
+            .backend
+            .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+        let (router, routing) = withdrawable_routing();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let now = SystemTime::now();
+        let candidates = worker.due_work_in(now, 1, &scope).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected one startup candidate");
+        };
+        assert_eq!(candidate.id, admitted.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&admitted.id));
+        let run = worker.run_scheduled_outcome_in(candidate, now, &attempt, &routing);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::pin!(run);
+            tokio::select! {
+                settled = settled => settled.expect("Open must commit before withdrawal"),
+                result = &mut run => panic!("startup finished before the receiver paused: {result:?}"),
+            }
+            router.drain();
+            release.send(()).expect("the receiver must still await release");
+            run.await.unwrap()
+        })
+        .await
+        .expect("the scoped worker must relinquish the delayed reply");
+        assert_eq!(outcome, ScheduleOutcome::Idle);
+        let stored = harness.stored(&admitted.id).await;
+        assert_eq!(stored.status, AgentStatus::Starting);
+        assert!(stored.conversation.conversation_id.is_none());
+        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert_eq!(snapshot.agents.len(), 1);
+        assert_eq!(snapshot.worktrees.len(), 1);
+        assert!(fixture.effects.0.lock().unwrap().is_empty());
+        fixture.database.drop().await.unwrap();
     }
 
     #[tokio::test]
