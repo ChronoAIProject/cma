@@ -286,7 +286,7 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
 
 #[tokio::test]
 async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_output() {
-    use super::super::super::discovery::ATTACHMENT_OPERATION_HISTORY;
+    use super::super::super::binding::ATTACHMENT_OPERATION_HISTORY;
     use super::runtime_fixture::{
         assert_acknowledged_cursor, serve_response, serve_response_with_status,
     };

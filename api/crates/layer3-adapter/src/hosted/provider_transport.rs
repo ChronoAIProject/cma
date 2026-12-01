@@ -98,10 +98,14 @@ struct AttachmentOrder {
     // Retained through Purge so a delayed reply cannot republish that slot.
     accepted: Option<(u64, u64)>,
     accepted_fence: u64,
-    // The predecessor retained until a replay acknowledges its fence.
-    invalidated_link: Option<u64>,
+    invalidated_link: Option<InvalidatedLink>,
     issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
     forgotten_through: Option<u64>,
+}
+
+struct InvalidatedLink {
+    id: u64,
+    operation: (u64, String, String),
 }
 
 struct IssuedAttachmentOrder {
@@ -161,9 +165,9 @@ impl TransportState {
 
 impl ActiveLink {
     async fn stop(self) {
-        self.bridge.retire().await;
         self.reader.abort();
         self.relay.abort();
+        self.bridge.retire().await;
     }
 }
 

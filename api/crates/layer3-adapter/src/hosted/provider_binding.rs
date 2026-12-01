@@ -215,3 +215,175 @@ impl ProviderHostedControlTransport {
         Ok(())
     }
 }
+
+pub(super) const ATTACHMENT_OPERATION_HISTORY: usize = 128;
+
+impl AttachmentOrder {
+    pub(super) fn can_issue(&self, key: &(u64, String, String)) -> bool {
+        let origin = key.0;
+        self.accepted.is_some_and(|accepted| origin < accepted.0)
+            || self.issued.contains_key(key)
+            || (self
+                .forgotten_through
+                .is_none_or(|evicted| origin > evicted)
+                && (self.issued.len() < ATTACHMENT_OPERATION_HISTORY
+                    || self.eviction_candidate(origin).is_some()))
+    }
+
+    fn eviction_candidate(&self, origin: u64) -> Option<&(u64, String, String)> {
+        self.issued
+            .iter()
+            .filter(|(key, issued)| {
+                key.0 < origin && self.accepted != Some((key.0, issued.sequence))
+            })
+            .min_by_key(|(key, issued)| (key.0, issued.sequence))
+            .map(|(key, _)| key)
+    }
+
+    pub(super) fn issue(&mut self, key: (u64, String, String), sequence: u64) -> Option<u64> {
+        let origin = key.0;
+        if self.accepted.is_some_and(|accepted| origin < accepted.0) {
+            // The accepted origin already orders this historical operation.
+            return None;
+        }
+        if let Some(issued) = self.issued.get_mut(&key) {
+            issued.retried = true;
+            return Some(issued.sequence);
+        }
+        if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
+            let oldest = self
+                .eviction_candidate(origin)
+                .expect("admitted history has room");
+            let oldest = oldest.clone();
+            self.forgotten_through = Some(
+                self.forgotten_through
+                    .map_or(oldest.0, |previous| previous.max(oldest.0)),
+            );
+            self.issued.remove(&oldest);
+        }
+        self.issued.insert(
+            key,
+            IssuedAttachmentOrder {
+                sequence,
+                retried: false,
+            },
+        );
+        Some(sequence)
+    }
+}
+
+impl TransportState {
+    pub(super) fn accept_attachment_order(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        order: (u64, u64),
+        fence: u64,
+    ) -> bool {
+        let entry = self.attachment_order.entry(key.clone()).or_default();
+        if entry.accepted.is_some_and(|accepted| accepted >= order) || fence < entry.accepted_fence
+        {
+            return false;
+        }
+        entry.accepted = Some(order);
+        entry.accepted_fence = fence;
+        entry.issued.retain(|(origin, _, _), _| *origin >= order.0);
+        true
+    }
+
+    pub(super) fn invalidate_attachment(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        order: Option<(u64, u64)>,
+        operation: &(u64, String, String),
+        fence: u64,
+    ) -> Option<ActiveLink> {
+        let current = if let Some(order) = order {
+            let entry = self.attachment_order.get_mut(key).expect("issued order");
+            if entry.accepted == Some(order) {
+                if fence > entry.accepted_fence {
+                    entry.accepted_fence = fence;
+                    self.advance_slot_epoch(key);
+                }
+                true
+            } else if self.accept_attachment_order(key, order, fence) {
+                self.attachment_receipts.remove(key);
+                self.advance_slot_epoch(key);
+                if let Some(link) = self.links.get(key) {
+                    let entry = self.attachment_order.get_mut(key).expect("accepted order");
+                    if entry
+                        .invalidated_link
+                        .as_ref()
+                        .is_none_or(|target| target.id != link.id)
+                    {
+                        entry.invalidated_link = Some(InvalidatedLink {
+                            id: link.id,
+                            operation: operation.clone(),
+                        });
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        self.take_covered_invalidated_link(key, fence, (!current).then_some(operation))
+    }
+
+    pub(super) fn take_covered_invalidated_link(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        fence: u64,
+        operation: Option<&(u64, String, String)>,
+    ) -> Option<ActiveLink> {
+        let entry = self.attachment_order.get_mut(key)?;
+        let target = entry.invalidated_link.as_ref()?;
+        if operation.is_some_and(|operation| *operation != target.operation) {
+            return None;
+        }
+        let link = self.links.get(key).filter(|link| link.id == target.id);
+        if link.is_some_and(|link| {
+            link.authority_fence
+                .is_some_and(|authority| authority > fence)
+        }) {
+            return None;
+        }
+        entry.invalidated_link = None;
+        link?;
+        self.links.remove(key)
+    }
+}
+
+#[cfg(test)]
+pub(super) struct AttachmentClosePause {
+    pub(super) link_id: u64,
+    pub(super) reached: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static ATTACHMENT_CLOSE_PAUSE: Arc<AttachmentClosePause>;
+}
+
+pub(super) async fn stop_invalidated_links(links: Vec<ActiveLink>) {
+    let tasks: Vec<_> = links
+        .into_iter()
+        .map(|link| {
+            #[cfg(test)]
+            let pause = ATTACHMENT_CLOSE_PAUSE.try_with(Arc::clone).ok();
+            tokio::spawn(async move {
+                #[cfg(test)]
+                if let Some(pause) = pause.filter(|pause| pause.link_id == link.id) {
+                    pause.reached.notify_one();
+                    pause.resume.notified().await;
+                }
+                link.stop().await;
+            })
+        })
+        .collect();
+    for task in tasks {
+        let _ = task.await;
+    }
+}

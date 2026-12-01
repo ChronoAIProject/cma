@@ -1,122 +1,10 @@
+use super::binding::stop_invalidated_links;
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 
 pub(super) struct AttachmentMutation {
     epoch: Option<u64>,
     issued: BTreeMap<AgentSlot, (u64, u64)>,
-}
-
-pub(super) const ATTACHMENT_OPERATION_HISTORY: usize = 128;
-
-impl AttachmentOrder {
-    fn can_issue(&self, key: &(u64, String, String)) -> bool {
-        let origin = key.0;
-        self.accepted.is_some_and(|accepted| origin < accepted.0)
-            || self.issued.contains_key(key)
-            || (self
-                .forgotten_through
-                .is_none_or(|evicted| origin > evicted)
-                && (self.issued.len() < ATTACHMENT_OPERATION_HISTORY
-                    || self.eviction_candidate(origin).is_some()))
-    }
-
-    fn eviction_candidate(&self, origin: u64) -> Option<&(u64, String, String)> {
-        self.issued
-            .iter()
-            .filter(|(key, issued)| {
-                key.0 < origin && self.accepted != Some((key.0, issued.sequence))
-            })
-            .min_by_key(|(key, issued)| (key.0, issued.sequence))
-            .map(|(key, _)| key)
-    }
-
-    fn issue(&mut self, key: (u64, String, String), sequence: u64) -> Option<u64> {
-        let origin = key.0;
-        if self.accepted.is_some_and(|accepted| origin < accepted.0) {
-            // The accepted origin already orders this historical operation.
-            return None;
-        }
-        if let Some(issued) = self.issued.get_mut(&key) {
-            issued.retried = true;
-            return Some(issued.sequence);
-        }
-        if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
-            let oldest = self
-                .eviction_candidate(origin)
-                .expect("admitted history has room");
-            let oldest = oldest.clone();
-            self.forgotten_through = Some(
-                self.forgotten_through
-                    .map_or(oldest.0, |previous| previous.max(oldest.0)),
-            );
-            self.issued.remove(&oldest);
-        }
-        self.issued.insert(
-            key,
-            IssuedAttachmentOrder {
-                sequence,
-                retried: false,
-            },
-        );
-        Some(sequence)
-    }
-}
-
-impl TransportState {
-    fn accept_attachment_order(
-        &mut self,
-        key: &(RuntimeHandle, AgentSlot),
-        order: (u64, u64),
-        fence: u64,
-    ) -> bool {
-        let entry = self.attachment_order.entry(key.clone()).or_default();
-        if entry.accepted.is_some_and(|accepted| accepted >= order) || fence < entry.accepted_fence
-        {
-            return false;
-        }
-        entry.accepted = Some(order);
-        entry.accepted_fence = fence;
-        entry.invalidated_link = None;
-        entry.issued.retain(|(origin, _, _), _| *origin >= order.0);
-        true
-    }
-
-    fn invalidate_attachment(
-        &mut self,
-        key: &(RuntimeHandle, AgentSlot),
-        order: (u64, u64),
-        fence: u64,
-    ) -> Option<ActiveLink> {
-        let entry = self.attachment_order.get_mut(key).expect("issued order");
-        let invalidated_link = if entry.accepted == Some(order) {
-            if fence <= entry.accepted_fence {
-                return None;
-            }
-            entry.accepted_fence = fence;
-            entry.invalidated_link
-        } else {
-            if !self.accept_attachment_order(key, order, fence) {
-                return None;
-            }
-            self.attachment_receipts.remove(key);
-            self.links.get(key).map(|link| link.id)
-        };
-        self.advance_slot_epoch(key);
-        let entry = self.attachment_order.get_mut(key).expect("accepted order");
-        entry.invalidated_link = None;
-        let link = self
-            .links
-            .get(key)
-            .filter(|link| Some(link.id) == invalidated_link)?;
-        if link
-            .authority_fence
-            .is_some_and(|authority| authority > fence)
-        {
-            entry.invalidated_link = Some(link.id);
-            return None;
-        }
-        self.links.remove(key)
-    }
 }
 
 impl ProviderHostedControlTransport {
@@ -279,28 +167,38 @@ impl ProviderHostedControlTransport {
                           fence,
                           attachment: Option<(&crate::ConversationId, Option<uuid::Uuid>)>,
                           apply: bool| {
-            let Some(order) = stamp.issued.get(slot).copied() else {
-                return Ok(());
-            };
+            let order = stamp.issued.get(slot).copied();
             let key = (handle.clone(), slot.clone());
             let current = state
                 .attachment_order
                 .get(&key)
                 .and_then(|entry| entry.accepted);
-            if current.is_some_and(|current| current > order) {
-                return Ok(());
-            }
             let Some((conversation, confirmed_stream)) = attachment else {
-                if current == Some(order) && state.attachment_receipts.contains_key(&key) {
+                if order.is_some()
+                    && current == order
+                    && state.attachment_receipts.contains_key(&key)
+                {
                     return Err(AdapterError::Rejected(
                         "mutation replay changed an attachment to a fault".into(),
                     ));
                 }
                 if apply {
-                    closed_links.extend(state.invalidate_attachment(&key, order, fence));
+                    let operation = (
+                        provenance.originating_fence,
+                        provenance.runtime.boot_id.clone(),
+                        operation.to_owned(),
+                    );
+                    closed_links
+                        .extend(state.invalidate_attachment(&key, order, &operation, fence));
                 }
                 return Ok(());
             };
+            let Some(order) = order else {
+                return Ok(());
+            };
+            if current.is_some_and(|current| current > order) {
+                return Ok(());
+            }
             let previous = state.attachment_receipts.get_mut(&key);
             if let Some(previous) = previous.filter(|previous| {
                 previous.identity.boot_id == provenance.runtime.boot_id
@@ -335,6 +233,7 @@ impl ProviderHostedControlTransport {
                     accepted.accepted_fence = fence;
                     state.advance_slot_epoch(&key);
                 }
+                closed_links.extend(state.take_covered_invalidated_link(&key, fence, None));
                 return Ok(());
             }
             if current == Some(order) {
@@ -346,6 +245,7 @@ impl ProviderHostedControlTransport {
                 return Ok(());
             }
             state.advance_slot_epoch(&key);
+            closed_links.extend(state.take_covered_invalidated_link(&key, fence, None));
             let stream = confirmed_stream.map_or_else(Default::default, |stream| {
                 Arc::new(std::sync::OnceLock::from(stream))
             });
@@ -420,9 +320,7 @@ impl ProviderHostedControlTransport {
             _ => {}
         }
         drop(state);
-        for link in closed_links {
-            link.stop().await;
-        }
+        stop_invalidated_links(closed_links).await;
         Ok(())
     }
 
@@ -517,6 +415,7 @@ impl ProviderHostedControlTransport {
 
 #[cfg(test)]
 mod tests {
+    use super::super::binding::ATTACHMENT_OPERATION_HISTORY;
     use super::*;
     use crate::hosted::HostedControlTransport;
 

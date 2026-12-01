@@ -186,7 +186,13 @@ pub(in crate::hosted) async fn serve_retained_attachment(
     #[allow(clippy::result_large_err)]
     let mut socket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-            assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
+            assert_eq!(
+                request.uri().path(),
+                format!(
+                    "/runtime/agents/{}/conversation",
+                    receipt.resources.agent_id.as_str()
+                )
+            );
             let mut query = fixture_attachment_query(&receipt.rt_op_id);
             if pinned {
                 query.push_str(&format!("&streamId={stream_id}"));
@@ -210,7 +216,7 @@ pub(in crate::hosted) async fn serve_retained_attachment(
     socket
         .send(Message::Text(
             json!({
-                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
+                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": receipt.resources.agent_id,
                 "outputAcknowledgement": { "version": 1, "streamId": stream_id },
                 "reattachedOutput": fixture_ready_boundary(stream_id),
             })
