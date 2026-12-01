@@ -197,11 +197,22 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
         runtimes[0].handle.as_str()
     );
     assert!(recovered.work.next_fence > original.work.next_fence);
-    let stale = worker_with_config(&h, first, config("first"));
-    assert_eq!(
-        stale.run_renewable_claim_for_test(original, takeover).await,
-        Err(SandboxStoreError::Conflict)
+    use layer2_core::sandbox::store::SandboxWorkerStore as _;
+    let stale_authority = h
+        .store
+        .renew_sandbox_authority(
+            &original,
+            &rfc3339_at(takeover),
+            &rfc3339_at(takeover + Duration::from_secs(5)),
+        )
+        .await
+        .unwrap();
+    assert!(
+        stale_authority.is_none(),
+        "replaced claim must lose renewal authority"
     );
+    assert_eq!(h.stored(&created.id).await, recovered);
+    assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
     let mut now = takeover;
     for _ in 0..5 {
         if h.stored(&created.id).await.status == SandboxStatus::Active {
