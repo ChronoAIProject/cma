@@ -175,11 +175,11 @@ async fn exercise_owner_stop_restart(
         .await
         .expect("worker owns the live Agent");
     let tool_records = database.collection::<Document>("agent_access_tools");
-    let original_open = layer3_adapter::AgentProcessAction::Open.operation_id(agent.id.as_str(), 1);
+    let original_open = ready.work.original_open.as_ref().unwrap();
     let original_tool = tool_records
         .find_one(doc! {
             "agent_id": agent.id.as_str(),
-            "record.request.operation_id": original_open,
+            "record.request.operation_id": original_open.operation_id.as_str(),
             "record.conversation": ready.conversation.conversation_id.as_deref().unwrap(),
         })
         .await
@@ -406,12 +406,11 @@ async fn exercise_owner_stop_restart(
             restarted.conversation.conversation_id,
             stopped.conversation.conversation_id
         );
-        let successor_open =
-            layer3_adapter::AgentProcessAction::Open.operation_id(agent.id.as_str(), 2);
+        let successor_keys = lease.effect_keys(agent.id.as_str());
         assert!(tool_records
             .find_one(doc! {
                 "_id": original_tool.get("_id").unwrap().clone(),
-                "record.request.operation_id": successor_open,
+                "record.request.operation_id": successor_keys.supervisor_operation_key("restart_agent").as_str(),
                 "record.conversation": restarted.conversation.conversation_id.as_deref().unwrap(),
             })
             .await
