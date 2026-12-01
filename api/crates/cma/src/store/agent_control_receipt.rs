@@ -1,20 +1,26 @@
 //! Durable identity for one Mongo agent-control invocation.
 
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use cma_am_mongo_primitives::guarded::{
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
-    AgentStopRequest,
+    AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest, SandboxStore, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, SandboxStatus};
-use mongodb::bson::Document;
+use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
 use super::agent_control_lineage::ControlSnapshot;
 use super::agent_control_store::{is_delete_work, is_stop_work, plan_delete, plan_stop};
-use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
 pub(super) const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 const CONTROL_OPERATION_PREFIX: &str = "ctl_";
+const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
 
 #[path = "agent_restart_control_predecessor.rs"]
 mod restart;
@@ -241,8 +247,9 @@ pub(super) fn consume_restart_predecessor(
     };
     if request.reason != layer2_core::sandbox::AgentStopReason::Owner
         || receipts.delete.is_some()
+        || acceptance.source.stop.operation_id != stop.operation_id
         || layer2_core::seconds_from_rfc3339(&request.requested_at).is_none_or(|requested_at| {
-            layer2_core::seconds_from_rfc3339(&acceptance.source.predecessor_close.completed_at)
+            layer2_core::seconds_from_rfc3339(&acceptance.source.stop.completed_at)
                 .is_none_or(|closed_at| closed_at < requested_at)
         })
     {
@@ -292,45 +299,227 @@ pub(super) fn read_control_receipts(
 }
 
 pub(super) async fn observe_owner_stop_receipt(
-    store: &super::sandbox_mongo::MongoSandboxStore,
+    store: &MongoSandboxStore,
     agent: &Agent,
-) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
-    use layer2_core::sandbox::store::SandboxStoreError;
-    use mongodb::bson::doc;
-
-    let revision = super::sandbox_mongo::signed(agent.revision, "owner Stop revision")
-        .map_err(SandboxStoreError::Corrupt)?;
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str(), "revision": revision})
-        .projection(doc! {(STOP_RECEIPT_FIELD): 1})
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(row
-        .as_ref()
-        .is_some_and(|row| has_owner_stop_receipt(row, agent)))
+) -> Result<bool, SandboxStoreError> {
+    let Some(acknowledgement) = store.read_owner_stop_acknowledgement(agent).await? else {
+        return Ok(false);
+    };
+    let sandbox = store.get_sandbox(&agent.sandbox_id).await?;
+    Ok(sandbox.is_some_and(|sandbox| {
+        crate::sandbox::agent_process_proof::stop_matches_runtime(&acknowledgement.stop, &sandbox)
+    }))
 }
 
 pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
-    let Ok(StoredControlReceipts {
-        stop: Some(receipt),
-        ..
-    }) = read_control_receipts(row, agent)
-    else {
-        return false;
-    };
-    let ControlRequest::Stop(request) = receipt.request else {
-        return false;
-    };
-    let Some(requested) = layer2_core::seconds_from_rfc3339(&request.requested_at) else {
-        return false;
-    };
-    request.reason == layer2_core::sandbox::AgentStopReason::Owner
-        && agent.work.receipts.iter().any(|close| {
-            close.step == layer2_core::sandbox::AgentWorkStep::CloseProcess
-                && layer2_core::seconds_from_rfc3339(&close.completed_at)
-                    .is_some_and(|completed| completed >= requested)
+    read_owner_stop_acknowledgement(row, agent).is_ok_and(|receipt| receipt.is_some())
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OwnerStopAcknowledgement {
+    pub stop: AgentStopReceipt,
+    pub worktree_id: layer2_core::WorktreeId,
+    pub conversation_id: String,
+    receipt: DurableAgentControlReceipt,
+}
+
+impl OwnerStopAcknowledgement {
+    pub(crate) fn from_effect(
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        acknowledgement: &DurableAgentControlReceipt,
+        completed_at: String,
+    ) -> Result<Self, SandboxStoreError> {
+        let DurableAgentControlReceipt::Stop {
+            provenance,
+            response,
+        } = acknowledgement
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let runtime = &provenance.runtime;
+        let expected_effect = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("stop_agent");
+        if lease.op_kind != MajorOpKind::StopAgent
+            || lease.originating_fence() == 0
+            || lease.originating_fence() > lease.op_fence
+            || response.authority_fence != lease.op_fence
+            || provenance.originating_fence != lease.originating_fence()
+            || response.receipt.rt_op_id != expected_effect.as_str()
+            || response.receipt.slot.0 != agent.id.as_str()
+            || response.receipt.live_processes != 0
+            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
+            || runtime.sandbox_id != agent.sandbox_id.as_str()
+            || runtime.generation == 0
+            || runtime.boot_id.is_empty()
+            || runtime.home_identity.is_empty()
+            || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(Self {
+            stop: AgentStopReceipt {
+                agent_id: agent.id.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                runtime: AgentRuntimeLineage {
+                    sandbox_id: agent.sandbox_id.clone(),
+                    generation: runtime.generation,
+                    boot_id: runtime.boot_id.clone(),
+                    home_identity: runtime.home_identity.clone(),
+                },
+                operation_id: lease.op_id.clone(),
+                originating_fence: lease.originating_fence(),
+                completed_at,
+            },
+            worktree_id: agent.worktree_id.clone(),
+            conversation_id: agent
+                .conversation
+                .conversation_id
+                .clone()
+                .ok_or(SandboxStoreError::Conflict)?,
+            receipt: acknowledgement.clone(),
         })
+    }
+
+    /// Add the receipt to the update that settles this operation under its live fence.
+    pub(crate) fn settlement_fields(&self) -> Result<Document, SandboxStoreError> {
+        let acknowledgement =
+            record_bson(self).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(doc! {(OWNER_STOP_ACKNOWLEDGEMENT): acknowledgement})
+    }
+}
+
+impl MongoSandboxStore {
+    /// Publish a Stop and its receipt in the caller's settlement transaction.
+    /// The caller must fence the retained runtime and the owning parent records.
+    pub(crate) async fn publish_owner_stop_with_acknowledgement(
+        &self,
+        session: &mut mongodb::ClientSession,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        acknowledgement: &DurableAgentControlReceipt,
+        completed_at: String,
+        mut fields: Document,
+    ) -> Result<TransitionOutcome, GuardedWriteError> {
+        let id = agent.id.as_str();
+        match check_fence(&self.agents, session, id, lease.op_fence).await? {
+            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
+            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+            FenceCheck::Current => {}
+        }
+        if fields.get_str("status") != Ok("stopped") {
+            return Err(GuardedWriteError::Invalid(
+                "owner Stop must publish Stopped".into(),
+            ));
+        }
+        if fields
+            .keys()
+            .any(|field| field == "op_lease" || field.starts_with("op_lease."))
+        {
+            return Err(GuardedWriteError::Invalid(
+                "owner Stop must retain the admitted lease".into(),
+            ));
+        }
+        let recorded =
+            OwnerStopAcknowledgement::from_effect(agent, lease, acknowledgement, completed_at)
+                .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?;
+        fields.extend(
+            recorded
+                .settlement_fields()
+                .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?,
+        );
+        let revision =
+            signed(agent.revision, "owner Stop revision").map_err(GuardedWriteError::Invalid)?;
+        let originating_fence = (lease.originating_fence() != lease.op_fence)
+            .then(|| signed(lease.originating_fence(), "originating Stop fence"))
+            .transpose()
+            .map_err(GuardedWriteError::Invalid)?;
+        transition_with_fence_where(
+            &self.agents,
+            session,
+            id,
+            lease.op_fence,
+            "stopping",
+            doc! {
+                "owner": agent.owner.as_str(),
+                "workspace_id": agent.workspace_id.as_str(),
+                "sandbox_id": agent.sandbox_id.as_str(),
+                "worktree_id": agent.worktree_id.as_str(),
+                "revision": revision,
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_kind": "stop_agent",
+                "op_lease.phase": "executing",
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.admitted_fence": originating_fence,
+                "$expr": {
+                    "$and": [
+                        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                    ],
+                },
+            },
+            doc! {"$set": fields},
+        )
+        .await
+    }
+
+    pub(crate) async fn read_owner_stop_acknowledgement(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
+        let revision =
+            signed(agent.revision, "owner Stop revision").map_err(SandboxStoreError::Corrupt)?;
+        let row = self.agents
+            .find_one(doc! {"_id": agent.id.as_str(), "owner": agent.owner.as_str(), "revision": revision})
+            .projection(doc! {(OWNER_STOP_ACKNOWLEDGEMENT): 1, "op_lease": 1})
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .ok_or(SandboxStoreError::Conflict)?;
+        read_owner_stop_acknowledgement(&row, agent)
+    }
+}
+
+fn read_owner_stop_acknowledgement(
+    row: &Document,
+    agent: &Agent,
+) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
+    let Some(value) = row.get(OWNER_STOP_ACKNOWLEDGEMENT) else {
+        return Ok(None);
+    };
+    let evidence: OwnerStopAcknowledgement = mongodb::bson::deserialize_from_bson(value.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let Some(raw_lease) = row.get("op_lease") else {
+        return Err(SandboxStoreError::Conflict);
+    };
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(raw_lease.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let completed_at = layer2_core::seconds_from_rfc3339(&evidence.stop.completed_at);
+    if agent
+        .requested_stop_reason
+        .as_ref()
+        .or(agent.stop_reason.as_ref())
+        != Some(&AgentStopReason::Owner)
+        || (agent.status == AgentStatus::Stopped
+            && completed_at
+                .zip(
+                    agent
+                        .stopped_at
+                        .as_deref()
+                        .and_then(layer2_core::seconds_from_rfc3339),
+                )
+                .is_none_or(|(completed, stopped)| completed > stopped))
+        || OwnerStopAcknowledgement::from_effect(
+            agent,
+            &lease,
+            &evidence.receipt,
+            evidence.stop.completed_at.clone(),
+        )? != evidence
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(Some(evidence))
 }
 
 fn receipt_belongs_to_agent(receipt: &ControlReceipt, agent: &Agent) -> bool {

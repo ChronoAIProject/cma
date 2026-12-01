@@ -1,33 +1,9 @@
 use super::*;
 use crate::sandbox::agent_process_proof::RestartObservation;
-use layer2_core::sandbox::store::AgentRestartSource;
-use layer2_core::sandbox::{AgentRestartObservation, AgentServiceError, Worktree};
+use layer2_core::sandbox::AgentServiceError;
 
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
-
-struct OwnerStopRestartObservation {
-    observation: RestartObservation,
-    refusal: Mutex<Option<AgentServiceError>>,
-}
-
-#[async_trait::async_trait]
-impl AgentRestartObservation for OwnerStopRestartObservation {
-    async fn prove_closed(
-        &self,
-        agent: &Agent,
-        sandbox: &Sandbox,
-        workspace: &Workspace,
-        worktree: &Worktree,
-    ) -> Result<AgentRestartSource, AgentServiceError> {
-        if let Some(refusal) = self.refusal.lock().unwrap().clone() {
-            return Err(refusal);
-        }
-        self.observation
-            .prove_closed(agent, sandbox, workspace, worktree)
-            .await
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
@@ -290,44 +266,68 @@ async fn exercise_owner_stop_restart(
     );
     assert_eq!(stopped.worktree_id, ready.worktree_id);
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
-    // Inject refusals during admission until the persisted acknowledgement is available.
-    let observation = Arc::new(OwnerStopRestartObservation {
-        observation: RestartObservation {
-            adapter,
-            deployment_id: DEPLOYMENT_ID.into(),
-        },
-        refusal: Mutex::new(Some(AgentServiceError::RestartRuntimeUnsupported)),
-    });
-    let restart = AgentRestartService::new(store.clone(), observation.clone());
-    let refusal = if historical {
+    let restart = AgentRestartService::new(
+        store.clone(),
+        Arc::new(RestartObservation {
+            store: store.clone(),
+        }),
+    );
+    let agents = database.collection::<Document>("agents");
+    let target =
+        doc! {"_id": agent.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()};
+    let row = agents
+        .find_one_and_update(
+            target.clone(),
+            doc! {"$unset": {"owner_stop_acknowledgement": ""}},
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let acknowledgement = row.get_document("owner_stop_acknowledgement").unwrap();
+    let key = "stop-restart-fixture";
+    let missing = if stopped.conversation.active_turn.is_some()
+        || stopped.owner_restart_first_message_turn().is_some()
+    {
         AgentServiceError::RestartTurnUnsettled
     } else {
-        AgentServiceError::RestartRuntimeUnsupported
+        AgentServiceError::ControlConflict
     };
-    let key = "stop-restart-fixture";
-    assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
-    runtime_boundary.assert_restart_not_dispatched();
-    assert_eq!(harness.stored(&agent.id).await, stopped);
+    let mut unrelated = acknowledgement.clone();
+    unrelated
+        .get_document_mut("stop")
+        .unwrap()
+        .insert("operation_id", "unrelated-stop");
     restart_supported.store(true, Ordering::SeqCst);
+    for (update, refusal) in [
+        (None, missing),
+        (Some(unrelated), AgentServiceError::ControlConflict),
+    ] {
+        if let Some(update) = update {
+            let result = agents
+                .update_one(
+                    target.clone(),
+                    doc! {"$set": {"owner_stop_acknowledgement": update}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.modified_count, 1);
+        }
+        assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
+        runtime_boundary.assert_restart_not_dispatched();
+        assert_eq!(harness.stored(&agent.id).await, stopped);
+        if let Some(budget) = &budget {
+            budget.assert_held(&store).await;
+        }
+    }
+    let restored = agents
+        .update_one(
+            target,
+            doc! {"$set": {"owner_stop_acknowledgement": acknowledgement.clone()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
     if let Some(budget) = budget {
-        budget.assert_held(&store).await;
-        *observation.refusal.lock().unwrap() = Some(AgentServiceError::ControlConflict);
-        assert_eq!(
-            restart.restart(&caller, &agent.id, key).await,
-            Err(AgentServiceError::ControlConflict)
-        );
-        runtime_boundary.assert_restart_not_dispatched();
-        assert_eq!(harness.stored(&agent.id).await, stopped);
-        budget.assert_held(&store).await;
-        *observation.refusal.lock().unwrap() = Some(AgentServiceError::RestartTurnUnsettled);
-        assert_eq!(
-            restart.restart(&caller, &agent.id, key).await,
-            Err(AgentServiceError::RestartTurnUnsettled)
-        );
-        runtime_boundary.assert_restart_not_dispatched();
-        assert_eq!(harness.stored(&agent.id).await, stopped);
-        budget.assert_held(&store).await;
-        *observation.refusal.lock().unwrap() = None;
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         if !segmented {
             let row = database
@@ -398,7 +398,6 @@ async fn exercise_owner_stop_restart(
         );
         budget.assert_settled_once(&store).await;
     } else {
-        *observation.refusal.lock().unwrap() = None;
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         assert_eq!(
             restart.restart(&caller, &agent.id, key).await.unwrap(),

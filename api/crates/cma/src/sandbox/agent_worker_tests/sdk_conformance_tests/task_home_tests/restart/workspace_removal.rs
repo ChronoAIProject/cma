@@ -189,8 +189,7 @@ async fn exercise_workspace_removal(segmented: bool) {
     let restart = AgentRestartService::new(
         store.clone(),
         Arc::new(RestartObservation {
-            adapter: adapter.clone(),
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: store.clone(),
         }),
     );
     assert_eq!(
