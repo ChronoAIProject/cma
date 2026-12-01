@@ -111,10 +111,7 @@ impl layer3_adapter::ConversationInputGuard for SettingsInputGuard {
                         )
                 })
             && parent.owner == agent.owner
-            && matches!(
-                parent.status,
-                super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-            )
+            && parent.status == super::SandboxStatus::Active
             && parent.lifecycle.checkpoint_capture.is_none();
         if valid {
             if let Some(authority) = &self.authority {
