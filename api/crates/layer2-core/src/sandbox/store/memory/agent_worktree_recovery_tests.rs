@@ -7,7 +7,6 @@ use crate::sandbox::{
     AgentCleanupDebt, AgentStatus, AgentWorkStep, FirstMessageRecord, TypedFailure, WorktreeStatus,
 };
 use crate::{Authorization, Caller, Capability};
-use layer3_adapter::WorktreeRequest;
 
 fn owner() -> Caller {
     Caller::new(
@@ -24,16 +23,10 @@ async fn failed_store(limit: u8) -> (InMemorySandboxStore, Agent) {
     let created = store.admit_agent(request).await.unwrap();
     let mut agent = created.creation().agent.clone();
     let mut worktree = created.creation().worktree.clone();
-    let work = WorktreeRequest::new(
-        "worktree:project:wt-1:add:v1",
-        "project",
-        "wt-1",
-        worktree.base_commit.clone(),
-    );
     agent.work.cleanup_debt.push(AgentCleanupDebt {
         step: AgentWorkStep::AddWorktree,
-        operation_id: work.operation_id,
-        request_sha256: work.request_sha256,
+        operation_id: "worktree:project:wt-1:add:v1".into(),
+        request_sha256: "aa43ec7c1aac6ed3838019c655e6eb2142f754838d4fe56ee2fe4cfefc5feb2e".into(),
     });
     agent.work.schedule(AgentWorkStep::None, NOW.into());
     agent
@@ -92,10 +85,18 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
     assert_eq!(next.status, AgentStatus::Starting);
     assert_eq!(next.work.step, AgentWorkStep::AddWorktree);
     assert!(next.work.cleanup_debt.is_empty());
+    let retained = &next.work.worktree_recoveries[0];
+    let mut stored = serde_json::to_value(retained).unwrap();
     assert_eq!(
-        next.work.worktree_recoveries[0].original_cleanup_debt,
-        original.work.cleanup_debt[0]
+        stored["original_cleanup_debt"],
+        serde_json::to_value(&original.work.cleanup_debt[0]).unwrap()
     );
+    assert_eq!(
+        serde_json::from_value::<crate::sandbox::AgentWorktreeRecovery>(stored.clone()).unwrap(),
+        *retained
+    );
+    stored["original_cleanup_debt"]["step"] = serde_json::json!("remove_worktree");
+    assert!(serde_json::from_value::<crate::sandbox::AgentWorktreeRecovery>(stored).is_err());
     assert_eq!(
         next.work.worktree_recoveries[0].original_failure,
         original.failure.unwrap()
@@ -326,16 +327,11 @@ async fn recovery_chain_retains_all_failures_and_old_replay_never_allocates_agai
         let mut state = store.lock();
         let tree = state.worktrees.get_mut(&next.worktree_id).unwrap();
         tree.transition(WorktreeStatus::Failed).unwrap();
-        let request = WorktreeRequest::new(
-            "worktree:project:wt-2:add:v1",
-            "project",
-            "wt-2",
-            tree.base_commit.clone(),
-        );
         next.work.cleanup_debt = vec![AgentCleanupDebt {
             step: AgentWorkStep::AddWorktree,
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
+            operation_id: "worktree:project:wt-2:add:v1".into(),
+            request_sha256: "9c0e9e9c1306496ec98d0c549fe5291fdd93618448dfac9c1abf615599b7e86d"
+                .into(),
         }];
         next.work.schedule(AgentWorkStep::None, NOW.into());
         next.fail(

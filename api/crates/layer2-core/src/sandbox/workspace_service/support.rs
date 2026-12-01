@@ -66,7 +66,7 @@ pub(super) fn workspace(
         source,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, now.clone()),
+        work: WorkspaceWorkState::pending(now.clone()),
         next_worktree_number: 1,
         created_at: now,
         ready_at: None,
