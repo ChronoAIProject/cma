@@ -615,6 +615,12 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
     let (h, mut original, _, _, server) = fixture(64, true, Legacy, false).await;
     let turn = original.conversation.active_turn.unwrap();
     let generation = original.conversation.runtime_generation.unwrap();
+    let earlier_checkpoint = h
+        .store
+        .agent_message_checkpoint(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
     h.updates
         .record_update(
             &original.id,
