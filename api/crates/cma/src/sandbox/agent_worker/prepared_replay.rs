@@ -1,492 +1,456 @@
-//! Verify and publish a prepared Agent resource transfer.
-use std::time::SystemTime;
+//! Exercise the owning Sandbox operation and the original prepared Agent receipt.
 
-#[cfg(test)]
-use layer2_core::rfc3339_at;
-#[cfg(test)]
-use layer2_core::sandbox::store::AgentWorkMutation;
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Agent;
-#[cfg(test)]
-use layer2_core::sandbox::{AgentCleanupDebt, AgentLogKind, AgentWorkStep};
-#[cfg(test)]
-use layer3_adapter::wire::v4::PrepareAgentResourcesRequest;
+mod claim_tests {
+    use super::*;
+    use crate::store::agent_access_fixtures as fixtures;
+    use layer2_core::sandbox::{AgentStatus, AgentStopReason, FirstMessageRecord};
 
-use super::support::AgentContext;
-#[cfg(test)]
-use super::support::{
-    adapter_failure, bump_log_sequence, claimed_fence, record_receipt, request_evidence,
-    runtime_options, RequestEvidence, WorkerFailure,
-};
-use super::AgentWorker;
-
-impl AgentWorker {
-    pub(super) async fn replay_and_open_prepared(
-        &self,
-        _agent: Agent,
-        _context: AgentContext,
-        _now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        // ClaimPreparedSandbox owns the credential plan and original transfer
-        // key. Keep the retained startup intact for that operation to resume.
-        Err(SandboxStoreError::Unavailable(
-            "prepared Agent is waiting for its owning Sandbox transfer".into(),
-        ))
-    }
-
-    #[cfg(test)]
-    async fn open_after_prepared_transfer(
-        &self,
-        completed: Agent,
-        context: AgentContext,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        // Publication released the replay lease. Preserve the ordinary durable
-        // claim for Open, including a new fence; another worker may win it.
-        let at = now + started.elapsed();
-        let Some(claimed) = self
-            .dependencies
-            .store
-            .claim_agent_work(
-                &completed.id,
-                &self.config.holder,
-                rfc3339_at(at),
-                rfc3339_at(at + self.config.lease_duration),
+    fn open_pair() -> (Agent, Agent) {
+        let sandbox = fixtures::sandbox("prepared-claim");
+        let workspace = fixtures::workspace(&sandbox, "prepared-claim");
+        let mut completed = fixtures::admission(&workspace, "prepared-claim")
+            .materialize(&workspace)
+            .unwrap()
+            .agent;
+        completed
+            .work
+            .schedule(AgentWorkStep::OpenConversation, fixtures::NOW.into());
+        let mut claimed = completed.clone();
+        claimed
+            .work
+            .claim(
+                "worker".into(),
+                fixtures::NOW,
+                "2026-09-05T00:01:00Z".into(),
             )
-            .await?
-        else {
-            return Ok(());
-        };
-        let at = now + started.elapsed();
-        if !same_prepared_open(&completed, &claimed) {
-            // A concurrent owner command or another completed worker may have
-            // changed the step. Execute its fresh claim without this observation.
-            return Box::pin(self.execute(claimed, at)).await;
-        }
-        if !super::startup_publication::holds_startup_authority(&claimed, &self.config.holder, at) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let result = self
-            .attach_prepared_fixture(claimed.clone(), context, at)
-            .await;
-        self.finish_capacity_attempt(&claimed, result, now + started.elapsed())
-            .await
+            .unwrap();
+        claimed.revision += 1;
+        (completed, claimed)
     }
 
-    #[cfg(test)]
-    async fn attach_prepared_fixture(
-        &self,
-        agent: Agent,
-        context: AgentContext,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let context = match self.prepared_open_context(&agent, context).await {
-            Ok(context) => context,
-            Err(failure) => return self.handle_failure(agent, failure, now).await,
-        };
-        if agent.conversation.conversation_id.is_some()
-            || agent.conversation.runtime_generation.is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let request = super::startup_support::initial_open_request(&agent, &context);
-        let evidence = request_evidence(
-            AgentWorkStep::OpenConversation,
-            &request.operation_id,
-            &request.request_sha256,
+    #[test]
+    fn prepared_claim_accepts_only_the_next_claim_and_owner_startup_metadata() {
+        let (completed, mut claimed) = open_pair();
+        assert!(same_prepared_open(&completed, &claimed));
+        claimed.title = Some("Owner title".into());
+        claimed.conversation.first_message = Some(
+            FirstMessageRecord::new(&claimed.creation_key, "Run once", fixtures::NOW).unwrap(),
         );
-        let mut agent = self
-            .prepare_side_effect(
-                agent,
-                &evidence,
-                None,
-                &context.sandbox,
-                now + started.elapsed(),
-            )
-            .await?;
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        let (channel, updates) = match self
-            .attach_retained_startup(
-                &mut agent,
-                &context,
-                fence,
-                &request,
-                now + started.elapsed(),
-            )
-            .await
-        {
-            Ok(attachment) => attachment,
-            Err(failure) => {
-                return self
-                    .handle_context_failure(&context, agent, failure, now + started.elapsed())
-                    .await;
+        claimed.conversation.last_seq += 1;
+        claimed.revision += 1;
+        assert!(same_prepared_open(&completed, &claimed));
+        for variant in 0..9 {
+            let mut changed = claimed.clone();
+            match variant {
+                0 => changed.work.lease = None,
+                1 => {
+                    changed.work.lease.as_mut().unwrap().fence += 1;
+                    changed.work.next_fence += 1;
+                }
+                2 => changed.work.step = AgentWorkStep::FenceInteraction,
+                3 => changed.requested_stop_reason = Some(AgentStopReason::Owner),
+                4 => changed.status = AgentStatus::Stopped,
+                5 => changed.profile.content.system_prompt = "Changed settings".into(),
+                6 => changed.work.warm_conversation_id = Some("different-conversation".into()),
+                7 => changed.sandbox_id = layer2_core::SandboxId::generate(),
+                8 => changed.conversation.conversation_id = Some("already-open".into()),
+                _ => unreachable!(),
             }
-        };
-        let conversation_id =
-            super::startup_support::valid_conversation_id(channel.conversation_id)
-                .map_err(|_| SandboxStoreError::Conflict)?;
-        let attachment = self
-            .attach(&agent, conversation_id, 1, channel.input, updates)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let at = now + started.elapsed();
-        let result = match self
-            .publish_prepared_open_ready(&agent, &context, &evidence, &attachment, at)
-            .await
-        {
-            Ok(true) => {
-                self.publish_prepared_connection(&agent, &context, &attachment, at)
-                    .await
-            }
-            Ok(false) | Err(SandboxStoreError::Conflict) => {
-                self.retain_completed_open_after_conflict(
-                    &agent,
-                    &context.sandbox,
-                    &request,
-                    &attachment,
-                    at,
+            assert!(
+                !same_prepared_open(&completed, &changed),
+                "variant {variant}"
+            );
+        }
+    }
+}
+
+pub(in crate::sandbox) mod transfer_fixture {
+    use crate::sandbox::credential::tests::RoutedCredentialProvider;
+    use crate::sandbox::live_agents::LiveAgentRegistry;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
+    use crate::sandbox::worker::native_create::PreparedCreateReceipt;
+    use crate::sandbox::worker::{
+        ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
+        SandboxWorkerDependencies,
+    };
+    use crate::store::MongoSandboxStore;
+    use layer2_core::profiles::WorkspaceProfileRef;
+    use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder, Sandbox};
+    use layer3_adapter::wire::v4::{PrepareAgentResourcesRequest, PrepareAgentResourcesResponse};
+    use layer3_adapter::{
+        AdapterCapabilities, AdapterError, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
+        RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeStatus, SandboxAdapter,
+        SandboxSpec,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+
+    pub(in crate::sandbox) struct PreparedTransferFixture {
+        pub(in crate::sandbox) database: mongodb::Database,
+        pub(in crate::sandbox) store: Arc<MongoSandboxStore>,
+        pub(in crate::sandbox) custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        provider: RoutedCredentialProvider,
+        pub(in crate::sandbox) operation: crate::sandbox::worker::fenced_timeout::OperationContext,
+        pub(in crate::sandbox) parent: layer2_core::sandbox::Sandbox,
+        pub(in crate::sandbox) lineage:
+            crate::sandbox::worker::native_create::PreparedCreateLineage,
+        credential: layer2_core::sandbox::SandboxCredentialAuthority,
+        pub(in crate::sandbox) result: layer3_adapter::wire::v4::PrepareAgentResourcesResponse,
+        pub(in crate::sandbox) agent_id: layer2_core::AgentId,
+        pub(in crate::sandbox) at: String,
+    }
+
+    impl PreparedTransferFixture {
+        pub(in crate::sandbox) async fn new() -> Self {
+            use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
+            use layer2_core::sandbox::SandboxStatus;
+            use layer3_adapter::wire::v4::{
+                PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
+            };
+
+            let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+            let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+            let name = format!("cma_c3d_transfer_{}", uuid::Uuid::new_v4().simple());
+            let database = client.database(&name);
+            let mut profiles = crate::store::MongoProfileStore::open(&client, &name)
+                .await
+                .unwrap();
+            profiles
+                .seed_default_profiles(
+                    &crate::store::DefaultProfileSpec {
+                        cpu_millis: 1_000,
+                        memory_mib: 1_024,
+                        agent_model: "fixture-model".into(),
+                        agent_effort: ThinkingEffort::High,
+                    },
+                    ProfileCapacityBounds {
+                        min_cpu_millis: 100,
+                        max_cpu_millis: 8_000,
+                        min_memory_mib: 128,
+                        max_memory_mib: 16_384,
+                    },
+                    &[],
                 )
                 .await
-            }
-            Err(error) => Err(error),
-        };
-        if result.is_err() {
-            self.dependencies.registry.rollback(&attachment);
-        }
-        result
-    }
-
-    #[cfg(test)]
-    pub(in crate::sandbox) async fn replay_and_open_prepared_for_test(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let context = self
-            .startup_context(&agent)
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let request = self.prepared_fixture_request(&agent, &context)?;
-        let Some(completed) = self
-            .replay_prepared_resources(agent, &context, &request, now)
-            .await?
-        else {
-            return Ok(());
-        };
-        self.open_after_prepared_transfer(completed, context, now)
-            .await
-    }
-
-    #[cfg(test)]
-    pub(in crate::sandbox) async fn replay_prepared_for_test(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let context = self
-            .startup_context(&agent)
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let request = self.prepared_fixture_request(&agent, &context)?;
-        self.replay_prepared_resources(agent, &context, &request, now)
-            .await
-            .map(|_| ())
-    }
-
-    #[cfg(test)]
-    async fn replay_prepared_resources(
-        &self,
-        agent: Agent,
-        context: &AgentContext,
-        request: &PrepareAgentResourcesRequest,
-        now: SystemTime,
-    ) -> Result<Option<Agent>, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let mut timing = super::startup_timing::StartupTiming::new(&agent);
-        // Pin the two legacy publication steps to the same v4 transfer.
-        // The receiver applies both resources in one mutation.
-        if agent.work.resolved_skills.as_deref() != Some(&[])
-            || !agent.profile.content.skills.is_empty()
-            || !crate::agent_lifecycle::guidance::is_prepared_prompt(
-                &agent.profile.content.system_prompt,
-            )
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let request_sha256 = layer2_core::profiles::content_digest(&request.request)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let evidence = [
-            request_evidence(
-                AgentWorkStep::AddWorktree,
-                &request.request.rt_op_id,
-                &request_sha256,
-            ),
-            request_evidence(
-                AgentWorkStep::MaterializeHome,
-                &request.request.rt_op_id,
-                &request_sha256,
-            ),
-        ];
-        let agent = self
-            .prepare_replay_pair(agent, context, &evidence, now)
-            .await?;
-        timing.completed("prepared_replay_intent");
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        if !super::startup_publication::holds_startup_authority(
-            &agent,
-            &self.config.holder,
-            now + started.elapsed(),
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if !context.agent_resource_preparation || request.authority_fence != fence {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let result = self
-            .dependencies
-            .adapter
-            .prepare_agent_resources(&context.runtime, request)
-            .await;
-        let failure = match result {
-            Ok(response)
-                if response.authority_fence == fence
-                    && response.receipt.rt_op_id == request.request.rt_op_id
-                    && response.receipt.conversation_id == request.request.conversation_id
-                    && !response.receipt.output_stream_id.is_nil()
-                    && response.receipt.resources.agent_id.as_str() == agent.id.as_str()
-                    && response.receipt.resources.worktree_path == context.worktree.path
-                    && response.receipt.resources.base_commit == context.worktree.base_commit
-                    && response.receipt.resources.home
-                        == runtime_options(&agent, &context.sandbox, &context.worktree)
-                            .home_directory =>
-            {
-                None
-            }
-            Ok(_) => Some(WorkerFailure::terminal(
-                "agent_runtime_receipt_invalid",
-                "prepared resource transfer returned invalid evidence",
-            )),
-            Err(error) => Some(adapter_failure(error)),
-        };
-        if let Some(failure) = failure {
-            return self
-                .handle_context_failure(context, agent, failure, now + started.elapsed())
+                .unwrap();
+            let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+            store.install_sandbox_admission_routing_fixture().unwrap();
+            let custody = Arc::new(store.create_credential_custody_fixture().await);
+            let provider = RoutedCredentialProvider::new(custody.clone()).await;
+            let (_, mut admitted, _, _) =
+                crate::sandbox::agent_worker_tests::context_overlap_fixture::parents().await;
+            admitted.status = SandboxStatus::Provisioning;
+            admitted.credential.current = None;
+            admitted.credential.pending = None;
+            admitted.credential.delivered = false;
+            admitted.credential.key_generation = 0;
+            let admitted = store.claimed_prepared_create_fixture(admitted).await;
+            let at = layer2_core::now_rfc3339();
+            let operation = store
+                .stage_prepared_create_fixture(&admitted, &at, true)
+                .await;
+            let parent = store
+                .read_executing_create(&operation)
                 .await
-                .map(|()| None);
-        }
-        timing.completed("prepared_resources_replay");
-        let result = self
-            .retry_startup_publication(
-                agent,
-                &context.sandbox,
-                now + started.elapsed(),
-                |mut agent, at| {
-                    let evidence = evidence.clone();
-                    async move {
-                        let revision = agent.revision;
-                        let fence = claimed_fence(&agent, &self.config.holder)?;
-                        let stamp = rfc3339_at(at);
-                        for item in evidence {
-                            // These intermediate steps exist only in this atomic mutation.
-                            agent.work.step = item.step;
-                            record_receipt(&mut agent, item, &stamp)?;
-                        }
-                        agent
-                            .work
-                            .advance(
-                                &self.config.holder,
-                                fence,
-                                AgentWorkStep::OpenConversation,
-                                stamp.clone(),
-                            )
-                            .map_err(|_| SandboxStoreError::Conflict)?;
-                        agent.updated_at = stamp.clone();
-                        agent.revision =
-                            revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-                        bump_log_sequence(&mut agent, 2)?;
-                        self.dependencies
-                            .store
-                            .commit_agent_work(AgentWorkMutation {
-                                expected_agent_revision: revision,
-                                holder: self.config.holder.clone(),
-                                fence,
-                                agent: agent.clone(),
-                                worktree: None,
-                                appended_at: stamp,
-                                sandbox_event: None,
-                                agent_logs: vec![
-                                    AgentLogKind::WorkStepCompleted {
-                                        step: AgentWorkStep::AddWorktree,
-                                    },
-                                    AgentLogKind::WorkStepCompleted {
-                                        step: AgentWorkStep::MaterializeHome,
-                                    },
-                                ],
-                            })
-                            .await?;
-                        Ok(Some(agent))
-                    }
+                .unwrap()
+                .unwrap();
+            let lineage = store
+                .read_owned_prepared_create(&parent)
+                .await
+                .unwrap()
+                .unwrap();
+            let material = provider
+                .controller
+                .issue_for_create(&custody, &parent, &operation, SystemTime::now())
+                .await
+                .unwrap();
+            let workspace = &lineage.reserved.workspaces[0];
+            let member = &workspace.agents[0];
+            let agent_id = member.id.clone();
+            let result = PrepareAgentResourcesResponse::new(
+                operation.lease.op_fence,
+                PrepareAgentResourcesReceipt {
+                    rt_op_id: operation
+                        .keys()
+                        .supervisor_operation_key("prepare_agent_resources")
+                        .to_string(),
+                    resources: PreparedAgentResources {
+                        agent_id: layer3_adapter::AgentSlot::new(agent_id.as_str()),
+                        worktree_path: "/home/cma/workspace/.worktrees/wt-1".into(),
+                        branch: crate::sandbox::native_prepared::prepared_worktree_branch(
+                            parent.id.as_str(),
+                        ),
+                        base_commit: workspace.resolved_commit.clone().unwrap(),
+                        home: format!("/home/cma/.cma/agents/{agent_id}/home"),
+                    },
+                    conversation_id: layer3_adapter::ConversationId::new(
+                        member.conversation_id.as_deref().unwrap(),
+                    ),
+                    output_stream_id: uuid::Uuid::from_u128(1),
                 },
-            )
-            .await;
-        timing.completed("prepared_replay_publication");
-        result
-    }
-
-    #[cfg(test)]
-    async fn prepare_replay_pair(
-        &self,
-        agent: Agent,
-        context: &AgentContext,
-        evidence: &[RequestEvidence; 2],
-        now: SystemTime,
-    ) -> Result<Agent, SandboxStoreError> {
-        self.retry_startup_publication(agent, &context.sandbox, now, |mut agent, at| {
-            let debts: Vec<_> = evidence
-                .iter()
-                .map(|item| AgentCleanupDebt {
-                    step: item.step,
-                    operation_id: item.operation_id.clone(),
-                    request_sha256: item.request_sha256.clone(),
-                })
-                .collect();
-            async move {
-                if agent.work.cleanup_debt == debts {
-                    return Ok(agent);
-                }
-                if !agent.work.cleanup_debt.is_empty() || !agent.work.receipts.is_empty() {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                let revision = agent.revision;
-                let fence = claimed_fence(&agent, &self.config.holder)?;
-                agent.work.cleanup_debt = debts;
-                agent.updated_at = rfc3339_at(at);
-                agent.revision = revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-                self.dependencies
-                    .store
-                    .commit_agent_work(AgentWorkMutation {
-                        expected_agent_revision: revision,
-                        holder: self.config.holder.clone(),
-                        fence,
-                        agent: agent.clone(),
-                        worktree: None,
-                        appended_at: rfc3339_at(at),
-                        sandbox_event: None,
-                        agent_logs: Vec::new(),
-                    })
-                    .await?;
-                Ok(agent)
+            );
+            Self {
+                database,
+                store,
+                custody,
+                provider,
+                operation,
+                parent,
+                lineage,
+                credential: material.authority,
+                result,
+                agent_id,
+                at,
             }
-        })
-        .await
-    }
-    #[cfg(test)]
-    fn prepared_fixture_request(
-        &self,
-        agent: &Agent,
-        context: &AgentContext,
-    ) -> Result<PrepareAgentResourcesRequest, SandboxStoreError> {
-        use layer3_adapter::{
-            codex::{render_open_agent_plan, CodexConfig},
-            wire::v4::{
-                CredentialPlan, MutationProvenance, PrepareAgentResourcesPayload, WorktreeTarget,
-            },
-            AgentHomeRequest, ConversationId, RuntimeCredential,
-        };
+        }
 
-        let layer2_core::sandbox::AgentOrigin::Lifecycle { operation_id } = &agent.origin else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let fence = claimed_fence(agent, &self.config.holder)?;
-        // The fixture seeds the retained runtime under the first fence.
-        let originating_fence = 1;
-        let key = layer2_core::DeterministicKeyTree::new(
-            agent.id.as_str(),
-            operation_id,
-            originating_fence,
-        )
-        .supervisor_operation_key("prepare_agent_resources");
-        let home = AgentHomeRequest::new(
-            key.as_str(),
-            runtime_options(agent, &context.sandbox, &context.worktree),
-            agent.profile.content.system_prompt.clone(),
-            vec![],
-        );
-        let open = render_open_agent_plan(
-            &home,
-            WorktreeTarget {
-                workspace: context.workspace.name.clone(),
-                name: context.worktree.name.clone(),
-            },
-            context.worktree.base_commit.clone(),
-            &CodexConfig::default(),
-        )
-        .map_err(|_| SandboxStoreError::Conflict)?;
-        let conversation = agent
-            .work
-            .warm_conversation_id
-            .as_deref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let binding = context
-            .sandbox
-            .runtime
-            .as_ref()
-            .filter(|binding| binding.runtime_id == context.runtime.as_str())
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = context
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(SandboxStoreError::Conflict)?;
-        let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
-            sandbox_id: context.sandbox.id.to_string(),
-            generation: binding
-                .provision_generation
-                .ok_or(SandboxStoreError::Conflict)?,
-            home_identity: home.identity().map_err(|_| SandboxStoreError::Conflict)?,
-            boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
-        };
-        Ok(PrepareAgentResourcesRequest::new_v4(
-            fence,
-            PrepareAgentResourcesPayload {
-                rt_op_id: key.to_string(),
-                // The fixture uses this same plan to bootstrap the exact retained runtime.
-                credential: CredentialPlan {
-                    value: RuntimeCredential::new("opaque-sandbox-key"),
-                    custody_generation: Some(3),
-                    github_route: None,
+        pub(in crate::sandbox) fn result(
+            &self,
+        ) -> crate::sandbox::worker::native_create::PreparedCreateReceipt {
+            crate::sandbox::worker::native_create::PreparedCreateReceipt {
+                parent: self.parent.clone(),
+                lineage: self.lineage.clone(),
+                credential: self.credential.clone(),
+                resources: self.result.clone(),
+            }
+        }
+
+        pub(in crate::sandbox) fn receiver(&self) -> Arc<PreparedReceiver> {
+            let runtime = self.parent.runtime.as_ref().unwrap();
+            let status = RuntimeStatus {
+                agent_browser: false,
+                agent_filesystem: false,
+                agent_attachment_upload: false,
+                agent_skill_install: false,
+                agent_skill_upgrade: false,
+                agent_model_catalog: false,
+                exact_github_credential_route: false,
+                github_repository_scope: false,
+                sandbox_id: self.parent.id.to_string(),
+                generation: self.operation.runtime_generation,
+                home_identity: self
+                    .parent
+                    .lifecycle
+                    .home
+                    .as_ref()
+                    .unwrap()
+                    .attachment()
+                    .unwrap()
+                    .identity()
+                    .unwrap(),
+                boot_id: runtime.boot_id.clone().unwrap(),
+                installation_ready: true,
+                credential_ready: false,
+                restore_pending: false,
+                agent_processes: 1,
+            };
+            Arc::new(PreparedReceiver {
+                inspection: RuntimeInspection {
+                    observation: RuntimeObservation {
+                        sandbox_id: status.sandbox_id.clone(),
+                        generation: status.generation,
+                        handle: RuntimeHandle::new(&runtime.runtime_id),
+                        image_sha256: String::new(),
+                        spec_fingerprint: String::new(),
+                        runtime_contract: "4".into(),
+                        lifecycle: RuntimeLifecycle {
+                            state: "running".into(),
+                            reason: None,
+                        },
+                    },
+                    status: Some(status),
                 },
-                resources: open.resources,
-                conversation_id: ConversationId::new(conversation),
-                launch: open.launch,
-            },
-            MutationProvenance {
-                originating_fence,
-                runtime,
-                workspace_id: Some(context.workspace.id.to_string()),
-            },
-        ))
+                response: self.result.clone(),
+                inspections: AtomicUsize::new(0),
+                refuses_inspection: AtomicBool::new(false),
+                refuses_transfer: AtomicBool::new(false),
+                loses_reply: AtomicBool::new(false),
+                requests: Mutex::new(Vec::new()),
+                settled: Mutex::new(None),
+                pause: Mutex::new(None),
+            })
+        }
+
+        pub(in crate::sandbox) async fn execute(
+            &self,
+            receiver: Arc<PreparedReceiver>,
+        ) -> Result<PreparedCreateReceipt, PhaseBError> {
+            let registry = Arc::new(LiveAgentRegistry::default());
+            let worker = SandboxWorker::new(
+                SandboxWorkerDependencies {
+                    store: self.store.clone(),
+                    adapter: receiver,
+                    credentials: self.provider.controller.clone(),
+                    workspaces: Arc::new(NoWorkspacePreparation),
+                    registry: registry.clone(),
+                    updates: DurableAgentUpdateRecorder::new(self.store.clone()),
+                    operations: AgentOperationService::new(self.store.clone(), registry),
+                },
+                SandboxWorkerConfig::new(
+                    self.operation.lease.owner_member.clone(),
+                    "prepared-fixture",
+                    self.parent
+                        .runtime
+                        .as_ref()
+                        .unwrap()
+                        .runtime_version
+                        .clone(),
+                    Default::default(),
+                ),
+            );
+            worker
+                .execute_prepared_create(
+                    &self.store,
+                    &self.provider.controller,
+                    &self.custody,
+                    &self.operation,
+                )
+                .await
+        }
+
+        pub(in crate::sandbox) async fn publish(
+            &self,
+            receipt: PreparedCreateReceipt,
+        ) -> Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
+            self.store
+                .commit_prepared_create(&self.operation, &self.custody, receipt, &self.at)
+                .await
+        }
+
+        pub(in crate::sandbox) async fn command(&self) -> mongodb::bson::Document {
+            use mongodb::bson::{doc, Document};
+
+            let commands = self.database.collection::<Document>("agent_commands");
+            let filter = doc! {"agent_id": self.agent_id.as_str()};
+            assert_eq!(commands.count_documents(filter.clone()).await.unwrap(), 1);
+            commands.find_one(filter).await.unwrap().unwrap()
+        }
+    }
+
+    pub(in crate::sandbox) struct PreparedReceiver {
+        inspection: RuntimeInspection,
+        response: PrepareAgentResourcesResponse,
+        pub(in crate::sandbox) inspections: AtomicUsize,
+        pub(in crate::sandbox) refuses_inspection: AtomicBool,
+        pub(in crate::sandbox) refuses_transfer: AtomicBool,
+        pub(in crate::sandbox) loses_reply: AtomicBool,
+        pub(in crate::sandbox) requests: Mutex<Vec<PrepareAgentResourcesRequest>>,
+        pub(in crate::sandbox) settled: Mutex<Option<PrepareAgentResourcesResponse>>,
+        pause: Mutex<Option<PauseTransfer>>,
+    }
+
+    struct PauseTransfer {
+        entered: tokio::sync::oneshot::Sender<()>,
+        resume: tokio::sync::oneshot::Receiver<()>,
+    }
+
+    impl PreparedReceiver {
+        pub(in crate::sandbox) fn pause_after_effect(
+            &self,
+        ) -> (
+            tokio::sync::oneshot::Receiver<()>,
+            tokio::sync::oneshot::Sender<()>,
+        ) {
+            let (settled, entered) = tokio::sync::oneshot::channel();
+            let (resume, release) = tokio::sync::oneshot::channel();
+            assert!(self
+                .pause
+                .lock()
+                .unwrap()
+                .replace(PauseTransfer {
+                    entered: settled,
+                    resume: release,
+                })
+                .is_none());
+            (entered, resume)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for PreparedReceiver {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn inspect_runtime(
+            &self,
+            _: &RuntimeAdoptionRequest,
+        ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+            self.inspections.fetch_add(1, Ordering::SeqCst);
+            if self.refuses_inspection.load(Ordering::SeqCst) {
+                return Err(AdapterError::Unavailable(
+                    "retained process not observed".into(),
+                ));
+            }
+            Ok(Some(self.inspection.clone()))
+        }
+
+        async fn prepare_agent_resources(
+            &self,
+            handle: &RuntimeHandle,
+            request: &PrepareAgentResourcesRequest,
+        ) -> layer3_adapter::Result<PrepareAgentResourcesResponse> {
+            assert_eq!(handle, &self.inspection.observation.handle);
+            {
+                let mut requests = self.requests.lock().unwrap();
+                if let Some(original) = requests.first() {
+                    assert_eq!(request.request, original.request);
+                    assert_eq!(request.provenance, original.provenance);
+                }
+                requests.push(request.clone());
+            }
+            if self.refuses_transfer.load(Ordering::SeqCst) {
+                return Err(AdapterError::Unsupported(
+                    "retained receiver refused transfer".into(),
+                ));
+            }
+            let mut response = self.response.clone();
+            response.authority_fence = request.authority_fence;
+            self.settled
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| response.clone());
+            let pause = self.pause.lock().unwrap().take();
+            if let Some(pause) = pause {
+                pause.entered.send(()).unwrap();
+                pause.resume.await.unwrap();
+            }
+            if self.loses_reply.swap(false, Ordering::SeqCst) {
+                return Err(AdapterError::Unavailable(
+                    "prepared transfer reply was lost".into(),
+                ));
+            }
+            Ok(response)
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("prepared transfer never provisions a replacement runtime");
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+            panic!("prepared transfer does not read capacity");
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("prepared transfer retains the admitted runtime");
+        }
+    }
+
+    struct NoWorkspacePreparation;
+
+    #[async_trait::async_trait]
+    impl ProfileWorkspaceProvisioner for NoWorkspacePreparation {
+        async fn create_profile_workspace(
+            &self,
+            _: &Sandbox,
+            _: &RuntimeHandle,
+            _: &WorkspaceProfileRef,
+            _: u16,
+            _: &str,
+        ) -> Result<(), SandboxDependencyError> {
+            panic!("prepared transfer retains the original Workspace");
+        }
     }
 }
-
-#[cfg(test)]
-fn same_prepared_open(completed: &Agent, claimed: &Agent) -> bool {
-    if completed.work.step != AgentWorkStep::OpenConversation
-        || completed.work.lease.is_some()
-        || claimed.work.lease.as_ref().map(|lease| lease.fence) != Some(completed.work.next_fence)
-        || completed.work.next_fence.checked_add(1) != Some(claimed.work.next_fence)
-    {
-        return false;
-    }
-    let mut normalized = claimed.clone();
-    normalized.work.lease = None;
-    normalized.work.next_fence = completed.work.next_fence;
-    super::startup_publication::only_startup_metadata_changed(completed, &normalized)
-}
-
-#[cfg(test)]
-#[path = "prepared_claim_tests.rs"]
-mod claim_tests;
