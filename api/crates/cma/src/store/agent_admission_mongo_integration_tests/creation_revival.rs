@@ -422,7 +422,7 @@ pub(in crate::store) async fn c3b_startup_fixture(
     let previous = sandbox.revision;
     sandbox.revision += 1;
     sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("a".repeat(32)),
         runtime_id: "fixture-runtime".into(),
         runtime_version: "fixture".into(),
         provision_generation: Some(1),

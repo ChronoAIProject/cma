@@ -372,6 +372,7 @@ pub(super) fn same_startup_parents(
         && sandbox.created_at == claim.sandbox.created_at
         && sandbox.runtime.is_some()
         && sandbox.runtime == claim.sandbox.runtime
+        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
         && workspace.id == claim.workspace.id
