@@ -3,26 +3,30 @@ use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessStoreError,
     ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
 };
+use futures_util::future::BoxFuture;
 
 impl HierarchyReadService {
-    pub async fn sandbox_authorized(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &SandboxId,
-    ) -> Result<SandboxHierarchyReading, HierarchyReadError> {
-        let target = ResourceTarget::Sandbox {
-            sandbox_id: id.clone(),
-        };
-        let held = self
-            .detail_phase(SandboxDetailPhase::Auth)
-            .result(self.authorize(context, credential, &target))
-            .await?;
-        let result = self.sandbox_held(&held, id).await?;
-        Ok(if personal(&held, &context.caller) {
-            SandboxHierarchyReading::Personal(Box::new(result))
-        } else {
-            SandboxHierarchyReading::Shared(result.into())
+    pub fn sandbox_authorized<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a SandboxId,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyReading, HierarchyReadError>> {
+        // Keep authorization and hierarchy state out of the HTTP handler's polling frame.
+        Box::pin(async move {
+            let target = ResourceTarget::Sandbox {
+                sandbox_id: id.clone(),
+            };
+            let held = self
+                .detail_phase(SandboxDetailPhase::Auth)
+                .result(self.authorize(context, credential, &target))
+                .await?;
+            let result = self.sandbox_held(&held, id).await?;
+            Ok(if personal(&held, &context.caller) {
+                SandboxHierarchyReading::Personal(Box::new(result))
+            } else {
+                SandboxHierarchyReading::Shared(result.into())
+            })
         })
     }
 
