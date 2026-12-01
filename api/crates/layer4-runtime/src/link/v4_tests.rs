@@ -21,7 +21,7 @@ const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PURGE: &str = "/runtime/agents/agent-1/purge";
 
 pub(super) struct Fixture {
-    pub(super) root: PathBuf,
+    root: PathBuf,
     pub(super) address: SocketAddr,
     client: reqwest::Client,
     pub(super) token: String,
@@ -30,7 +30,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) async fn new() -> Self {
+    async fn new() -> Self {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -87,7 +87,7 @@ impl Fixture {
         self.start().await;
     }
 
-    pub(super) fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
+    fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
         json!({
             "authority_fence": fence,
             "request": request,
@@ -99,7 +99,7 @@ impl Fixture {
         })
     }
 
-    pub(super) async fn post(
+    async fn post(
         &self,
         path: &str,
         body: &impl Serialize,
@@ -119,7 +119,7 @@ impl Fixture {
         .unwrap()
     }
 
-    pub(super) async fn receipt<T: DeserializeOwned>(
+    async fn receipt<T: DeserializeOwned>(
         &self,
         path: &str,
         request: &impl Serialize,
@@ -419,6 +419,86 @@ async fn v4_contract_routes_round_trip() {
         fixture.receipt(REMOVE_WORKSPACE_PATH, &remove, None).await;
     assert_eq!(removed.receipt.workspace_id, WORKSPACE);
     assert!(!fixture.root.join("home/project").exists());
+}
+
+#[tokio::test]
+async fn prepared_bootstrap_replays_installation_without_activating_credentials() {
+    use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+
+    let fixture = Fixture::new().await;
+    let payload = json!({"rt_op_id": "b".repeat(64), "install": {
+        "commands": ["printf 'once\\n' >> install-runs"], "timeout_s": 5,
+        "total_timeout_s": 10, "output_limit": 1024
+    }});
+    let path = BOOTSTRAP_PREPARED_RUNTIME_PATH;
+    let request = fixture.envelope(1, 1, false, payload.clone());
+    let first: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &request, None).await;
+    assert_eq!(
+        first.receipt.rt_op_id,
+        payload["rt_op_id"].as_str().unwrap()
+    );
+    assert_eq!(first.receipt.install_request_sha256.len(), 64);
+    let takeover = fixture.envelope(2, 1, false, payload.clone());
+    let replay: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &takeover, None).await;
+    assert_eq!(replay.authority_fence, 2);
+    assert_eq!(replay.receipt, first.receipt);
+    let stale = fixture.post(path, &request, None).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<MutationRefusal>().await.unwrap(),
+        MutationRefusal::StaleFence { current_fence: 2 }
+    );
+    let request = RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
+        sandbox_id: fixture.runtime.sandbox_id.clone(),
+        generation: fixture.runtime.generation,
+        home_identity: fixture.runtime.home_identity.clone(),
+    });
+    let ResponseFrame::RuntimeStatus(status) =
+        fixture.receipt("/runtime/control", &request, None).await
+    else {
+        panic!("expected the prepared runtime status");
+    };
+    assert!(status.installation_ready);
+    assert!(!status.credential_ready);
+
+    let rotation = json!({
+        "t": "rotate_credential",
+        "d": fixture.envelope(3, 3, false, json!({
+            "rt_op_id": id(3),
+            "credential": credential(),
+        })),
+    });
+    let rotated: ControlResponse = fixture.receipt("/runtime/control", &rotation, None).await;
+    assert!(matches!(rotated, ControlResponse::RotateCredential(_)));
+
+    let adopted = fixture.envelope(3, 1, false, payload);
+    let replay: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &adopted, None).await;
+    assert_eq!(replay.receipt, first.receipt);
+    failure(
+        fixture
+            .post(
+                path,
+                &fixture.envelope(
+                    4,
+                    4,
+                    false,
+                    json!({
+                        "rt_op_id": id(4),
+                        "install": commands(),
+                    }),
+                ),
+                None,
+            )
+            .await,
+        StatusCode::BAD_REQUEST,
+        "prepared_bootstrap_already_owned",
+    )
+    .await;
+
+    assert_eq!(
+        std::fs::read(fixture.root.join("home/install-runs")).unwrap(),
+        b"once\n"
+    );
 }
 
 #[tokio::test]
