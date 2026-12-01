@@ -442,12 +442,11 @@ async fn d5_outbox_erasure_retains_unsettled_or_orphaned_owner_debt() {
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+#[ignore = "requires CMA_AUTHENTICATED_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
     use cma_service_migrations::lifecycle_v2::{LEDGER, OUTBOX_DEBTS};
 
-    let db = database().await;
-    super::tests::migrate_outbox_fixture(&db).await;
+    let db = migrate_outbox_fixture().await;
     let owner = "acct:target";
     let other = orphan_debt("acct:other", "sbx_other_missing", "pending");
     let target = orphan_debt(owner, "sbx_target_missing", "settled");

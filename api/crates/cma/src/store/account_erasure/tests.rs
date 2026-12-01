@@ -42,12 +42,30 @@ pub(super) async fn count(db: &Database, collection: &str) -> u64 {
         .unwrap()
 }
 
-pub(super) async fn migrate_outbox_fixture(db: &Database) {
+pub(super) async fn migrate_outbox_fixture() -> Database {
     use cma_service_migrations::{lifecycle_v2, Release};
     use futures_util::TryStreamExt;
 
-    let runner = lifecycle_v2::runner(db).await.unwrap();
-    runner.activate("Drained fixture writers").await.unwrap();
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("erasure_migration_{}", uuid::Uuid::new_v4().simple());
+    let db = client.database(&name);
+    let operator = migration_fixture_user(
+        &db,
+        &uri,
+        "d5-operator",
+        cma_service_migrations::operator_role(&name, lifecycle_v2::LEDGER),
+    )
+    .await;
+    lifecycle_v2::runner(&operator)
+        .await
+        .unwrap()
+        .activate("Drained fixture writers")
+        .await
+        .unwrap();
+    let migrator =
+        migration_fixture_user(&db, &uri, "d5-migrator", lifecycle_v2::role(&name, true)).await;
+    let runner = lifecycle_v2::runner(&migrator).await.unwrap();
     let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
     let digest = "b".repeat(64);
     let image = format!("ghcr.io/fixture/cma-agent-manager@sha256:{digest}");
@@ -73,10 +91,28 @@ pub(super) async fn migrate_outbox_fixture(db: &Database) {
                     || options.partial_filter_expression.is_some()
             })
         {
-            return;
+            return db;
         }
     }
     panic!("the migration must install the full owner index before account erasure runs");
+}
+
+async fn migration_fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> Database {
+    let role_name = role.get_str("createRole").unwrap().to_owned();
+    db.run_command(role).await.unwrap();
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    db.run_command(doc! {"createUser": user, "pwd": &password, "roles": [role_name]})
+        .await
+        .unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.credential = Some(
+        mongodb::options::Credential::builder()
+            .username(user.to_owned())
+            .password(password)
+            .source(db.name().to_owned())
+            .build(),
+    );
+    Client::with_options(options).unwrap().database(db.name())
 }
 
 pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
