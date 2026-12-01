@@ -407,7 +407,7 @@ async fn prove_refusal_fences(
     authority: &layer2_core::agent_ownership::Authority,
     released: Option<&ReleasedRuntime>,
 ) {
-    use layer2_core::agent_ownership::{candidates, OwnershipStore};
+    use layer2_core::agent_ownership::OwnershipStore;
     let at = layer2_core::now_rfc3339();
     let failure = TypedFailure {
         class: "terminal_validation".into(),
@@ -462,7 +462,9 @@ async fn prove_refusal_fences(
         .await
         .unwrap();
     let membership = owners.membership().await.unwrap();
-    let member = candidates(&agent.id, &membership, None).unwrap().remove(0);
+    let member = crate::agent_manager::shard_router::preferred_member(&parent.id, &membership)
+        .unwrap()
+        .unwrap();
     let successor = owners
         .acquire(&agent.id, &member.instance_id)
         .await
