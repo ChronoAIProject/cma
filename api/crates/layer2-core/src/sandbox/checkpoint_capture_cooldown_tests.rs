@@ -393,7 +393,7 @@ mod lease_and_retry {
                 .unwrap();
             match change {
                 0 => capture.phase = SandboxCheckpointCapturePhase::ResumeWriters,
-                1 => capture.authority.writer_resume_token = Some("a".repeat(64)),
+                1 => capture.capture_id = "a".repeat(64),
                 _ => capture.work.attempts += 1,
             }
             assert!(store.commit_sandbox_lifecycle(invalid).await.is_err());
@@ -414,13 +414,13 @@ mod lease_and_retry {
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .authority,
+                .capture_id,
             claimed
                 .lifecycle
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .authority
+                .capture_id
         );
         assert_eq!(
             renewed

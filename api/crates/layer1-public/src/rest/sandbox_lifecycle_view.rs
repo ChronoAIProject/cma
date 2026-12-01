@@ -141,7 +141,7 @@ impl From<&Sandbox> for SandboxLifecycleView {
             checkpoint: value.lifecycle.checkpoint_capture.as_ref().map(|capture| {
                 SandboxCheckpointView {
                     phase: capture.phase,
-                    started_at: capture.authority.requested_at.clone(),
+                    started_at: capture.started_at.clone(),
                     epoch: capture.checkpoint_epoch,
                 }
             }),
