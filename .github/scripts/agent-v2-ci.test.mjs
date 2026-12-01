@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { jobWith } from "./ci-web-jobs.mjs";
 
 const require = createRequire(
@@ -135,7 +137,47 @@ test("Usage shards include the Activity and inventory sort accessibility matrice
   assert.match(matches, /'binding-holds\.check\.ts'/);
 });
 
-test("Migrated async refresh contracts are registered in their Usage browser suite", () => {
+function verifyRefreshDiscovery(report, registered) {
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.config.forbidOnly, true);
+  assert.ok(report.config.projects.length, "Missing Usage browser projects");
+  for (const project of report.config.projects) {
+    assert.equal(project.retries, 0);
+    assert.equal(project.repeatEach, 1);
+    for (const { browserSpec, scenario } of registered) {
+      const file = report.suites.find((suite) => suite.file === browserSpec);
+      const specs = file ? collectedSpecs(file) : [];
+      for (const width of [390, 1600]) {
+        for (const theme of ["light", "dark"]) {
+          for (const motion of ["reduce", "no-preference"]) {
+            const title = `${scenario} (${width}px, ${theme}, ${motion})`;
+            const cases = specs
+              .filter((spec) => spec.title === title)
+              .flatMap((spec) => spec.tests)
+              .filter((entry) => entry.projectId === project.id);
+            const description = `${browserSpec} / ${project.name} / ${title}`;
+            assert.equal(
+              cases.length,
+              1,
+              `Expected one collected case: ${description}`,
+            );
+            assert.equal(
+              cases[0].expectedStatus,
+              "passed",
+              `Disabled case: ${description}`,
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+function collectedSpecs(suite) {
+  return [...suite.specs, ...(suite.suites ?? []).flatMap(collectedSpecs)];
+}
+
+test("Playwright collects every migrated async refresh case in the Usage matrix", () => {
   const web = new URL("../../web/", import.meta.url);
   const inventory = JSON.parse(
     readFileSync(new URL("scripts/ui-contract-inventory.json", web), "utf8"),
@@ -145,14 +187,43 @@ test("Migrated async refresh contracts are registered in their Usage browser sui
   );
   assert(registered.some(({ issue }) => issue === 4930));
   assert(registered.some(({ issue }) => issue === 5174));
-  const suite = readFileSync(new URL("e2e/usage.config.ts", web), "utf8");
-  const matches = suite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
-  for (const { source, browserSpec, scenario } of registered) {
+  for (const { source } of registered) {
     assert(readFileSync(new URL(source, web), "utf8").includes("<ActionButton"));
-    assert(matches.includes(`'${browserSpec}'`));
-    const spec = readFileSync(new URL(`e2e/${browserSpec}`, web), "utf8");
-    assert(spec.includes(scenario));
   }
+  const usageConfig = readFileSync(new URL("e2e/usage.config.ts", web), "utf8");
+  assert.match(usageConfig, /\['\.\/usage-contract-reporter\.ts'\]/);
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        "node_modules/playwright/cli.js",
+        "test",
+        "--config",
+        "e2e/usage.config.ts",
+        "--list",
+        "--reporter=json",
+      ],
+      { cwd: fileURLToPath(web), encoding: "utf8", timeout: 30_000 },
+    ),
+  );
+  verifyRefreshDiscovery(report, registered);
+
+  const missing = structuredClone(report);
+  const binding = registered.find(({ issue }) => issue === 4930);
+  const file = missing.suites.find((suite) => suite.file === binding.browserSpec);
+  file.specs = file.specs.filter((spec) => !spec.title.startsWith(binding.scenario + " ("));
+  assert.ok(file.specs.length, "The Binding Holds spec still collects other cases");
+  assert.throws(
+    () => verifyRefreshDiscovery(missing, registered),
+    /Expected one collected case/,
+  );
+
+  const skipped = structuredClone(report);
+  const protectedCase = collectedSpecs(
+    skipped.suites.find((suite) => suite.file === binding.browserSpec),
+  ).find((spec) => spec.title.startsWith(binding.scenario + " ("));
+  protectedCase.tests[0].expectedStatus = "skipped";
+  assert.throws(() => verifyRefreshDiscovery(skipped, registered), /Disabled case/);
 });
 
 test("ESLint rejects a local button and a missing action handle on a migrated refresh", async () => {
