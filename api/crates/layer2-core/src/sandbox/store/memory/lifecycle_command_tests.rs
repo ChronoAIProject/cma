@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox, NOW};
 use crate::sandbox::store::{
     SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
     SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, SandboxStoreError,
@@ -16,9 +16,9 @@ async fn concurrent_revive_during_pause_preserves_authority_and_fences_stale_pub
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = Arc::new(InMemorySandboxStore::default());
         let mut value = stored_sandbox();
-        value.begin_pause(NOW.into(), None).unwrap();
-        value.revision = 1;
         let mut lease = operation(&value, MajorOpKind::PauseSandbox);
+        value.begin_pause(NOW.into(), None, lease.clone()).unwrap();
+        value.revision = 1;
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease.clone()));
         store.create_sandbox(value.clone()).await.unwrap();
@@ -73,9 +73,9 @@ async fn teardown_admission_and_foreign_ownership_refuse_pause_cancellation() {
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
-        value.begin_pause(NOW.into(), None).unwrap();
-        value.revision = 1;
         let mut lease = operation(&value, MajorOpKind::PauseSandbox);
+        value.begin_pause(NOW.into(), None, lease.clone()).unwrap();
+        value.revision = 1;
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease));
         store.create_sandbox(value.clone()).await.unwrap();
@@ -210,8 +210,8 @@ async fn repeated_and_concurrent_pause_commands_mutate_exactly_once() {
 async fn pause_hides_foreign_ownership_and_never_overwrites_other_work() {
     let store = InMemorySandboxStore::default();
     let mut busy = stored_sandbox();
-    busy.begin_retirement(NOW.into()).unwrap();
-    busy.hydrate_operation_lease(Some(operation(&busy, MajorOpKind::RetireSandbox)));
+    let lease = operation(&busy, MajorOpKind::RetireSandbox);
+    busy.begin_retirement(NOW.into(), lease).unwrap();
     store.create_sandbox(busy.clone()).await.unwrap();
 
     let foreign = store
@@ -250,8 +250,8 @@ async fn numbered_retirement_takes_precedence_over_pause() {
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
-        value.begin_retirement(NOW.into()).unwrap();
         let mut lease = operation(&value, MajorOpKind::RetireSandbox);
+        value.begin_retirement(NOW.into(), lease.clone()).unwrap();
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease));
         store.create_sandbox(value.clone()).await.unwrap();
@@ -408,6 +408,7 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     let revive_store = InMemorySandboxStore::default();
     let mut paused = stored_sandbox();
     paused.id.0 = "sbx_overflowing_revive".into();
+    paused.lifecycle.home = Some(Box::new(retained_launch_home(&paused.id)));
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
     paused.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
@@ -449,6 +450,11 @@ fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLeas
 
 fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    let binding = value.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
     value.revision = 1;
     value
 }

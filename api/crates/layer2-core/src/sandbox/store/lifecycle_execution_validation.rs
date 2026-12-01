@@ -197,7 +197,7 @@ pub(super) fn lifecycle_sandbox_advanced(
         {
             return lease.op_kind == MajorOpKind::UpdateSandboxImage
                 && reconstruct(&|expected| {
-                    expected.park_failed_runtime_update(failure.clone(), holder, fence, at.into())
+                    expected.park_failed_runtime_update(failure.clone(), lease, at.into())
                 });
         }
     }
