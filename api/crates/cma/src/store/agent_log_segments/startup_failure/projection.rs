@@ -133,14 +133,14 @@ impl FailedProjection {
         context: &OperationContext,
         witness: &Document,
     ) -> Result<(), ApplyError> {
-        let mut fields = agent_replacement_fields(&self.agent)?;
         let fence = context.lease.op_fence;
         let guard = doc! {WITNESS: witness};
         if crate::store::agent_log_segments::read_format(row)?.is_none() {
             return self
-                .publish_legacy_agent(store, scope, row, current, fence, guard, fields)
+                .publish_legacy_agent(store, scope, row, current, fence, guard)
                 .await;
         }
+        let mut fields = agent_replacement_fields(&self.agent)?;
         crate::store::agent_conversation_store::carry_checkpoint_fields(
             row,
             current,
@@ -188,7 +188,6 @@ impl FailedProjection {
         current: &Agent,
         fence: u64,
         guard: Document,
-        mut fields: Document,
     ) -> Result<(), ApplyError> {
         use crate::store::agent_log_integrity::{
             audit_checkpoint, prepare_append, scan_complete_log_with_policy, trusted_summary,
@@ -245,6 +244,7 @@ impl FailedProjection {
             semantic,
             AppendCapacity::StopOrFailure,
         )?;
+        let mut fields = agent_replacement_fields(&self.agent)?;
         fields.insert(INTEGRITY_FIELD, append.integrity);
         fields.insert(
             "last_seq",
