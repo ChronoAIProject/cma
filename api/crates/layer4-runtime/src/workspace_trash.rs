@@ -45,10 +45,15 @@ impl PendingRemoval {
     }
 
     pub(crate) fn confirm(&mut self, receipt: StopAgentReceipt) -> Result<()> {
-        if receipt.rt_op_id != self.request.rt_op_id
-            || receipt.live_processes != 0
-            || !self.remaining.remove(&receipt.slot)
-        {
+        if receipt.rt_op_id != self.request.rt_op_id || receipt.live_processes != 0 {
+            return Err(finality_unconfirmed());
+        }
+        self.confirm_absent(&receipt.slot)
+    }
+
+    /// Called only after the durable ledger confirms exact slot-lineage absence.
+    pub(crate) fn confirm_absent(&mut self, slot: &AgentSlot) -> Result<()> {
+        if !self.remaining.remove(slot) {
             return Err(finality_unconfirmed());
         }
         Ok(())

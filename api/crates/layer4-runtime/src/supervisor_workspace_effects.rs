@@ -29,17 +29,27 @@ impl Supervisor {
     ) -> Fenced<InitializeWorkspaceReceipt> {
         self.require_credentialed().await?;
         crate::persistent_home::verify(&self.config)?;
+        staging::validate(&request)?;
         let ledger = self.mutations.mutation_ledger()?;
-        let stage = match staging::prepare(&self.config, &request).await {
+        let config = &self.config;
+        let operation = &request.rt_op_id;
+        let plan = &request.setup;
+        let stage = match staging::prepare_with(config, &request, |cwd| async move {
+            crate::command::run_workspace_setup(config, operation, &cwd, plan).await
+        })
+        .await
+        {
             Ok(stage) => stage,
             Err(error) if !error.retryable => {
                 // An uncertain script is never replayed. Only proven writer
                 // absence permits the staging directory to enter trash.
-                self.writer_boundary
-                    .require_no_writers()
-                    .map_err(|detail| {
-                        RuntimeError::unavailable("workspace_stage_writers_unconfirmed", detail)
-                    })?;
+                let cwd = config
+                    .home
+                    .join(".cma/staging")
+                    .join(operation)
+                    .join("checkout")
+                    .join(&request.workspace.name);
+                crate::command::join_workspace_setup(config, operation, &cwd).await?;
                 let config = self.config.clone();
                 match ledger
                     .publish_mutation(permit, move || staging::discard(&config, &request))
@@ -69,11 +79,20 @@ impl Supervisor {
         if presence == Presence::Successor && !started {
             return Err(lineage_error());
         }
-        let requested = self.workspace_child_inventory(&request, presence).await?;
+        let (requested, absent) = match self
+            .workspace_child_inventory(permit, &request, presence)
+            .await?
+        {
+            Ok(inventory) => inventory,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let rt_op_id = request.rt_op_id.clone();
         let name = request.name.clone();
         let mut removal = trash::PendingRemoval::new(request, requested.clone())?;
-        for slot in requested {
+        for slot in &absent {
+            removal.confirm_absent(slot)?;
+        }
+        for slot in requested.difference(&absent) {
             let result = self
                 .stop_agent_effect(
                     permit,
@@ -88,7 +107,7 @@ impl Supervisor {
                 Ok(receipt) => receipt,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            if receipt.slot != slot {
+            if &receipt.slot != slot {
                 return Err(unconfirmed());
             }
             removal.confirm(receipt)?;
@@ -104,13 +123,13 @@ impl Supervisor {
 
     async fn workspace_child_inventory(
         &self,
+        permit: &MutationPermit,
         request: &RemoveWorkspacePayload,
         presence: Presence,
-    ) -> Result<BTreeSet<AgentSlot>> {
+    ) -> Fenced<(BTreeSet<AgentSlot>, BTreeSet<AgentSlot>)> {
         let requested = requested_slots(&request.agent_slots)?;
         let workspace = self.config.home.join(&request.name);
         let known = workspace_slot_bindings(&self.config, request)?;
-        verify_inventory(&known, &requested)?;
         let live = self.agents.read().await;
         for (slot, process) in live.iter() {
             let in_workspace = Path::new(&process.launch.cwd).starts_with(&workspace);
@@ -124,6 +143,24 @@ impl Supervisor {
             }
         }
         drop(live);
+        let mut absent = BTreeSet::new();
+        let ledger = self.mutations.mutation_ledger()?;
+        for slot in &requested {
+            if known.contains_key(slot) {
+                continue;
+            }
+            match ledger
+                .workspace_slot_absent(permit, &request.workspace_id, slot.as_str())
+                .await?
+            {
+                Ok(true) => {
+                    absent.insert(slot.clone());
+                }
+                Ok(false) => return Err(lineage_error()),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
+        verify_inventory(&known, &requested, &absent)?;
         // The historical projection has no canonical Workspace ID. Destructive
         // admission must hold unresolved legacy rows rather than guess lineage.
         if presence != Presence::Successor
@@ -136,7 +173,7 @@ impl Supervisor {
         {
             return Err(unconfirmed());
         }
-        Ok(requested)
+        Ok(Ok((requested, absent)))
     }
 
     /// Start one worker for this durable home. A weak reference lets runtime
@@ -232,7 +269,14 @@ fn workspace_slot_bindings(
 fn verify_inventory(
     known: &BTreeMap<AgentSlot, bool>,
     requested: &BTreeSet<AgentSlot>,
+    absent: &BTreeSet<AgentSlot>,
 ) -> Result<()> {
+    if requested
+        .iter()
+        .any(|slot| known.get(slot) != Some(&true) && !absent.contains(slot))
+    {
+        return Err(lineage_error());
+    }
     for (slot, owns) in known {
         if *owns != requested.contains(slot) {
             return Err(lineage_error());
@@ -314,9 +358,26 @@ mod tests {
             agent_slots: vec![active.clone(), stopped.clone()],
         };
         let known = workspace_slot_bindings(&config, &request).unwrap();
-        assert!(verify_inventory(&known, &requested_slots(&request.agent_slots).unwrap()).is_ok());
-        assert!(verify_inventory(&known, &BTreeSet::from([active.clone()])).is_err());
-        assert!(verify_inventory(&known, &BTreeSet::from([active, stopped, successor])).is_err());
+        let absent = BTreeSet::new();
+        assert!(verify_inventory(
+            &known,
+            &requested_slots(&request.agent_slots).unwrap(),
+            &absent
+        )
+        .is_ok());
+        assert!(verify_inventory(&known, &BTreeSet::from([active.clone()]), &absent).is_err());
+        assert!(verify_inventory(
+            &known,
+            &BTreeSet::from([active.clone(), stopped.clone(), AgentSlot::new("unknown")]),
+            &absent,
+        )
+        .is_err());
+        assert!(verify_inventory(
+            &known,
+            &BTreeSet::from([active, stopped, successor]),
+            &absent
+        )
+        .is_err());
         fs::remove_dir_all(home).unwrap();
     }
 }

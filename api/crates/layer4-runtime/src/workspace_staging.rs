@@ -13,6 +13,7 @@ use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::checked_checkout;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::{command, fs_durability, paths, workspace_source};
@@ -51,8 +52,25 @@ pub(crate) async fn prepare(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
 ) -> Result<Stage> {
+    prepare_with(config, payload, |cwd| async move {
+        let plan = &payload.setup;
+        let limits = command::CommandLimits::install(
+            plan.timeout_seconds,
+            plan.total_timeout_seconds,
+            plan.output_limit_bytes,
+        )?;
+        command::run_shell_commands(&plan.commands, &cwd, &config.process_env, limits).await
+    })
+    .await
+}
+
+pub(crate) async fn prepare_with<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
+    config: &RuntimeConfig,
+    payload: &InitializeWorkspacePayload,
+    run_setup: impl FnOnce(PathBuf) -> F,
+) -> Result<Stage> {
     let mut stage = prepare_checkpoint(config, payload).await?;
-    stage.setup(config, &payload.setup).await?;
+    stage.setup(config, run_setup).await?;
     Ok(stage)
 }
 
@@ -245,7 +263,11 @@ impl Stage {
         Ok(())
     }
 
-    async fn setup(&mut self, config: &RuntimeConfig, plan: &CommandPlan) -> Result<()> {
+    async fn setup<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
+        &mut self,
+        config: &RuntimeConfig,
+        run_setup: impl FnOnce(PathBuf) -> F,
+    ) -> Result<()> {
         let checkout = self.checkout();
         let published = self.published();
         if self.checkpoint.operation.stage != InitializeWorkspaceStage::Cloned {
@@ -284,14 +306,7 @@ impl Stage {
         // cannot be replayed automatically, even if the script looks complete.
         self.checkpoint.setup_running = true;
         self.save()?;
-        let limits = command::CommandLimits::install(
-            plan.timeout_seconds,
-            plan.total_timeout_seconds,
-            plan.output_limit_bytes,
-        )?;
-        self.checkpoint.commands =
-            command::run_shell_commands(&plan.commands, &checkout, &config.process_env, limits)
-                .await?;
+        self.checkpoint.commands = run_setup(checkout.clone()).await?;
         self.owns(&checkout)?;
         fs_durability::sync_tree(&checkout).map_err(io_error)?;
         self.checkpoint.setup_running = false;
@@ -376,7 +391,7 @@ impl Checkpoint {
     }
 }
 
-fn validate(payload: &InitializeWorkspacePayload) -> Result<()> {
+pub(crate) fn validate(payload: &InitializeWorkspacePayload) -> Result<()> {
     let id = &payload.rt_op_id;
     if id.len() != 64
         || !id
@@ -401,21 +416,6 @@ fn digest(payload: &InitializeWorkspacePayload) -> Result<String> {
     let bytes =
         serde_json::to_vec(payload).map_err(|_| invalid("workspace request cannot be encoded"))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
-fn checked_checkout(path: &Path, workspace_id: &str) -> Result<fs::Metadata> {
-    for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
-        if !paths::path_is_directory(&directory) {
-            return Err(invalid("workspace checkout is unsafe"));
-        }
-    }
-    let marker = path.join(".git/info/cma-workspace-id");
-    let metadata = fs::symlink_metadata(&marker).map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() > 64 {
-        return Err(invalid("workspace identity marker is unsafe"));
-    }
-    workspace_source::require_workspace_identity(path, workspace_id)?;
-    fs::symlink_metadata(path).map_err(io_error)
 }
 
 fn ensure_directory(home: &Path, path: &Path) -> Result<()> {

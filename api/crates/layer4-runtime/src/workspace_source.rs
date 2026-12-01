@@ -19,6 +19,23 @@ pub(crate) mod staging;
 #[allow(dead_code)]
 pub(crate) mod trash;
 
+fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
+    let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
+    for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
+        if !path_is_directory(&directory) {
+            return Err(invalid("workspace checkout is unsafe"));
+        }
+    }
+    let marker = path.join(".git/info/cma-workspace-id");
+    let metadata = std::fs::symlink_metadata(&marker)
+        .map_err(|error| io_error("inspect workspace identity", error))?;
+    if !metadata.is_file() || metadata.len() > 64 {
+        return Err(invalid("workspace identity marker is unsafe"));
+    }
+    require_workspace_identity(path, workspace_id)?;
+    std::fs::symlink_metadata(path).map_err(|error| io_error("inspect workspace checkout", error))
+}
+
 pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
     if !(1..=1_000).contains(&depth) {
         return Err(RuntimeError::rejected(
