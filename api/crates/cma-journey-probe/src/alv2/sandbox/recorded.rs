@@ -193,12 +193,12 @@ pub fn validate_imported_rollback(
     }
 }
 
-pub(super) struct Records<'a> {
-    pub(super) root: &'a Path,
+pub(super) struct Records<'a, 'root> {
+    pub(super) root: &'root Path,
     pub(super) result: &'a OperationResult,
 }
 
-impl<'a> Records<'a> {
+impl<'a> Records<'a, '_> {
     pub(super) fn witness(&self, artifact: &Artifact) -> Evaluation {
         verify_artifact(self.root, artifact).map_err(|error| match error {
             Error::Io(ErrorKind::NotFound) => Finding::Blocked("sandbox_source_artifact"),
