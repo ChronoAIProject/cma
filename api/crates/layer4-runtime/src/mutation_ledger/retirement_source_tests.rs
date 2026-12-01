@@ -455,7 +455,10 @@ async fn receiver_reexecution_preserves_unresolved_states_and_checks_reserve() {
             if state == 4 {
                 assert_eq!(error.code, "runtime_mutation_outcome_unknown", "{action}");
             } else {
-                assert!(error.retryable, "{action}, state {state}: {error:?}");
+                assert_eq!(
+                    error.code, "mutation_ledger_storage_hold",
+                    "{action}, state {state}"
+                );
             }
         }
         assert_eq!(ledger.snapshot().await.unwrap(), before);
