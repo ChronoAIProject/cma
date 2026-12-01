@@ -13,6 +13,14 @@ mod publication;
 mod response;
 pub use legacy::BoundedAgentLogFold;
 
+pub(super) fn retained_work_event(kind: &AgentLogKind, event: &str, action: &str) -> bool {
+    let AgentLogKind::Historical { payload, .. } = kind else {
+        return false;
+    };
+    payload.get("type").and_then(serde_json::Value::as_str) == Some(event)
+        && payload.get("step").and_then(serde_json::Value::as_str) == Some(action)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLogProjectionState {
@@ -433,8 +441,11 @@ impl AgentLogProjectionState {
                         agent_id: agent.id.clone(),
                         seq: *seq,
                         appended_at: at.clone(),
-                        kind: AgentLogKind::WorkStepCompleted {
-                            step: super::AgentWorkStep::OpenConversation,
+                        kind: AgentLogKind::Historical {
+                            payload: serde_json::json!({
+                                "type": "work_step_completed", "step": "open_conversation"
+                            }),
+                            preparation_failure: None,
                         },
                     })
                     .collect::<Vec<_>>();

@@ -56,11 +56,11 @@ pub(super) async fn activate(
         || !matches!(
             event,
             SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Installing,
+                from: SandboxStatus::Provisioning,
                 to: SandboxStatus::Active,
             }
         )
-        || current.status != SandboxStatus::Installing
+        || current.status != SandboxStatus::Provisioning
         || current.work.step != SandboxWorkStep::Activate
     {
         return Ok(None);
