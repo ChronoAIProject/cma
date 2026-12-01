@@ -372,3 +372,129 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
         .is_err());
     store.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn archive_census_refuses_unsettled_target_or_ambiguous_debt_without_copying_it() {
+    use layer2_core::document_artifacts::{memory, CreateDocument, DocumentService};
+    use layer2_core::sandbox::store::{AgentAdmissionStore, WorkspaceStore};
+    use layer2_core::{Authorization, Caller, Capability};
+    use std::sync::Arc;
+
+    let (client, name, sandbox_store, access) =
+        crate::store::agent_access_requests::tests::approved_fixture().await;
+    let database = client.database(&name);
+    let workspace = sandbox_store
+        .get_workspace(&access.requester.creation.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut admission =
+        crate::store::agent_access_tools::fixtures::admission(&workspace, "archive-debt");
+    admission.agent_id = layer2_core::AgentId(format!("agt_{}", uuid::Uuid::new_v4().simple()));
+    let origin = admission.agent_id.to_string();
+    sandbox_store.admit_agent(admission).await.unwrap();
+    let (_temp, store, request, bytes) = prepare_source(
+        client,
+        database.clone(),
+        access.requester.sandbox_id.as_str(),
+    )
+    .await;
+    let documents = Arc::new(crate::document_artifacts::MongoDocumentStore::new(database));
+    let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
+    let service = DocumentService::new(documents, blobs.clone());
+    let owner = Caller::new(
+        access.requester.owner,
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    service
+        .create(
+            &owner,
+            "debt-census-source",
+            CreateDocument {
+                title: "Retained source".into(),
+                markdown: "# Retained source bytes".into(),
+                origin_agent_id: Some(origin),
+            },
+        )
+        .await
+        .unwrap();
+
+    store.admit(&request, &bytes).await.unwrap();
+    let custody = Custody::default();
+    let receipt = export::publish(&store, &request, &bytes, &custody, Some(blobs.as_ref()))
+        .await
+        .unwrap();
+    let historical = verify::load(&custody, &receipt, &request, &bytes)
+        .await
+        .unwrap();
+    assert!(historical
+        .database
+        .iter()
+        .any(|row| !row.objects.is_empty()));
+    assert_eq!(historical.external.len(), 1);
+    assert_eq!(
+        custody.read(&historical.external[0].object).await.unwrap(),
+        b"# Retained source bytes"
+    );
+    let before = custody.0.lock().unwrap().clone();
+    let debts = store
+        .database
+        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let held = store.inspect(&request.sandbox_id).await.unwrap();
+    let scalar_cases = [
+        "guard_pending",
+        "pending",
+        "dead_letter",
+        "unknown",
+        "settled",
+    ]
+    .into_iter()
+    .map(|status| {
+        (
+            doc! {"_id":status, "sandbox_id":&request.sandbox_id, "status":status},
+            status == "settled",
+        )
+    });
+    let other_cases = [
+        (
+            doc! {"_id":"status-array","sandbox_id":&request.sandbox_id,"status":["pending","settled"]},
+            false,
+        ),
+        (
+            doc! {"_id":"parent-array","sandbox_id":["sbx_other"],"status":"pending"},
+            false,
+        ),
+        (
+            doc! {"_id":"settled-parent-array","sandbox_id":["sbx_other"],"status":"settled"},
+            false,
+        ),
+        (doc! {"_id":"missing-parent","status":"pending"}, false),
+        (
+            doc! {"_id":"unrelated","sandbox_id":"sbx_other","status":"pending"},
+            true,
+        ),
+    ];
+    for (debt, allow_readback) in scalar_cases.chain(other_cases) {
+        let id = debt.get_str("_id").unwrap();
+        debts.insert_one(&debt).await.unwrap();
+        let readback =
+            super::super::export::capture(&store, &request, &bytes, &custody, Some(blobs.as_ref()))
+                .await;
+        if allow_readback {
+            let (rows, external) = readback.unwrap();
+            assert_eq!(rows, historical.database);
+            assert_eq!(external, historical.external);
+        } else {
+            assert!(readback.is_err(), "refuse debt case {id}");
+        }
+        assert_eq!(
+            debts.find_one(doc! {"_id":id}).await.unwrap(),
+            Some(debt.clone())
+        );
+        assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), held);
+        debts.delete_one(doc! {"_id":id}).await.unwrap();
+    }
+    assert_eq!(*custody.0.lock().unwrap(), before);
+    store.database.drop().await.unwrap();
+}
