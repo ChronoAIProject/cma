@@ -143,7 +143,6 @@ pub(super) fn sandbox_credentials(
             stores.sandbox_credentials.clone(),
         )
         .with_exact_connections(broker)
-        .with_retirement_receipts(config.features.credential_retirement_receipts)
         .with_retirement_reauthorization(retirement_reauthorization)
     });
     let ordinary: Arc<dyn SandboxCredentialController> = match managed.as_ref() {
