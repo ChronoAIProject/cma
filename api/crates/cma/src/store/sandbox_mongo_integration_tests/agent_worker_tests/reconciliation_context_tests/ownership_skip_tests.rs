@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::agent_ownership::{
-    Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
+    Member, OwnershipCoordinator, OwnershipStore, WorkScope, PROTOCOL_VERSION,
 };
 use layer3_adapter::ConversationUpdate;
 use mongodb::event::cmap::CmapEvent;
@@ -113,11 +113,21 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
         .expect("the fixture has a durable log tail");
     let (left_store, left) = manager(&fixture, "left").await;
     let owner = left.acquire(&agent.id).await.unwrap().unwrap();
+    let mut buckets = vec![layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     for index in 0..7 {
         let name = format!("foreign_peer_{index}");
         let peer = idle_connection_fixture(&fixture, &name, AgentStatus::Paused).await;
         left.acquire(&peer.id).await.unwrap().unwrap();
+        buckets.push(layer2_core::sandbox_shard_id(peer.sandbox_id.as_str()));
     }
+    buckets.sort_unstable();
+    buckets.dedup();
+    let scope = |member_instance_id| WorkScope {
+        member_instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let build = |store: Arc<MongoSandboxStore>, coordinator: Arc<OwnershipCoordinator>, enabled| {
         configured_worker(
             store,
@@ -128,14 +138,16 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
         )
     };
     let left_baseline = build(left_store.clone(), left.clone(), false);
-    let left_enabled = build(left_store, left.clone(), true);
-    let measure = |worker: Arc<AgentWorker>| {
+    let left_enabled = build(left_store.clone(), left.clone(), true);
+    let measure = |worker: Arc<AgentWorker>, store: Arc<MongoSandboxStore>, member| {
         let checkouts = checkouts.clone();
+        let scope = scope(member);
         async move {
             let before = checkouts.load(Ordering::Relaxed);
             assert_eq!(
                 worker
-                    .reconcile_connections(SystemTime::now())
+                    .scoped_connections(store)
+                    .reconcile_in(&scope, SystemTime::now())
                     .await
                     .unwrap(),
                 0
@@ -143,15 +155,17 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
             checkouts.load(Ordering::Relaxed) - before
         }
     };
-    let single_baseline = measure(left_baseline.clone()).await;
-    let single_enabled = measure(left_enabled.clone()).await;
+    let single_baseline = measure(left_baseline.clone(), left_store.clone(), "left").await;
+    let single_enabled = measure(left_enabled.clone(), left_store.clone(), "left").await;
     assert_eq!(single_enabled, single_baseline);
 
     let (right_store, right) = manager(&fixture, "right").await;
     let right_baseline = build(right_store.clone(), right.clone(), false);
     let right_enabled = build(right_store.clone(), right.clone(), true);
-    let paired_baseline = measure(left_baseline).await + measure(right_baseline).await;
-    let paired_enabled = measure(left_enabled).await + measure(right_enabled.clone()).await;
+    let paired_baseline = measure(left_baseline, left_store.clone(), "left").await
+        + measure(right_baseline, right_store.clone(), "right").await;
+    let paired_enabled = measure(left_enabled, left_store, "left").await
+        + measure(right_enabled.clone(), right_store.clone(), "right").await;
     assert_eq!(paired_enabled, single_enabled + 2);
     assert!(paired_baseline >= paired_enabled + 3);
     println!("reconciliation checkout count N=1 {single_baseline}->{single_enabled} N=2 {paired_baseline}->{paired_enabled}");
@@ -167,7 +181,10 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     agent.status = AgentStatus::Ready;
     agent.revision += 1;
     replace_agent_fixture(&fixture, &agent).await;
-    assert_eq!(measure(right_enabled.clone()).await, 2);
+    assert_eq!(
+        measure(right_enabled.clone(), right_store.clone(), "right").await,
+        2
+    );
     assert_eq!(
         fixture.get_agent(&agent.id).await.unwrap().as_ref(),
         Some(&agent)
@@ -176,8 +193,21 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     left.begin_drain().await;
     left.handoff(&owner, async { Ok(()) }).await.unwrap();
     let now = SystemTime::now();
-    assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 1);
-    assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 0);
+    let connections = right_enabled.scoped_connections(right_store);
+    assert_eq!(
+        connections
+            .reconcile_in(&scope("right"), now)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        connections
+            .reconcile_in(&scope("right"), now)
+            .await
+            .unwrap(),
+        0
+    );
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     let saved = reopened.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(saved.revision, agent.revision + 1);
