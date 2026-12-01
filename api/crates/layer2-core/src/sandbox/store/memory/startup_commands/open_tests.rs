@@ -51,6 +51,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
 
     let executing = claim.clone();
     claim.lease.phase = OpExecPhase::FencingRollback;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
     assert_eq!(
         store.startup_recovery_custody(&claim).await.unwrap(),
@@ -64,6 +67,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
         .is_none());
     let mut different_owner = claim.clone();
     different_owner.lease.owner_member = "different-worker".into();
+    different_owner
+        .agent
+        .hydrate_operation_lease(Some(different_owner.lease.clone()));
     assert!(store
         .startup_recovery_custody(&different_owner)
         .await
@@ -71,6 +77,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
         .is_none());
     let mut different_fence = claim.clone();
     different_fence.lease.op_fence += 1;
+    different_fence
+        .agent
+        .hydrate_operation_lease(Some(different_fence.lease.clone()));
     assert!(store
         .startup_recovery_custody(&different_fence)
         .await
@@ -81,9 +90,11 @@ async fn expired_startup_allows_only_live_recovery_custody() {
         Some(claim.lease.clone())
     );
 
-    let mut expired = claim.lease.clone();
-    expired.lease_until_ms = deadline;
-    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(expired);
+    claim.lease.lease_until_ms = deadline;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
     assert!(store
         .startup_recovery_custody(&claim)
         .await
