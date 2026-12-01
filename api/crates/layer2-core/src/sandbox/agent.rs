@@ -140,6 +140,28 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub fn operation_lease(&self) -> Option<&super::lifecycle::ActiveOpLease> {
+        self.work.op_lease.as_ref()
+    }
+
+    /// The last allocated lifecycle fence, including after the operation settles.
+    pub fn operation_fence(&self) -> u64 {
+        self.work.operation_fence
+    }
+
+    /// Attach the operation custody read with this Agent by the store.
+    pub fn hydrate_operation_lease(&mut self, lease: Option<super::lifecycle::ActiveOpLease>) {
+        if let Some(lease) = &lease {
+            self.hydrate_operation_fence(lease.op_fence);
+        }
+        self.work.op_lease = lease;
+    }
+
+    /// Load the guarded fence even when the stored operation is settled.
+    pub fn hydrate_operation_fence(&mut self, fence: u64) {
+        self.work.operation_fence = self.work.operation_fence.max(fence);
+    }
+
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
         if self.work.step == AgentWorkStep::WaitForWorkspace
