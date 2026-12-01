@@ -316,9 +316,44 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
         .lose_next_lifecycle_response(&harness.runtime, key.as_str());
     let candidate = fixture.candidate(&deleting.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(harness.stored(&deleting.id).await, deleting);
+    let pending = harness.stored(&deleting.id).await;
+    let claimed = fixture.lease(&deleting.id).await;
+    let mut expected_lease = lease.clone();
+    expected_lease.owner_member = "fixture-member".into();
+    expected_lease.lease_until_ms = claimed.lease_until_ms;
+    assert!(claimed.lease_until_ms > 0);
+    assert_eq!(claimed, expected_lease);
+    let mut expected = deleting.clone();
+    expected.hydrate_operation_lease(Some(expected_lease));
+    expected.revision += 1;
+    expected.work.attempts += 1;
+    assert!(pending.updated_at >= deleting.updated_at);
+    assert!(pending.work.ready_at > pending.updated_at);
+    expected.updated_at.clone_from(&pending.updated_at);
+    expected.work.ready_at.clone_from(&pending.work.ready_at);
+    assert_eq!(pending, expected);
     let row = fixture.row(&deleting.id).await;
     assert!(!row.contains_key("agent_delete_finality"));
+    let retry = row.get_document("agent_control_retry").unwrap();
+    assert_eq!(retry.get_str("operation_id").unwrap(), lease.op_id);
+    assert_eq!(
+        retry.get_i64("write_fence").unwrap(),
+        i64::try_from(lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        retry.get_i64("originating_fence").unwrap(),
+        i64::try_from(lease.originating_fence()).unwrap()
+    );
+    assert_eq!(
+        retry.get_i64("revision").unwrap(),
+        i64::try_from(pending.revision).unwrap()
+    );
+    assert_eq!(
+        retry.get_str("failure_class").unwrap(),
+        "agent_cleanup_unavailable"
+    );
+    assert_eq!(retry.get_str("ready_at").unwrap(), pending.work.ready_at);
+    assert_eq!(row.get_str("work_ready_at").unwrap(), pending.work.ready_at);
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert!(runtime.homes.is_empty());
     assert!(runtime.worktrees.is_empty());
@@ -333,7 +368,33 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
         .await
         .unwrap();
     assert_eq!(result.modified_count, 1);
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    // Lease expiry alone cannot bypass the persisted retry schedule. Advance
+    // the scheduler clock to the exact due time, keeping the witness intact.
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&pending.work.ready_at).unwrap());
+    let early = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+    assert_eq!(
+        fixture
+            .worker
+            .run_scheduled_outcome_in(
+                &candidate,
+                due - Duration::from_secs(1),
+                &early,
+                &fixture.routing
+            )
+            .await
+            .unwrap(),
+        ScheduleOutcome::Idle
+    );
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+    assert_eq!(
+        fixture
+            .worker
+            .run_scheduled_outcome_in(&candidate, due, &attempt, &fixture.routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Completed
+    );
     assert_eq!(
         harness.stored(&deleting.id).await.status,
         AgentStatus::Deleted
@@ -374,9 +435,12 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
         .unwrap();
     assert_eq!(result.modified_count, 1);
     let incumbent = fixture.lease(&deleting.id).await;
+    let mut expected = deleting.clone();
+    expected.hydrate_operation_lease(Some(incumbent.clone()));
+    assert_eq!(fixture.harness.stored(&deleting.id).await, expected);
     let candidate = fixture.candidate(&deleting.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
-    assert_eq!(fixture.harness.stored(&deleting.id).await, deleting);
+    assert_eq!(fixture.harness.stored(&deleting.id).await, expected);
     assert_eq!(fixture.lease(&deleting.id).await, incumbent);
     let harness = &fixture.harness;
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
