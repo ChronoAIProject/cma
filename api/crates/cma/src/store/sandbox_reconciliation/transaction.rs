@@ -1,10 +1,11 @@
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
     SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
     SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::TransactionLogError;
@@ -173,11 +174,15 @@ async fn persist_sandbox(
         };
         let mut fields = sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?;
         if let Some(image) = &mutation.recovery_image {
-            let operation = mutation.sandbox.lifecycle.operation.as_ref().ok_or_else(|| {
-                ApplyError::Domain(SandboxStoreError::Corrupt("recovery operation is absent".into()))
-            })?;
-            fields.insert("runtime_loss_image", doc! {
-                "operation_id": &operation.authority().operation_id,
+            let operation = mutation.sandbox.in_flight_operation()
+                .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+                .ok_or_else(|| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt("recovery operation is absent".into()))
+                })?;
+            fields.insert("op_lease", record_bson(operation)
+                .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?);
+            fields.insert(super::RUNTIME_LOSS_IMAGE, doc! {
+                "operation_id": &operation.op_id,
                 "image": image,
             });
         }
@@ -198,6 +203,7 @@ async fn persist_sandbox(
                     native_retirement_action::FIELD: retirement_filter,
                     "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
                         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+                    "op_lease": document.get("op_lease").cloned().unwrap_or(Bson::Null),
                     "record.runtime": record_bson(&request.expected_runtime)
                         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                     "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")

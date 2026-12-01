@@ -1,11 +1,15 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, QuiescenceTarget, RollbackCause,
+    Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    QuiescenceTarget, RollbackCause, TimeoutPersistence,
+};
+use crate::store::sandbox_admission::atomic_create::{
+    create_admission_context, insert_create_with_guard,
 };
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-use crate::store::sandboxes::sandbox_replacement_fields;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
+use crate::store::sandboxes::{sandbox_document, sandbox_replacement_fields};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::ProvisioningExecution;
 
 pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
@@ -60,64 +64,68 @@ pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
     call_path(app, &path, Method::GET, "other", StatusCode::NOT_FOUND).await;
 }
 
-fn failure_context(parent: &Sandbox, operation: MajorOpKind) -> OperationContext {
-    let now = mongodb::bson::DateTime::now().timestamp_millis();
-    let predecessor = ActiveOpLease::successor(
-        None,
-        "fixture-sandbox-failure".into(),
-        operation,
-        "fixture-predecessor".into(),
-        now - 5_000,
-    )
-    .unwrap();
-    let mut lease = predecessor
-        .take_over("fixture-authority".into(), now)
+async fn admit_terminal_fixture(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    operation: MajorOpKind,
+) -> OperationContext {
+    let mut session = store.client.start_session().await.unwrap();
+    let session = if operation == MajorOpKind::ProvisionSandbox {
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let admitted_at = mongodb::bson::DateTime::now();
+        let ctx = create_admission_context(store, parent, false, admitted_at).unwrap();
+        let document = sandbox_document(parent, 0).unwrap();
+        start_transaction(&mut session).await.unwrap();
+        insert_create_with_guard(
+            store,
+            &mut session,
+            parent,
+            &ctx,
+            document,
+            admitted_at.timestamp_millis(),
+        )
+        .await
         .unwrap();
-    lease.phase = OpExecPhase::FencingRollback;
-    let quiescence_target = match parent.runtime.as_ref() {
-        Some(runtime) => QuiescenceTarget::RetainedRuntime {
-            runtime_id: runtime.runtime_id.clone(),
-            boot_id: runtime.boot_id.clone().unwrap(),
-            home_identity: parent
-                .lifecycle
-                .home
-                .as_ref()
-                .unwrap()
-                .attachment()
-                .unwrap()
-                .identity()
-                .unwrap(),
-        },
-        None => QuiescenceTarget::Allocation {
-            allocation_id: lease
-                .effect_keys(parent.id.as_str())
-                .supervisor_operation_key("allocate")
-                .to_string(),
-            claim: None,
-            controller: None,
-        },
+        &mut session
+    } else {
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        let (session, _, _) =
+            stage_pause(store, &mut session, parent, "fixture-terminal-pause", &at)
+                .await
+                .unwrap();
+        session
     };
-    OperationContext {
-        sandbox_id: parent.id.clone(),
-        resource: OperationResource::Sandbox,
-        lease,
-        owner_epoch: 1,
-        runtime_generation: 1,
-        attempt: 0,
-        quiescence_target,
-    }
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &parent.id,
+            layer2_core::sandbox_shard_id(parent.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .expect("the admitted Sandbox operation must be readable");
+    assert_eq!(ctx.lease.op_kind, operation);
+    ctx
 }
 
-async fn seed_failure_fence(store: &MongoSandboxStore, ctx: &OperationContext) {
-    let result = store.sandboxes.update_one(doc! {"_id":ctx.resource_id()}, doc! {"$set": {
-        "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
-        "op_lease": mongodb::bson::serialize_to_document(&ctx.lease).unwrap(),
-        "owner_epoch": i64::try_from(ctx.owner_epoch).unwrap(),
-        "runtime_generation": i64::try_from(ctx.runtime_generation).unwrap(),
-        "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).unwrap(),
-        "op_rollback_cause": mongodb::bson::serialize_to_bson(&RollbackCause::EffectRefused).unwrap(),
-    }}).await.unwrap();
-    assert_eq!(result.modified_count, 1);
+async fn expire_fixture_custody(store: &MongoSandboxStore, ctx: &OperationContext) {
+    let result = store
+        .sandboxes
+        .update_one(
+            doc! {
+                "_id": ctx.resource_id(),
+                "op_lease.op_id": &ctx.lease.op_id,
+                "op_lease.op_fence": i64::try_from(ctx.lease.op_fence).unwrap(),
+            },
+            vec![doc! { "$set": {"op_lease.lease_until_ms": {"$toLong": "$$NOW"}} }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
 }
 
 async fn commit_failure(
@@ -225,37 +233,15 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         let client = Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let (mut parent, status, operation) = if initial {
-            (
-                provisioning_sandbox("sbx_terminal_event"),
-                "provisioning",
-                MajorOpKind::ProvisionSandbox,
-            )
+            let mut parent = provisioning_sandbox("sbx_terminal_event");
+            parent.hydrate_operation_lease(None);
+            (parent, "provisioning", MajorOpKind::ProvisionSandbox)
         } else {
-            let mut parent = sandbox("sbx_terminal_event");
-            let home =
-                crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
-                    &parent.id,
-                );
-            let image = home
-                .native_pool
-                .as_ref()
-                .unwrap()
-                .request
-                .pool
-                .spec
-                .image
-                .uri
-                .clone();
-            parent.lifecycle.home = Some(Box::new(home));
-            parent.lifecycle.runtime_generation_high_water = 1;
-            parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
-                runtime_id: "agent-sandbox:member:sandbox-uid".into(),
-                runtime_version: image,
-                provision_generation: Some(1),
-                boot_id: Some("a".repeat(32)),
-                bound_at: NOW.into(),
-            });
-            (parent, "pausing", MajorOpKind::PauseSandbox)
+            (
+                MongoSandboxStore::retained_pause_fixture_sandbox(),
+                "pausing",
+                MajorOpKind::PauseSandbox,
+            )
         };
         let execution = ProvisioningExecution {
             command_timeout_seconds: 20,
@@ -264,25 +250,37 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         };
         parent.work = SandboxWorkState::settled(parent.updated_at.clone());
         parent.work.execution = Some(execution);
-        store.create_sandbox(parent.clone()).await.unwrap();
-        if !initial {
-            store
-                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                    parent.id.clone(),
-                    parent.owner.clone(),
-                    MINUTE.into(),
-                    None,
-                ))
+        let mut stale = admit_terminal_fixture(&store, &parent, operation).await;
+        let phases = store.sandbox_phases(status);
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&stale, Some(RollbackCause::EffectRefused))
                 .await
-                .unwrap();
-        }
-        let ctx = failure_context(&parent, operation);
-        seed_failure_fence(&store, &ctx).await;
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::EffectRefused)
+        );
+        stale.lease.phase = OpExecPhase::FencingRollback;
+        expire_fixture_custody(&store, &stale).await;
+        let expired = store
+            .read_admitted_sandbox_operation(
+                &parent.id,
+                layer2_core::sandbox_shard_id(parent.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let Confirmed::Applied(ctx) = phases
+            .claim_expired_operation(&expired, "fixture-successor", expired.owner_epoch + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("the successor must acquire the expired rollback lease");
+        };
         let observed = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(observed.operation_lease(), Some(&ctx.lease));
         let events_before = store.sandbox_events(&parent.id, 0, 200).await.unwrap();
         let timestamp = layer2_core::now_rfc3339();
         let mut failed = observed.clone();
-        failed.lifecycle.operation = None;
         failed.lifecycle.home_recovery = None;
         let failure = TypedFailure {
             class: "terminal_validation".into(),
@@ -291,8 +289,6 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         failed
             .transition(SandboxStatus::Failed, timestamp, Some(failure))
             .unwrap();
-        let mut stale = ctx.clone();
-        stale.lease.op_fence -= 1;
         assert_eq!(
             commit_failure(&store, status, &stale, &failed, false).await,
             Confirmed::StaleFence
@@ -337,6 +333,16 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         assert_eq!(
             commit_failure(&fresh, status, &ctx, &failed, false).await,
             Confirmed::Replayed(())
+        );
+        let mut altered = failed.clone();
+        altered.failure.as_mut().unwrap().detail = "different terminal result".into();
+        assert_eq!(
+            commit_failure(&fresh, status, &ctx, &altered, false).await,
+            Confirmed::Superseded
+        );
+        assert_eq!(
+            fresh.get_sandbox(&parent.id).await.unwrap(),
+            Some(persisted)
         );
         assert_eq!(
             fresh.sandbox_events(&parent.id, 0, 200).await.unwrap(),

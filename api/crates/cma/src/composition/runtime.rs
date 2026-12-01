@@ -62,7 +62,6 @@ impl RuntimeServices {
         config: &Config,
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-        sandbox_policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
         admission: Option<Arc<MongoNativePoolAdmission>>,
     ) -> Result<Self, String> {
         let inspector = Arc::new(
@@ -145,7 +144,6 @@ impl RuntimeServices {
                     stores.sandbox_model.clone(),
                     stores.released_runtime.clone(),
                 )
-                .with_automatic_policy(sandbox_policy)
                 .with_unpublished_recovery(Arc::new(
                     crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                         adapter,

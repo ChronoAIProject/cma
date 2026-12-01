@@ -417,10 +417,7 @@ impl HistoricalObligations {
         let invalid = || child_error("original home obligations are not fully covered");
         let lifecycle = &sandbox.lifecycle;
         let provision = lifecycle.runtime_provision.as_ref();
-        let operation_id = lifecycle
-            .operation
-            .as_ref()
-            .map(|operation| &operation.authority().operation_id);
+        let operation_id = sandbox.in_flight_operation().map(|lease| &lease.op_id);
         let mut unpaid = Vec::new();
         let mut native = Vec::new();
         let mut covered_provision = false;

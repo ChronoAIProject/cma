@@ -31,7 +31,15 @@ async fn exact_reserved_request_retains_all_source_fields_and_original_generatio
 #[tokio::test]
 async fn recovery_request_reloads_reserved_evidence_without_relabeling_retained_source() {
     let (_, sandbox, _, _) = nonexecuting_recovery_tests::admitted_generation(Some(2)).await;
-    let decoded: Sandbox = serde_json::from_slice(&serde_json::to_vec(&sandbox).unwrap()).unwrap();
+    let mut decoded: Sandbox =
+        serde_json::from_slice(&serde_json::to_vec(&sandbox).unwrap()).unwrap();
+    // The repository stores numbered custody and the rollback pin alongside the aggregate.
+    let stored_lease = serde_json::to_vec(&sandbox.operation_lease()).unwrap();
+    decoded.hydrate_operation_lease(serde_json::from_slice(&stored_lease).unwrap());
+    decoded
+        .lifecycle
+        .rollback_image
+        .clone_from(&sandbox.lifecycle.rollback_image);
     let binding = decoded.lifecycle.suspended_runtime.as_deref().unwrap();
     assert_eq!(
         retained_runtime_request(&decoded, binding, "test")
@@ -103,10 +111,14 @@ async fn observed_generation_without_a_reservation_never_grants_recovery_authori
         .map(|binding| *binding);
     sandbox.lifecycle.runtime_provision = None;
     sandbox.lifecycle.home_recovery = None;
-    sandbox.lifecycle.operation = None;
+    assert_eq!(
+        sandbox.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     sandbox.lifecycle.paused_notice = None;
     sandbox.lifecycle.runtime_generation_high_water = 1;
     sandbox.status = SandboxStatus::Failed;
+    assert!(sandbox.in_flight_operation().is_none());
     sandbox.failure = Some(TypedFailure {
         class: "provisioning_failed".into(),
         detail: "original startup failed".into(),

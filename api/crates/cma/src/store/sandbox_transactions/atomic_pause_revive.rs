@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 mod admission;
 #[path = "atomic_pause_revive/agents.rs"]
 mod agents;
+#[path = "atomic_pause_revive/command.rs"]
+mod command;
 #[path = "atomic_pause_revive/dispatch.rs"]
 mod dispatch;
 #[path = "atomic_pause_revive/pause.rs"]
@@ -50,6 +52,7 @@ pub(in crate::store) struct RetainedPause<'a> {
 
 pub(in crate::store) enum RetainedPauseCause<'a> {
     Manual,
+    PrepaidFunding,
     Inactivity { eligible_at: &'a str },
     SpendStop,
 }
