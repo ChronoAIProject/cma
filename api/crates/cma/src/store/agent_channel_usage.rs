@@ -104,20 +104,6 @@ impl AgentChannelUsageStore for MongoSandboxStore {
         request: ChannelUsageMutation,
     ) -> Result<ChannelUsageEvent, SandboxStoreError> {
         request.validate()?;
-        let generation = if matches!(request.change, ChannelUsageChange::Use { .. }) {
-            let snapshot = self
-                .agent_channel_usage_snapshot(&request.creation.agent_id)
-                .await?;
-            request.require_current(&snapshot.provenance)?;
-            snapshot
-                .provenance
-                .resource
-                .lineage
-                .agent
-                .and_then(|agent| agent.conversation.runtime_generation)
-        } else {
-            None
-        };
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = match begin(self).await {
                 Ok(session) => session,
@@ -126,8 +112,7 @@ impl AgentChannelUsageStore for MongoSandboxStore {
                 Err(error) if known_abort(&error) => continue,
                 Err(_) => return Err(unavailable()),
             };
-            let applied =
-                apply_with_runtime_generation(self, &request, generation, &mut session).await;
+            let applied = apply_with_runtime_generation(self, &request, None, &mut session).await;
             let (event, replay) = match applied {
                 Ok(result) => result,
                 Err(UsageError::Driver(error)) if is_confirmed_body_retry(&error) => {
@@ -211,6 +196,9 @@ pub(super) async fn apply_with_runtime_generation(
     session: &mut ClientSession,
 ) -> Result<(ChannelUsageEvent, bool), UsageError> {
     let id = &request.creation.agent_id;
+    if matches!(request.change, ChannelUsageChange::Use { .. }) && captured_generation.is_none() {
+        return Err(SandboxStoreError::Conflict.into());
+    }
     let current = read_snapshot(store, id, session).await?;
     request.require_current(&current.provenance)?;
     if let Some(generation) = captured_generation {
@@ -329,4 +317,93 @@ pub(super) async fn apply_with_runtime_generation(
         }
     }
     Ok((event, false))
+}
+
+#[cfg(test)]
+pub(super) async fn exercise_observed_use(
+    store: &MongoSandboxStore,
+    request: &ChannelUsageMutation,
+) {
+    let id = &request.creation.agent_id;
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    store.sandboxes.update_one(doc! {"_id":request.creation.sandbox_id.as_str()}, doc! {"$set":{
+        "runtime_generation":2_i64, "runtime_version":"fixture-image",
+        "record.lifecycle.runtime_generation_high_water":2_i64,
+        "record.runtime":{"runtime_id":"fixture-runtime","runtime_version":"fixture-image", "provision_generation":2_i64,"bound_at":&request.at},
+    }}).await.unwrap();
+    let agent_filter = doc! {"_id":id.as_str()};
+    store
+        .agents
+        .update_one(
+            agent_filter.clone(),
+            doc! {"$set":{
+                "runtime_generation":1_i64,"record.conversation.runtime_generation":1_i64,
+            }},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.record_agent_channel_usage(request.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let mut session = store.client.start_session().await.unwrap();
+    // The parent has advanced beyond generation 1, and the Agent has not
+    // attached to generation 2 yet.
+    for stale_generation in [1, 2] {
+        start_transaction(&mut session).await.unwrap();
+        assert!(matches!(
+            apply_with_runtime_generation(store, request, Some(stale_generation), &mut session)
+                .await,
+            Err(UsageError::Domain(SandboxStoreError::Conflict))
+        ));
+        session.abort_transaction().await.unwrap();
+    }
+    store
+        .agents
+        .update_one(
+            agent_filter.clone(),
+            doc! {
+                "$set":{"record.conversation.runtime_generation":2_i64},
+                "$unset":{"runtime_generation":""},
+            },
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        apply_with_runtime_generation(store, request, Some(2), &mut session).await,
+        Err(UsageError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
+    store
+        .agents
+        .update_one(agent_filter, doc! {"$set":{"runtime_generation":2_i64}})
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        apply_with_runtime_generation(store, request, Some(1), &mut session).await,
+        Err(UsageError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
+    assert_eq!(
+        store.agent_channel_usage_snapshot(id).await.unwrap().state,
+        snapshot.state
+    );
+    assert_eq!(
+        store
+            .channel_usage_events
+            .count_documents(doc! {"_id":request.operation_id()})
+            .await
+            .unwrap(),
+        0
+    );
+
+    start_transaction(&mut session).await.unwrap();
+    let (_, replay) = apply_with_runtime_generation(store, request, Some(2), &mut session)
+        .await
+        .unwrap();
+    assert!(!replay);
+    session.commit_transaction().await.unwrap();
 }

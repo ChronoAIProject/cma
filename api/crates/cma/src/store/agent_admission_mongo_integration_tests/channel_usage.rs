@@ -48,6 +48,20 @@ async fn append(
         .unwrap()
 }
 
+async fn append_observed_use(store: &MongoSandboxStore, id: &AgentId) {
+    let request = mutation(
+        store,
+        id,
+        ChannelUsageChange::Use {
+            binding_id: "binding-one".into(),
+        },
+        ChannelBindingChangeReason::AcceptedCommand,
+        "use",
+    )
+    .await;
+    crate::store::agent_channel_usage::exercise_observed_use(store, &request).await;
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn channel_usage_concurrent_retries_reopen_and_detach_retain_origin_and_complete_history() {
@@ -75,16 +89,7 @@ async fn channel_usage_concurrent_retries_reopen_and_detach_retain_origin_and_co
     );
     let original = left.unwrap();
     assert_eq!(right.unwrap(), original);
-    append(
-        &store,
-        id,
-        ChannelUsageChange::Use {
-            binding_id: "binding-one".into(),
-        },
-        ChannelBindingChangeReason::AcceptedCommand,
-        "use",
-    )
-    .await;
+    append_observed_use(&store, id).await;
     append(
         &store,
         id,
@@ -265,16 +270,7 @@ async fn channel_usage_corrupt_lookahead_missing_event_and_summary_refuse_reads_
         "attach",
     )
     .await;
-    append(
-        &store,
-        id,
-        ChannelUsageChange::Use {
-            binding_id: "binding-one".into(),
-        },
-        ChannelBindingChangeReason::AcceptedCommand,
-        "use",
-    )
-    .await;
+    append_observed_use(&store, id).await;
     append(
         &store,
         id,
