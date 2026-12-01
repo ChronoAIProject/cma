@@ -2,24 +2,29 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct OutputUnit<'a> {
     pub agent: &'a str,
     pub turn: u64,
     pub sequence: u64,
     pub wire_cursor: u64,
-    pub bytes: &'a [u8],
+    pub bytes: Vec<u8>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Reconnect<'a> {
     pub before: u64,
     pub after: u64,
     pub from_replica: &'a str,
-    pub to_replica: &'a str,
+    pub serving: Witness<'a, &'a str>,
     pub resume: Interval<'a>,
     pub gap: Interval<'a>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Handoff<'a> {
     pub drained_replica: &'a str,
     pub serving_replica: &'a str,
@@ -27,29 +32,34 @@ pub(crate) struct Handoff<'a> {
     pub connection: usize,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct LogWitness<'a> {
     pub operation: &'a str,
     pub original_turn: u64,
-    pub turn_effects: &'a [&'a str],
-    pub sequences: &'a [u64],
-    pub output: &'a [OutputUnit<'a>],
+    pub turn_effects: Vec<&'a str>,
+    pub sequences: Vec<u64>,
+    pub output: Vec<OutputUnit<'a>>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct LiveStream<'a> {
     pub agent: &'a str,
     pub operation: &'a str,
     pub turn: u64,
-    pub original_replica: &'a str,
-    pub reference: Witness<'a, &'a [u8]>,
-    pub received: Witness<'a, &'a [OutputUnit<'a>]>,
+    pub original_replica: Witness<'a, &'a str>,
+    pub reference: Witness<'a, Vec<u8>>,
+    pub received: Witness<'a, Vec<OutputUnit<'a>>>,
     pub log: Witness<'a, LogWitness<'a>>,
     pub handoff: Witness<'a, Handoff<'a>>,
-    pub reconnects: &'a [Reconnect<'a>],
+    pub reconnects: Vec<Reconnect<'a>>,
 }
 
 pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdict<Value> {
+    let original_replica = *trial.original_replica.require(scope, Source::Operator)?;
     check(
-        id(trial.agent) && id(trial.operation) && id(trial.original_replica) && trial.turn > 0,
+        id(trial.agent) && id(trial.operation) && id(original_replica) && trial.turn > 0,
         "stream_identity",
     )?;
     let reference = trial.reference.require(scope, Source::Operator)?;
@@ -82,7 +92,7 @@ pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdic
         return Err(Issue::Missing("committed_output_units"));
     }
     check(
-        *received == log.output
+        received == &log.output
             && received.windows(2).all(|pair| {
                 pair[0].sequence < pair[1].sequence && pair[0].wire_cursor < pair[1].wire_cursor
             })
@@ -98,18 +108,21 @@ pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdic
         .flat_map(|row| row.bytes.iter().copied())
         .collect();
     check(
-        !reference.is_empty() && *reference == bytes.as_slice(),
+        !reference.is_empty() && reference == &bytes,
         "exact_output_bytes",
     )?;
     check(trial.reconnects.len() == 5, "reconnect_count")?;
-    let mut replica = trial.original_replica;
+    let mut replica = original_replica;
     let mut replicas = BTreeSet::from([replica]);
     let mut previous_after = None;
+    let mut previous_end: Option<&Counter<'_>> = None;
     let mut handoff_confirmed = false;
     for (index, reconnect) in trial.reconnects.iter().enumerate() {
+        let serving = *reconnect.serving.require(scope, Source::Operator)?;
+        independent(trial.received.evidence, reconnect.serving.evidence)?;
         check(
             reconnect.from_replica == replica
-                && id(reconnect.to_replica)
+                && id(serving)
                 && previous_after.is_none_or(|after| reconnect.before >= after),
             "reconnect_lineage",
         )?;
@@ -125,17 +138,22 @@ pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdic
             reconnect.resume.start.clock_id == reconnect.gap.start.clock_id
                 && reconnect.resume.end.ticks_ns == reconnect.gap.end.ticks_ns
                 && reconnect.gap.start.ticks_ns <= reconnect.resume.start.ticks_ns
-                && gap >= resume,
+                && gap >= resume
+                && previous_end.is_none_or(|end| {
+                    end.clock_id == reconnect.gap.start.clock_id
+                        && end.ticks_ns < reconnect.gap.start.ticks_ns
+                }),
             "reconnect_clock_lineage",
         )?;
         check(resume <= 300_000_000, "resume_latency")?;
         if handoff.connection == index + 1 {
             handoff_confirmed = handoff.original_turn == trial.turn
                 && handoff.drained_replica == reconnect.from_replica
-                && handoff.serving_replica == reconnect.to_replica
-                && reconnect.from_replica != reconnect.to_replica;
+                && handoff.serving_replica == serving
+                && reconnect.from_replica != serving;
         }
-        replica = reconnect.to_replica;
+        replica = serving;
+        previous_end = Some(&reconnect.resume.end);
         replicas.insert(replica);
         previous_after = Some(reconnect.after);
     }

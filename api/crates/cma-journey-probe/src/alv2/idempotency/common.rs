@@ -322,3 +322,18 @@ fn timing_value(
 fn require(condition: bool, issue: &'static str) -> Verdict<()> {
     condition.then_some(()).ok_or(Issue::Contradiction(issue))
 }
+
+/// Assess the durable bundle through the same typed checks used by fixture tests.
+pub(crate) fn validate_bundle_case(
+    evidence_dir: &std::path::Path,
+    manifest: &Manifest,
+    case: &CaseSpec,
+    result: &OperationResult,
+) -> Verdict<()> {
+    if case.class == CaseClass::Realism {
+        return validate_imported(manifest, case, result, None);
+    }
+    let bytes = super::read_projection(evidence_dir, result)?;
+    let trial = super::project_trial(result, &bytes)?;
+    validate_imported(manifest, case, result, Some(&trial))
+}

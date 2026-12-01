@@ -8,6 +8,7 @@ const RECEIPT: &str = "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 fn evidence(source: Source, artifact: &str) -> EvidenceRef<'_> {
     EvidenceRef {
         source,
+        source_ref: "fixture-source",
         artifact,
         locator: "sample-1",
         scope: SCOPE,
@@ -127,17 +128,17 @@ fn receipt_and_effect_evidence_remain_independent() {
     let terminal = terminal("operation-1");
     let reads = [witness(Source::PublicReceipt, OTHER, terminal)];
     let mut trial = PublicReplay {
-        same_request: &replies,
-        changed_request: &changed,
+        same_request: replies,
+        changed_request: changed,
         durable_terminal: witness(Source::Mongo, OTHER, terminal),
-        terminal_reads: &reads,
+        terminal_reads: reads.into(),
         effects: witness(
             Source::Runtime,
             RECEIPT,
             Effects {
                 operation: "operation-1",
-                subjects: &["resource-1"],
-                applied_effects: &["effect-1"],
+                subjects: vec!["resource-1"],
+                applied_effects: vec!["effect-1"],
                 extra_quota_or_charge_count: 0,
             },
         ),
@@ -146,7 +147,7 @@ fn receipt_and_effect_evidence_remain_independent() {
     trial.effects.evidence = evidence(Source::PublicReceipt, OTHER);
     assert!(trial.evaluate(SCOPE).is_err());
     trial.effects.evidence = evidence(Source::Runtime, RECEIPT);
-    trial.effects.value.applied_effects = &["effect-1", "duplicate-effect"];
+    trial.effects.value.applied_effects = vec!["effect-1", "duplicate-effect"];
     assert_eq!(
         trial.evaluate(SCOPE),
         Err(Issue::Contradiction("independent_effect_count"))
@@ -177,12 +178,12 @@ fn checkpoint_latency_uses_runtime_source_clock() {
             Source::Runtime,
             OTHER,
             RuntimeLedger {
-                original_effects: &["effect-1"],
-                receipts: &[RECEIPT],
+                original_effects: vec!["effect-1"],
+                receipts: vec![RECEIPT],
                 duplicate_setup_count: 0,
                 duplicate_session_count: 0,
-                orphan_processes: &[],
-                dirty_directories: &[],
+                orphan_processes: vec![],
+                dirty_directories: vec![],
                 retention_limit: 256,
             },
         ),
@@ -228,9 +229,9 @@ fn local_slot_and_provider_retirement_both_required() {
                 receipt: "receipt-1",
                 release_transaction: "txn-1",
                 terminal_or_accept_transaction: "txn-1",
-                slots: &[1, 2, 1],
+                slots: vec![1, 2, 1],
                 admitted_slots: 2,
-                observations: &local,
+                observations: local,
             },
         ),
         credential: witness(
@@ -242,10 +243,10 @@ fn local_slot_and_provider_retirement_both_required() {
                 receipt_issuance: "issuance-1",
                 receipt: "receipt-1",
                 disposition: RetirementDisposition::NoIssuance,
-                active_keys_before: &["unaffected-key"],
-                active_keys_settled: &["unaffected-key"],
+                active_keys_before: vec!["unaffected-key"],
+                active_keys_settled: vec!["unaffected-key"],
                 extra_charge_or_reservation_count: 0,
-                observations: &external,
+                observations: external,
             },
         ),
         delayed: Some(DelayedIssuance {
@@ -260,12 +261,12 @@ fn local_slot_and_provider_retirement_both_required() {
             .unwrap()["local_slot_delta"],
         0
     );
-    trial.credential.value.active_keys_settled = &["unaffected-key", "leaked-key"];
+    trial.credential.value.active_keys_settled = vec!["unaffected-key", "leaked-key"];
     assert_eq!(
         trial.evaluate(SCOPE, Case::DelayedCredentialRetirement),
         Err(Issue::Contradiction("credential_inventory_or_extra_charge"))
     );
-    trial.credential.value.active_keys_settled = &["unaffected-key"];
+    trial.credential.value.active_keys_settled = vec!["unaffected-key"];
     trial.credential.value.receipt_issuance = "some-other-issuance";
     assert_eq!(
         trial.evaluate(SCOPE, Case::DelayedCredentialRetirement),
@@ -299,7 +300,7 @@ fn authority_conformance_requires_independent_layer_witnesses() {
         current,
         refusal: "StaleFence",
         http_status: status,
-        observed_checks: &["authority", "refuse"],
+        observed_checks: vec!["authority", "refuse"],
         phase: "terminal_successor",
     };
     let database = [witness(Source::Mongo, ORIGINAL, decision(None))];
@@ -310,18 +311,18 @@ fn authority_conformance_requires_independent_layer_witnesses() {
         successor_kind: Successor::Retire,
         before: witness(Source::Mongo, ORIGINAL, terminal),
         settled: witness(Source::Mongo, OTHER, terminal),
-        database: &database,
-        runtime: &runtime,
+        database: database.into(),
+        runtime: runtime.into(),
         runtime_absence: Some(witness(Source::Operator, RECEIPT, original)),
-        state_mutations: witness(Source::Mongo, ORIGINAL, &[]),
-        physical_effects: witness(Source::Runtime, OTHER, &[]),
+        state_mutations: witness(Source::Mongo, ORIGINAL, vec![]),
+        physical_effects: witness(Source::Runtime, OTHER, vec![]),
     };
     assert_eq!(
         trial.evaluate(SCOPE, Case::StaleAuthorityRetire).unwrap()
             ["runtime_stale_authority_refusals"],
         1
     );
-    trial.runtime = &[];
+    trial.runtime.clear();
     assert_eq!(
         trial.evaluate(SCOPE, Case::StaleAuthorityRetire),
         Err(Issue::Missing("stale_authority_layer"))
@@ -330,11 +331,11 @@ fn authority_conformance_requires_independent_layer_witnesses() {
         Source::Runtime,
         OTHER,
         StaleDecision {
-            observed_checks: &["receipt", "authority", "refuse"],
+            observed_checks: vec!["receipt", "authority", "refuse"],
             ..decision(Some(409))
         },
     )];
-    trial.runtime = &receipt_first;
+    trial.runtime = receipt_first.into();
     assert_eq!(
         trial.evaluate(SCOPE, Case::StaleAuthorityRetire),
         Err(Issue::Contradiction("stale_authority_order_or_refusal"))
@@ -347,30 +348,40 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
         .into_iter()
         .enumerate()
         .map(|(index, bytes)| OutputUnit {
-            bytes,
+            bytes: bytes.to_vec(),
             agent: "agent-1",
             turn: 7,
             sequence: index as u64 + 1,
             wire_cursor: index as u64 + 6,
         })
         .collect();
-    let mut resumes: Vec<_> = (0..5)
+    let resumes: Vec<_> = (0..5)
         .map(|index| Reconnect {
             before: index + 6,
             after: index + 7,
             from_replica: if index == 0 { "replica-a" } else { "replica-b" },
-            to_replica: "replica-b",
-            resume: interval(Source::Client, "client-clock", 3, 300_000_003),
-            gap: interval(Source::Client, "client-clock", 2, 300_000_003),
+            serving: witness(Source::Operator, ORIGINAL, "replica-b"),
+            resume: interval(
+                Source::Client,
+                "client-clock",
+                index * 400_000_000 + 3,
+                index * 400_000_000 + 300_000_003,
+            ),
+            gap: interval(
+                Source::Client,
+                "client-clock",
+                index * 400_000_000 + 2,
+                index * 400_000_000 + 300_000_003,
+            ),
         })
         .collect();
     let mut trial = LiveStream {
         agent: "agent-1",
         operation: "operation-1",
         turn: 7,
-        original_replica: "replica-a",
-        reference: witness(Source::Operator, ORIGINAL, "abc€\ndef".as_bytes()),
-        received: witness(Source::Client, OTHER, units.as_slice()),
+        original_replica: witness(Source::Operator, ORIGINAL, "replica-a"),
+        reference: witness(Source::Operator, ORIGINAL, "abc€\ndef".as_bytes().to_vec()),
+        received: witness(Source::Client, OTHER, units.clone()),
         log: witness(
             Source::Mongo,
             RECEIPT,
@@ -378,8 +389,8 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
                 operation: "operation-1",
                 original_turn: 7,
                 turn_effects: &["effect-1"],
-                sequences: &[1, 2, 3, 4, 5, 6],
-                output: units.as_slice(),
+                sequences: vec![1, 2, 3, 4, 5, 6],
+                output: units.clone(),
             },
         ),
         handoff: witness(
@@ -392,30 +403,29 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
                 connection: 1,
             },
         ),
-        reconnects: &resumes,
+        reconnects: resumes,
     };
     let positive = observe_live_stream(SCOPE, &trial).unwrap();
     assert_eq!(
         positive["observed_output_sha256"],
         positive["reference_output_sha256"]
     );
-    trial.reference.value = b"abc?\ndef";
+    trial.reference.value = b"abc?\ndef".to_vec();
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("exact_output_bytes"))
     );
-    trial.reference.value = "abc€\ndef".as_bytes();
-    trial.log.value.sequences = &[1, 3, 4, 5, 6];
+    trial.reference.value = "abc€\ndef".as_bytes().to_vec();
+    trial.log.value.sequences = vec![1, 3, 4, 5, 6];
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("durable_log_continuity"))
     );
-    trial.log.value.sequences = &[1, 2, 3, 4, 5, 6];
-    let mut excessive = resumes.pop().unwrap();
+    trial.log.value.sequences = vec![1, 2, 3, 4, 5, 6];
+    let mut excessive = trial.reconnects.pop().unwrap();
     excessive.resume.end.ticks_ns += 1;
     excessive.gap.end.ticks_ns += 1;
-    resumes.push(excessive);
-    trial.reconnects = &resumes;
+    trial.reconnects.push(excessive);
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("resume_latency"))

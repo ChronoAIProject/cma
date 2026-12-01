@@ -1,12 +1,15 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Successor {
     Pause,
     Retire,
+    Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct OriginalAuthority<'a> {
     pub operation: &'a str,
     pub resource: &'a str,
@@ -15,27 +18,31 @@ pub(crate) struct OriginalAuthority<'a> {
     pub boot: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct StaleDecision<'a> {
     pub attempt: &'a str,
     pub original: OriginalAuthority<'a>,
     pub current: OriginalAuthority<'a>,
     pub refusal: &'a str,
     pub http_status: Option<u16>,
-    pub observed_checks: &'a [&'a str],
+    pub observed_checks: Vec<&'a str>,
     pub phase: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct AuthorityTrial<'a> {
     pub original: OriginalAuthority<'a>,
     pub current: OriginalAuthority<'a>,
     pub successor_kind: Successor,
     pub before: Witness<'a, TerminalReceipt<'a>>,
     pub settled: Witness<'a, TerminalReceipt<'a>>,
-    pub database: &'a [Witness<'a, StaleDecision<'a>>],
-    pub runtime: &'a [Witness<'a, StaleDecision<'a>>],
+    pub database: Vec<Witness<'a, StaleDecision<'a>>>,
+    pub runtime: Vec<Witness<'a, StaleDecision<'a>>>,
     pub runtime_absence: Option<Witness<'a, OriginalAuthority<'a>>>,
-    pub state_mutations: Witness<'a, &'a [&'a str]>,
-    pub physical_effects: Witness<'a, &'a [&'a str]>,
+    pub state_mutations: Witness<'a, Vec<&'a str>>,
+    pub physical_effects: Witness<'a, Vec<&'a str>>,
 }
 
 impl AuthorityTrial<'_> {
@@ -45,10 +52,16 @@ impl AuthorityTrial<'_> {
             Case::StaleAuthorityRetire => Successor::Retire,
             _ => return Err(Issue::Contradiction("case_variant")),
         };
-        self.verify(scope, successor)
+        check(self.successor_kind == successor, "case_successor_kind")?;
+        let expected_state = if successor == Successor::Pause {
+            "paused"
+        } else {
+            "retired"
+        };
+        self.verify(scope, expected_state)
     }
 
-    pub(super) fn verify(&self, scope: &str, successor: Successor) -> Verdict<Value> {
+    pub(super) fn verify(&self, scope: &str, expected_state: &str) -> Verdict<Value> {
         for authority in [self.original, self.current] {
             check(
                 id(authority.operation)
@@ -60,8 +73,7 @@ impl AuthorityTrial<'_> {
             )?;
         }
         check(
-            self.successor_kind == successor
-                && self.original.operation != self.current.operation
+            self.original.operation != self.current.operation
                 && self.original.resource == self.current.resource
                 && self.original.generation <= self.current.generation
                 && self.original.fence < self.current.fence,
@@ -74,14 +86,10 @@ impl AuthorityTrial<'_> {
                 && super::replay::TerminalReceipt::valid(*after)
                 && after.operation == self.current.operation
                 && after.resource == self.current.resource
-                && after.state
-                    == match successor {
-                        Successor::Pause => "paused",
-                        Successor::Retire => "retired",
-                    },
+                && after.state == expected_state,
             "successor_terminal_preserved",
         )?;
-        if successor == Successor::Retire {
+        if self.successor_kind == Successor::Retire {
             let absent = self
                 .runtime_absence
                 .as_ref()
@@ -91,8 +99,8 @@ impl AuthorityTrial<'_> {
                 "absent_runtime_identity",
             )?;
         }
-        let db_count = self.check_layer(scope, self.database, Source::Mongo)?;
-        let runtime_count = self.check_layer(scope, self.runtime, Source::Runtime)?;
+        let db_count = self.check_layer(scope, &self.database, Source::Mongo)?;
+        let runtime_count = self.check_layer(scope, &self.runtime, Source::Runtime)?;
         independent(self.database[0].evidence, self.runtime[0].evidence)?;
         let state_mutations = self.state_mutations.require(scope, Source::Mongo)?;
         let physical_effects = self.physical_effects.require(scope, Source::Runtime)?;
@@ -129,7 +137,7 @@ impl AuthorityTrial<'_> {
         let mut attempts = BTreeSet::new();
         for witness in decisions {
             let decision = witness.require(scope, source)?;
-            let steps = decision.observed_checks;
+            let steps = &decision.observed_checks;
             check(
                 id(decision.attempt)
                     && attempts.insert(decision.attempt)

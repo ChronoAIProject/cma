@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 mod authority;
 mod common;
+mod projection;
 mod replay;
 mod settlement;
 mod stream;
@@ -11,7 +12,8 @@ mod stream;
 mod tests;
 
 pub(crate) use authority::{AuthorityTrial, OriginalAuthority, StaleDecision, Successor};
-pub(crate) use common::{cases, run, validate_imported};
+pub(crate) use common::{cases, run, validate_bundle_case, validate_imported};
+pub(crate) use projection::{project_trial, read_projection, PROJECTION_LOCATOR};
 pub(crate) use replay::{
     check_operation_replay, Admission, AttemptResponse, Effects, FollowupReplay, OperationIdentity,
     OperationReplay, PublicAttempt, PublicReplay, ReplayEffects, ReplayExpectation,
@@ -104,7 +106,8 @@ impl Case {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Source {
     Client,
     PublicReceipt,
@@ -115,9 +118,11 @@ pub(crate) enum Source {
     Gateway,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct EvidenceRef<'a> {
     pub source: Source,
+    pub source_ref: &'a str,
     pub artifact: &'a str,
     pub locator: &'a str,
     pub scope: &'a str,
@@ -131,6 +136,11 @@ pub(crate) enum Issue {
 
 type Verdict<T> = Result<T, Issue>;
 
+#[derive(serde::Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "'de: 'a, T: serde::Deserialize<'de>")
+)]
 pub(crate) struct Witness<'a, T> {
     pub evidence: EvidenceRef<'a>,
     pub value: T,
@@ -146,13 +156,11 @@ impl<'a, T> Witness<'a, T> {
 impl EvidenceRef<'_> {
     fn require(&self, scope: &str, source: Source) -> Verdict<()> {
         check(
-            id(scope) && self.scope == scope && self.source == source,
+            id(scope) && self.scope == scope && self.source == source && id(self.source_ref),
             "witness_scope_or_source",
         )?;
         check(
-            digest(self.artifact)
-                && !self.locator.is_empty()
-                && !self.locator.chars().any(char::is_control),
+            digest(self.artifact) && !self.locator.chars().any(char::is_control),
             "witness_artifact",
         )
     }
@@ -160,11 +168,15 @@ impl EvidenceRef<'_> {
 
 /// Each entry represents a complete before/settled comparison by the common
 /// reconciler, with references to both independently authenticated records.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Comparison<'a> {
     pub before: EvidenceRef<'a>,
     pub settled: EvidenceRef<'a>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Reconciliation<'a> {
     pub mongo: Comparison<'a>,
     pub runtime: Comparison<'a>,
@@ -201,12 +213,16 @@ impl Reconciliation<'_> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Counter<'a> {
     pub witness: EvidenceRef<'a>,
     pub clock_id: &'a str,
     pub ticks_ns: u64,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Interval<'a> {
     pub start: Counter<'a>,
     pub end: Counter<'a>,
@@ -227,6 +243,9 @@ impl Interval<'_> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
+#[serde(tag = "kind", content = "observations", rename_all = "snake_case")]
 pub(crate) enum Trial<'a> {
     Public(PublicReplay<'a>),
     Runtime(RuntimeRecovery<'a>),
@@ -237,11 +256,13 @@ pub(crate) enum Trial<'a> {
 
 /// Narrow input from the common reader. The reader verifies candidate, lane,
 /// subject scope, fault receipts and completeness before exposing a trial here.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct TrialContext<'a> {
     pub scope: &'a str,
     pub fixture: EvidenceRef<'a>,
     pub fixture_kind: &'a str,
-    pub reconciliation: &'a Reconciliation<'a>,
+    pub reconciliation: Reconciliation<'a>,
     pub trial: Trial<'a>,
 }
 

@@ -1,5 +1,7 @@
 use super::*;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct RuntimeRecovery<'a> {
     pub original: Witness<'a, RuntimeEffect<'a>>,
     pub uncertainty: Witness<'a, RuntimeUncertainty<'a>>,
@@ -9,25 +11,30 @@ pub(crate) struct RuntimeRecovery<'a> {
     pub ledger: Witness<'a, RuntimeLedger<'a>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct RuntimeEffect<'a> {
     pub effect: &'a str,
     pub operation: &'a str,
     pub receipt_sha256: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct RuntimeUncertainty<'a> {
     pub effect: RuntimeEffect<'a>,
     pub completion_before_lost_reply: EvidenceRef<'a>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct RuntimeLedger<'a> {
-    pub original_effects: &'a [&'a str],
-    pub receipts: &'a [&'a str],
+    pub original_effects: Vec<&'a str>,
+    pub receipts: Vec<&'a str>,
     pub duplicate_setup_count: u64,
     pub duplicate_session_count: u64,
-    pub orphan_processes: &'a [&'a str],
-    pub dirty_directories: &'a [&'a str],
+    pub orphan_processes: Vec<&'a str>,
+    pub dirty_directories: Vec<&'a str>,
     pub retention_limit: usize,
 }
 
@@ -97,6 +104,8 @@ impl RuntimeRecovery<'_> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct SettlementAttempt<'a> {
     pub attempt: &'a str,
     pub operation: &'a str,
@@ -105,41 +114,50 @@ pub(crate) struct SettlementAttempt<'a> {
     pub applied: bool,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct LocalRelease<'a> {
     pub operation: &'a str,
     pub obligation: &'a str,
     pub receipt: &'a str,
     pub release_transaction: &'a str,
     pub terminal_or_accept_transaction: &'a str,
-    pub slots: &'a [i64],
+    pub slots: Vec<i64>,
     pub admitted_slots: i64,
-    pub observations: &'a [SettlementAttempt<'a>],
+    pub observations: Vec<SettlementAttempt<'a>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RetirementDisposition {
     Revoked,
     NoIssuance,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct CredentialSettlement<'a> {
     pub operation: &'a str,
     pub original_issuance: &'a str,
     pub receipt_issuance: &'a str,
     pub receipt: &'a str,
     pub disposition: RetirementDisposition,
-    pub active_keys_before: &'a [&'a str],
-    pub active_keys_settled: &'a [&'a str],
+    pub active_keys_before: Vec<&'a str>,
+    pub active_keys_settled: Vec<&'a str>,
     pub extra_charge_or_reservation_count: u64,
-    pub observations: &'a [SettlementAttempt<'a>],
+    pub observations: Vec<SettlementAttempt<'a>>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct DelayedIssuance<'a> {
     pub configured_delay_ns: u64,
     pub observation: Interval<'a>,
     pub attempted_issuance: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Compensation<'a> {
     pub local: Witness<'a, LocalRelease<'a>>,
     pub credential: Witness<'a, CredentialSettlement<'a>>,
@@ -156,7 +174,7 @@ impl Compensation<'_> {
             "settlement_operation",
         )?;
 
-        let ([first, .., settled], true) = (local.slots, local.slots.len() >= 3) else {
+        let ([first, .., settled], true) = (local.slots.as_slice(), local.slots.len() >= 3) else {
             return Err(Issue::Missing("slot_census"));
         };
         let delta = settled
@@ -176,7 +194,7 @@ impl Compensation<'_> {
             "same_transaction_slot_release",
         )?;
         let release_count = check_attempts(
-            local.observations,
+            &local.observations,
             local.operation,
             local.obligation,
             local.receipt,
@@ -187,13 +205,13 @@ impl Compensation<'_> {
             "original_issuance_receipt",
         )?;
         let credential_count = check_attempts(
-            credential.observations,
+            &credential.observations,
             credential.operation,
             credential.original_issuance,
             credential.receipt,
         )?;
-        let before = keys(credential.active_keys_before)?;
-        let after = keys(credential.active_keys_settled)?;
+        let before = keys(&credential.active_keys_before)?;
+        let after = keys(&credential.active_keys_settled)?;
         let leaked = after.difference(&before).count();
         check(
             before == after && leaked == 0 && credential.extra_charge_or_reservation_count == 0,

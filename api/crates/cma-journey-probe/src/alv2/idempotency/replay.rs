@@ -1,6 +1,7 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct TerminalReceipt<'a> {
     pub operation: &'a str,
     pub receipt: &'a str,
@@ -20,6 +21,8 @@ impl TerminalReceipt<'_> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct PublicAttempt<'a> {
     pub attempt: &'a str,
     pub key: &'a str,
@@ -28,6 +31,8 @@ pub(crate) struct PublicAttempt<'a> {
     pub response: Witness<'a, AttemptResponse<'a>>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct AttemptResponse<'a> {
     pub status: u16,
     pub operation: Option<&'a str>,
@@ -35,18 +40,22 @@ pub(crate) struct AttemptResponse<'a> {
     pub resource: Option<&'a str>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Effects<'a> {
     pub operation: &'a str,
-    pub subjects: &'a [&'a str],
-    pub applied_effects: &'a [&'a str],
+    pub subjects: Vec<&'a str>,
+    pub applied_effects: Vec<&'a str>,
     pub extra_quota_or_charge_count: u64,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct PublicReplay<'a> {
-    pub same_request: &'a [PublicAttempt<'a>],
-    pub changed_request: &'a PublicAttempt<'a>,
+    pub same_request: Vec<PublicAttempt<'a>>,
+    pub changed_request: PublicAttempt<'a>,
     pub durable_terminal: Witness<'a, TerminalReceipt<'a>>,
-    pub terminal_reads: &'a [Witness<'a, TerminalReceipt<'a>>],
+    pub terminal_reads: Vec<Witness<'a, TerminalReceipt<'a>>>,
     pub effects: Witness<'a, Effects<'a>>,
 }
 
@@ -56,7 +65,7 @@ impl PublicReplay<'_> {
         check(terminal.valid(), "durable_terminal_receipt")?;
         let effects = self.effects.require(scope, Source::Runtime)?;
         independent(self.durable_terminal.evidence, self.effects.evidence)?;
-        let [first, ..] = self.same_request else {
+        let [first, ..] = self.same_request.as_slice() else {
             return Err(Issue::Missing("public_attempts"));
         };
         check(self.same_request.len() == 20, "legal_submission_count")?;
@@ -66,7 +75,7 @@ impl PublicReplay<'_> {
         )?;
         let mut replicas = BTreeSet::new();
         let mut attempts = BTreeSet::new();
-        for attempt in self.same_request {
+        for attempt in &self.same_request {
             attempt.observe(scope, &mut attempts, &mut replicas)?;
             let response = &attempt.response.value;
             check(
@@ -81,7 +90,7 @@ impl PublicReplay<'_> {
         }
         check(replicas.len() == 3, "distinct_am_count")?;
         let mut changed_replica = BTreeSet::new();
-        let changed = self.changed_request;
+        let changed = &self.changed_request;
         changed.observe(scope, &mut attempts, &mut changed_replica)?;
         check(
             changed.key == first.key
@@ -101,7 +110,7 @@ impl PublicReplay<'_> {
                 && effects.extra_quota_or_charge_count == 0,
             "independent_effect_count",
         )?;
-        verify_terminal_reads(scope, terminal, self.terminal_reads)?;
+        verify_terminal_reads(scope, terminal, &self.terminal_reads)?;
 
         Ok(json!({
             "legal_submission_count": self.same_request.len(),
@@ -360,10 +369,11 @@ impl OperationReplay<'_> {
         if let Some(stale) = self.stale_authority {
             check(
                 stale.current.operation == terminal.operation
+                    && stale.settled.value == *terminal
                     && (!expected.superseded || stale.original.operation == original.operation),
                 "operation_stale_authority_lineage",
             )?;
-            stale.verify(scope, stale.successor_kind)?;
+            stale.verify(scope, terminal.state)?;
         }
         let effects = self.effects.require(scope, Source::Runtime)?;
         independent(self.settled.evidence, self.effects.evidence)?;
