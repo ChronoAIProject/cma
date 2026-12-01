@@ -11,7 +11,10 @@ use tokio::{
 };
 
 use crate::{
-    agent_manager::shard_router::{DispatchRouting, ShardRouter},
+    agent_manager::{
+        relay::{Relay, WakeAfterCommit},
+        shard_router::{DispatchRouting, ShardRouter},
+    },
     shutdown::{signalled, ShutdownCoordinator},
     store::MongoSandboxStore,
 };
@@ -119,6 +122,19 @@ impl ShardMembership {
         self.router.clone()
     }
 
+    pub(super) fn post_commit_wake(
+        &self,
+        relay: Option<&Arc<Relay>>,
+        routing: DispatchRouting,
+        local: String,
+    ) -> Result<WakeAfterCommit, String> {
+        let lanes = self.wakes.clone();
+        match relay {
+            Some(relay) => relay.install_wake_after_commit(routing, lanes),
+            None => Ok(WakeAfterCommit::standalone(routing, local, lanes)),
+        }
+    }
+
     pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
         let stop = shutdown.subscribe();
         shutdown.push(
@@ -186,52 +202,6 @@ pub(super) async fn register(
     }
 }
 
-pub(super) fn local_outbox_wake(
-    membership: &ShardMembership,
-    routing: crate::agent_manager::shard_router::DispatchRouting,
-) -> impl Fn(&layer2_core::SandboxId) + Send + Sync + 'static {
-    let wake = membership.wakes[3].clone();
-    move |sandbox| {
-        let shard = layer2_core::sandbox_shard_id(sandbox.as_str());
-        if routing
-            .snapshot(tokio::time::Instant::now())
-            .is_some_and(|view| view.my_assigned_buckets().binary_search(&shard).is_ok())
-        {
-            wake.notify_one();
-        }
-    }
-}
-
-#[cfg(test)]
-mod outbox_wake_tests {
-    use super::*;
-    use futures_util::FutureExt as _;
-
-    #[test]
-    fn reviewed_retirement_wakes_the_outbox_only_while_routing_is_current() {
-        let (router, dispatch, member) =
-            standalone_routing("operator-wake-fixture", "http://127.0.0.1:1").unwrap();
-        let membership = ShardMembership {
-            source: ShardSource::Standalone(member),
-            router: router.clone(),
-            wakes: std::array::from_fn(|_| Arc::new(tokio::sync::Notify::new())),
-        };
-        let [sandbox_wake, workspace_wake, agent_wake, outbox_wake] = &membership.wakes;
-        let wake = local_outbox_wake(&membership, dispatch);
-        let sandbox = layer2_core::SandboxId("sbx_reviewed_retirement".into());
-
-        wake(&sandbox);
-        assert!(outbox_wake.notified().now_or_never().is_some());
-        assert!(sandbox_wake.notified().now_or_never().is_none());
-        assert!(workspace_wake.notified().now_or_never().is_none());
-        assert!(agent_wake.notified().now_or_never().is_none());
-
-        router.drain();
-        wake(&sandbox);
-        assert!(outbox_wake.notified().now_or_never().is_none());
-    }
-}
-
 pub(super) fn owner_restart(
     config: &Config,
     stores: &MongoStores,
@@ -292,8 +262,7 @@ pub(super) fn relay(
     {
         relay.enable_file_preview_peer_identity();
     }
-    relay.install_controls(stores.clone(), controls);
-    relay.install_reopen(lifecycle.reopen_worker.clone(), stores);
+    relay.install_controls(stores, controls);
     updates.install_live_source(relay.live_source());
     Ok(Some(relay))
 }
@@ -312,7 +281,38 @@ pub(super) fn internal_router(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_manager::relay::WorkKind;
+    use futures_util::FutureExt as _;
     use layer2_core::SHARD_BUCKET_COUNT;
+
+    #[test]
+    fn reviewed_retirement_wakes_the_outbox_only_while_routing_is_current() {
+        let local = "fixture-member";
+        let (router, routing, member) =
+            standalone_routing(local, "https://example.invalid").unwrap();
+        let membership = ShardMembership {
+            source: ShardSource::Standalone(member),
+            router: router.clone(),
+            wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
+        };
+        let wake = membership
+            .post_commit_wake(None, routing, local.to_owned())
+            .unwrap();
+        let [sandbox_wake, workspace_wake, agent_wake, outbox_wake] = &membership.wakes;
+        let sandbox = layer2_core::SandboxId("sbx_reviewed_retirement".into());
+
+        wake.committed(&sandbox, WorkKind::Outbox);
+        assert!(outbox_wake.notified().now_or_never().is_some());
+        assert!(sandbox_wake.notified().now_or_never().is_none());
+        assert!(workspace_wake.notified().now_or_never().is_none());
+        assert!(agent_wake.notified().now_or_never().is_none());
+
+        wake.in_flight(&sandbox, WorkKind::Outbox);
+        assert!(outbox_wake.notified().now_or_never().is_some());
+        router.drain();
+        wake.in_flight(&sandbox, WorkKind::Outbox);
+        assert!(outbox_wake.notified().now_or_never().is_none());
+    }
 
     #[test]
     fn standalone_shard_routing_uses_the_generation_incarnation() {

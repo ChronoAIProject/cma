@@ -10,13 +10,14 @@ use layer2_core::{
         agent_io::AgentCommandService, answer_deliverables::AnswerDeliverableService,
         AgentReadService, SandboxOperatorService, SandboxPolicySource, StoredSandboxRetirement,
     },
-    ActivityService, SandboxId,
+    ActivityService,
 };
 use layer3_adapter::SandboxAdapter;
 
 use crate::{
     agent_access::AgentAccessService,
     agent_access_worker::AgentAccessWorker,
+    agent_manager::relay::{WakeAfterCommit, WorkKind},
     auth::AuthState,
     sandbox::native_retire::RetirementOutcome,
     store::{MongoAgentAccessToolSource, MongoStores},
@@ -143,16 +144,15 @@ pub(super) fn sandbox_operators(
     stores: &MongoStores,
     activity: &Arc<ActivityService>,
     features: crate::config::FeatureFlags,
-    wake_outbox: impl Fn(&SandboxId) + Send + Sync + 'static,
+    wake: WakeAfterCommit,
 ) -> Arc<SandboxOperatorService> {
     let retirement = Arc::new(StoredSandboxRetirement::new(stores.sandbox_model.clone()));
     let reviewed_retirement =
         stores
             .sandbox_model
             .reviewed_retirement_with_wake(move |sandbox, outcome| match outcome {
-                RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_) => {
-                    wake_outbox(sandbox);
-                }
+                RetirementOutcome::Sealed(_) => wake.committed(sandbox, WorkKind::Outbox),
+                RetirementOutcome::Replayed(_) => wake.in_flight(sandbox, WorkKind::Outbox),
                 RetirementOutcome::Retired { .. } => {}
             });
     Arc::new(

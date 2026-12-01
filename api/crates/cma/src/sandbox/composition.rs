@@ -100,7 +100,6 @@ pub(crate) struct SandboxLifecycleConfig {
 
 pub(crate) struct SandboxLifecycleComposition {
     inline_lifecycle: Option<crate::agent_lifecycle::LifecycleDrain>,
-    pub(crate) reopen_worker: Arc<SandboxWorker>,
     warmup: super::warmup::LegacyWarmSandboxCleanup,
     reconciliation: SandboxReconciler,
     sandbox: SandboxScheduler,
@@ -365,7 +364,6 @@ impl SandboxLifecycleComposition {
 
         Ok(Self {
             inline_lifecycle: None,
-            reopen_worker: sandbox_worker.clone(),
             warmup,
             updates,
             reconciliation,
