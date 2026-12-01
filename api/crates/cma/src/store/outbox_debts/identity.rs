@@ -4,10 +4,12 @@ use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, DeterministicKeyTree, SandboxId,
     SubjectId, WorkspaceId,
 };
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
-use super::{signed, CredentialTarget, DebtRef, WriterError, CREDENTIAL};
+use super::{
+    integer, optional_document, signed, string, CredentialTarget, DebtRef, WriterError, CREDENTIAL,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DebtResource {
@@ -155,6 +157,54 @@ impl PreparedMintIdentity {
             request_digest: self.request_digest.clone(),
         }
     }
+}
+
+/// U4 can retain the runtime allocation even when no home request was recorded.
+pub(super) fn validate_migrated_home(
+    payload: &Document,
+    sandbox_id: &str,
+) -> Result<(), WriterError> {
+    let home = optional_document(payload, "legacy_home")?;
+    let runtime = optional_document(payload, "legacy_runtime")?;
+    let reservation = optional_document(payload, "legacy_runtime_provision")?;
+    if home.is_none() && runtime.is_none() && reservation.is_none() {
+        return Err(WriterError::Invalid("missing historical home allocation"));
+    }
+
+    let mut storage_reference = None;
+    if let Some(home) = home {
+        let request = home
+            .get_document("request")
+            .map_err(|_| WriterError::Invalid("historical home request"))?;
+        if string(request, "sandbox_id")? != sandbox_id {
+            return Err(WriterError::Invalid("historical home Sandbox"));
+        }
+        string(request, "volume_id")?;
+        if !matches!(home.get("receipt"), Some(Bson::Null)) {
+            storage_reference = optional_document(home, "receipt")?
+                .map(|receipt| string(receipt, "storage_reference"))
+                .transpose()?;
+        }
+    }
+    if payload.contains_key("home_pvc") && Some(string(payload, "home_pvc")?) != storage_reference {
+        return Err(WriterError::Invalid("historical home reference"));
+    }
+    for allocation in [runtime, reservation].into_iter().flatten() {
+        if allocation.contains_key("sandbox_id") && string(allocation, "sandbox_id")? != sandbox_id
+        {
+            return Err(WriterError::Invalid("historical allocation Sandbox"));
+        }
+    }
+    if let Some(runtime) = runtime {
+        string(runtime, "runtime_id")?;
+    }
+    if let Some(reservation) = reservation {
+        string(reservation, "operation_id")?;
+        if integer(reservation, "generation")? <= 0 {
+            return Err(WriterError::Invalid("historical allocation generation"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn digest(value: &str) -> bool {
