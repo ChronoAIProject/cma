@@ -5,7 +5,7 @@ use layer2_core::ids::AgentId;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentStartupClaim, AgentStartupPublication,
-    AgentStartupReady, AgentStore, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
+    AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
     AgentWorkerStore, Page, PageRequest, SandboxStoreError, StartupWorkFilter, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::Agent;
