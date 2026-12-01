@@ -8,6 +8,7 @@ const name = '笔记 with spaces.md';
 const filePath = `${directory}/${name}`;
 const text = 'Synthetic file content, distinct from its path.';
 const secondEdit = `${text}\nA second edit after copying the path.`;
+const nameTaken = 'A file or folder already has that name. Choose a different name.';
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 async function files(page: Page) {
@@ -173,7 +174,7 @@ for (const [width, theme] of [
       await expect(filename).toBeFocused();
       await filename.fill(name);
       await filename.press('Enter');
-      await expect(computer.getByRole('alert')).toContainText('already has that name');
+      await expect(computer.getByRole('alert')).toContainText(nameTaken);
       await expect(filename).toBeFocused();
       await expect(filename).toHaveValue(name);
       await page.keyboard.press('Tab');
@@ -182,6 +183,17 @@ for (const [width, theme] of [
       await expect(computer.getByRole('button', { name: 'Refresh files' })).toBeFocused();
       expect(filesystem.contents.get(filePath)).toBe(text);
       expect(filesystem.conflicts).toEqual(['filesystem-overwrite-without-version']);
+      await computer.locator('input[aria-label="Upload files"]').setInputFiles({
+        name,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('A different local file.'),
+      });
+      await expect(computer.getByRole('alert')).toContainText(nameTaken);
+      expect(filesystem.contents.get(filePath)).toBe(text);
+      expect(filesystem.conflicts).toEqual([
+        'filesystem-overwrite-without-version',
+        'filesystem-overwrite-without-version',
+      ]);
       await computer.getByRole('button', { name, exact: true }).click();
       await expect(editor).toHaveValue(text);
       await computer.getByRole('button', { name: 'Copy path', exact: true }).click();
@@ -213,6 +225,7 @@ for (const [width, theme] of [
       await expect(editor).toHaveValue('Unsaved stale draft');
       expect(filesystem.contents.get(filePath)).toBe(concurrentEdit);
       expect(filesystem.conflicts).toEqual([
+        'filesystem-overwrite-without-version',
         'filesystem-overwrite-without-version',
         'filesystem-overwrite-stale-version',
       ]);
