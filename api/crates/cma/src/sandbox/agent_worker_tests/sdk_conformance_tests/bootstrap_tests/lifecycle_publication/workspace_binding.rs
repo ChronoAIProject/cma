@@ -409,7 +409,13 @@ async fn wait_binding_preserves_claim_when_workspace_cleanup_owns_the_parent() {
     let h = &fixture.bootstrap.harness;
     let waiting = fixture.bootstrap.admit(None).await;
     fixture.bootstrap.ready().await;
-    let (claimed, now) = fixture.claim(&waiting.id).await;
+    let claim = fixture
+        .claim_startup(&waiting, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    let claimed = h.stored(&waiting.id).await;
     let requests_before = h.backend.requests().await.len();
     // Simulate cleanup admitted after the Agent claim, with a newer parent
     // revision. The new revision cannot authorize publishing through custody.
@@ -428,14 +434,24 @@ async fn wait_binding_preserves_claim_when_workspace_cleanup_owns_the_parent() {
         .unwrap();
     assert_eq!(update.matched_count, 1);
     fixture.trace.bodies.store(0, Ordering::SeqCst);
-    assert_eq!(
-        h.worker
-            .execute_claimed_for_test(claimed.clone(), now)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 1);
+    assert!(h
+        .store
+        .startup_custody(&claim, Some(&claim.lease))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(fixture
+        .claim_startup(&waiting, Some(waiting.revision))
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .is_none());
+    assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 2);
     assert_eq!(h.stored(&claimed.id).await, claimed);
+    assert_eq!(
+        h.store.get_worktree(&waiting.worktree_id).await.unwrap(),
+        Some(claim.worktree)
+    );
     assert_eq!(h.backend.requests().await.len(), requests_before);
     fixture.cleanup().await;
 }

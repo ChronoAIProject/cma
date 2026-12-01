@@ -178,9 +178,7 @@ async fn exercise_owner_stop_restart(
         .expect("the original Open installed the managed access tool");
     if segmented {
         enable_segments(&store, &ready).await;
-        let marker = AgentLogKind::ModeChanged {
-            mode: "restart-adoption".into(),
-        };
+        let marker = AgentLogKind::AvailableCommandsSet { commands: vec![] };
         let identity = AgentLogPublicationIdentity {
             key: "restart-adoption".into(),
             appended_at: layer2_core::now_rfc3339(),
