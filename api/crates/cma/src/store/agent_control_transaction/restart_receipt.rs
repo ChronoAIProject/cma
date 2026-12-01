@@ -3,7 +3,7 @@ use layer2_core::sandbox::{
     store::{
         AgentControlStoreError, AgentRestartAcceptance, AgentRuntimeLineage, SandboxStoreError,
     },
-    Agent,
+    Agent, AgentStatus,
 };
 use layer2_core::OperationClaim;
 use layer3_adapter::{AgentOpenRequest, RuntimeStatusRequest};
@@ -50,42 +50,58 @@ pub(in crate::store) async fn load_restart_connection(
     let Some(value) = row.get(CONNECTION_FIELD) else {
         return Ok(None);
     };
-    if !value
+    if !matches!(
+        agent.status,
+        AgentStatus::Ready
+            | AgentStatus::Working
+            | AgentStatus::WaitingApproval
+            | AgentStatus::Paused
+    ) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let open = if !value
         .as_document()
         .is_some_and(|open| open.contains_key(HISTORICAL_RUNTIME))
     {
-        return decode_recorded_open(value, agent, None).map(Some);
-    }
-    let parent = store
-        .sandboxes
-        .find_one(doc! {"_id": agent.sandbox_id.as_str(), "owner": agent.owner.as_str()})
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let sandbox = read_sandbox(&parent)?;
-    let binding = sandbox
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::Conflict)?;
-    let retained = AgentRuntimeLineage {
-        sandbox_id: sandbox.id,
-        generation: binding
-            .provision_generation
-            .ok_or(SandboxStoreError::Conflict)?,
-        boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
-        home_identity: home
-            .identity()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        decode_recorded_open(value, agent, None)?
+    } else {
+        let parent = store
+            .sandboxes
+            .find_one(doc! {"_id": agent.sandbox_id.as_str(), "owner": agent.owner.as_str()})
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let sandbox = read_sandbox(&parent)?;
+        let binding = sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let retained = AgentRuntimeLineage {
+            sandbox_id: sandbox.id,
+            generation: binding
+                .provision_generation
+                .ok_or(SandboxStoreError::Conflict)?,
+            boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
+            home_identity: home
+                .identity()
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        };
+        decode_recorded_open(value, agent, Some(&retained))?
     };
-    decode_recorded_open(value, agent, Some(&retained)).map(Some)
+    if open.resume_conversation.is_none()
+        || open.resume_conversation != agent.conversation.conversation_id
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(Some(open))
 }
 
 pub(super) fn records(store: &MongoSandboxStore) -> Collection<Document> {

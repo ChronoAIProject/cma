@@ -72,20 +72,12 @@ impl AgentWorker {
         let Err(error) = result else {
             return Ok(());
         };
-        if is_ambiguous_commit(&error) {
+        if is_ambiguous_commit(&error) || claimed.work.step != AgentWorkStep::PublishConnection {
             return Err(error);
         }
-        match claimed.work.step {
-            AgentWorkStep::PublishConnection => self
-                .retry_connection_publication(claimed, now)
-                .await
-                .or(Err(error)),
-            AgentWorkStep::DispatchFirstMessage => self
-                .release_stranded_dispatch_claim(claimed, now)
-                .await
-                .or(Err(error)),
-            _ => Err(error),
-        }
+        self.retry_connection_publication(claimed, now)
+            .await
+            .or(Err(error))
     }
 
     async fn retry_connection_publication(

@@ -252,7 +252,8 @@ impl MongoSandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        deleted.work.lease = None;
+        deleted.work.settle(at.into());
+        deleted.hydrate_operation_fence(lease.op_fence);
         deleted.work.cleanup_debt.clear();
         let mut fields = agent_replacement_fields(&deleted)?;
         carry_integrity_for_revision(&snapshot.row, current, &deleted, &mut fields)?;

@@ -398,7 +398,7 @@ pub(super) mod scoped_startup {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn c3_first_prompt_commits_with_ready() {
-    use super::startup_publication_tests::aborted::startup_hold;
+    use super::first_message_publication_tests::startup_hold;
     use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
@@ -493,7 +493,7 @@ async fn c3_first_prompt_commits_with_ready() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3f_ready_commit_loss_does_not_resend_first_command() {
     super::first_message_publication_tests::ready_commit_reply_loss(false).await;
-    super::startup_publication_tests::aborted::unconfirmed_ready_stays_in_recovery().await;
+    super::first_message_publication_tests::unconfirmed_ready_stays_in_recovery().await;
     super::first_message_publication_tests::preempt_ready_replay().await;
     super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
 }
