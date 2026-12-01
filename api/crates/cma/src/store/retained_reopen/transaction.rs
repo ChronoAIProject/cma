@@ -22,6 +22,7 @@ use crate::store::{
 };
 
 const OPERATION_PREFIX: &str = "retained-reopen:";
+const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
 
 pub(super) enum Applied {
     Replay(RetainedReopenAccepted),
@@ -178,10 +179,12 @@ pub(super) async fn apply_scoped(
             { "$lte": [lease.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, lease_duration_ms] }] },
         ] },
     };
+    let event_seq = last_seq
+        .checked_add(1)
+        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    // Find the admission receipt in the same snapshot even for a repeat.
+    fields.insert(EVENT_SEQ_FIELD, number(event_seq)?);
     let event_receipt = if repeat {
-        let event_seq = last_seq
-            .checked_add(1)
-            .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
         Some(history::Receipt::Idle(receipt.clone()).document(event_seq)?)
     } else {
         fields.insert(
@@ -413,7 +416,9 @@ pub(super) async fn reconcile(
     } else {
         read_receipt(&row)?.as_ref() == Some(receipt)
     };
+    let event_seq = number(event.seq).map_err(ApplyError::domain)?;
     if !receipt_matches
+        || row.get_i64(EVENT_SEQ_FIELD).ok() != Some(event_seq)
         || !receipt_has_operation_authority(receipt, &parent)
         || format!("{:x}", Sha256::digest(bytes)) != receipt.result_sha256
         || reconcile_event_with_snapshot_session(store, event, &mut session)
