@@ -38,7 +38,8 @@ pub(super) async fn reachable_retirement_receiver_brings_only_its_failed_close_d
         SystemTime::UNIX_EPOCH + Duration::from_millis(receipt.accepted_at_ms.try_into().unwrap());
     assert_eq!(deleted.work.ready_at, rfc3339_at(accepted_at));
     assert!(deleted.work.lease.is_none());
-    assert!(!deleted.work.step.is_pending());
+    let committed_child = &committed.hierarchy["agents"][0];
+    assert!(!committed_child.get_bool("work_pending").unwrap());
     let still_active = fixture.store.get_agent(&sibling.id).await.unwrap().unwrap();
     assert_eq!(still_active.revision, sibling.revision);
     assert_eq!(still_active.ready_at, sibling.ready_at);

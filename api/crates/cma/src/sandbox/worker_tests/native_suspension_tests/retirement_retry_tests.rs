@@ -645,13 +645,15 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
         fixture.step(&paused.id, now, &runtime_image()).await;
     }
     let pending = fixture.harness.stored(&paused.id).await;
-    assert!(matches!(
-        pending.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::RuntimeProvisioning,
-            ..
-        })
-    ));
+    assert_eq!(pending.status, SandboxStatus::Reviving);
+    assert!(
+        pending.runtime.is_none(),
+        "the lost resume has not published a replacement runtime"
+    );
+    assert_eq!(
+        pending.operation_lease().unwrap().op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
+    );
     assert!(fixture.backend.calls.snapshot().contains(&"resume".into()));
     let mut retiring = pending.clone();
     retiring.begin_retirement(rfc3339_at(now)).unwrap();

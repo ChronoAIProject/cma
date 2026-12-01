@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
+use crate::store::retirement_archive::validate_expected_debts;
 use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxStatus;
@@ -612,7 +613,6 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
         use crate::store::sandbox_operator_mongo_integration_tests::sandbox;
         use layer2_core::sandbox::store::SandboxStore;
-        use layer2_core::sandbox::SandboxWorkStep;
 
         let mut sandbox = sandbox(
             sandbox_id,
@@ -634,9 +634,7 @@ impl MongoSandboxStore {
             .image
             .uri
             .clone();
-        sandbox
-            .work
-            .schedule(SandboxWorkStep::None, sandbox.updated_at.clone());
+        sandbox.hydrate_operation_lease(None);
         let member = ReviewedRetirementMember {
             batch_sha256: "a".repeat(64),
             member_sha256: "b".repeat(64),

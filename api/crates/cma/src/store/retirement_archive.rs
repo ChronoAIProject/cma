@@ -1,5 +1,4 @@
 //! Gate transitions conflict on the parent and preserve the usage watermark.
-//! No startup initialization, DDL, source deletion or clearing transition.
 use super::{
     durability::majority_collection,
     sandbox_mongo::{commit_transaction, record_bson, signed, start_transaction, CommitOutcome},
@@ -20,12 +19,18 @@ use mongodb::{
     Client, ClientSession, Collection, Database,
 };
 
+use crate::store::outbox_debts::{ExpectedDebtGroup, ExpectedDebtGroups, Origin};
+use layer2_core::CompensationDebtKind;
+use std::collections::BTreeSet;
+
 mod census;
 mod census_catalog;
 mod completion;
 mod export;
 mod schema;
-pub(in crate::store) use completion::{archive_pending, retirement_allows_removal};
+pub(in crate::store) use completion::{
+    archive_pending, qualify_retirement_snapshot, retirement_allows_removal,
+};
 #[cfg(test)]
 pub(crate) use export::capture;
 pub(crate) use export::read_census;
@@ -454,4 +459,42 @@ pub(super) async fn holds_checkpoint_key(database: &Database, key: &str) -> Resu
         }
     }
     Ok(false)
+}
+
+pub(in crate::store) fn validate_expected_debts(
+    origin: &Origin,
+    expected: &ExpectedDebtGroups,
+) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
+    let groups = [
+        (CredentialRevoke, &expected.credential),
+        (ChannelUnbind, &expected.channel),
+        (HomeStorageRelease, &expected.home),
+    ];
+    let valid = groups.into_iter().all(|(kind, group)| match group {
+        ExpectedDebtGroup::NoEffect { evidence_id } => evidence_id == &no_effect_id(origin, kind),
+        ExpectedDebtGroup::Debts { debts } => {
+            let admitted_key = origin.debt_key(kind);
+            let keys: BTreeSet<_> = debts.iter().map(|debt| &debt.key).collect();
+            !debts.is_empty()
+                && keys.len() == debts.len()
+                && debts.iter().all(|debt| {
+                    debt.kind == kind
+                        && (debt.key != admitted_key || debt.origin_fence == origin.op_fence)
+                })
+        }
+    });
+    valid.then_some(()).ok_or_else(|| {
+        crate::store::sandbox_transactions::atomic_retire::corrupt(
+            "retirement expected debts disagree with the admitted operation",
+        )
+    })
+}
+
+pub(in crate::store) fn no_effect_id(origin: &Origin, kind: CompensationDebtKind) -> String {
+    origin
+        .key_tree()
+        .compensation_effect_key(kind, "no_effect", origin.owner_id.as_str())
+        .as_str()
+        .to_owned()
 }

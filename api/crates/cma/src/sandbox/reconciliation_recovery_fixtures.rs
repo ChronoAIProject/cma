@@ -11,8 +11,7 @@ pub(super) fn candidate(index: usize) -> Sandbox {
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    row.work
-        .schedule(SandboxWorkStep::None, row.updated_at.clone());
+    row.hydrate_operation_lease(None);
     row.lifecycle.home = Some(Box::new(home(&row.id)));
     row.lifecycle.runtime_generation_high_water = 2;
     row.runtime = Some(RuntimeBinding {

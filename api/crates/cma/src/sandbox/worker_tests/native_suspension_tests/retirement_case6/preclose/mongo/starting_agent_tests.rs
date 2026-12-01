@@ -9,8 +9,8 @@ use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, SandboxStore, WorkspaceStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
-    AgentCleanupDebt, AgentLogKind, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
-    Worktree, WorktreeStatus,
+    AgentCleanupDebt, AgentLogKind, AgentStatus, SandboxStatus, WorkspaceStatus, Worktree,
+    WorktreeStatus,
 };
 use mongodb::bson::{doc, DateTime, Document};
 use std::time::{Duration, SystemTime};
@@ -122,10 +122,7 @@ async fn exercise(segmented: bool, boundary: StartupBoundary) {
     fixture.child.conversation.conversation_id = None;
     fixture.child.conversation.runtime_generation = None;
     fixture.child.ready_at = None;
-    fixture
-        .child
-        .work
-        .schedule(AgentWorkStep::OpenConversation, rfc3339_at(now));
+    fixture.child.work.ready_at = rfc3339_at(now);
     if matches!(
         boundary,
         StartupBoundary::WorktreeIntent
@@ -133,20 +130,18 @@ async fn exercise(segmented: bool, boundary: StartupBoundary) {
             | StartupBoundary::MismatchedDigest
             | StartupBoundary::LostReply
     ) {
-        let step = if boundary == StartupBoundary::WorktreeIntent {
-            AgentWorkStep::AddWorktree
+        let operation_id = format!("fixture-startup-{}-1", fixture.child.id);
+        let request_sha256 = if boundary == StartupBoundary::MismatchedDigest {
+            "f".repeat(64)
         } else {
-            AgentWorkStep::OpenConversation
+            "a".repeat(64)
         };
-        fixture.child.work.cleanup_debt.push(AgentCleanupDebt {
-            step,
-            operation_id: format!("fixture-startup-{}-1", fixture.child.id),
-            request_sha256: if boundary == StartupBoundary::MismatchedDigest {
-                "f".repeat(64)
-            } else {
-                "a".repeat(64)
-            },
-        });
+        let debt = if boundary == StartupBoundary::WorktreeIntent {
+            AgentCleanupDebt::worktree(operation_id, request_sha256)
+        } else {
+            AgentCleanupDebt::open(operation_id, request_sha256)
+        };
+        fixture.child.work.cleanup_debt.push(debt);
     }
     let fence = fixture.store.seed_b5_claimed_start(&fixture.child).await;
     let agents = fixture.database.collection::<Document>("agents");

@@ -107,8 +107,9 @@ mod b5_mongo_contracts {
     use super::super::retirement_retry_tests::{confirmed_home, mongo};
     use super::*;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::SandboxStatus;
     use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
     use mongodb::bson::{doc, Document};
 
@@ -139,6 +140,30 @@ mod b5_mongo_contracts {
         let (database, store) = mongo().await;
         crate::sandbox::worker_tests::base_retirement::exercise_retirement_policy(store).await;
         database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn failed_retirement_revocation_is_durable_debt_and_retried() {
+        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_retirement_revocation_retry(
+            crate::store::outbox_debts::AttemptError::Unavailable,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
+        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_retirement_revocation_retry(
+            crate::store::outbox_debts::AttemptError::ProofUnavailable,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked() {
+        crate::sandbox::worker_tests::retirement_credentials_tests::exercise_removal_rechecks_original_retirement_custody().await;
     }
 
     #[tokio::test]
@@ -177,7 +202,7 @@ mod b5_mongo_contracts {
         use crate::store::outbox_debts::UnbindTarget;
         use layer2_core::sandbox::binding::{BindingState, BindingStore};
         use layer2_core::sandbox::store::WorktreeStore;
-        use layer2_core::sandbox::{AgentWorkStep, Worktree, WorktreeStatus};
+        use layer2_core::sandbox::{Worktree, WorktreeStatus};
 
         let (database, store) =
             crate::store::MongoSandboxStore::open_routed_retirement_fixture().await;
@@ -239,9 +264,7 @@ mod b5_mongo_contracts {
             if startup {
                 let mut starting = agent.clone();
                 starting.status = AgentStatus::Starting;
-                starting
-                    .work
-                    .schedule(AgentWorkStep::OpenConversation, rfc3339_at(now));
+                starting.work.ready_at = rfc3339_at(now);
                 store.seed_b5_claimed_start(&starting).await;
             }
         }
@@ -498,12 +521,22 @@ mod b5_mongo_contracts {
         let mut parent = Fixture::new().await.harness.create().await;
         parent.lifecycle.home = Some(confirmed_home(&parent.id, "fixture-rollback-home"));
         parent.lifecycle.runtime_generation_high_water = 1;
-        parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        let at = parent.created_at.clone();
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
-        parent
-            .begin_pause(at, Some("fixture pause notice".into()))
-            .unwrap();
+        parent.status = SandboxStatus::Pausing;
+        parent.lifecycle.paused_notice = Some("fixture pause notice".into());
+        parent.lifecycle.home_recovery =
+            Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
+                home_identity: parent
+                    .lifecycle
+                    .home
+                    .as_ref()
+                    .unwrap()
+                    .attachment()
+                    .unwrap()
+                    .identity()
+                    .unwrap(),
+                source_generation: 1,
+                resume_pause: None,
+            }));
         parent.revision = 1;
         assert!(parent.lifecycle.home_recovery.is_some());
         store.create_sandbox(parent.clone()).await.unwrap();
@@ -600,19 +633,19 @@ mod b5_mongo_contracts {
     }
 
     fn preemption_parent(parent: &mut Sandbox, status: SandboxStatus) {
-        use layer2_core::sandbox::{SandboxCheckpointRef, SandboxRotationIdentity, TypedFailure};
+        use layer2_core::sandbox::{SandboxCheckpointRef, SandboxHomeRecovery, TypedFailure};
         use layer3_adapter::{CheckpointReceipt, WriterState};
-        use SandboxStatus::*;
 
-        let at = parent.created_at.clone();
-        if status == Provisioning {
-            return;
-        }
-        parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
-        match status {
-            Pausing => parent.begin_pause(at, None).unwrap(),
-            Paused | Reviving => {
+        parent.status = status;
+        if matches!(status, SandboxStatus::Paused | SandboxStatus::Reviving) {
+            if let Some(home) = &parent.lifecycle.home {
+                parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+                    home_identity: home.attachment().unwrap().identity().unwrap(),
+                    source_generation: parent.lifecycle.runtime_generation_high_water,
+                    resume_pause: None,
+                }));
+            } else {
+                // The migration matrix retains archive-only historical parents.
                 let checkpoint = SandboxCheckpointRef::seal(
                     &CheckpointReceipt {
                         epoch: 1,
@@ -621,49 +654,18 @@ mod b5_mongo_contracts {
                         writers: WriterState::Resumed,
                     },
                     &[],
-                    at.clone(),
+                    parent.created_at.clone(),
                 )
                 .unwrap();
                 parent.lifecycle.checkpoints.publish(checkpoint).unwrap();
-                parent.begin_pause(at.clone(), None).unwrap();
-                parent
-                    .transition(
-                        layer2_core::sandbox::SandboxStatus::Paused,
-                        at.clone(),
-                        None,
-                    )
-                    .unwrap();
-                parent.lifecycle.operation = None;
-                parent.work.schedule(SandboxWorkStep::None, at.clone());
-                if status == Reviving {
-                    parent
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, at)
-                        .unwrap();
-                }
             }
-            Rotating => {
-                let identity = SandboxRotationIdentity::capture(parent, &[]).unwrap();
-                parent
-                    .begin_image_rotation(runtime_image(), identity, at)
-                    .unwrap();
-            }
-            Failed => {
-                parent
-                    .transition(
-                        layer2_core::sandbox::SandboxStatus::Failed,
-                        at,
-                        Some(TypedFailure {
-                            class: "provisioning_failed".into(),
-                            detail:
-                                "Sandbox creation was interrupted during the lifecycle cutover."
-                                    .into(),
-                        }),
-                    )
-                    .unwrap();
-                parent.work.next_fence = 2;
-            }
-            Active => {}
-            other => panic!("unexpected predecessor {other:?}"),
+        }
+        if status == SandboxStatus::Failed {
+            parent.failure = Some(TypedFailure {
+                class: "provisioning_failed".into(),
+                detail: "Sandbox creation was interrupted during the lifecycle cutover.".into(),
+            });
+            parent.work.next_fence = 2;
         }
         parent.revision = 1;
     }
@@ -733,6 +735,7 @@ mod b5_mongo_contracts {
                 .update_one(filter, doc! { "$set": seed })
                 .await
                 .unwrap();
+            parent.hydrate_operation_lease(predecessor.clone());
             assert_eq!(
                 store.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())

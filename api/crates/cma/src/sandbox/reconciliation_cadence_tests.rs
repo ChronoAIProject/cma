@@ -356,7 +356,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn two_replicas(
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_alias() {
     use super::fixtures::mongo::{contains_runtime, finish, reconciler, traced_mongo};
     use layer2_core::sandbox::store::SandboxStore;
-    use layer2_core::sandbox::{SandboxCheckpointRef, SandboxStatus, SandboxWorkStep};
+    use layer2_core::sandbox::{SandboxCheckpointRef, SandboxStatus};
     use layer2_core::sandbox_shard_id;
     use mongodb::bson::{doc, Document};
 
@@ -443,9 +443,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_ali
         )
         .unwrap(),
     );
-    settled
-        .work
-        .schedule(SandboxWorkStep::None, settled.updated_at.clone());
+    settled.hydrate_operation_lease(None);
     let stale = leader
         .adapter
         .provision(&SandboxSpec {

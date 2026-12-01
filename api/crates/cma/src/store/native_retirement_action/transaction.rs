@@ -6,11 +6,9 @@ use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus, WorkspaceWorkStep};
-use layer2_core::CompensationDebtKind;
-use layer2_core::WorkspaceId;
-use mongodb::bson::Bson;
-use mongodb::Collection;
+use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus, WorkspaceWorkState};
+use layer2_core::{CompensationDebtKind, WorkspaceId};
+use mongodb::{bson::Bson, Collection};
 use std::collections::BTreeSet;
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
@@ -212,7 +210,14 @@ pub(super) async fn close_hierarchy(
                 workspace.status = WorkspaceStatus::Removed;
                 workspace.removed_at = Some(at.into());
                 workspace.failed = None;
-                workspace.work.schedule(WorkspaceWorkStep::None, at.into());
+                workspace.work = WorkspaceWorkState {
+                    authority_protocol: workspace.work.authority_protocol,
+                    prepare_recovery: workspace.work.prepare_recovery,
+                    prepare_observations: workspace.work.prepare_observations,
+                    execution: workspace.work.execution,
+                    next_fence: workspace.work.next_fence,
+                    ..WorkspaceWorkState::settled(at.into())
+                };
                 crate::store::workspaces::workspace_replacement_fields(&workspace)
                     .map_err(ApplyError::Domain)?
             } else {
@@ -338,6 +343,7 @@ pub(super) struct HistoricalObligations {
     keys: BTreeSet<String>,
     pub(super) credential: Vec<CredentialTarget>,
     pub(super) unobserved_mint: bool,
+    pub(super) original_mint: bool,
     homes: Vec<Document>,
 }
 
@@ -392,6 +398,7 @@ impl HistoricalObligations {
                 }
                 self.unobserved_mint |= original_migrated_release
                     && payload.get_bool("legacy_unobserved").ok() == Some(true);
+                self.original_mint |= self.unobserved_mint;
                 if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
                     self.credential.push(CredentialTarget::Mint {
                         mint_op_id: mint_op_id.into(),
@@ -404,6 +411,7 @@ impl HistoricalObligations {
                             .map_err(child_error)?
                             .into(),
                     });
+                    self.original_mint |= original_migrated_release;
                 }
             }
         }
@@ -417,10 +425,6 @@ impl HistoricalObligations {
         let invalid = || child_error("original home obligations are not fully covered");
         let lifecycle = &sandbox.lifecycle;
         let provision = lifecycle.runtime_provision.as_ref();
-        let operation_id = lifecycle
-            .operation
-            .as_ref()
-            .map(|operation| &operation.authority().operation_id);
         let mut unpaid = Vec::new();
         let mut native = Vec::new();
         let mut covered_provision = false;
@@ -447,7 +451,9 @@ impl HistoricalObligations {
                 if let HomeReleaseTarget::Reservation(cleanup) = &target {
                     covered_provision |= provision.is_some_and(|reservation| {
                         reservation.generation == cleanup.request.runtime_generation
-                            && operation_id == Some(&reservation.operation_id)
+                            && sandbox
+                                .operation_lease()
+                                .is_some_and(|lease| lease.op_id == reservation.operation_id)
                     });
                 }
                 if !prior_home

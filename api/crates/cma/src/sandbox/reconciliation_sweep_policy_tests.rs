@@ -240,10 +240,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn active(
     index: usize,
     always_on: bool,
 ) -> layer2_core::sandbox::Sandbox {
-    use layer2_core::sandbox::{
-        RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
-        SandboxWorkStep,
-    };
+    use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxStatus};
     let mut value = fixtures::sandbox(index);
     let at = value.created_at.clone();
     value.status = SandboxStatus::Active;
@@ -266,7 +263,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn active(
         expires_at: "2026-10-05T00:00:00Z".into(),
         grant_fingerprint: "a".repeat(64),
     });
-    value.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, at);
+    value.hydrate_operation_lease(None);
     value
 }
 

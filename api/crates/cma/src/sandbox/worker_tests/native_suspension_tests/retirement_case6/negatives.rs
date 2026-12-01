@@ -12,7 +12,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{
-        SandboxLifecycleAction, SandboxLifecycleResult, SandboxRotationIdentity, TypedFailure,
+        SandboxHomeRecovery, SandboxLifecycleAction, SandboxLifecycleResult, TypedFailure,
     };
     use mongodb::bson::{doc, DateTime, Document};
 
@@ -41,45 +41,22 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     for (index, (status, kind)) in cases.into_iter().enumerate() {
         let mut source = fixture.harness.create().await;
         source.name = format!("fixture matrix {index}");
-        let at = source.created_at.clone();
-        if status != SandboxStatus::Provisioning {
-            source.status = SandboxStatus::Active;
-            source.work.schedule(SandboxWorkStep::None, at.clone());
+        source.status = status;
+        if matches!(status, SandboxStatus::Paused | SandboxStatus::Reviving) {
+            let home = confirmed_home(&source.id, "fixture-matrix-home");
+            source.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+                home_identity: home.attachment().unwrap().identity().unwrap(),
+                source_generation: 1,
+                resume_pause: None,
+            }));
+            source.lifecycle.home = Some(home);
+            source.lifecycle.runtime_generation_high_water = 1;
         }
-        match status {
-            SandboxStatus::Pausing => source.begin_pause(at, None).unwrap(),
-            SandboxStatus::Paused | SandboxStatus::Reviving => {
-                source.lifecycle.home = Some(confirmed_home(&source.id, "fixture-matrix-home"));
-                source.lifecycle.runtime_generation_high_water = 1;
-                source.begin_pause(at.clone(), None).unwrap();
-                source
-                    .transition(SandboxStatus::Paused, at.clone(), None)
-                    .unwrap();
-                source.lifecycle.operation = None;
-                source.work.schedule(SandboxWorkStep::None, at.clone());
-                if status == SandboxStatus::Reviving {
-                    source
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, at)
-                        .unwrap();
-                }
-            }
-            SandboxStatus::Rotating => {
-                let identity = SandboxRotationIdentity::capture(&source, &[]).unwrap();
-                source
-                    .begin_image_rotation(runtime_image(), identity, at)
-                    .unwrap();
-            }
-            SandboxStatus::Failed => source
-                .transition(
-                    status,
-                    at,
-                    Some(TypedFailure {
-                        class: "provisioning_failed".into(),
-                        detail: "synthetic retained failure".into(),
-                    }),
-                )
-                .unwrap(),
-            _ => {}
+        if status == SandboxStatus::Failed {
+            source.failure = Some(TypedFailure {
+                class: "provisioning_failed".into(),
+                detail: "synthetic retained failure".into(),
+            });
         }
         source.revision = 1;
         source.validate().unwrap();

@@ -228,60 +228,6 @@ pub(super) async fn exercise_retirement_mint_reservation() {
     database.drop().await.unwrap();
 }
 
-#[tokio::test]
-async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_grace() {
-    let grace = Duration::from_secs(60);
-    let harness = Harness::new(Vec::new(), 0, grace).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let deleter = caller("owner", [Capability::DeleteOwnSandbox]);
-    let retiring = harness.service.delete(&deleter, &active.id).await.unwrap();
-    assert_eq!(retiring.status, SandboxStatus::Retiring);
-
-    for _ in 0..4 {
-        harness.run(&created.id, now).await;
-    }
-    let retired = harness.stored(&created.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert!(retired.runtime.is_none());
-    assert!(retired.credential.current.is_none());
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
-    assert_eq!(retired.purge_after, Some(rfc3339_at(now + grace)));
-    assert_eq!(
-        harness.actions.snapshot(),
-        ["mint:1", "stop-agents", "revoke:provider-key-1"]
-    );
-    assert!(!harness.worker.run_one(&created.id, now).await.unwrap());
-    assert!(!harness
-        .store
-        .sandbox_events(&created.id, 0, 50)
-        .await
-        .unwrap()
-        .is_empty());
-
-    let purge_at = now + grace;
-    harness.run(&created.id, purge_at).await;
-    harness.run(&created.id, purge_at).await;
-    assert!(harness
-        .store
-        .get_sandbox(&created.id)
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        harness.actions.snapshot(),
-        ["mint:1", "stop-agents", "revoke:provider-key-1"]
-    );
-    assert!(harness
-        .store
-        .list_sandboxes(&SubjectId::new("owner"), &PageRequest::default())
-        .await
-        .unwrap()
-        .items
-        .is_empty());
-}
-
 pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandboxStore) {
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
@@ -336,164 +282,144 @@ pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandbox
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn failed_retirement_revocation_is_durable_debt_and_retried() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    harness.credentials.fail_revokes(1);
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+    use super::retirement_credentials_tests::CredentialRetirementFixture;
+    use crate::sandbox::native_retire::RetirementPublication;
+    use crate::store::outbox_debts::{AttemptError, AttemptResult, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
+    let fixture = CredentialRetirementFixture::open().await;
+    let original = fixture.debt().await;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let claim = fixture.claim(now_ms).await;
+    let retry_at = now_ms + 1_000;
+    let debts = fixture.store.outbox_debts();
+    let retry = AttemptResult::Retry {
+        next_attempt_at_ms: retry_at,
+        error: AttemptError::Unavailable,
+    };
+    assert_eq!(
+        debts.finish_claim(&claim, retry, now_ms).await.unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Pending)
+    );
+    let waiting = fixture.debt().await;
+    for field in ["_id", "owner_id", "op_fence", "payload"] {
+        assert_eq!(waiting.get(field), original.get(field));
+    }
+    assert_eq!(waiting.get_i64("attempts").unwrap(), 1);
+    assert_eq!(waiting.get_i64("next_attempt_at_ms").unwrap(), retry_at);
+    assert!(fixture.due(now_ms).await.is_empty());
+    fixture.assert_pending().await;
+
+    let remaining = retry_at.saturating_sub(mongodb::bson::DateTime::now().timestamp_millis());
+    tokio::time::sleep(Duration::from_millis(
+        u64::try_from(remaining.max(0)).unwrap() + 10,
+    ))
+    .await;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let second = fixture.claim(now_ms).await;
+    assert_eq!(second.debt_key, claim.debt_key);
+    assert!(second.revision > claim.revision);
+    let proof = AttemptResult::Settled {
+        evidence_id: "fixture-exact-issuer-disposition".into(),
+    };
+    assert_eq!(
+        debts
+            .finish_claim(&claim, proof.clone(), now_ms)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    fixture.assert_pending().await;
+    assert_eq!(
+        debts.finish_claim(&second, proof, now_ms).await.unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    let target = fixture.target();
+    let publication = fixture
+        .store
+        .publish_retirement(&target, now_ms, Duration::from_secs(60))
         .await
         .unwrap();
-
-    for _ in 0..2 {
-        harness.run(&created.id, now).await;
-    }
-    let retiring_with_debt = harness.stored(&created.id).await;
-    assert_eq!(retiring_with_debt.status, SandboxStatus::Retiring);
-    assert_eq!(
-        retiring_with_debt.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
-    );
-    assert_eq!(retiring_with_debt.credential.revoke_debt.len(), 1);
-    assert_eq!(
-        harness.actions.snapshot(),
-        ["mint:1", "stop-agents", "revoke:provider-key-1"]
-    );
-    assert!(retiring_with_debt.runtime.is_some());
-    assert!(retiring_with_debt.purge_after.is_none());
-    assert!(!harness.worker.run_one(&created.id, now).await.unwrap());
-    let retry = stamp_time(&retiring_with_debt.work.ready_at);
-    for _ in 0..3 {
-        harness.run(&created.id, retry).await;
-    }
-    let settled = harness.stored(&created.id).await;
-    assert!(settled.credential.revoke_debt.is_empty());
-    assert_eq!(settled.work.step, SandboxWorkStep::WaitForPurge);
-    assert_eq!(
-        harness.actions.snapshot(),
-        [
-            "mint:1",
-            "stop-agents",
-            "revoke:provider-key-1",
-            "revoke:provider-key-1"
-        ]
-    );
+    let RetirementPublication::Retired { purge_after } = publication else {
+        panic!("only the matching immutable credential debt may close the parent");
+    };
+    assert_eq!(fixture.debt().await.get_str("status").unwrap(), "settled");
+    assert!(fixture
+        .store
+        .check_retirement_removal(&target, Some(&purge_after))
+        .await
+        .unwrap());
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
-async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let authority = active.credential.current.clone().unwrap();
-    harness.credentials.restore(CredentialMaterial {
-        source: Default::default(),
-        github_route: None,
-        sandbox_id: active.id.clone(),
-        owner: active.owner.clone(),
-        authority: authority.clone(),
-        value: SecretValue::new("restored-custody".into()),
-    });
-    harness.credentials.fail_forgets(1);
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn removal_rechecks_original_retirement_custody_after_grace() {
+    use super::retirement_credentials_tests::CredentialRetirementFixture;
+    use crate::sandbox::native_retire::RetirementPublication;
+    use crate::store::outbox_debts::{AttemptResult, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
+    let fixture = CredentialRetirementFixture::open().await;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let claim = fixture.claim(now_ms).await;
+    let writer = fixture.store.outbox_debts();
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-original-grant-finality".into(),
+                },
+                now_ms
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    let target = fixture.target();
+    let RetirementPublication::Retired { purge_after } = fixture
+        .store
+        .publish_retirement(&target, now_ms, Duration::from_secs(60))
+        .await
+        .unwrap()
+    else {
+        panic!("original custody must settle before the retention check");
+    };
+    assert!(fixture
+        .store
+        .check_retirement_removal(&target, Some(&purge_after))
+        .await
+        .unwrap());
+    let settled = fixture.debt().await;
+    let rows = fixture.database.collection::<Document>("outbox_debts");
+    let filter = doc! { "_id": &claim.debt_key };
+    let change = rows
+        .update_one(
+            filter.clone(),
+            doc! { "$set": { "status": "pending" }, "$unset": { "settlement": "" } },
+        )
         .await
         .unwrap();
-
-    for _ in 0..2 {
-        harness.run(&active.id, now).await;
-    }
-    let retired = harness.stored(&active.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retiring);
-    assert!(retired.runtime.is_some());
-    assert!(retired.purge_after.is_none());
-    assert_eq!(retired.credential.revoke_debt.len(), 1);
-    assert!(harness
-        .credentials
-        .material(&active.id, authority.generation)
+    assert_eq!(change.modified_count, 1);
+    assert!(!fixture
+        .store
+        .check_retirement_removal(&target, Some(&purge_after))
+        .await
+        .unwrap());
+    assert!(fixture
+        .store
+        .get_sandbox(&fixture.parent.id)
         .await
         .unwrap()
         .is_some());
-
-    let retry = stamp_time(&retired.work.ready_at);
-    for _ in 0..3 {
-        harness.run(&active.id, retry).await;
-    }
-    let settled = harness.stored(&active.id).await;
-    assert!(settled.credential.revoke_debt.is_empty());
-    assert_eq!(settled.work.step, SandboxWorkStep::WaitForPurge);
-    assert!(harness
-        .credentials
-        .material(&active.id, authority.generation)
-        .await
-        .unwrap()
-        .is_none());
-}
-
-#[tokio::test]
-async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked() {
-    let grace = Duration::from_secs(60);
-    let harness = Harness::new(Vec::new(), 0, grace).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, now).await;
-    }
-
-    let purge_at = now + grace;
-    harness.run(&active.id, purge_at).await;
-    assert_eq!(
-        harness.stored(&active.id).await.work.step,
-        SandboxWorkStep::Purge
-    );
-    harness.credentials.restore(CredentialMaterial {
-        source: Default::default(),
-        github_route: None,
-        sandbox_id: active.id.clone(),
-        owner: active.owner.clone(),
-        authority: layer2_core::sandbox::SandboxCredentialAuthority {
-            generation: 2,
-            provider_key_id: "late-provider-key".into(),
-            provider_state_version: 2,
-            issued_at: rfc3339_at(purge_at),
-            expires_at: rfc3339_at(purge_at + Duration::from_secs(3_600)),
-            grant_fingerprint: "b".repeat(64),
-        },
-        value: SecretValue::new("late-custody".into()),
-    });
-
-    harness.run(&active.id, purge_at).await;
-    let deferred = harness.stored(&active.id).await;
-    assert_eq!(deferred.work.step, SandboxWorkStep::RetryRetiredRevocations);
-    assert_eq!(deferred.credential.revoke_debt.len(), 1);
-    assert!(!harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|action| action.as_str() == "purge-checkpoints"));
-
-    harness.run(&active.id, purge_at).await;
-    harness.run(&active.id, purge_at).await;
-    harness.run(&active.id, purge_at).await;
-    assert!(harness
+    rows.replace_one(filter, settled).await.unwrap();
+    assert!(fixture
         .store
-        .get_sandbox(&active.id)
+        .check_retirement_removal(&target, Some(&purge_after))
         .await
-        .unwrap()
-        .is_none());
-    assert!(harness
-        .actions
-        .snapshot()
-        .contains(&"revoke:late-provider-key".into()));
+        .unwrap());
+    fixture.database.drop().await.unwrap();
 }

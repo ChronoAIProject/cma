@@ -2,6 +2,7 @@
 use super::transaction::child_error as invalid;
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
+use crate::store::retirement_archive::no_effect_id;
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::sandbox::Sandbox;
 use layer2_core::CompensationDebtKind;
@@ -33,48 +34,6 @@ struct DebtPlan<'a> {
     origin: &'a Origin,
     intents: Vec<PendingIntent>,
     no_effect: Vec<RetirementNoEffectProof>,
-}
-
-pub(in crate::store) fn validate_expected_debts(
-    origin: &Origin,
-    expected: &ExpectedDebtGroups,
-) -> Result<(), RetirementApplyError> {
-    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
-    for (kind, group) in [
-        (CredentialRevoke, &expected.credential),
-        (ChannelUnbind, &expected.channel),
-        (HomeStorageRelease, &expected.home),
-    ] {
-        let admitted_key = origin.debt_key(kind);
-        let valid = match group {
-            ExpectedDebtGroup::NoEffect { evidence_id } => {
-                evidence_id == &no_effect_id(origin, kind)
-            }
-            ExpectedDebtGroup::Debts { debts } => {
-                let keys: BTreeSet<_> = debts.iter().map(|debt| &debt.key).collect();
-                !debts.is_empty()
-                    && keys.len() == debts.len()
-                    && debts.iter().all(|debt| {
-                        debt.kind == kind
-                            && (debt.key != admitted_key || debt.origin_fence == origin.op_fence)
-                    })
-            }
-        };
-        if !valid {
-            return Err(invalid(
-                "retirement expected debts disagree with the admitted operation",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn no_effect_id(origin: &Origin, kind: CompensationDebtKind) -> String {
-    origin
-        .key_tree()
-        .compensation_effect_key(kind, "no_effect", origin.owner_id.as_str())
-        .as_str()
-        .to_owned()
 }
 
 impl DebtPlan<'_> {
@@ -169,10 +128,18 @@ pub(super) async fn retirement_inventory(
     use crate::store::outbox_debts::DebtResource;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
-    let sandbox: Sandbox = decode(parent, "record")?;
+    let mut sandbox: Sandbox = decode(parent, "record")?;
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
+    let predecessor: Option<ActiveOpLease> = parent
+        .get("op_lease")
+        .filter(|lease| **lease != Bson::Null)
+        .cloned()
+        .map(bson::deserialize_from_bson)
+        .transpose()
+        .map_err(invalid)?;
+    sandbox.hydrate_operation_lease(predecessor.clone());
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
     let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
@@ -210,14 +177,7 @@ pub(super) async fn retirement_inventory(
             && row.get_str("resource_id").ok() == Some(retire.sandbox_id.as_str())
         {
             let predecessor_op = row.get_str("op_id").map_err(invalid)?;
-            let current: Option<ActiveOpLease> = parent
-                .get("op_lease")
-                .filter(|value| **value != Bson::Null)
-                .cloned()
-                .map(bson::deserialize_from_bson)
-                .transpose()
-                .map_err(invalid)?;
-            let write_fence = current
+            let write_fence = predecessor
                 .as_ref()
                 .filter(|lease| {
                     lease.op_id == predecessor_op
@@ -262,14 +222,37 @@ pub(super) async fn retirement_inventory(
         }
     }
 
-    let mut issuance_authority = None;
-    if let Some(row) = database
+    let issuance = database
         .collection::<Document>("sandbox_credential_issuance")
         .find_one(doc! { "_id": retire.sandbox_id.as_str() })
         .session(&mut *tx)
         .await
-        .map_err(RetirementApplyError::Driver)?
-    {
+        .map_err(RetirementApplyError::Driver)?;
+    let marked = match parent.get("credential_issuance_fence") {
+        None | Some(Bson::Int32(0) | Bson::Int64(0)) => false,
+        Some(Bson::Int64(marker)) if *marker > 0 => true,
+        _ => return Err(invalid("invalid retirement credential issuance fence")),
+    };
+    if marked && issuance.is_none() && !historical.original_mint {
+        let covered = inventory
+            .mint_guard
+            .as_ref()
+            .zip(predecessor.as_ref())
+            .is_some_and(|(guard, lease)| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+                ) && guard.origin.op_id == lease.op_id
+                    && guard.origin.op_fence == lease.originating_fence()
+            });
+        if !covered {
+            return Err(invalid(
+                "retirement credential issuance fence has no original intent",
+            ));
+        }
+    }
+    let mut issuance_authority = None;
+    if let Some(row) = issuance {
         let issuance: CredentialIssuance = decode(&row, "record")?;
         if issuance.owner != retire.owner_id
             || issuance.sandbox_id != retire.sandbox_id

@@ -8,8 +8,7 @@ use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, Writ
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, WorktreeStore};
 use layer2_core::sandbox::{
-    AgentWorkStep, FirstMessageRecord, SandboxEventKind, TypedFailure, WorkspaceStatus,
-    WorktreeStatus,
+    FirstMessageRecord, SandboxEventKind, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
@@ -100,12 +99,11 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
             .await
             .unwrap();
     }
-    let (mut child, old_fence) = seed_children(&store, &parent, now, boundary).await;
+    let (mut child, has_startup) = seed_children(&store, &parent, now, boundary).await;
     let mut startup = None;
-    if old_fence.is_some() {
+    if has_startup {
         let mut before = child.clone();
         before.status = AgentStatus::Ready;
-        before.work.schedule(AgentWorkStep::None, rfc3339_at(now));
         store.seed_b5_claimed_start(&before).await;
         let command = store.seed_b5_startup_command(&parent, &before).await;
         child.conversation.first_message.clone_from(&first_message);
@@ -185,11 +183,12 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
     assert_eq!(child_row.get_str("status").unwrap(), "deleted");
     assert!(!child_row.get_bool("work_pending").unwrap());
     assert!(child_row.get_str("work_lease_holder").is_err());
-    if let Some(old_fence) = old_fence {
-        assert!(child_row.get_i64("work_next_fence").unwrap() > old_fence as i64);
-    }
-
     if let Some((command, operation_fence)) = startup {
+        let terminal_lease = child_row.get_document("op_lease").unwrap();
+        assert_eq!(terminal_lease.get_str("op_kind").unwrap(), "retire_sandbox");
+        assert!(
+            u64::try_from(terminal_lease.get_i64("op_fence").unwrap()).unwrap() > operation_fence
+        );
         store
             .assert_b5_startup_interrupted(&child.id, &command, first_message.as_ref())
             .await;
@@ -426,7 +425,7 @@ async fn seed_children(
     parent: &Sandbox,
     at: SystemTime,
     boundary: Boundary,
-) -> (layer2_core::sandbox::Agent, Option<u64>) {
+) -> (layer2_core::sandbox::Agent, bool) {
     let mut child = lifecycle_queue_tests::ready_agent(parent, at);
     let workspace = lifecycle_recovery_tests::workspace_for(&child, at);
     store.create_workspace(workspace.clone()).await.unwrap();
@@ -435,7 +434,7 @@ async fn seed_children(
     } else {
         1
     };
-    let mut held = None;
+    let has_startup = matches!(boundary, Boundary::Starting | Boundary::NextPage);
     for index in 0..count {
         child.id.0 = format!("retirement-child-{index:04}");
         child.worktree_id.0 = format!("retirement-worktree-{index:04}");
@@ -445,23 +444,10 @@ async fn seed_children(
             class: "fixture_failure".into(),
             detail: "synthetic failure".into(),
         });
-        if index == count - 1 && matches!(boundary, Boundary::Starting | Boundary::NextPage) {
+        if index == count - 1 && has_startup {
             child.status = AgentStatus::Starting;
             child.failure = None;
-            let now = rfc3339_at(at);
-            child
-                .work
-                .schedule(AgentWorkStep::OpenConversation, now.clone());
-            held = Some(
-                child
-                    .work
-                    .claim(
-                        "previous-worker".into(),
-                        &now,
-                        rfc3339_at(at + Duration::from_secs(10)),
-                    )
-                    .unwrap(),
-            );
+            child.work.ready_at = rfc3339_at(at);
         }
         let name = format!("wt-{}", index + 1);
         store
@@ -482,7 +468,7 @@ async fn seed_children(
             .unwrap();
         store.create_agent(child.clone()).await.unwrap();
     }
-    (child, held)
+    (child, has_startup)
 }
 
 fn deletions(fixture: &fixture::NativeFixture) -> Vec<String> {

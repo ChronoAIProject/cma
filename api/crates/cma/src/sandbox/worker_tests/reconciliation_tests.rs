@@ -299,7 +299,17 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
         harness.run(&created.id, now).await;
         installing = harness.stored(&created.id).await;
     }
-    assert_eq!(installing.work.step, SandboxWorkStep::RunInstall);
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
+    assert_eq!(installing.status, SandboxStatus::Provisioning);
+    let lease = installing
+        .operation_lease()
+        .expect("provisioning must retain the Create lease");
+    assert!(matches!(
+        lease.op_kind,
+        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+    ));
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     let revision = installing.revision;
     installing.runtime.as_mut().unwrap().runtime_version =
         CodexSandboxSpec::default().deployment.image.uri;
@@ -514,9 +524,7 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         let revision = current.revision;
         current.runtime = None;
         current.status = status;
-        current
-            .work
-            .schedule(SandboxWorkStep::None, rfc3339_at(now));
+        current.hydrate_operation_lease(None);
         current.lifecycle.checkpoints.latest = Some(
             layer2_core::sandbox::SandboxCheckpointRef::seal(
                 &layer3_adapter::CheckpointReceipt {

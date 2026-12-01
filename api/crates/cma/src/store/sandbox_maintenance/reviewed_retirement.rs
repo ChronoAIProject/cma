@@ -6,7 +6,7 @@ use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
 };
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus};
 use layer2_core::{seconds_from_rfc3339, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -99,9 +99,12 @@ async fn fence_eligibility(
         agent.owner != sandbox.owner
             || agent.sandbox_id != sandbox.id
             || !older(&agent.updated_at)
+            || matches!(
+                agent.status,
+                AgentStatus::Stopping | AgentStatus::Restarting | AgentStatus::Deleting
+            )
             || (!agent.status.is_live()
-                && (agent.work.step.is_pending()
-                    || agent.work.lease.is_some()
+                && (!agent.work.is_settled()
                     || agent.conversation.active_turn.is_some()
                     || !agent.conversation.queued_messages.is_empty()
                     || agent.requested_stop_reason.is_some()))
