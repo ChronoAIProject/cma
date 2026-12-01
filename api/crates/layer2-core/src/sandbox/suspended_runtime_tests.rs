@@ -8,7 +8,6 @@ use crate::sandbox::*;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 const HOLDER: &str = "suspension-worker";
-const END: &str = "2026-09-05T01:00:00Z";
 
 fn operation(value: &Sandbox, kind: MajorOpKind, id: &str) -> ActiveOpLease {
     ActiveOpLease::successor(
@@ -19,10 +18,6 @@ fn operation(value: &Sandbox, kind: MajorOpKind, id: &str) -> ActiveOpLease {
         i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
     )
     .unwrap()
-}
-
-fn claimed(value: &mut Sandbox) -> u64 {
-    value.work.claim(HOLDER.into(), NOW, END.into()).unwrap()
 }
 
 fn ready_to_suspend() -> Sandbox {
@@ -53,27 +48,14 @@ fn ready_to_suspend() -> Sandbox {
     runtime.boot_id = Some("1".repeat(32));
     let lease = operation(&value, MajorOpKind::PauseSandbox, "suspend");
     value.begin_pause(NOW.into(), None, lease).unwrap();
-    let fence = claimed(&mut value);
-    value
-        .complete_lifecycle_persistent_pause(HOLDER, fence, NOW.into())
-        .unwrap();
-    let fence = claimed(&mut value);
-    value
-        .complete_lifecycle_agent_pause(HOLDER, fence, NOW.into())
-        .unwrap();
-    claimed(&mut value);
     value
 }
 
 fn suspended() -> Sandbox {
     let mut value = ready_to_suspend();
-    let fence = value.work.lease.as_ref().unwrap().fence;
+    let fence = value.in_flight_operation().unwrap().op_fence;
     value
         .complete_lifecycle_runtime_suspension(HOLDER, fence, NOW.into())
-        .unwrap();
-    let fence = claimed(&mut value);
-    value
-        .publish_lifecycle_paused(HOLDER, fence, NOW.into())
         .unwrap();
     value
 }
@@ -82,7 +64,7 @@ fn suspended() -> Sandbox {
 fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publication() {
     let current = ready_to_suspend();
     let mut next = current.clone();
-    let fence = current.work.lease.as_ref().unwrap().fence;
+    let fence = current.in_flight_operation().unwrap().op_fence;
     assert!(next
         .complete_lifecycle_runtime_suspension(HOLDER, fence + 1, NOW.into())
         .is_err());
@@ -101,7 +83,10 @@ fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publicat
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: Vec::new(),
+        events: vec![SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Paused,
+        }],
     };
     validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
     let mut forged = mutation;
@@ -133,16 +118,14 @@ fn resumption_requires_same_crd_and_image_but_new_generation_and_process() {
     value
         .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
         .unwrap();
-    let source = value.retained_home_recovery().unwrap().clone();
-    let fence = claimed(&mut value);
+    let lease = value.in_flight_operation().unwrap().clone();
     value
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
+        .verify_revive_home(value.retained_home_recovery().unwrap(), &lease)
         .unwrap();
-    let fence = claimed(&mut value);
+    let fence = lease.op_fence;
     let generation = value
         .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
         .unwrap();
-    let fence = claimed(&mut value);
     let resumed = RuntimeBinding {
         boot_id: Some("2".repeat(32)),
         provision_generation: Some(generation),
