@@ -81,10 +81,10 @@ pub(super) fn validate_agent_change(
         .last_seq
         .checked_add(u64::try_from(change.logs.len()).map_err(|_| SandboxStoreError::Conflict)?)
         .ok_or(SandboxStoreError::SequenceConflict)?;
-    let status_transition = current.status == next.status
-        || current.status.transition(next.status).ok() == Some(next.status);
+    // The phase validator also requires an exact parent publication under this lease.
+    let failed_reopen = current.status == AgentStatus::Paused && next.status == AgentStatus::Failed;
     if current.status == AgentStatus::Paused
-        && next.status == AgentStatus::Ready
+        && matches!(next.status, AgentStatus::Ready | AgentStatus::Failed)
         && sandbox.in_flight_operation().is_none_or(|lease| {
             !matches!(
                 lease.op_kind,
@@ -94,6 +94,14 @@ pub(super) fn validate_agent_change(
     {
         return Err(SandboxStoreError::Conflict);
     }
+    let status_and_failure_match = if failed_reopen {
+        next.failure.is_some()
+    } else {
+        current.status.is_live()
+            && next.status.is_live()
+            && (current.status == next.status || current.status.transition(next.status).is_ok())
+            && current.failure == next.failure
+    };
     // Reattachment preserves the receipt for the original Open. The parent
     // writer commits the replacement attachment under its own runtime fence.
     if change.logs.len() > MAX_AGENT_LOG_BATCH_SIZE
@@ -103,9 +111,7 @@ pub(super) fn validate_agent_change(
         || next.conversation.last_seq != expected_last_seq
         || next.sandbox_id != sandbox.id
         || next.owner != sandbox.owner
-        || !current.status.is_live()
-        || !next.status.is_live()
-        || !status_transition
+        || !status_and_failure_match
         || current.work != next.work
         || !current.work.is_settled()
         || current.requested_stop_reason.is_some()
@@ -121,14 +127,14 @@ pub(super) fn validate_agent_change(
     Ok(())
 }
 
-pub(super) fn agent_identity_fields_match(current: &Agent, next: &Agent) -> bool {
+fn agent_identity_fields_match(current: &Agent, next: &Agent) -> bool {
     current.id == next.id
         && current.worktree_id == next.worktree_id
         && current.workspace_id == next.workspace_id
         && current.creation_key == next.creation_key
         && current.creation_fingerprint == next.creation_fingerprint
         && current.profile == next.profile
-        && current.failure == next.failure
+        && current.capabilities == next.capabilities
         && current.title == next.title
         && current.created_at == next.created_at
         && current.ready_at == next.ready_at

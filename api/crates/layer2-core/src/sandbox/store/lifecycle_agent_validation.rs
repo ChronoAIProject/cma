@@ -191,3 +191,138 @@ fn blocking_operation(agent: &Agent) -> bool {
 const fn invalid(detail: &'static str) -> SandboxStoreError {
     SandboxStoreError::InvalidTransaction(detail)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::lifecycle_execution_tests::seed_revive;
+    use crate::sandbox::lifecycle_test_support::{agent, NOW};
+    use crate::sandbox::runtime_update_test_support::native;
+    use crate::sandbox::store::{validate_lifecycle_mutation, SandboxMutationGuard};
+    use crate::sandbox::{SandboxEventKind, SandboxReviveCause, TypedFailure};
+
+    #[test]
+    fn mixed_retained_reopen_requires_exact_custody_and_child_projections() {
+        const AT: &str = "2026-09-05T00:30:02Z";
+        let mut current = native();
+        seed_revive(&mut current, SandboxReviveCause::ExplicitRequest);
+        let lease = current.in_flight_operation().unwrap().clone();
+        let generation = current
+            .reserve_lifecycle_runtime_generation(
+                2,
+                &lease.owner_member,
+                lease.op_fence,
+                NOW.into(),
+            )
+            .unwrap();
+        let mut binding = (**current.lifecycle.suspended_runtime.as_ref().unwrap()).clone();
+        binding.provision_generation = Some(generation);
+        binding.boot_id = Some("c".repeat(32));
+        binding.bound_at = AT.into();
+        let mut sandbox = current.clone();
+        sandbox
+            .publish_same_image_revival(&lease, binding, AT.into())
+            .unwrap();
+
+        let agents = [
+            ("agt_refused", "conversation-refused"),
+            ("agt_ready", "conversation-ready"),
+        ]
+        .map(|(id, conversation)| {
+            let mut parked = agent(id, conversation, 3);
+            parked
+                .transition(AgentStatus::Paused, NOW.into(), None)
+                .unwrap();
+            parked.conversation.runtime_generation = Some(1);
+            (parked, 3)
+        });
+        let mut events = vec![
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Active,
+            },
+            SandboxEventKind::Revived,
+        ];
+        let changes = agents
+            .iter()
+            .zip([AgentStatus::Failed, AgentStatus::Ready])
+            .map(|((stored, _), status)| {
+                let mut next = stored.clone();
+                let mut logs = Vec::new();
+                if status == AgentStatus::Failed {
+                    next.status = status;
+                    next.revision += 1;
+                    next.updated_at = AT.into();
+                    next.failure = Some(TypedFailure {
+                        class: "reopen_refused".into(),
+                        detail: "conversation could not reopen".into(),
+                    });
+                } else {
+                    next.conversation.runtime_generation = Some(generation);
+                    next.transition(status, AT.into(), None).unwrap();
+                    logs.push(AgentLogKind::ConversationOpened {
+                        conversation_id: next.conversation.conversation_id.clone().unwrap(),
+                        runtime_generation: generation,
+                    });
+                }
+                logs.push(AgentLogKind::StatusChanged {
+                    from: AgentStatus::Paused,
+                    to: status,
+                });
+                next.conversation.last_seq += logs.len() as u64;
+                events.push(SandboxEventKind::AgentStatusChanged {
+                    agent_id: next.id.clone(),
+                    from: AgentStatus::Paused,
+                    to: status,
+                });
+                SandboxLifecycleAgentMutation {
+                    expected_revision: stored.revision,
+                    agent: next,
+                    logs,
+                }
+            })
+            .collect();
+        let valid = SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&current),
+            sandbox,
+            agents: changes,
+            agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
+            appended_at: AT.into(),
+            events,
+        };
+        validate_lifecycle_mutation(&current, &agents, &valid).unwrap();
+
+        let mut displaced = current.clone();
+        let replacement = lease
+            .take_over("replacement".into(), lease.lease_until_ms)
+            .unwrap();
+        displaced.hydrate_operation_lease(Some(replacement.clone()));
+        assert_eq!(
+            validate_lifecycle_mutation(&displaced, &agents, &valid),
+            Err(SandboxStoreError::Conflict)
+        );
+
+        let mut wrong_successor = valid.clone();
+        wrong_successor
+            .sandbox
+            .hydrate_operation_lease(Some(replacement));
+        assert!(validate_lifecycle_mutation(&current, &agents, &wrong_successor).is_err());
+
+        let mut changed_identity = valid.clone();
+        changed_identity.agents[0].agent.title = Some("different title".into());
+        assert_eq!(
+            validate_lifecycle_mutation(&current, &agents, &changed_identity),
+            Err(SandboxStoreError::Conflict)
+        );
+
+        let mut changed_conversation = valid;
+        changed_conversation.agents[0]
+            .agent
+            .conversation
+            .runtime_generation = Some(generation);
+        assert!(matches!(
+            validate_lifecycle_mutation(&current, &agents, &changed_conversation),
+            Err(SandboxStoreError::InvalidTransaction(_))
+        ));
+    }
+}
