@@ -557,6 +557,12 @@ async fn c3f_ready_commit_loss_does_not_resend_first_command() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover() {
+    super::startup_hold_tests::startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover().await;
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn selected_full_legacy_history_publishes_the_confirmed_open() {
     use futures_util::TryStreamExt;
