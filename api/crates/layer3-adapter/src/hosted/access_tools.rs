@@ -178,7 +178,7 @@ impl HostedAccessToolBinding {
         policy: &crate::ingress_budget::IngressOwnershipPolicy,
     ) -> Result<crate::ingress_budget::SharedOwned<Self>, crate::ingress_budget::AdmissionRefusal>
     {
-        use crate::ingress_budget::{AllocationPlan, IngressClass, sizing};
+        use crate::ingress_budget::{sizing, AllocationPlan, IngressClass};
         // Derived Clone copies each String at its length. All other fields are
         // inline; the shared payload and custody headers have separate space.
         let plan = AllocationPlan::checked(
