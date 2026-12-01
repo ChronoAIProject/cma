@@ -3,6 +3,7 @@ use crate::sandbox::store::{
     apply_custom_runtime_migration, runtime_migration_now_ms, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission,
 };
+use crate::sandbox::WorkspaceStatus;
 
 pub(super) fn admit(
     store: &InMemorySandboxStore,
@@ -42,7 +43,10 @@ pub(super) fn admit(
     let agents = super::maintenance::sandbox_agents(&state, &current.id)?;
     let busy = state.workspaces.values().any(|workspace| {
         workspace.sandbox_id == current.id
-            && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
+            && matches!(
+                workspace.status,
+                WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+            )
     }) || state.agent_commands.values().any(|command| {
         !command.status.is_terminal()
             && agents

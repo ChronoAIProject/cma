@@ -150,6 +150,8 @@ async fn native_lifecycle_sweep_yields_after_retry_without_replaying_effects_bef
 
 #[tokio::test]
 async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+
     let (f, active, now, worker) = active_fixture().await;
     schedule_pause(&f, &active, now).await;
     worker.run_due(now).await.unwrap();
@@ -171,6 +173,9 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     );
     assert!(retired.lifecycle.home.as_ref().unwrap().released);
     assert!(retired.lifecycle.suspended_runtime.is_none());
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
+    let lease = retired.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+    assert!(retired.retired_at.is_some());
     assert_eq!(worker.run_due(now).await.unwrap(), 0);
+    assert_eq!(f.harness.stored(&active.id).await, retired);
 }

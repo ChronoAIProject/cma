@@ -76,9 +76,6 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    failed
-        .work
-        .schedule(SandboxWorkStep::None, failed.updated_at.clone());
     let mut child = lifecycle_queue_tests::ready_agent(&active, now);
     child.status = AgentStatus::Paused;
     child.conversation.runtime_generation = Some(1);

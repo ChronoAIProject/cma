@@ -1,6 +1,6 @@
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
@@ -17,13 +17,23 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     let generation = runtime.provision_generation.unwrap();
     let at = "2026-01-02T03:04:05Z";
     let mut pausing = active.clone();
-    pausing.begin_pause(at.into(), None).unwrap();
-    pausing.work.step = SandboxWorkStep::None;
-    let home = pausing
-        .retained_home_recovery()
+    let home = active
+        .lifecycle
+        .home
+        .as_ref()
         .unwrap()
-        .home_identity
-        .clone();
+        .attachment()
+        .unwrap()
+        .identity()
+        .unwrap();
+    pausing.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.clone(),
+        source_generation: generation,
+        resume_pause: None,
+    }));
+    pausing
+        .transition(SandboxStatus::Pausing, at.into(), None)
+        .unwrap();
     let mut lease = ActiveOpLease::successor(
         None,
         "fixture-pause".into(),
@@ -80,7 +90,7 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     assert_eq!(resumed.status, SandboxStatus::Active);
     assert_eq!(resumed.runtime, active.runtime);
     assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
-    assert!(resumed.lifecycle.operation.is_none());
+    assert!(resumed.retained_home_recovery().is_none());
     assert!(resumed.lifecycle.suspended_runtime.is_none());
 
     restarted.runtime.as_mut().unwrap().boot_id = Some(replacement_boot);

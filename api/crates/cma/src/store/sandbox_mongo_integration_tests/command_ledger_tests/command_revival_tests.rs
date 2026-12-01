@@ -1,9 +1,11 @@
 use super::*;
+use layer2_core::sandbox::store::{
+    apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
+};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
 use layer2_core::sandbox::{
-    SandboxCheckpointRef, SandboxLifecycleCommandDisposition, SandboxReviveCause,
+    SandboxHomeRecovery, SandboxLifecycleCommandDisposition, SandboxReviveCause,
 };
-use layer3_adapter::{CheckpointReceipt, WriterState};
 
 struct Fixture {
     store: Arc<MongoSandboxStore>,
@@ -32,22 +34,27 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let revision = parent.revision;
+        let retained = crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox(parent.id.as_str());
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-        parent.lifecycle.checkpoints.latest = Some(
-            SandboxCheckpointRef::seal(
-                &CheckpointReceipt {
-                    epoch: 1,
-                    object_reference: "checkpoints/revival".into(),
-                    sha256: "a".repeat(64),
-                    writers: WriterState::Resumed,
-                },
-                &[],
-                NOW,
-            )
-            .unwrap(),
-        );
+        parent.lifecycle.home = retained.lifecycle.home;
+        parent.lifecycle.suspended_runtime = retained.runtime.map(Box::new);
+        let attachment = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: attachment.identity().unwrap(),
+            source_generation: parent
+                .retained_runtime_binding()
+                .unwrap()
+                .provision_generation
+                .unwrap(),
+            resume_pause: None,
+        }));
         parent.revision += 1;
         parent.validate().unwrap();
         store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -69,20 +76,28 @@ impl Fixture {
     }
 
     fn mutation(&self, proof: Arc<CommandRevivalAuthorization>) -> SandboxTransaction {
-        let mut next = self.parent.clone();
         let event_at = layer2_core::now_rfc3339();
-        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone())
-            .unwrap();
+        let request = SandboxLifecycleCommand::revive(
+            self.parent.id.clone(),
+            self.parent.owner.clone(),
+            event_at.clone(),
+            SandboxReviveCause::AgentMessage,
+        );
+        let SandboxLifecycleCommandApplication::Commit {
+            expected_revision,
+            sandbox,
+            event,
+        } = apply_sandbox_lifecycle_command(self.parent.clone(), &request).unwrap()
+        else {
+            panic!("the paused fixture must admit command revival")
+        };
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival: Some(proof),
             released_runtime: None,
-            expected_revision: self.parent.revision,
-            sandbox: Box::new(next),
+            expected_revision,
+            sandbox: Box::new(sandbox),
             event_at,
-            event: SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Paused,
-                to: SandboxStatus::Reviving,
-            },
+            event,
         }
     }
 
@@ -331,6 +346,36 @@ async fn revival_transaction_refuses_claim_rejection_policy_and_unrelated_candid
         assert!(fixture.store.commit(mutation).await.is_err(), "{change}");
         assert_eq!(fixture.documents().await, before, "{change}");
         client.database(&name).drop().await.unwrap();
+    }
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn open_revival_command_fixture(client: &Client, name: &str) -> Arc<Self> {
+        crate::store::migrations::prepare_bindings_for_test(&client.database(name)).await;
+        Arc::new(Self::open(client, name).await.unwrap())
+    }
+
+    pub(crate) async fn revival_command_execution_fixture(
+        self: &Arc<Self>,
+        parent: &Sandbox,
+        agent: &Agent,
+        input: ConversationInputSender,
+    ) -> Arc<crate::commands::ResourceCommandExecution> {
+        let workspace = ready_workspace(parent, agent.workspace_id.as_str(), "project");
+        let (mut worktree, _) = worktree_and_agent(&parent.id);
+        worktree.id = agent.worktree_id.clone();
+        worktree.workspace_id = workspace.id.clone();
+        worktree.agent_id = Some(agent.id.clone());
+        self.create_workspace(workspace).await.unwrap();
+        self.create_worktree(worktree).await.unwrap();
+        super::super::command_execution(
+            self,
+            agent,
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            Some(input),
+            false,
+        )
+        .0
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission, SandboxMaintenanceStore,
@@ -100,10 +101,9 @@ async fn custom_runtime_supported_paused_migration_preserves_home_and_conversati
         let migration = current.lifecycle.custom_runtime.as_ref().unwrap();
         if current.status == SandboxStatus::Pausing {
             // Publication restores the original pause intent as a new operation.
-            assert!(matches!(
-                current.lifecycle.operation,
-                Some(layer2_core::sandbox::SandboxLifecycleOperation::Pause { .. })
-            ));
+            let pause = current.operation_lease().unwrap();
+            assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
+            assert_eq!(pause.phase, OpExecPhase::Executing);
             assert!(migration.completed_at.is_some());
             assert!(current.failure.is_none(), "{:?}", current.failure);
             assert_eq!(
@@ -333,7 +333,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
         .admit_custom_runtime_migration(retry)
         .await
         .unwrap();
-    assert_eq!(restarted.lifecycle.operation, failed.lifecycle.operation);
+    assert_eq!(restarted.operation_lease(), failed.operation_lease());
     assert_eq!(restarted.profile, active.profile);
     let restored = drive_current(&f, &active.id, &mut now, SandboxStatus::Active).await;
     assert_eq!(

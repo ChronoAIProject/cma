@@ -5,16 +5,11 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::store::{AgentStore, SandboxWorkerStore};
 use layer2_core::sandbox::{
-    Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOrigin,
-    AgentStatus, AgentUpdateRecorder, AgentWorkState, AgentWorkStep, ConversationState,
-    QueuedMessageState, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
-    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, SandboxCheckpointRef,
+    SandboxLifecycleOperation, SandboxRevivePhase,
 };
 use layer2_core::{AgentId, AgentProfileId, RuntimeCapability};
-use layer3_adapter::{
-    CheckpointReceipt, ConversationInput, ConversationInputSender, ConversationUpdate,
-    PromptResponse, TurnStopReason, WriterState,
-};
+use layer3_adapter::{CheckpointReceipt, ConversationUpdate, WriterState};
 
 pub(super) mod b3_mongo_contracts {
     use super::*;
@@ -48,6 +43,26 @@ pub(super) mod b3_mongo_contracts {
             },
             SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
         )
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn revived_worker_releases_queued_command_for_exactly_one_dispatch() {
+        super::super::lifecycle_queue_conflict_tests::verify_revived_command_dispatch_once(false)
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn restarted_worker_holds_abandoned_dispatch_without_resending() {
+        super::super::lifecycle_queue_conflict_tests::verify_revived_command_dispatch_once(true)
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn restored_metadata_conflict_rejects_stale_revive_publication() {
+        super::super::lifecycle_queue_conflict_tests::verify_restored_metadata_conflict_rejects_stale_revive_publication().await;
     }
 
     #[tokio::test]
@@ -170,6 +185,20 @@ pub(super) mod b3_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn queue_completion_conflict_never_reschedules_a_changed_parent() {
+        super::super::lifecycle_queue_conflict_tests::verify_stale_revive_cannot_publish_or_reschedule(false)
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn queue_completion_conflict_never_releases_a_replacement_workers_lease() {
+        super::super::lifecycle_queue_conflict_tests::verify_stale_revive_cannot_publish_or_reschedule(true)
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completion() {
         use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
         use crate::sandbox::worker::fenced_timeout::Outcome;
@@ -212,7 +241,9 @@ pub(super) mod b3_mongo_contracts {
         let previous_worker = retained_worker_for(store.clone(), adapter.clone(), other).await;
         let custody =
             Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
-        let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver);
+        let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver {
+            previous: stale.clone(),
+        });
         let effects = |worker| RetainedSandboxEffects {
             worker,
             store: store.clone(),
@@ -262,26 +293,43 @@ pub(super) mod b3_mongo_contracts {
         client.database(&database).drop().await.unwrap();
     }
 
-    struct PauseSuccessorReceiver;
+    struct PauseSuccessorReceiver {
+        previous: crate::sandbox::worker::fenced_timeout::OperationContext,
+    }
 
     #[async_trait::async_trait]
     impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
         async fn confirm_epoch(
             &self,
             scope: &layer2_core::agent_ownership::WorkScope<'_>,
-            incumbent: &crate::sandbox::worker::fenced_timeout::OperationContext,
+            claim: &crate::sandbox::worker::fenced_timeout::OperationContext,
         ) -> Result<Option<u64>, layer2_core::sandbox::SandboxStoreError> {
             assert_eq!(scope.member_instance_id, "fixture-member");
-            assert_eq!(incumbent.lease.owner_member, "fixture-previous-member");
-            Ok(Some(incumbent.owner_epoch + 1))
+            assert_eq!(claim.lease.owner_member, scope.member_instance_id);
+            assert_eq!(claim.owner_epoch, self.previous.owner_epoch + 1);
+            assert_eq!(claim.lease.op_fence, self.previous.lease.op_fence + 1);
+            assert_eq!(
+                claim.lease.deadline_at_ms,
+                self.previous.lease.deadline_at_ms
+            );
+            assert_eq!(claim.keys(), self.previous.keys());
+            Ok(Some(claim.owner_epoch))
         }
     }
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn native_resume_binds_the_single_fully_validated_recovery_status() {
+        SandboxWorker::verify_retained_resume_reuses_observed_boot().await;
+    }
+
     #[derive(Default)]
-    struct RetainedRuntimeObservation {
+    pub(in crate::sandbox::worker_tests) struct RetainedRuntimeObservation {
         checking_absence: tokio::sync::Notify,
         compute_absent: tokio::sync::Notify,
         suspend_calls: std::sync::atomic::AtomicUsize,
+        reopen_calls: std::sync::atomic::AtomicUsize,
+        pub(in crate::sandbox::worker_tests) runtime_status_reads: std::sync::atomic::AtomicUsize,
         cancellation_boot: std::sync::Mutex<Option<String>>,
         fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
         absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
@@ -290,13 +338,29 @@ pub(super) mod b3_mongo_contracts {
         failed_reopen_slot: Option<AgentId>,
         reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
         expected_resume_image: Option<String>,
-        received_credential_generation: std::sync::Mutex<Option<u64>>,
+        pub(in crate::sandbox::worker_tests) received_credential_generation:
+            std::sync::Mutex<Option<u64>>,
         received_credentials: std::sync::Mutex<Vec<layer3_adapter::RuntimeCredential>>,
     }
 
     impl RetainedRuntimeObservation {
-        fn confirm_compute_absence(&self) {
+        pub(in crate::sandbox::worker_tests) fn confirm_compute_absence(&self) {
             self.compute_absent.notify_one();
+        }
+
+        pub(in crate::sandbox::worker_tests) fn observing_reopen(
+            observed: layer3_adapter::RuntimeStatus,
+            image: String,
+        ) -> Self {
+            Self {
+                reopen_runtime: Some(observed),
+                expected_resume_image: Some(image),
+                ..Default::default()
+            }
+        }
+
+        pub(in crate::sandbox::worker_tests) fn reopen_calls(&self) -> usize {
+            self.reopen_calls.load(std::sync::atomic::Ordering::Relaxed)
         }
 
         fn suspend_calls(&self) -> usize {
@@ -346,6 +410,8 @@ pub(super) mod b3_mongo_contracts {
             request: &layer3_adapter::wire::v4::RestoreAndReopenBatchRequest,
         ) -> layer3_adapter::Result<layer3_adapter::wire::v4::RestoreAndReopenBatchResponse>
         {
+            self.reopen_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             use layer3_adapter::wire::v4::{
                 AgentFault, AgentReopenOutcome, Reopened, RestoreAndReopenBatchReceipt,
                 RestoreAndReopenBatchResponse,
@@ -393,6 +459,8 @@ pub(super) mod b3_mongo_contracts {
             &self,
             _: &RuntimeHandle,
         ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+            self.runtime_status_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(self
                 .reopen_runtime
                 .clone()
@@ -1783,266 +1851,6 @@ pub(super) mod b3_mongo_contracts {
     }
 }
 
-#[tokio::test]
-async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_work() {
-    for delay in [1, 60] {
-        let harness = Harness::new_with_retry_delay(
-            Vec::new(),
-            0,
-            Duration::from_secs(60),
-            Duration::from_secs(delay),
-        )
-        .await;
-        let created = harness.create().await;
-        let now = start_time(&created);
-        harness.drive_active(&created.id, now).await;
-        let mut agent = ready_agent(&created, now);
-        agent.work.step = AgentWorkStep::PublishConnection;
-        harness.store.create_agent(agent.clone()).await.unwrap();
-        let queue_at = now + Duration::from_secs(1);
-        begin_queue_phase(&harness, &created.id, queue_at).await;
-        let requests = harness.backend.requests().await;
-
-        harness.run(&created.id, queue_at).await;
-        let retry = harness.stored(&created.id).await;
-        let retry_at = queue_at + Duration::from_secs(delay.min(5));
-        assert_eq!(retry.work.ready_at, rfc3339_at(retry_at));
-        assert!(retry.work.lease.is_none());
-        assert_eq!(
-            harness.store.get_agent(&agent.id).await.unwrap(),
-            Some(agent.clone())
-        );
-        assert_eq!(harness.backend.requests().await, requests);
-        assert!(!harness.worker.run_one(&created.id, queue_at).await.unwrap());
-
-        let revision = agent.revision;
-        agent.work.step = AgentWorkStep::None;
-        agent.revision += 1;
-        harness.store.save_agent(revision, agent).await.unwrap();
-        harness.run(&created.id, retry_at).await;
-        harness.run(&created.id, retry_at).await;
-        assert_eq!(
-            harness.stored(&created.id).await.status,
-            SandboxStatus::Active
-        );
-        assert_eq!(harness.backend.requests().await, requests);
-    }
-}
-
-#[tokio::test]
-async fn revived_worker_delivers_each_queued_message_once_then_publishes_active() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let agent = ready_agent(&created, now);
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    let queue_at = now + Duration::from_secs(1);
-    begin_queue_phase(&harness, &created.id, queue_at).await;
-
-    let inputs = Arc::new(Mutex::new(Vec::new()));
-    let captured = inputs.clone();
-    let input = ConversationInputSender::spawn(4, move |input| {
-        captured.lock().unwrap().push(input);
-        async { Ok(()) }
-    });
-    let (updates, receiver) = tokio::sync::mpsc::channel(4);
-    let attachment = harness
-        .registry
-        .attach(
-            agent.id.clone(),
-            agent.conversation.conversation_id.clone().unwrap(),
-            agent.conversation.runtime_generation.unwrap(),
-            agent.work.next_fence,
-            layer2_core::RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-            input,
-            receiver,
-            DurableAgentUpdateRecorder::new(harness.store.clone()),
-        )
-        .unwrap();
-    harness.registry.publish_and_activate(&attachment).unwrap();
-    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    assert!(matches!(
-        operations
-            .send_message(
-                &caller("owner", [Capability::UseOwnSandboxes]),
-                &agent.id,
-                "queued during revive".into(),
-            )
-            .await
-            .unwrap(),
-        AgentMessageOutcome::Queued { .. }
-    ));
-
-    harness.run(&created.id, queue_at).await;
-    let dispatched = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(dispatched.status, AgentStatus::Working);
-    assert_eq!(
-        dispatched.conversation.queued_messages[0].state,
-        QueuedMessageState::Delivered
-    );
-    assert!(matches!(
-        inputs.lock().unwrap().as_slice(),
-        [ConversationInput::RecoverablePrompt { .. }]
-    ));
-
-    DurableAgentUpdateRecorder::new(harness.store.clone())
-        .record_update(
-            &agent.id,
-            dispatched.conversation.runtime_generation.unwrap(),
-            &mut AgentMessageAssembly::default(),
-            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            rfc3339_at(queue_at + Duration::from_secs(1)),
-        )
-        .await
-        .unwrap();
-    drop(updates);
-
-    harness
-        .run(&created.id, queue_at + Duration::from_secs(2))
-        .await;
-    let pruned = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert!(pruned.conversation.queued_messages.is_empty());
-    assert!(matches!(
-        harness.stored(&created.id).await.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::PublishActive,
-            ..
-        })
-    ));
-
-    harness
-        .run(&created.id, queue_at + Duration::from_secs(3))
-        .await;
-    assert_eq!(
-        harness.stored(&created.id).await.status,
-        SandboxStatus::Active
-    );
-    assert_eq!(inputs.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn restarted_worker_retires_an_abandoned_queue_fence_without_resending() {
-    let harness = Harness::new_with_retry_delay(
-        Vec::new(),
-        0,
-        Duration::from_secs(60),
-        Duration::from_secs(60),
-    )
-    .await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let agent = ready_agent(&created, now);
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    let queue_at = now + Duration::from_secs(1);
-    begin_queue_phase(&harness, &created.id, queue_at).await;
-
-    let inputs = Arc::new(Mutex::new(Vec::new()));
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let input = ConversationInputSender::spawn(4, {
-        let inputs = inputs.clone();
-        let entered = entered.clone();
-        let release = release.clone();
-        move |input| {
-            let inputs = inputs.clone();
-            let entered = entered.clone();
-            let release = release.clone();
-            async move {
-                inputs.lock().unwrap().push(input);
-                entered.notify_one();
-                release.notified().await;
-                Ok(())
-            }
-        }
-    });
-    let (_updates, receiver) = tokio::sync::mpsc::channel(4);
-    let attachment = harness
-        .registry
-        .attach(
-            agent.id.clone(),
-            agent.conversation.conversation_id.clone().unwrap(),
-            agent.conversation.runtime_generation.unwrap(),
-            agent.work.next_fence,
-            layer2_core::RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-            input,
-            receiver,
-            DurableAgentUpdateRecorder::new(harness.store.clone()),
-        )
-        .unwrap();
-    harness.registry.publish_and_activate(&attachment).unwrap();
-    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    let sequence = match operations
-        .send_message(
-            &caller("owner", [Capability::UseOwnSandboxes]),
-            &agent.id,
-            "fenced before restart".into(),
-        )
-        .await
-        .unwrap()
-    {
-        AgentMessageOutcome::Queued { sequence, .. } => sequence,
-        AgentMessageOutcome::Dispatched(_) => panic!("recovery input bypassed the queue"),
-    };
-    let claimed = harness
-        .store
-        .claim_sandbox_work(
-            &created.id,
-            "departing-worker",
-            rfc3339_at(queue_at),
-            rfc3339_at(queue_at + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let dispatch = tokio::spawn({
-        let operations = operations.clone();
-        let agent_id = agent.id.clone();
-        async move {
-            operations
-                .dispatch_lifecycle_queued_message(
-                    &claimed,
-                    &agent_id,
-                    sequence,
-                    rfc3339_at(queue_at),
-                )
-                .await
-        }
-    });
-    entered.notified().await;
-    dispatch.abort();
-    assert!(dispatch.await.unwrap_err().is_cancelled());
-    release.notify_one();
-    tokio::task::yield_now().await;
-
-    let before_grace = queue_at + Duration::from_secs(QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS - 100);
-    harness.run(&created.id, before_grace).await;
-    assert_eq!(
-        harness.stored(&created.id).await.work.ready_at,
-        rfc3339_at(before_grace + Duration::from_secs(60)),
-    );
-    let still_fenced = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(
-        still_fenced.conversation.queued_messages[0].state,
-        QueuedMessageState::DispatchFenced
-    );
-
-    let recovery_at = queue_at + Duration::from_secs(QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS);
-    harness.run(&created.id, recovery_at).await;
-    let recovered = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(recovered.status, AgentStatus::Working);
-    assert_eq!(
-        recovered.conversation.operation.as_ref().unwrap().state,
-        AgentOperationDelivery::RecoveryRequired
-    );
-    assert_eq!(
-        recovered.conversation.queued_messages[0].state,
-        QueuedMessageState::RecoveryRequired
-    );
-    assert_eq!(inputs.lock().unwrap().len(), 1);
-}
-
 pub(super) fn ready_agent(sandbox: &Sandbox, now: SystemTime) -> Agent {
     let stamp = rfc3339_at(now);
     Agent {
@@ -2070,7 +1878,7 @@ pub(super) fn ready_agent(sandbox: &Sandbox, now: SystemTime) -> Agent {
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, stamp.clone()),
+        work: AgentWorkState::settled(stamp.clone()),
         failure: None,
         title: None,
         created_at: stamp.clone(),

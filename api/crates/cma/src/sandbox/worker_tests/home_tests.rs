@@ -312,6 +312,8 @@ async fn deletion_wins_a_delayed_allocation_and_reconciliation_releases_its_late
 #[tokio::test]
 async fn process_identity_is_recorded_before_install_and_changed_process_cannot_receive_credentials(
 ) {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
@@ -327,7 +329,10 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
     }
     let binding = stored.runtime.as_ref().unwrap();
     assert!(binding.boot_id.is_some());
-    assert_eq!(stored.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
+    let claim = stored.operation_lease().unwrap();
+    assert_eq!(claim.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(claim.phase, OpExecPhase::Executing);
     assert!(harness.actions.snapshot().is_empty());
     let handle = RuntimeHandle::new(&binding.runtime_id);
     let adopter = adapter(&harness, homes.clone());
@@ -353,7 +358,12 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
     worker.run_one(&created.id, now).await.unwrap();
     let waiting = harness.stored(&created.id).await;
     assert_eq!(waiting.runtime, stored.runtime);
-    assert_eq!(waiting.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(waiting.status, SandboxStatus::Provisioning);
+    let retry = waiting.operation_lease().unwrap();
+    assert_eq!(retry.op_kind, claim.op_kind);
+    assert_eq!(retry.op_id, claim.op_id);
+    assert_eq!(retry.phase, OpExecPhase::Executing);
+    assert_eq!(retry.deadline_at_ms, claim.deadline_at_ms);
     assert!(harness.actions.snapshot().is_empty());
     assert!(
         !harness

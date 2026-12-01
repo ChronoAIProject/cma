@@ -3,14 +3,14 @@ use super::{
     transaction::{ApplyError, MaintenanceRequest},
     MongoSandboxStore,
 };
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission, SandboxImageRotationRequest, SandboxMaintenanceOutcome,
     SandboxStore, SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    Agent, RuntimeMigrationAuthorityEntry, RuntimeMigrationIdentity, Sandbox,
-    SandboxLifecycleOperation,
+    Agent, RuntimeMigrationAuthorityEntry, RuntimeMigrationIdentity, Sandbox, SandboxStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -59,7 +59,15 @@ pub(super) async fn schedule_rotation(
         .get_sandbox(&request.sandbox_id)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    if matches!(&current.lifecycle.operation, Some(SandboxLifecycleOperation::ImageRotation { target_runtime_version, .. }) if target_runtime_version == &request.expected_runtime_version)
+    if current.status == SandboxStatus::Rotating
+        && current
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
+        && current
+            .lifecycle
+            .runtime_migration_admission
+            .as_ref()
+            .is_some_and(|basis| basis.approved_target == request.expected_runtime_version)
     {
         return Ok(SandboxMaintenanceOutcome::AlreadyScheduled);
     }

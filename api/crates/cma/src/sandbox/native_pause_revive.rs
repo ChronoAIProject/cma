@@ -221,6 +221,16 @@ impl SandboxWorker {
             .map_err(|_| retry())?
             .ok_or(PhaseBError::CustodyLost)?;
         let sandbox = &inputs.sandbox;
+        if sandbox
+            .lifecycle
+            .home_restore
+            .as_ref()
+            .is_some_and(|restore| {
+                restore.receipt.is_none() || restore.operation_id == ctx.lease.op_id
+            })
+        {
+            return Err(retry());
+        }
         let source = sandbox
             .lifecycle
             .suspended_runtime
