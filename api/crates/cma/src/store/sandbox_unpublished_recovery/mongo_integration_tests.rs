@@ -22,7 +22,9 @@ pub(in crate::store) async fn fixture(
     store: &MongoSandboxStore,
     id: &str,
 ) -> SandboxUnpublishedRecoveryRequest {
-    store.install_sandbox_admission_routing_fixture().unwrap();
+    if store.sandbox_admission_routing().is_none() {
+        store.install_sandbox_admission_routing_fixture().unwrap();
+    }
     let mut sandbox = active_sandbox(id);
     sandbox.status = SandboxStatus::Failed;
     sandbox.failure = Some(TypedFailure {
@@ -412,10 +414,8 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
     assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(revive.phase, OpExecPhase::Executing);
     assert!(reviving.runtime.is_none());
-    assert_eq!(
-        reviving.retained_runtime_binding(),
-        sandbox.runtime.as_ref()
-    );
+    let original = sandbox.runtime.as_ref();
+    assert_eq!(reviving.retained_runtime_binding(), original);
     assert_eq!(reviving.lifecycle.home, sandbox.lifecycle.home);
     let reservation = SandboxRuntimeProvisionReservation {
         operation_id: revive.op_id,
@@ -492,10 +492,8 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
             .reserved_provision,
         Some(reservation)
     );
-    assert_eq!(
-        store.get_sandbox(&sandbox.id).await.unwrap().unwrap(),
-        admitted
-    );
+    let persisted = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    assert_eq!(persisted, admitted);
     client.database(&name).drop().await.unwrap();
 }
 
