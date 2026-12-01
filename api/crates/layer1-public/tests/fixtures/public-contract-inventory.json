@@ -2227,7 +2227,8 @@
       "required_problems": [
         "authentication_required",
         "response_not_found",
-        "responses_field_unsupported"
+        "responses_field_unsupported",
+        "response_unavailable"
       ],
       "required_protocol_failures": [
         "agent_command_authority_revoked",
@@ -2251,7 +2252,8 @@
       "required_problems": [
         "authentication_required",
         "response_not_found",
-        "invalid_replay_cursor"
+        "invalid_replay_cursor",
+        "response_unavailable"
       ],
       "required_protocol_failures": [
         "agent_command_authority_revoked",
@@ -4216,7 +4218,8 @@
       "required_problems": [
         "authentication_required",
         "response_not_found",
-        "invalid_output_cursor"
+        "invalid_output_cursor",
+        "response_unavailable"
       ]
     },
     "POST /api/v1/telemetry/browser": {
