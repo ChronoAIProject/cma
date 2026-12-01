@@ -61,6 +61,24 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
+    pub(in crate::store) async fn stage_active_image_update(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        expected: &layer2_core::sandbox::Sandbox,
+        request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            layer2_core::sandbox::Sandbox,
+            layer2_core::sandbox::lifecycle::ActiveOpLease,
+            crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget,
+        ),
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        store
+            .stage_active_image_update(self.session, expected, request)
+            .await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,

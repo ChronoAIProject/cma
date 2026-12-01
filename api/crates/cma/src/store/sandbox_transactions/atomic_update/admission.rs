@@ -1,0 +1,455 @@
+use super::{
+    conflict, corrupt, dispatch, guarded, permits, read_sandbox, rfc3339_from_millis,
+    sandbox_replacement_fields, signed, ActiveImageUpdate, ApplyError, ImageUpdateIntent,
+    ImageUpdateTarget, MongoSandboxStore, PausedImageUpdate,
+};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+use cma_am_mongo_primitives::guarded::{
+    preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
+};
+use layer2_core::sandbox::lifecycle::{
+    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
+    SandboxStatus as OperationStatus,
+};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
+use layer2_core::{SandboxId, SubjectId};
+use mongodb::bson::{self, doc, Bson};
+use mongodb::ClientSession;
+
+impl MongoSandboxStore {
+    /// Redrive the admitted target after the original-image Revive publishes.
+    /// The caller commits this session before waking the Op 8 dispatcher.
+    pub(in crate::store) async fn stage_image_update_followup<'session>(
+        &self,
+        mut scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        owner_member: &str,
+        owner_epoch: u64,
+    ) -> Result<Option<(&'session mut ClientSession, Sandbox, ActiveOpLease)>, ApplyError> {
+        let Some(target_image) = expected.pending_followup_update() else {
+            return Ok(None);
+        };
+        if expected.status != SandboxStatus::Active {
+            return Ok(None);
+        }
+        let Some(lease) = expected
+            .operation_lease()
+            .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+        else {
+            return Err(conflict());
+        };
+        let row = scope
+            .find_one(
+                &self.sandboxes,
+                doc! {
+                    "_id": expected.id.as_str(),
+                    "owner": expected.owner.as_str(),
+                    "status": "active",
+                    "op_lease.op_id": &lease.op_id,
+                    "pending_followup_update": target_image,
+                },
+            )
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        let intent = read_image_update_intent(&row)?.ok_or_else(conflict)?;
+        let operation_id = followup_operation_id(expected, lease);
+        let admitted_at_ms = self
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .map_err(ApplyError::Domain)?;
+        let at = rfc3339_from_millis(admitted_at_ms)?;
+        let (session, next, lease, _) = self
+            .stage_active_image_update_with_agents(
+                scope,
+                expected,
+                ActiveImageUpdate {
+                    request_id: &intent.request_id,
+                    operation_id: &operation_id,
+                    target_image,
+                    owner_member,
+                    owner_epoch,
+                    admitted_at_ms,
+                    at: &at,
+                },
+            )
+            .await?;
+        Ok(Some((session, next, lease)))
+    }
+
+    /// Stage the exact Active admission and child parking in one scope.
+    /// The caller retains the session to write its own receipt before commit.
+    pub(in crate::store) async fn stage_active_image_update_with_agents<'session>(
+        &self,
+        mut scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            &'session mut ClientSession,
+            Sandbox,
+            ActiveOpLease,
+            ImageUpdateTarget,
+        ),
+        ApplyError,
+    > {
+        let at = request.at;
+        let (next, lease, target) = scope
+            .stage_active_image_update(self, expected, request)
+            .await?;
+        let session = self
+            .park_idle_retained_update_agents(scope, &next, &lease, at)
+            .await?;
+        Ok((session, next, lease, target))
+    }
+
+    /// Check the accepted request before resolving a current release or trying
+    /// to admit another Revive. The caller joins its ingress receipt in this session.
+    pub(in crate::store) async fn replay_paused_image_update(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &SandboxId,
+        owner: &SubjectId,
+        request_id: &str,
+        target_image: &str,
+    ) -> Result<Option<(Sandbox, ImageUpdateIntent)>, ApplyError> {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.as_str(), "owner": owner.as_str() })
+            .session(session)
+            .await
+            .map_err(ApplyError::Driver)?
+        else {
+            return Ok(None);
+        };
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let Some(intent) = read_image_update_intent(&row)? else {
+            return Ok(None);
+        };
+        if intent.request_id != request_id {
+            return Ok(None);
+        }
+        if intent.target_image != target_image {
+            return Err(conflict());
+        }
+        Ok(Some((current, intent)))
+    }
+
+    /// Admit the original image through Op 7. Only the qualified target and
+    /// parent request are retained for the separate Active-to-Rotating CAS.
+    pub(in crate::store) async fn stage_paused_image_update(
+        &self,
+        session: &mut ClientSession,
+        current: &Sandbox,
+        request: PausedImageUpdate<'_>,
+    ) -> Result<(Sandbox, ActiveOpLease, ImageUpdateIntent), ApplyError> {
+        let original = current
+            .retained_runtime_binding()
+            .filter(|runtime| {
+                crate::agent_lifecycle::valid_immutable_image(&runtime.runtime_version)
+                    && runtime.runtime_version != request.target_image
+            })
+            .ok_or_else(conflict)?;
+        if current.status != SandboxStatus::Paused
+            || request.request_id.is_empty()
+            || request.first_leg_id.is_empty()
+            || request.request_id == request.first_leg_id
+            || request.owner_epoch == 0
+            || !crate::agent_lifecycle::valid_immutable_image(request.target_image)
+        {
+            return Err(conflict());
+        }
+        let (next, lease) = self
+            .admit_same_image_revive(
+                session,
+                current,
+                SameImageRevive {
+                    operation_id: request.first_leg_id,
+                    owner_member: request.owner_member,
+                    owner_epoch: request.owner_epoch,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at: request.at,
+                    pending_followup_update: Some(request.target_image),
+                },
+            )
+            .await?;
+        debug_assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+        let intent = ImageUpdateIntent {
+            request_id: request.request_id.into(),
+            target_image: request.target_image.into(),
+            original_image: original.runtime_version.clone(),
+            first_leg_id: lease.op_id.clone(),
+            first_leg_fence: signed(lease.originating_fence(), "image update revive fence")
+                .map_err(corrupt)?,
+        };
+        let encoded =
+            bson::serialize_to_document(&intent).map_err(|error| corrupt(error.to_string()))?;
+        let predicate = doc! {
+            "owner": current.owner.as_str(),
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": "revive_sandbox",
+            "op_lease.phase": "executing",
+            "pending_followup_update": request.target_image,
+        };
+        let outcome = transition_with_fence_where(
+            &self.sandboxes,
+            session,
+            current.id.as_str(),
+            lease.op_fence,
+            "reviving",
+            predicate,
+            doc! { "$set": { "op_image_update_intent": encoded } },
+        )
+        .await
+        .map_err(guarded)?;
+        match outcome {
+            TransitionOutcome::Applied => Ok((next, lease, intent)),
+            TransitionOutcome::StaleFence | TransitionOutcome::Superseded => Err(conflict()),
+        }
+    }
+
+    /// The caller fences the qualified release before passing the captured
+    /// Active row. This write shares the session with participant fencing.
+    pub(in crate::store) async fn stage_active_image_update(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+    ) -> Result<(Sandbox, ActiveOpLease, ImageUpdateTarget), ApplyError> {
+        let row = self
+            .sandboxes
+            .find_one(doc! { "_id": expected.id.as_str(), "owner": expected.owner.as_str() })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        if current != *expected
+            || current.status != SandboxStatus::Active
+            || current.in_flight_operation().is_some()
+            || current.credential.pending.is_some()
+            || request.request_id.is_empty()
+            || request.operation_id.is_empty()
+            || request.owner_member.is_empty()
+            || request.admitted_at_ms <= 0
+            || request.owner_epoch == 0
+            || !crate::agent_lifecycle::valid_immutable_image(request.target_image)
+            || admit(
+                AdmissionState::new(OperationStatus::Active),
+                AdmissionRequest::Update {
+                    target_image: request.target_image,
+                },
+            ) != AdmissionDecision::Admit
+        {
+            return Err(conflict());
+        }
+        // Credential delivery can acquire a grant without changing the
+        // aggregate revision. Read its custody in the parent write transaction.
+        let idle = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": current.id.as_str(),
+                "channel_reuse_cleanup_execution": { "$exists": false },
+                "$expr": { "$or": [
+                    { "$in": [{ "$type": "$credential_maintenance" }, ["missing", "null"]] },
+                    { "$and": [
+                        { "$in": [{ "$type": "$credential_maintenance.lease_until_ms" }, ["int", "long"]] },
+                        { "$lte": ["$credential_maintenance.lease_until_ms", { "$toLong": "$$NOW" }] },
+                    ] },
+                ] },
+            })
+            .projection(doc! { "_id": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .is_some();
+        if !idle {
+            return Err(conflict());
+        }
+        let epoch = signed(request.owner_epoch, "image update owner epoch").map_err(corrupt)?;
+        let observed_epoch = match row.get("owner_epoch") {
+            Some(Bson::Int64(actual)) => Some(*actual),
+            Some(Bson::Int32(actual)) => Some(i64::from(*actual)),
+            None => Some(1),
+            _ => None,
+        };
+        if observed_epoch != Some(epoch) {
+            return Err(conflict());
+        }
+        let original = current
+            .runtime
+            .as_ref()
+            .filter(|runtime| {
+                !runtime.runtime_id.is_empty()
+                    && runtime
+                        .boot_id
+                        .as_ref()
+                        .is_some_and(|boot| !boot.is_empty())
+                    && runtime
+                        .provision_generation
+                        .is_some_and(|generation| generation > 0)
+                    && crate::agent_lifecycle::valid_immutable_image(&runtime.runtime_version)
+                    && runtime.runtime_version != request.target_image
+            })
+            .ok_or_else(conflict)?;
+        if let Some(target) = current.pending_followup_update() {
+            let intent = read_image_update_intent(&row)?.ok_or_else(conflict)?;
+            let first = current.operation_lease().ok_or_else(conflict)?;
+            let first_fence =
+                signed(first.op_fence, "image update revive write fence").map_err(corrupt)?;
+            if target != request.target_image
+                || intent.target_image != target
+                || intent.original_image != original.runtime_version
+                || intent.request_id != request.request_id
+                || first.op_kind != MajorOpKind::ReviveSandbox
+                || first.op_id != intent.first_leg_id
+                || row.get_str("op_committed_phase").ok() != Some("executing")
+                || row
+                    .get_document("op_terminal_result")
+                    .and_then(|result| result.get_i64("op_fence"))
+                    .ok()
+                    != Some(first_fence)
+                || request.operation_id != followup_operation_id(&current, first)
+                || signed(first.originating_fence(), "image update revive fence")
+                    .map_err(corrupt)?
+                    != intent.first_leg_fence
+            {
+                return Err(conflict());
+            }
+        }
+        let claim = current
+            .lifecycle
+            .home
+            .as_ref()
+            .filter(|home| !home.released && home.receipt.is_some())
+            .and_then(|home| home.native_pool.as_ref())
+            .filter(|native| !native.cleaned && native.cleanup.is_none())
+            .and_then(|native| native.claim.as_ref())
+            .filter(|claim| !claim.uid.is_empty() && !claim.resource_version.is_empty())
+            .ok_or_else(conflict)?;
+        let generation = current
+            .lifecycle
+            .runtime_generation_high_water
+            .max(original.provision_generation.unwrap_or_default())
+            .checked_add(1)
+            .ok_or_else(conflict)?;
+        let lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            request.operation_id.into(),
+            MajorOpKind::UpdateSandboxImage,
+            request.owner_member.into(),
+            request.admitted_at_ms,
+        )
+        .ok_or_else(conflict)?;
+        let target = ImageUpdateTarget {
+            request_id: request.request_id.into(),
+            operation_id: lease.op_id.clone(),
+            origin_fence: lease.originating_fence(),
+            target_image: request.target_image.into(),
+            original: original.clone(),
+            generation,
+        };
+        self.fence_image_update_idle(&current, request.at, session)
+            .await?;
+        let mut next = current.clone();
+        next.transition(SandboxStatus::Rotating, request.at.into(), None)
+            .map_err(|_| conflict())?;
+        next.hydrate_operation_lease(Some(lease.clone()));
+        next.hydrate_pending_followup_update(None)
+            .map_err(|_| conflict())?;
+        next.lifecycle.runtime_generation_high_water = generation;
+        let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
+        fields.remove("pending_followup_update");
+        let shard = i32::from(layer2_core::sandbox_shard_id(current.id.as_str()));
+        fields.extend(doc! {
+            "shard_id": shard,
+            "owner_epoch": epoch,
+            "runtime_generation": signed(generation, "image update generation").map_err(corrupt)?,
+            "runtime_image": &original.runtime_version,
+            "op_attempt": 0_i64,
+            "rollback_image": &original.runtime_version,
+            "op_image_update_target": bson::serialize_to_document(&target).map_err(|error| corrupt(error.to_string()))?,
+            "op_quiescence_target": {
+                "kind": "allocation",
+                "allocation_id": current.id.as_str(),
+                "claim": { "uid": &claim.uid, "resource_version": &claim.resource_version },
+                "controller": Bson::Null,
+            },
+        });
+        let mut reset = permits::reset_permits();
+        reset.extend(doc! {
+            "op_retry_at_ms": "",
+            "op_rollback_cause": "",
+            "op_image_update_rollback": "",
+            dispatch::TARGET_DISPATCH: "",
+            dispatch::ANCHOR_DISPATCH: "",
+            "pending_followup_update": "",
+        });
+        let outcome = preempt_with_fence(
+            &self.sandboxes,
+            session,
+            current.id.as_str(),
+            bson::serialize_to_document(&lease).map_err(|error| corrupt(error.to_string()))?,
+            doc! { "$set": fields, "$unset": reset },
+        )
+        .await
+        .map_err(guarded)?;
+        match outcome {
+            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
+                crate::store::sandbox_usage::save::record_saved(
+                    self,
+                    session,
+                    &next,
+                    current.revision,
+                )
+                .await?;
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &current.id,
+                    next.updated_at.clone(),
+                    SandboxEventKind::StatusChanged {
+                        from: current.status,
+                        to: next.status,
+                    },
+                )
+                .await?;
+                Ok((next, lease, target))
+            }
+            PreemptionOutcome::Applied { .. } => Err(corrupt(
+                "image update fence disagrees with admission".into(),
+            )),
+            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
+        }
+    }
+}
+
+fn followup_operation_id(sandbox: &Sandbox, first: &ActiveOpLease) -> String {
+    first
+        .effect_keys(sandbox.id.as_str())
+        .supervisor_operation_key("update.admit_followup")
+        .to_string()
+}
+
+fn read_image_update_intent(row: &bson::Document) -> Result<Option<ImageUpdateIntent>, ApplyError> {
+    row.get("op_image_update_intent")
+        .map(|value| {
+            let intent: ImageUpdateIntent = bson::deserialize_from_bson(value.clone())
+                .map_err(|error| corrupt(error.to_string()))?;
+            if intent.request_id.is_empty()
+                || intent.first_leg_id.is_empty()
+                || intent.request_id == intent.first_leg_id
+                || intent.first_leg_fence <= 0
+                || intent.original_image == intent.target_image
+                || !crate::agent_lifecycle::valid_immutable_image(&intent.original_image)
+                || !crate::agent_lifecycle::valid_immutable_image(&intent.target_image)
+            {
+                return Err(corrupt("invalid admitted image update intent".into()));
+            }
+            Ok(intent)
+        })
+        .transpose()
+}
