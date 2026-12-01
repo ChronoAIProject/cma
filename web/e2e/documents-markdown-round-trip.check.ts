@@ -148,6 +148,53 @@ for (const width of [390, 1600]) {
         expect(fixture.boundary.errors).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);
       });
+
+      test('LOCAL Preview exposes disabled checklist states and Edit restores keyboard input', async ({
+        page,
+        baseURL,
+      }) => {
+        const fixture = new LocalDocuments();
+        fixture.markdown = [
+          '[Before](https://example.test/before)',
+          '- [ ] Draft\n- [x] Published',
+          '[After](https://example.test/after)',
+        ].join('\n\n');
+        await fixture.route(page, baseURL!);
+        await page.goto('/artifacts/' + documentId);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+        const draft = content.getByRole('checkbox', { name: /Draft/ });
+        const published = content.getByRole('checkbox', { name: /Published/ });
+        const preview = page.getByRole('button', { name: 'Preview', exact: true });
+        await preview.click();
+        await expect(content).toHaveAttribute('contenteditable', 'false');
+        await expect(draft).toBeDisabled();
+        await expect(published).toBeDisabled();
+        await content.getByRole('link', { name: 'Before' }).focus();
+        await page.keyboard.press('Tab');
+        await expect(content.getByRole('link', { name: 'After' })).toBeFocused();
+        await draft.click({ force: true });
+        await published.click({ force: true });
+        await expect(draft).not.toBeChecked();
+        await expect(published).toBeChecked();
+        expect(fixture.writes).toHaveLength(0);
+
+        await page.getByRole('button', { name: 'Edit', exact: true }).click();
+        await expect(draft).toBeEnabled();
+        await expect(published).toBeEnabled();
+        await draft.focus();
+        await expect(draft).toBeFocused();
+        await page.keyboard.press('Space');
+        await expect(draft).toBeChecked();
+        await saveAndReopen(page, content, fixture);
+        await preview.click();
+        await expect(draft).toBeDisabled();
+        await expect(draft).toBeChecked();
+        await expect(published).toBeDisabled();
+        await expect(published).toBeChecked();
+        expect(fixture.boundary.errors).toEqual([]);
+        expect(fixture.boundary.unexpected).toEqual([]);
+      });
     });
   }
 }
