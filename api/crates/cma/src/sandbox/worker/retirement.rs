@@ -5,29 +5,14 @@ use std::time::Duration;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::SubjectId;
 
-use super::fenced_timeout::OperationContext;
-
-/// A settlement wake prompts a review of durable debt. It grants no authority
-/// to call the receiver or publish a terminal parent.
+/// Discovery supplies the current MongoDB Retire lease. The publication
+/// transaction rechecks its fence, original seal and settlement evidence.
 pub(crate) async fn resume_retirement(
     store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    owner: &SubjectId,
+    target: &RetireTarget<'_>,
     now_ms: i64,
     retention: Duration,
 ) -> Result<RetirementPublication, SandboxStoreError> {
-    store
-        .publish_retirement(
-            &RetireTarget {
-                sandbox_id: &ctx.sandbox_id,
-                owner,
-                op_id: &ctx.lease.op_id,
-                write_fence: ctx.lease.op_fence,
-            },
-            now_ms,
-            retention,
-        )
-        .await
+    store.publish_retirement(target, now_ms, retention).await
 }
