@@ -19,6 +19,7 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::read_sandbox;
 use super::transaction_terminal::GuardedTerminal as _;
+use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
 use super::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
@@ -38,7 +39,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         super::workspace_admission::commit::operation(self, workspace).await
     }
 
-    async fn settle_paused_workspace_work(
+    async fn settle_offline_workspace_work(
         &self,
         workspace: &Workspace,
         at: String,
@@ -49,18 +50,27 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             .await
         {
             Ok(result) => Ok(result.status == WorkspaceStatus::Removed),
-            Err(SandboxStoreError::WorkspaceRemovalSandboxPaused) => Ok(false),
+            Err(SandboxStoreError::SandboxNotReady) => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    async fn fence_expired_workspace_initialization(
+    async fn fence_expired_workspace_effect(
         &self,
         claimed: &Workspace,
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
     ) -> Result<(), SandboxStoreError> {
         WorkAuthority::current()?;
-        super::work_publication::workspace::fence_expired_initialization(self, claimed, lease).await
+        super::work_publication::workspace::fence_expired_effect(self, claimed, lease).await
+    }
+
+    async fn pin_workspace_effect_target(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        parent: &Sandbox,
+    ) -> Result<(), SandboxStoreError> {
+        super::workspace_admission::commit::pin_effect_target(self, claimed, lease, parent).await
     }
 
     async fn publish_workspace_initialization(
@@ -71,12 +81,34 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         initialized: Workspace,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::work_publication::workspace::commit_effect(
+        let ready = commit_effect(
             self,
             claimed,
             parent,
             lease,
-            initialized,
+            WorkspaceEffect::Initialized(Box::new(initialized)),
+            at,
+        )
+        .await?;
+        self.agent_admitted.notify_one();
+        self.agent_parent_ready.notify_waiters();
+        self.access_admitted.notify_one();
+        Ok(ready)
+    }
+
+    async fn publish_workspace_initialization_discard(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        commit_effect(
+            self,
+            claimed,
+            parent,
+            lease,
+            WorkspaceEffect::InitializationDiscarded,
             at,
         )
         .await
@@ -89,15 +121,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::work_publication::workspace::commit_effect(
-            self,
-            claimed,
-            parent,
-            lease,
-            claimed.clone(),
-            at,
-        )
-        .await
+        commit_effect(self, claimed, parent, lease, WorkspaceEffect::Removed, at).await
     }
 
     async fn due_workspace_work_in(

@@ -54,6 +54,7 @@ fn retain_test_home(parent: &mut Sandbox) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_initialize_reply_loss() {
+    use futures_util::FutureExt as _;
     let (client, name) = database("workspace_initialize_reply_loss").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let mut parent = sandbox("sbx_initialize_replay");
@@ -82,6 +83,12 @@ async fn c2_workspace_initialize_reply_loss() {
     store.admit_workspace(admission).await.unwrap();
     let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+    let mut agent_admitted = Box::pin(store.agent_admitted.notified());
+    let mut parent_ready = Box::pin(store.agent_parent_ready.notified());
+    let mut access_admitted = Box::pin(store.access_admitted.notified());
+    assert!(!agent_admitted.as_mut().enable());
+    assert!(!parent_ready.as_mut().enable());
+    assert!(!access_admitted.as_mut().enable());
 
     assert!(worker
         .run_one(&proposed.id, SystemTime::now())
@@ -90,6 +97,9 @@ async fn c2_workspace_initialize_reply_loss() {
     let pending = store.get_workspace(&proposed.id).await.unwrap().unwrap();
     assert_eq!(pending.status, WorkspaceStatus::Preparing);
     assert_eq!(pending.work.attempts, 1);
+    assert!(agent_admitted.as_mut().now_or_never().is_none());
+    assert!(parent_ready.as_mut().now_or_never().is_none());
+    assert!(access_admitted.as_mut().now_or_never().is_none());
     let read_lease = || async {
         let row = store
             .workspaces
@@ -116,6 +126,9 @@ async fn c2_workspace_initialize_reply_loss() {
     let ready = store.get_workspace(&proposed.id).await.unwrap().unwrap();
     assert_eq!(ready.status, WorkspaceStatus::Ready);
     assert_eq!(ready.resolved_commit, Some("c".repeat(40)));
+    assert!(agent_admitted.as_mut().now_or_never().is_some());
+    assert!(parent_ready.as_mut().now_or_never().is_some());
+    assert!(access_admitted.as_mut().now_or_never().is_some());
     let successor_lease = read_lease().await;
     assert_eq!(
         original_lease["deadline_at_ms"],
@@ -129,6 +142,40 @@ async fn c2_workspace_initialize_reply_loss() {
     let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
     assert_eq!(events.iter().filter(|event| matches!(&event.kind,
         SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &proposed.id
+    )).count(), 1);
+
+    let mut discarded = workspace(&parent, "wks_discarded", "discarded");
+    discarded.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(discarded.clone());
+    admission.event_at = rfc3339_at(SystemTime::now());
+    store.admit_workspace(admission).await.unwrap();
+    assert!(worker
+        .run_one(&discarded.id, SystemTime::now())
+        .await
+        .unwrap());
+    let failed = store.get_workspace(&discarded.id).await.unwrap().unwrap();
+    assert_eq!(failed.status, WorkspaceStatus::Failed);
+    assert!(failed.removed_at.is_none());
+    assert!(!worker
+        .run_one(&discarded.id, SystemTime::now())
+        .await
+        .unwrap());
+    let successor = workspace(&parent, "wks_discarded_successor", "discarded");
+    let mut admission = workspace_admission(successor.clone());
+    admission.event_at = rfc3339_at(SystemTime::now());
+    store.admit_workspace(admission).await.unwrap();
+    assert_eq!(
+        store
+            .get_workspace(&successor.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Preparing,
+    );
+    let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &discarded.id
     )).count(), 1);
     client.database(&name).drop().await.unwrap();
 }
@@ -176,7 +223,7 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
             store
                 .begin_workspace_removal(&target.id, &target.owner, NOW.into())
                 .await,
-            Err(SandboxStoreError::WorkspaceRemovalSandboxPaused)
+            Err(SandboxStoreError::SandboxNotReady)
         );
         assert_eq!(
             store.get_sandbox(&parent.id).await.unwrap(),

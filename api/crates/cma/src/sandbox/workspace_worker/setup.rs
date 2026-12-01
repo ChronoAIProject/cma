@@ -20,7 +20,22 @@ impl WorkspaceWorker {
         }
         let provenance =
             super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
-        let source = workspace.original_prepare_request()?;
+        let mut source = workspace.original_prepare_request()?;
+        if let (
+            WorkspaceSource::RepositorySnapshot {
+                source_commit: Some(commit),
+                ..
+            },
+            RuntimeWorkspaceSource::RepositorySnapshot { reference, .. },
+        ) = (&workspace.source, &mut source.source)
+        {
+            if !super::support::valid_commit(commit) {
+                return Err(SandboxStoreError::Corrupt(
+                    "Workspace source commit is invalid".into(),
+                ));
+            }
+            *reference = Some(commit.clone());
+        }
         let execution = workspace
             .work
             .execution
@@ -87,9 +102,6 @@ impl WorkspaceWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let workspace = self.pin_execution(workspace).await?;
-        if self.transfer_prepared(&workspace, now).await? {
-            return Ok(());
-        }
         let (lease, originating_fence) = self
             .dependencies
             .store
@@ -109,6 +121,9 @@ impl WorkspaceWorker {
                 .fence_initialization_rollback(workspace, &lease, now)
                 .await;
         }
+        if self.transfer_prepared(&workspace, now).await? {
+            return Ok(());
+        }
         let (parent, runtime) = match self.runtime(&workspace).await {
             Ok(value) => value,
             Err(mut error) => {
@@ -125,6 +140,10 @@ impl WorkspaceWorker {
             }
         };
         let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
+        self.dependencies
+            .store
+            .pin_workspace_effect_target(&workspace, &lease, &parent)
+            .await?;
         let Ok(budget) = super::support::workspace_effect_budget(&lease) else {
             return self
                 .fence_initialization_rollback(workspace, &lease, now)
@@ -149,6 +168,23 @@ impl WorkspaceWorker {
             Ok(reply) => reply,
             Err(layer3_adapter::AdapterError::StaleFence { .. }) => {
                 return Err(SandboxStoreError::Conflict)
+            }
+            Err(layer3_adapter::AdapterError::InitializeWorkspaceDiscarded(proof))
+                if proof.rt_op_id == request.request.rt_op_id
+                    && proof.workspace_id == request.request.workspace.workspace_id
+                    && proof.name == request.request.workspace.name
+                    && proof.authority_fence == request.authority_fence =>
+            {
+                self.dependencies
+                    .store
+                    .publish_workspace_initialization_discard(
+                        &workspace,
+                        &parent,
+                        &lease,
+                        &rfc3339_at(SystemTime::now()),
+                    )
+                    .await?;
+                return Ok(());
             }
             Err(error) => {
                 // Keep the name reserved until the runtime confirms staging finality.
@@ -195,7 +231,7 @@ impl WorkspaceWorker {
     ) -> Result<(), SandboxStoreError> {
         self.dependencies
             .store
-            .fence_expired_workspace_initialization(&workspace, lease)
+            .fence_expired_workspace_effect(&workspace, lease)
             .await?;
         self.handle_failure(
             workspace,
@@ -218,8 +254,13 @@ fn validates_initialization(
     use super::support::{valid_commit, valid_sha256};
     let source_matches = match &plan.source {
         RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => {
-            prepared.source_commit.as_deref().is_some_and(valid_commit)
-                && (plan.repository_connection_id.is_none() || &prepared.source_commit == reference)
+            prepared.source_commit.as_deref().is_some_and(|commit| {
+                valid_commit(commit)
+                    && reference
+                        .as_deref()
+                        .filter(|reference| valid_commit(reference))
+                        .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
+            })
         }
         RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
             prepared.source_commit.as_ref() == Some(commit)
@@ -345,6 +386,46 @@ mod tests {
             assert!(accepts(&receipt));
         }
     }
+
+    #[test]
+    fn initialize_snapshot_commit_pin_applies_with_and_without_a_connection() {
+        let pinned = "d".repeat(40);
+        let (mut request, mut receipt) =
+            receipt_fixture(RuntimeWorkspaceSource::RepositorySnapshot {
+                url: "https://github.com/example/project".into(),
+                reference: Some(pinned.clone()),
+            });
+        for connection in [None, Some("fixture-connection".into())] {
+            request.request.workspace.repository_connection_id = connection;
+            receipt.receipt.workspace.source_commit = Some("e".repeat(40));
+            assert!(!validates_initialization(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                &receipt
+            ));
+            receipt.receipt.workspace.source_commit = Some(pinned.clone());
+            assert!(validates_initialization(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                &receipt
+            ));
+        }
+        request.request.workspace.source = RuntimeWorkspaceSource::RepositorySnapshot {
+            url: "https://github.com/example/project".into(),
+            reference: Some("refs/heads/develop".into()),
+        };
+        assert!(validates_initialization(
+            "wks_test",
+            "project",
+            "/home/cma/project",
+            &request,
+            &receipt
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +472,18 @@ mod reply_loss_fixture {
             assert_eq!(handle, &self.inspection.observation.handle);
             let mut requests = self.requests.lock().unwrap();
             requests.push(request.clone());
+            let plan = &request.request.workspace;
+            if plan.name == "discarded" {
+                return Err(AdapterError::InitializeWorkspaceDiscarded(
+                    layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence {
+                        rt_op_id: request.request.rt_op_id.clone(),
+                        workspace_id: plan.workspace_id.clone(),
+                        name: plan.name.clone(),
+                        authority_fence: request.authority_fence,
+                        reason: "fixture lost the staged checkout".into(),
+                    },
+                ));
+            }
             if requests.len() == 1 {
                 return Err(AdapterError::Unavailable(
                     "fixture lost the committed reply".into(),

@@ -31,7 +31,7 @@ enum AdmissionReceipt {
     Created {
         workspace: Workspace,
         lease: ActiveOpLease,
-        event: SandboxEvent,
+        event: Box<SandboxEvent>,
         revival_event: Option<Box<SandboxEvent>>,
     },
     Existing(Workspace),
@@ -305,7 +305,7 @@ async fn apply_admission(
     Ok(AdmissionReceipt::Created {
         workspace: candidate.clone(),
         lease,
-        event,
+        event: Box::new(event),
         revival_event,
     })
 }

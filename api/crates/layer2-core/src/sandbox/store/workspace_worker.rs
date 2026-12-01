@@ -29,7 +29,7 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     }
 
     /// Convert an in-flight removal when the persisted parent proves it is offline.
-    async fn settle_paused_workspace_work(
+    async fn settle_offline_workspace_work(
         &self,
         _workspace: &Workspace,
         _at: String,
@@ -37,14 +37,26 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         Ok(false)
     }
 
-    /// Fence normal completion after the original initialization budget expires.
-    async fn fence_expired_workspace_initialization(
+    /// Fence normal completion after the original operation budget expires.
+    async fn fence_expired_workspace_effect(
         &self,
         _claimed: &Workspace,
         _lease: &ActiveOpLease,
     ) -> Result<(), SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
-            "fenced Workspace initialization rollback is unavailable",
+            "fenced Workspace rollback is unavailable",
+        ))
+    }
+
+    /// Bind the first effect to one parent incarnation across worker takeovers.
+    async fn pin_workspace_effect_target(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+        _parent: &Sandbox,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace effect target custody is unavailable",
         ))
     }
 
@@ -59,6 +71,19 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     ) -> Result<Workspace, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
             "fenced Workspace initialization publication is unavailable",
+        ))
+    }
+
+    /// Publish failed initialization after the admitted effect has been cleared.
+    async fn publish_workspace_initialization_discard(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace discard publication is unavailable",
         ))
     }
 

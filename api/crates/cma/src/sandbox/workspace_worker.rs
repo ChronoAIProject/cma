@@ -7,10 +7,9 @@ mod authority;
 mod config;
 mod execute;
 
-use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, WorkspaceLifecycleStore};
+use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceLifecycleStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkStep,
 };
 use layer2_core::{rfc3339_at, WorkspaceId};
 use layer3_adapter::{
@@ -212,99 +211,5 @@ impl WorkspaceWorker {
         );
         let attached = attached.map_err(failure)?;
         Ok((sandbox, attached))
-    }
-
-    async fn mark_ready(
-        &self,
-        mut workspace: Workspace,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let expected = workspace.revision;
-        let fence = claimed_fence(&workspace, &self.config.holder)?;
-        let stamp = rfc3339_at(now);
-        workspace
-            .work
-            .advance(
-                &self.config.holder,
-                fence,
-                WorkspaceWorkStep::None,
-                stamp.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let commit = workspace
-            .resolved_commit
-            .clone()
-            .ok_or_else(|| SandboxStoreError::Corrupt("workspace commit is missing".into()))?;
-        workspace
-            .transition(WorkspaceStatus::Ready, stamp.clone(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let id = workspace.id.clone();
-        let result = self
-            .commit(
-                expected,
-                workspace,
-                stamp,
-                SandboxEventKind::WorkspaceReady {
-                    workspace_id: id.clone(),
-                    resolved_commit: commit,
-                },
-            )
-            .await;
-        tracing::debug!(
-            workspace_id = %id,
-            claim_fence = fence,
-            store_result = authority::workspace_store_result(result.as_ref().err()),
-            "Workspace Ready publication ended"
-        );
-        result
-    }
-
-    async fn mark_removed(
-        &self,
-        mut workspace: Workspace,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let expected = workspace.revision;
-        let fence = claimed_fence(&workspace, &self.config.holder)?;
-        let stamp = rfc3339_at(now);
-        workspace
-            .work
-            .advance(
-                &self.config.holder,
-                fence,
-                WorkspaceWorkStep::None,
-                stamp.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        workspace
-            .transition(WorkspaceStatus::Removed, stamp.clone(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let id = workspace.id.clone();
-        self.commit(
-            expected,
-            workspace,
-            stamp,
-            SandboxEventKind::WorkspaceRemoved { workspace_id: id },
-        )
-        .await
-    }
-
-    async fn commit(
-        &self,
-        expected_revision: u64,
-        workspace: Workspace,
-        event_at: String,
-        event: SandboxEventKind,
-    ) -> Result<(), SandboxStoreError> {
-        self.dependencies
-            .store
-            .commit(SandboxTransaction::SaveWorkspaceAndAppend {
-                repository_runtime: None,
-                expected_revision,
-                workspace: Box::new(workspace),
-                event_at,
-                event,
-            })
-            .await
     }
 }

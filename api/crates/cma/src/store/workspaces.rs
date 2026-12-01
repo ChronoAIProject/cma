@@ -20,6 +20,22 @@ use super::sandbox_mongo::{
 #[cfg(test)]
 mod mongo_integration_tests;
 
+pub(super) const WORKSPACE_INITIALIZATION_DISCARDED: &str = "workspace_initialize_discarded";
+
+// The existing unique index and capacity query both use the top-level
+// removed_at projection. Keep the Failed record and its lifecycle history.
+fn reservation_release(workspace: &Workspace) -> Bson {
+    let release = workspace.removed_at.as_ref().or_else(|| {
+        (workspace.status == WorkspaceStatus::Failed
+            && workspace
+                .failed
+                .as_ref()
+                .is_some_and(|failure| failure.class == WORKSPACE_INITIALIZATION_DISCARDED))
+        .then_some(&workspace.work.ready_at)
+    });
+    nullable(release)
+}
+
 pub(super) fn workspace_indexes() -> Vec<IndexModel> {
     vec![
         IndexModel::builder()
@@ -118,7 +134,7 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
         "origin_launch_id": origin_launch_id,
         "origin_operation_id": operation_origin(&workspace.origin),
         "status": record_bson(&workspace.status).map_err(SandboxStoreError::Corrupt)?,
-        "removed_at": nullable(workspace.removed_at.as_ref()),
+        "removed_at": reservation_release(workspace),
         "work_pending": workspace.work.step.is_pending(),
         "work_ready_at": &workspace.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
@@ -163,7 +179,7 @@ pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxSt
         || document.get("origin_operation_id").unwrap_or(&Bson::Null)
             != &operation_origin(&workspace.origin)
         || document.get("status") != Some(&status)
-        || document.get("removed_at") != Some(&nullable(workspace.removed_at.as_ref()))
+        || document.get("removed_at") != Some(&reservation_release(&workspace))
         || document.get_bool("work_pending").ok() != Some(workspace.work.step.is_pending())
         || !string_field_matches(document, "work_ready_at", &workspace.work.ready_at)
         || document.get("work_lease_expires_at")

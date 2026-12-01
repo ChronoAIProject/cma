@@ -93,22 +93,31 @@ pub(in crate::store) async fn admitted_candidate(
 ) -> Result<Option<ScopedCandidate<Workspace>>, SandboxStoreError> {
     let row = store
         .workspaces
-        .find_one(doc! {
-            "_id": id.as_str(),
-            "op_lease": {"$type": "object"},
-        })
+        .find_one(doc! {"_id": id.as_str()})
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     Ok(row
         .as_ref()
-        .map(read_workspace)
+        .map(|row| read_workspace(row).map(|workspace| (row, workspace)))
         .transpose()?
-        .map(|workspace| ScopedCandidate {
+        .filter(|(row, workspace)| {
+            row.get_document("op_lease").is_ok()
+                || (legacy_initialize_candidate(workspace) && workspace.work.next_fence == 1)
+        })
+        .map(|(_, workspace)| ScopedCandidate {
             shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
             sandbox_id: workspace.sandbox_id.clone(),
             id: workspace,
             placement_revision: 0,
         }))
+}
+
+pub(in crate::store) fn legacy_initialize_candidate(workspace: &Workspace) -> bool {
+    workspace.status == WorkspaceStatus::Preparing
+        && workspace.work.step == WorkspaceWorkStep::Prepare
+        && workspace.work.attempts == 0
+        && workspace.work.prepare_recovery.is_none()
+        && workspace.resolved_commit.is_none()
 }
 
 pub(in crate::store) async fn operation(
@@ -182,6 +191,124 @@ pub(in crate::store) async fn renew_workspace_operation(
     Ok(result.matched_count == 1)
 }
 
+pub(in crate::store) async fn pin_effect_target(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+) -> Result<(), SandboxStoreError> {
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::store::WorkAuthority;
+
+    WorkAuthority::current()?;
+    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let (status, kind) = match (claimed.status, lease.op_kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
+            ("preparing", "create_workspace")
+        }
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
+            ("removing", "remove_workspace")
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    let runtime = parent
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = runtime
+        .provision_generation
+        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let boot = runtime
+        .boot_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let retained_home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::SandboxNotReady)?
+        .identity()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let target = doc! {
+        "operation": &lease.op_id,
+        "runtime": &runtime.runtime_id,
+        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": boot,
+        "home": retained_home,
+    };
+    let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
+    let phase = mongodb::bson::serialize_to_bson(&lease.phase)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let parent_filter = crate::store::work_publication::parent(
+        doc! {
+            "_id": parent.id.as_str(),
+            "owner": parent.owner.as_str(),
+            "status": "active",
+            "revision": signed(parent.revision, "Workspace effect parent revision").map_err(SandboxStoreError::Corrupt)?,
+        },
+        parent.id.as_str(),
+    )?;
+    let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+    {
+        doc! {"$or": [
+            {"workspace_effect_target": {"$exists": false}},
+            {"workspace_effect_target": &target},
+        ]}
+    } else {
+        doc! {"workspace_effect_target": &target}
+    };
+    let filter = doc! {"$and": [custody, target_condition, {
+        "_id": claimed.id.as_str(),
+        "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
+        "status": status,
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_kind": kind,
+        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?,
+        "op_lease.phase": phase,
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+    }]};
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut tx = store.client.start_session().await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(unavailable)?;
+    let locked = store
+        .sandboxes
+        .update_one(
+            parent_filter,
+            doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+        )
+        .session(&mut tx)
+        .await
+        .map_err(unavailable)?;
+    if locked.matched_count != 1 {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    }
+    let changed = store
+        .workspaces
+        .update_one(filter, doc! {"$set": {"workspace_effect_target": target}})
+        .session(&mut tx)
+        .await
+        .map_err(unavailable)?;
+    if changed.matched_count != 1 {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    }
+    match commit_transaction(&mut tx).await {
+        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Retry(error)
+        | CommitOutcome::Unknown(error)
+        | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}
+
 async fn start_paused_settlement(
     session: &mut mongodb::ClientSession,
 ) -> Result<(), mongodb::error::Error> {
@@ -199,7 +326,7 @@ async fn start_paused_settlement(
 pub(in crate::store) async fn settle_paused_workspace_removal(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
-    mut workspace: Workspace,
+    workspace: Workspace,
     lease: &ActiveOpLease,
     parent: &TombstoneParent<'_>,
     children: &RemovalChildren,
@@ -223,6 +350,21 @@ pub(in crate::store) async fn settle_paused_workspace_removal(
     }
     let paths = crate::store::workspace_removal::removal_tombstones(&workspace, children)?;
     store.append_dir_tombstones(tx, parent, &paths).await?;
+    settle_workspace_removal(store, tx, workspace, lease, at).await
+}
+
+pub(in crate::store) async fn settle_workspace_removal(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    mut workspace: Workspace,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<Workspace, ApplyError> {
+    if workspace.status != WorkspaceStatus::Removing
+        || lease.op_kind != MajorOpKind::RemoveWorkspace
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     workspace
         .work
         .schedule(WorkspaceWorkStep::None, at.to_owned());

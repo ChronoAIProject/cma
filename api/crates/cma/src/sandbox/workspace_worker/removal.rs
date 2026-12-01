@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{PageRequest, SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use layer3_adapter::wire::v4::{
@@ -166,7 +166,10 @@ impl WorkspaceWorker {
             .get_sandbox(&workspace.sandbox_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        if self.settle_paused_removal(&parent, &workspace, now).await? {
+        if self
+            .settle_offline_removal(&parent, &workspace, now)
+            .await?
+        {
             return Ok(());
         }
         if let Some(failure) = removal_parent_blocker(&parent, &workspace) {
@@ -175,22 +178,7 @@ impl WorkspaceWorker {
         if parent.retirement_archive_pending() {
             return Err(SandboxStoreError::Conflict);
         }
-        if parent.owner == workspace.owner
-            && parent.status == SandboxStatus::Retired
-            && parent.retired_at.is_some()
-            && parent.runtime.is_none()
-            && parent.lifecycle.checkpoint_capture.is_none()
-            && parent.lifecycle.operation.is_none()
-            && parent.lifecycle.runtime_provision.is_none()
-            && parent.validate().is_ok()
-        {
-            let child_agents = self.removal_children(&workspace).await?;
-            if child_agents
-                .iter()
-                .all(|child| child.status == layer2_core::sandbox::AgentStatus::Deleted)
-            {
-                return self.mark_removed(workspace, now).await;
-            }
+        if parent.status == SandboxStatus::Retired {
             return Err(SandboxStoreError::Conflict);
         }
         let (lease, originating_fence) = self
@@ -210,8 +198,30 @@ impl WorkspaceWorker {
             Err(error) => return self.handle_failure(workspace, error, now).await,
         };
         let request = removal_request(&workspace, &observed, &lease, originating_fence, &children)?;
+        self.dependencies
+            .store
+            .pin_workspace_effect_target(&workspace, &lease, &observed)
+            .await?;
         WorkAuthority::current()?;
-        let budget = super::support::workspace_effect_budget(&lease)?;
+        let budget = if lease.phase == OpExecPhase::FencingRollback {
+            // The saved target and original operation key still bind the
+            // supervisor's process and directory finality checks.
+            Duration::from_secs(5)
+        } else if let Ok(budget) = super::support::workspace_effect_budget(&lease) {
+            budget
+        } else {
+            self.dependencies
+                .store
+                .fence_expired_workspace_effect(&workspace, &lease)
+                .await?;
+            return self
+                .handle_failure(
+                    workspace,
+                    WorkerFailure::retryable("Workspace removal requires finality confirmation"),
+                    now,
+                )
+                .await;
+        };
         let reply = tokio::time::timeout(
             budget,
             self.dependencies
@@ -235,7 +245,10 @@ impl WorkspaceWorker {
                     .get_sandbox(&workspace.sandbox_id)
                     .await?;
                 if let Some(parent) = parent {
-                    if self.settle_paused_removal(&parent, &workspace, now).await? {
+                    if self
+                        .settle_offline_removal(&parent, &workspace, now)
+                        .await?
+                    {
                         return Ok(());
                     }
                 }
@@ -262,18 +275,22 @@ impl WorkspaceWorker {
         Ok(())
     }
 
-    async fn settle_paused_removal(
+    async fn settle_offline_removal(
         &self,
         parent: &Sandbox,
         workspace: &Workspace,
         now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        if parent.status != SandboxStatus::Paused || parent.owner != workspace.owner {
+        if !matches!(
+            parent.status,
+            SandboxStatus::Paused | SandboxStatus::Retired
+        ) || parent.owner != workspace.owner
+        {
             return Ok(false);
         }
         self.dependencies
             .store
-            .settle_paused_workspace_work(workspace, rfc3339_at(now))
+            .settle_offline_workspace_work(workspace, rfc3339_at(now))
             .await
     }
 

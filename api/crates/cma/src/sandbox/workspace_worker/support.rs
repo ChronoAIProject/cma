@@ -184,6 +184,9 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
         | AdapterError::Unavailable(_) => {
             WorkerFailure::retryable("workspace runtime is temporarily unavailable")
         }
+        AdapterError::InitializeWorkspaceDiscarded(_) => {
+            WorkerFailure::retryable("Workspace cleanup proof was not matched")
+        }
         AdapterError::RuntimeLedgerHold(_) => {
             WorkerFailure::retryable("runtime mutation ledger capacity requires recovery")
         }
