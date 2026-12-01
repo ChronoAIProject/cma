@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentPreparationStage;
 
 #[test]
 fn agent_log_terminal_capacity_requires_a_terminal_publication() {
@@ -37,8 +38,8 @@ fn agent_log_terminal_capacity_requires_a_terminal_publication() {
     let failed = publication(
         failed,
         MINUTE,
-        vec![AgentLogKind::WorkStepFailed {
-            step: starting.work.step,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::AddWorktree,
             failure: failure.clone(),
         }],
         Some(SandboxEventKind::AgentStatusChanged {
