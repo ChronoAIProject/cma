@@ -158,6 +158,7 @@ async fn slow_conversation_preparation_acknowledges_before_first_provider_post()
         let mut memory = http.memory.lock().unwrap();
         memory.config.conversation_delay = Duration::from_secs(3);
         memory.config.replay_frames = Some(frames());
+        memory.config.mirror_replay_metadata = true;
     }
     let providers = http.client(true, Duration::from_secs(10));
     let builder = Arc::new(ProductionFrozenTurnBuilder::new(
@@ -204,7 +205,9 @@ async fn slow_conversation_preparation_acknowledges_before_first_provider_post()
             }))
             .unwrap();
 
-        let answer = command(&mut sends).await;
+        let answer = tokio::time::timeout(Duration::from_secs(6), command(&mut sends))
+            .await
+            .expect("the prepared message receives its final answer");
         assert_eq!(answer.source, ReplySource::Stream);
         assert_eq!(
             answer.event,
