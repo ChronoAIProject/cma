@@ -1,5 +1,5 @@
-//! Per-Pod assignment delivered over Kubernetes exec after a native pool claim.
-use std::collections::BTreeMap;
+//! Runtime lifecycle receipts and the independent native pool assignment protocol.
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::{AdapterError, Result};
 
 pub use crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION;
+pub use crate::wire::v4::{
+    AgentFault, AgentReopenOutcome, BootstrapRuntimeReceipt, BootstrapRuntimeRequest,
+    BootstrapRuntimeResponse, PublishedWorkspace, Reopened, RestoreAndReopenBatchReceipt,
+    RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
+};
 pub const RUNTIME_BOOTSTRAP_LABEL: &str = "dev.chrono.cma.runtime-bootstrap";
 pub const RUNTIME_HOME_LAYOUT_LABEL: &str = "dev.chrono.cma.home-layout";
 pub const NATIVE_ASSIGNMENT_DEADLINE: Duration = Duration::from_secs(30);
@@ -17,7 +22,73 @@ pub use staging_startup::StagingStartupFailure;
 pub const MAX_RUNTIME_BOOTSTRAP_BYTES: usize = 64 * 1024;
 pub const RUNTIME_BOOTSTRAP_SOCKET: &str = "/var/lib/cma-runtime/assignment.sock";
 
-/// Pool templates require explicit image support in addition to contract 3.
+/// Admit readiness for the exact lifecycle request, after reply authentication.
+pub fn validate_bootstrap_receipt(
+    request: &BootstrapRuntimeRequest,
+    response: &BootstrapRuntimeResponse,
+) -> Result<()> {
+    let plan = &request.request;
+    let receipt = &response.receipt;
+    let workspace = &receipt.default_workspace;
+    if response.authority_fence != request.authority_fence
+        || receipt.rt_op_id != plan.rt_op_id
+        || workspace.workspace_id != plan.default_workspace.workspace_id
+        || workspace.name != plan.default_workspace.name
+        || workspace.path.is_empty()
+        || workspace.resolved_commit.is_empty()
+        || receipt.install_commands.len() != plan.install.commands.len()
+        || receipt
+            .install_commands
+            .iter()
+            .enumerate()
+            .any(|(index, command)| {
+                usize::try_from(command.index) != Ok(index)
+                    || command.exit_code != 0
+                    || !crate::provider_finality::digest(&command.stdout_sha256)
+                    || !crate::provider_finality::digest(&command.stderr_sha256)
+            })
+    {
+        return Err(AdapterError::Rejected(
+            "runtime bootstrap receipt does not match the admitted operation".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Admit exactly one ordered receipt for each retained slot and conversation.
+pub fn validate_reopen_batch_receipt(
+    request: &RestoreAndReopenBatchRequest,
+    response: &RestoreAndReopenBatchResponse,
+) -> Result<()> {
+    let receipt = &response.receipt;
+    let mut slots = HashSet::new();
+    if response.authority_fence != request.authority_fence
+        || receipt.rt_op_id != request.request.rt_op_id
+        || receipt.agents.len() != request.request.agents.len()
+        || request
+            .request
+            .agents
+            .iter()
+            .zip(&receipt.agents)
+            .any(|(agent, outcome)| {
+                !slots.insert(&agent.agent_id)
+                    || match outcome {
+                        AgentReopenOutcome::Reopened(reopened) => {
+                            reopened.agent_id != agent.agent_id
+                                || reopened.conversation_id != agent.conversation_id
+                        }
+                        AgentReopenOutcome::AgentFault(fault) => fault.agent_id != agent.agent_id,
+                    }
+            })
+    {
+        return Err(AdapterError::Rejected(
+            "runtime reopen receipt does not match the admitted batch".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pool templates require explicit assignment support in addition to the runtime contract.
 pub fn admit_pool_image(image: &crate::RuntimeImage) -> Result<()> {
     crate::RuntimeContract::admit(&image.uri, &image.labels)?;
     if image
