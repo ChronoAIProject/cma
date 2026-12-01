@@ -17,7 +17,7 @@ mod terminal_tests;
 mod terminal_transaction_tests;
 
 struct ScopedControl {
-    authority: Authority,
+    authority: Arc<Authority>,
     candidate: ScopedCandidate<AgentId>,
 }
 

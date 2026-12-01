@@ -38,6 +38,16 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         assert_eq!(lease.op_id, original_operation);
         assert_eq!(lease.originating_fence(), original_fence);
         if attempt == 0 {
+            assert_eq!(
+                store
+                    .append_agent_log(
+                        &ready.id,
+                        layer2_core::now_rfc3339(),
+                        AgentLogKind::ConversationGap { frames: 1 },
+                    )
+                    .await,
+                Err(SandboxStoreError::AgentLogCapacityExceeded)
+            );
             let mut wrong_tail = tail.clone();
             wrong_tail.seq -= 1;
             assert_eq!(
@@ -83,6 +93,33 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         assert_eq!(saved.operation_lease(), Some(lease));
         assert!(saved.work.ready_at > saved.updated_at);
         if attempt == 1 {
+            let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+            let row = reopened
+                .agents
+                .find_one(doc! {"_id": ready.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            let retry = row.get_document("agent_control_retry").unwrap();
+            assert_eq!(retry.get_str("operation_id").unwrap(), original_operation);
+            assert_eq!(
+                retry.get_i64("originating_fence").unwrap(),
+                i64::try_from(original_fence).unwrap()
+            );
+            assert_eq!(
+                retry.get_i64("write_fence").unwrap(),
+                i64::try_from(lease.op_fence).unwrap()
+            );
+            assert_eq!(
+                retry.get_i64("revision").unwrap(),
+                i64::try_from(saved.revision).unwrap()
+            );
+            assert_eq!(
+                retry.get_i64("tail_seq").unwrap(),
+                i64::try_from(original_head).unwrap()
+            );
+            let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+            assert_eq!(retry.get("tail_digest"), Some(&Bson::Binary(digest)));
             assert_eq!(
                 control
                     .authority
