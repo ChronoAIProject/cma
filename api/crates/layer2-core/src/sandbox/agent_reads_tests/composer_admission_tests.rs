@@ -45,9 +45,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: at,
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: Vec::new(),
         })
         .await
         .unwrap();
