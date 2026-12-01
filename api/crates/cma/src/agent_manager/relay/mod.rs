@@ -20,7 +20,7 @@ pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
 mod poke;
-pub(crate) use poke::{WakeAfterCommit, WorkKind};
+pub(crate) use poke::WakeAfterCommit;
 pub(crate) mod public_access;
 pub(crate) use public_access::PublicAccess;
 mod queued_cancellation;
@@ -50,6 +50,14 @@ pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
 pub(super) const MAX_STREAMS: usize = 384;
 pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub(crate) enum WorkKind {
+    Sandbox = 0,
+    Workspace = 1,
+    Agent = 2,
+    Outbox = 3,
+}
 
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,
