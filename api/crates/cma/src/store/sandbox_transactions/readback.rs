@@ -69,7 +69,7 @@ pub(super) async fn qualify_launch_workspace(
     current: &Sandbox,
     next: &Sandbox,
     fields: &mut Document,
-) -> Result<(), ApplyError> {
+) -> Result<Document, ApplyError> {
     let predecessor = current.operation_lease();
     let successor = next.operation_lease().ok_or_else(workspace_conflict)?;
     // B2's initial cold admission owns the default ID throughout Launch repair.
@@ -181,12 +181,18 @@ pub(super) async fn qualify_launch_workspace(
     {
         return Err(workspace_conflict());
     }
-    fields.extend(doc! {
+    let receipt = doc! {
         LAUNCH_WORKSPACE_PIN: bson::serialize_to_document(&pin).map_err(workspace_corrupt)?,
         LAUNCH_WORKSPACE_LINEAGE: bson::serialize_to_document(&lineage).map_err(workspace_corrupt)?,
         LAUNCH_ADDITIONAL_WORKSPACES: bson::serialize_to_bson(&reservations).map_err(workspace_corrupt)?,
-    });
-    Ok(())
+        "op_lease": fields.get("op_lease").cloned().ok_or_else(workspace_conflict)?,
+        "owner_epoch": fields.get("owner_epoch").cloned().ok_or_else(workspace_conflict)?,
+        "runtime_generation": fields.get("runtime_generation").cloned().ok_or_else(workspace_conflict)?,
+        "op_quiescence_target": fields.get("op_quiescence_target").cloned().ok_or_else(workspace_conflict)?,
+        "op_attempt": fields.get("op_attempt").cloned().ok_or_else(workspace_conflict)?,
+    };
+    fields.extend(receipt.clone());
+    Ok(receipt)
 }
 
 pub(super) fn launch_repair_target(
@@ -412,11 +418,13 @@ pub(super) async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival),
+            Receipt::SaveSandbox(event, revival, repair),
         ) => {
+            let mut predicate = repair.clone().unwrap_or_default();
+            predicate.insert("_id", sandbox.id.as_str());
             let stored = store
                 .sandboxes
-                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .find_one(predicate)
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut session)
                 .await
