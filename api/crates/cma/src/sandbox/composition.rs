@@ -11,8 +11,12 @@ use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
-    agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
+    agent_worker::{
+        support::effects::ScopedAgentOperations, AgentWorker, AgentWorkerConfig,
+        AgentWorkerDependencies,
+    },
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
+    deferred_agent_operations::DeferredAgentOperations,
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
@@ -309,6 +313,7 @@ impl SandboxLifecycleComposition {
         }
         agent_config.capture_delivery = capture_delivery;
         agent_config.native_retirement_finality_enabled = config.native_retirement_finality_enabled;
+        let scoped_agent_startup = agent_config.ownership.is_some();
         let agent_worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: dependencies.store.clone(),
@@ -320,6 +325,23 @@ impl SandboxLifecycleComposition {
             },
             agent_config,
         );
+        if scoped_agent_startup {
+            let startup_writes = dependencies
+                .store
+                .scoped_agent_startup_writes()
+                .ok_or("Scoped Agent startup requires the Mongo ownership store")?;
+            let deferred = Arc::new(DeferredAgentOperations);
+            agent_worker
+                .install_scoped_operations(
+                    ScopedAgentOperations {
+                        controls: deferred.clone(),
+                        connections: deferred,
+                    },
+                    startup_writes,
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
         let mut retirement_finalizer =
             super::native_retirement_finalizer::NativeRetirementFinalizer::new(
