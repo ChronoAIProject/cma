@@ -6,6 +6,7 @@ use crate::profiles::{
     InMemoryProfileStore, ProfileVisibility, SandboxProfile, SandboxProfileStore,
     WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
+use crate::sandbox::lifecycle_test_support::retained_launch_home;
 use crate::sandbox::store::{InactivityPauseCause, SandboxSessionStore};
 use crate::sandbox::{
     Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
@@ -57,8 +58,19 @@ fn preparing_workspace(sandbox: &Sandbox, fetched_repository: bool) -> Workspace
     }
 }
 
+fn retained_sandbox(id: &str, owner: &str) -> Sandbox {
+    let mut value = stored_sandbox(id, owner);
+    let runtime = value.runtime.as_mut().unwrap();
+    runtime.provision_generation = Some(4);
+    runtime.boot_id = Some("a".repeat(32));
+    value.lifecycle.runtime_generation_high_water = 4;
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.validate().unwrap();
+    value
+}
+
 async fn idle_sandbox(store: &InMemorySandboxStore, id: &str) -> Sandbox {
-    let value = stored_sandbox(id, "owner-a");
+    let value = retained_sandbox(id, "owner-a");
     store.create_sandbox(value.clone()).await.unwrap();
     let agent = stored_agent(
         &value,
@@ -82,6 +94,11 @@ async fn assert_platform_pause(store: &InMemorySandboxStore, before: &Sandbox) {
     let paused = store.get_sandbox(&before.id).await.unwrap().unwrap();
     assert_eq!(paused.status, SandboxStatus::Pausing);
     assert_eq!(
+        paused.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::PauseSandbox
+    );
+    assert_eq!(paused.lifecycle.home, before.lifecycle.home);
+    assert_eq!(
         paused.lifecycle.paused_notice.as_deref(),
         Some(PLATFORM_SPEND_PAUSE_NOTICE)
     );
@@ -92,7 +109,7 @@ async fn assert_platform_pause(store: &InMemorySandboxStore, before: &Sandbox) {
 async fn a_platform_stop_pauses_keep_alive_sandboxes_without_changing_the_preference() {
     let profiles = InMemoryProfileStore::default();
     let store = InMemorySandboxStore::with_profiles(profiles.clone());
-    let mut always_on = stored_sandbox("sbx_stop_always_on", "owner-a");
+    let mut always_on = retained_sandbox("sbx_stop_always_on", "owner-a");
     always_on.profile.always_on = Some(true);
     store.create_sandbox(always_on.clone()).await.unwrap();
     let agent = stored_agent(&always_on, "agt_stop_always_on", "conversation-on", 1);
@@ -162,7 +179,7 @@ async fn a_platform_stop_pauses_keep_alive_sandboxes_without_changing_the_prefer
 #[tokio::test]
 async fn a_platform_stop_pauses_agentless_sandboxes_unless_a_workspace_or_session_is_busy() {
     let store = InMemorySandboxStore::default();
-    let agentless = stored_sandbox("sbx_stop_agentless", "owner-a");
+    let agentless = retained_sandbox("sbx_stop_agentless", "owner-a");
     store.create_sandbox(agentless.clone()).await.unwrap();
     let mut inactivity = pause_request(&agentless.id);
     inactivity.auto_pause_enabled = true;
@@ -172,11 +189,11 @@ async fn a_platform_stop_pauses_agentless_sandboxes_unless_a_workspace_or_sessio
     );
     assert_platform_pause(&store, &agentless).await;
 
-    let preparing = stored_sandbox("sbx_stop_preparing", "owner-a");
+    let preparing = retained_sandbox("sbx_stop_preparing", "owner-a");
     store.create_sandbox(preparing.clone()).await.unwrap();
     let pending = preparing_workspace(&preparing, false);
     store.lock().workspaces.insert(pending.id.clone(), pending);
-    let watched = stored_sandbox("sbx_stop_session", "owner-a");
+    let watched = retained_sandbox("sbx_stop_session", "owner-a");
     store.create_sandbox(watched.clone()).await.unwrap();
     store
         .open_sandbox_session(&watched.id, "session-a", "2026-09-05T01:00:00Z")
