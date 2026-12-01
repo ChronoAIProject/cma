@@ -11,7 +11,9 @@ pub(super) async fn confirmed<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
 ) -> bool {
     tokio::time::timeout(Duration::from_secs(2), async {
-        match socket.close(None).await {
+        // The sink closes an active socket or flushes the reply already queued
+        // by a peer close. Sending another Close frame after that is invalid.
+        match SinkExt::close(socket).await {
             Ok(()) => {}
             Err(Error::ConnectionClosed | Error::AlreadyClosed) => return true,
             Err(_) => return false,

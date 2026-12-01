@@ -12,6 +12,7 @@ async fn acquire(f: &Fixture, status: StatusAttempt) -> Result<Arc<DurableJourna
         f.api.clone(),
         Arc::new(crate::turns::observer::NoopObserver),
         status.clone(),
+        None,
     )
     .await
     .inspect_err(|error| status.finish((*error).into(), false, Duration::from_secs(30)))

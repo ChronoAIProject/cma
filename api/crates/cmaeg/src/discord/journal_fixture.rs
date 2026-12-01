@@ -44,6 +44,8 @@ pub struct Memory {
     pub reaction_users: Mutex<BTreeMap<String, Value>>,
     pub user_rate_limited: AtomicBool,
     pub user_calls: AtomicUsize,
+    pub application: Mutex<Value>,
+    pub application_calls: AtomicUsize,
     pub gateway: Mutex<Value>,
     pub discord_channels: Mutex<BTreeMap<String, Value>>,
     pub channel_calls: Mutex<Vec<String>>,
@@ -96,6 +98,8 @@ impl Fixture {
             reaction_users: Mutex::default(),
             user_rate_limited: AtomicBool::new(false),
             user_calls: AtomicUsize::new(0),
+            application: Mutex::new(json!({"flags": 0})),
+            application_calls: AtomicUsize::new(0),
             gateway: Mutex::new(
                 json!({"url":"wss://gateway.discord.gg/","shards":1,"session_start_limit":{"total":10,"remaining":10,"reset_after":86_400_000,"max_concurrency":1}}),
             ),
@@ -120,6 +124,7 @@ impl Fixture {
             )
             .route("/api/v1/gateway/interaction-records", get(list))
             .route("/api/v10/users/@me", get(user))
+            .route("/api/v10/applications/@me", get(application))
             .route("/api/v10/users/{id}", get(reaction_user))
             .route("/api/v10/gateway/bot", get(gateway))
             .route("/api/v10/channels/{id}", get(discord_channel))
@@ -202,6 +207,13 @@ async fn user(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response 
 }
 async fn gateway(State(state): State<Arc<Memory>>) -> Response {
     Json(state.gateway.lock().unwrap().clone()).into_response()
+}
+async fn application(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response {
+    state.application_calls.fetch_add(1, Ordering::SeqCst);
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(&format!("Bot {TOKEN}")) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.application.lock().unwrap().clone()).into_response()
 }
 async fn discord_channel(
     State(state): State<Arc<Memory>>,

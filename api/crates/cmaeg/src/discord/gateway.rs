@@ -36,6 +36,8 @@ pub struct GatewayClient {
     bot_id: String,
     intents: u64,
     status: StatusAttempt,
+    #[cfg(test)]
+    fixture_gateway: Option<url::Url>,
 }
 impl GatewayClient {
     pub fn new(token: Secret, bot_id: String, intents: u64) -> Result<Self, GatewayError> {
@@ -59,11 +61,18 @@ impl GatewayClient {
             bot_id,
             intents,
             status: Default::default(),
+            #[cfg(test)]
+            fixture_gateway: None,
         })
     }
 
     pub(crate) fn with_status(mut self, status: StatusAttempt) -> Self {
         self.status = status;
+        self
+    }
+    #[cfg(test)]
+    pub(super) fn with_fixture_gateway(mut self, url: Option<url::Url>) -> Self {
+        self.fixture_gateway = url;
         self
     }
 
@@ -83,6 +92,8 @@ impl GatewayClient {
                     state.resume_url.as_str()
                 }),
         )?;
+        #[cfg(test)]
+        let url = self.fixture_gateway.clone().unwrap_or(url);
         self.status.step(Stage::Authorize);
         timeout(
             Duration::from_secs(12),

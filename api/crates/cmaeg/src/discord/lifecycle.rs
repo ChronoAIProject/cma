@@ -57,6 +57,7 @@ impl SourcePort for Production {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        recovery_revision: Option<&'a str>,
         stop: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -71,6 +72,7 @@ impl SourcePort for Production {
                         self.activity.clone(),
                         status.clone(),
                         membership,
+                        recovery_revision,
                     )
                     .await
                 }
@@ -82,6 +84,7 @@ impl SourcePort for Production {
                         self.api.clone(),
                         self.activity.clone(),
                         status.clone(),
+                        recovery_revision,
                     )
                     .await
                 }
@@ -428,3 +431,7 @@ mod tests {
 #[cfg(test)]
 #[path = "source_resolution_fixture_tests.rs"]
 mod resolution_fixture_tests;
+
+#[cfg(test)]
+#[path = "source_intent_recovery_tests.rs"]
+mod intent_recovery_tests;

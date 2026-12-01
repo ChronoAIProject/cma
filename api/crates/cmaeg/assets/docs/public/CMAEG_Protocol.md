@@ -5174,6 +5174,16 @@ The bot must match the configured ID and `bot=true`; responses, redirects and
 Gateway origins are bounded and validated. Only single-shard bots are supported.
 These reads do not publish a message, register a webhook or create a resource.
 
+After Gateway close 4014 (`disallowed_intents`), the worker checks Discord
+`GET /applications/@me` for the same source revision using its sealed bot
+credential. The source stays disconnected while Message Content access is
+absent or unconfirmed. The worker backs off from ten seconds to five minutes
+between checks and honors longer Discord cooldowns. Once Discord reports full
+or limited Message Content access, the worker can acquire a fresh lease and
+reserve a new Identify for the existing source. Channel eligibility, bot
+identity and session-start limits still apply. The serving instance reports
+the retry through the existing connection status.
+
 The concrete native journal uses encrypted CAS records, with a global per-bot
 source binding, owner, monotonically increasing worker fence and thirty-second
 lease. A connection renews its lease every ten seconds without blocking socket
