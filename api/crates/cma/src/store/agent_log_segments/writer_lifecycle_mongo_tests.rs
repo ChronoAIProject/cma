@@ -1,4 +1,4 @@
-//! Offline snapshot plans commit or abort with their exact parent event.
+//! Offline snapshot plans commit without adding public Sandbox events.
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
@@ -6,7 +6,8 @@ use layer2_core::sandbox::{
         SandboxEventStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
         SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, WorkspaceStore,
     },
-    Sandbox, SandboxBackgroundCheckpointPlan, SandboxEventKind, SandboxWorkState, SandboxWorkStep,
+    Sandbox, SandboxBackgroundCheckpointPlan, SandboxEvent, SandboxEventKind, SandboxStatus,
+    SandboxWorkState, SandboxWorkStep,
 };
 use layer3_adapter::{HomeSnapshotConversationIdentity, HomeSnapshotRequest};
 
@@ -123,9 +124,14 @@ fn begin(f: &Fixture, parent: &Sandbox, at: &str) -> SandboxLifecycleMutation {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: at.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
+    }
+}
+
+fn unrelated_event() -> SandboxEventKind {
+    SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Active,
+        to: SandboxStatus::Pausing,
     }
 }
 
@@ -183,25 +189,23 @@ async fn offline_export_pins_original_home_boot_and_conversation_without_parking
         f.store.get_sandbox(&parent.id).await.unwrap(),
         Some(mutation.sandbox)
     );
-    assert_eq!(
-        f.store
-            .sandbox_events(&parent.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert!(f
+        .store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
     unchanged(&f).await;
     f.destroy().await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn offline_export_aborts_parent_plan_when_companion_event_is_missing() {
+async fn offline_export_aborts_parent_plan_with_an_unrelated_lifecycle_event() {
     let f = fixture(2).await;
     let parent = native_pause_parent(&f).await;
     let mut invalid = begin(&f, &parent, QUIET);
-    invalid.events.clear();
+    invalid.events.push(unrelated_event());
     assert!(f.store.commit_sandbox_lifecycle(invalid).await.is_err());
     assert_eq!(fence(&f).await, None);
     assert_eq!(
@@ -227,7 +231,7 @@ async fn offline_export_aborts_parent_plan_when_companion_event_is_missing() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn offline_export_reconciliation_requires_original_parent_plan_and_event() {
+async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects_foreign_event() {
     use crate::store::lifecycle_transaction::{apply_lifecycle, reconciliation};
     let f = fixture(2).await;
     let parent = native_pause_parent(&f).await;
@@ -270,11 +274,15 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_event()
         .await
         .unwrap());
     let mut foreign = receipt.clone();
-    foreign.events[0].appended_at = NOW.into();
-    assert_eq!(
-        reconciliation::snapshot(&f.store, &foreign, &mut snapshot).await,
-        Err(SandboxStoreError::SequenceConflict)
-    );
+    foreign.events.push(SandboxEvent {
+        sandbox_id: parent.id.clone(),
+        seq: 1,
+        appended_at: QUIET.into(),
+        kind: unrelated_event(),
+    });
+    assert!(!reconciliation::snapshot(&f.store, &foreign, &mut snapshot)
+        .await
+        .unwrap());
     let mut advanced = receipt.sandbox.clone();
     advanced
         .claim_background_checkpoint(
@@ -348,14 +356,12 @@ async fn offline_export_reconciles_uncertain_commit_without_repeating_the_plan()
         f.store.get_sandbox(&parent.id).await.unwrap(),
         Some(request.sandbox)
     );
-    assert_eq!(
-        f.store
-            .sandbox_events(&parent.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert!(f
+        .store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
     unchanged(&f).await;
     f.destroy().await;
 }
