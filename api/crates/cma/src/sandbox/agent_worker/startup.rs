@@ -14,4 +14,3 @@ use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentTarget};
 
 #[path = "startup_attachment.rs"]
 mod attachment;
-pub(super) use attachment::validated_open_request;

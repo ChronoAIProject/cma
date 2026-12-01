@@ -275,6 +275,15 @@ async fn apply_startup(
             _ => StartupOutcome::Superseded,
         });
     }
+    crate::store::agent_log_segments::startup_failure::record_startup_sign_in_complete(
+        store,
+        scope,
+        &hierarchy.sandbox,
+        &current,
+        &next,
+        &claim.lease,
+    )
+    .await?;
     admission::finish_startup(store, claim, worktree, &tree, &next, at, scope).await
 }
 
