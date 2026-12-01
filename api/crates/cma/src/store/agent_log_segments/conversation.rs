@@ -33,6 +33,105 @@ pub(in crate::store) enum PublicationSource {
     TurnPolicy,
 }
 
+pub(in crate::store) struct RetirementPublication<'a> {
+    pub current: &'a Agent,
+    pub next: &'a Agent,
+    pub logs: &'a [AgentLogEntry],
+    pub lease: mongodb::bson::Document,
+}
+
+/// Preempt a segmented child and append its terminal batch inside the
+/// caller's retirement transaction. The returned fence and cursor authorize
+/// downstream settlement in that same scope.
+#[allow(dead_code, reason = "Published before the B5 retirement caller")]
+pub(in crate::store) async fn publish_retirement(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    retirement: RetirementPublication<'_>,
+) -> Result<(u64, u64), crate::store::agent_log_integrity::TransactionLogError> {
+    use crate::store::agent_log_integrity::TransactionLogError;
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, GuardedWriteError, PreemptionOutcome,
+    };
+    use layer2_core::{sandbox::AgentLogKind, DeterministicKeyTree};
+
+    let RetirementPublication {
+        current,
+        next,
+        logs,
+        lease,
+    } = retirement;
+    let terminal = logs
+        .last()
+        .filter(|entry| {
+            entry.agent_id == current.id
+                && entry.seq == next.conversation.last_seq
+                && matches!(entry.kind, AgentLogKind::Deleted)
+        })
+        .ok_or(SandboxStoreError::Conflict)?;
+    if next.status != AgentStatus::Deleted || next.conversation.active_turn.is_some() {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let op_id = lease
+        .get_str("op_id")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::Conflict)?
+        .to_owned();
+    let captured = capture::capture_transaction(store, current, scope).await?;
+    if captured.format() != super::capture::CapturedFormat::Segmented {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let outcome = preempt_with_fence(
+        &store.agents,
+        scope.session(),
+        current.id.as_str(),
+        lease,
+        doc! {},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => TransactionLogError::Driver(error),
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
+    })?;
+    let PreemptionOutcome::Applied { fence } = outcome else {
+        return Err(SandboxStoreError::Conflict.into());
+    };
+    let operation = publication::PublicationIdentity {
+        key: DeterministicKeyTree::new(current.id.as_str(), &op_id, fence)
+            .supervisor_operation_key("agent_retirement_log")
+            .as_str()
+            .to_owned(),
+        fingerprint: publication::request_digest(&(
+            op_id,
+            current.revision,
+            current.conversation.last_seq,
+            logs,
+        ))?,
+        appended_at: terminal.appended_at.clone(),
+    };
+    let fence_value = i64::try_from(fence).map_err(|_| SandboxStoreError::Conflict)?;
+    writer_commit::publish_captured(
+        store,
+        scope,
+        &captured,
+        PublicationInput {
+            operation: &operation,
+            current,
+            next,
+            logs,
+            capacity: AppendCapacity::Delete,
+            result_digest: publication::result_digest(&(next, logs))?,
+        },
+        AggregateUpdate {
+            filter: doc! {"op_lease.op_fence":fence_value},
+            fields: agent_replacement_fields(next)?,
+        },
+    )
+    .await?;
+    Ok((fence, terminal.seq))
+}
+
 pub(in crate::store) async fn apply(
     source: PublicationSource,
     store: &MongoSandboxStore,
