@@ -197,7 +197,8 @@ impl ManagedSandboxCredentials {
             ),
             IssuanceGrant::Admitted { custody, fence } => {
                 let (keys, member, origin) = match fence {
-                    CredentialIssuanceFence::Revive(operation) => (
+                    CredentialIssuanceFence::Create(operation)
+                    | CredentialIssuanceFence::Revive(operation) => (
                         operation.keys(),
                         operation.lease.owner_member.as_str(),
                         operation.lease.originating_fence(),
@@ -482,4 +483,5 @@ impl ManagedSandboxCredentials {
     }
 }
 
+mod create;
 mod observation;

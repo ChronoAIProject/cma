@@ -57,24 +57,46 @@ pub(in crate::store) async fn settled_revive_mint(
     .map_err(|error| invalid(&error))?;
     let Some(row) = database
         .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
-        .find_one(doc! {
-            "_id": &key, "debt_key": &key, "kind": kind.as_str(),
-            "sandbox_id": sandbox, "resource_kind": "sandbox", "resource_id": sandbox,
-            "owner_id": intent.owner.as_str(), "op_fence": fence,
-            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox)),
-            "status": OutboxStatus::Settled.as_str(), "payload": { "targets": [target] },
-            "source_guard": bson::Bson::Null,
-            "guard_resolution": { "$exists": false },
-            "prepared": { "$exists": false },
-            "retirement_successor": { "$exists": false },
-            "claim": { "$exists": false },
-        })
+        .find_one(doc! { "_id": &key })
         .session(session)
         .await
         .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
     else {
         return Ok(false);
     };
+    let identity = [
+        ("_id", key.as_str()),
+        ("debt_key", key.as_str()),
+        ("kind", kind.as_str()),
+        ("sandbox_id", sandbox),
+        ("resource_kind", "sandbox"),
+        ("resource_id", sandbox),
+        ("owner_id", intent.owner.as_str()),
+        ("status", OutboxStatus::Settled.as_str()),
+    ];
+    let integer = |name| match row.get(name) {
+        Some(bson::Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(bson::Bson::Int64(value)) => Some(*value),
+        _ => None,
+    };
+    let payload = doc! { "targets": [target] };
+    let required_absent = [
+        "guard_resolution",
+        "prepared",
+        "retirement_successor",
+        "claim",
+    ];
+    if identity
+        .iter()
+        .any(|(field, expected)| row.get_str(field).ok() != Some(*expected))
+        || integer("op_fence") != Some(fence)
+        || integer("shard_id") != Some(i64::from(layer2_core::sandbox_shard_id(sandbox)))
+        || row.get_document("payload").ok() != Some(&payload)
+        || row.get("source_guard") != Some(&bson::Bson::Null)
+        || required_absent.iter().any(|field| row.contains_key(field))
+    {
+        return Ok(false);
+    }
     let Some(op_id) = row.get_str("op_id").ok().filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
@@ -88,9 +110,9 @@ pub(in crate::store) async fn settled_revive_mint(
                 .is_ok_and(|id| !id.trim().is_empty() && id.len() <= 256)
     });
     Ok(derived.as_str() == intent.operation_id
-        && row.get_i64("attempts").is_ok_and(|attempts| attempts > 0)
-        && row.get_i64("created_at_ms").is_ok_and(|at| at > 0)
-        && row.get_i64("next_attempt_at_ms").is_ok_and(|at| at > 0)
+        && integer("attempts").is_some_and(|attempts| attempts > 0)
+        && integer("created_at_ms").is_some_and(|at| at > 0)
+        && integer("next_attempt_at_ms").is_some_and(|at| at > 0)
         && valid_settlement)
 }
 
