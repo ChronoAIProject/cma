@@ -164,7 +164,7 @@ export function useAgentActions({
               currentContext.current === context
             ) {
               onRefused?.();
-              setActionError(inputRateLimited);
+              setActionError(inputRateLimited(session.journal));
             }
           };
           if (approving) {
