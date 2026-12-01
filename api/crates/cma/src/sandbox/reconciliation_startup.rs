@@ -14,7 +14,7 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
 
 #[path = "reconciliation_startup_batch.rs"]

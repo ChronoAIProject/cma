@@ -445,8 +445,8 @@ pub(super) mod binding_fixture {
         );
         let published = successor.find_one(select).await.unwrap().unwrap();
         assert_eq!(
-            published.get_document("op_lease"),
-            committed.get_document("op_lease")
+            published.get_document("op_lease").unwrap(),
+            committed.get_document("op_lease").unwrap()
         );
         let member = members
             .find_one(doc! { "_id": "fixture-member" })
