@@ -61,6 +61,46 @@ pub(in crate::store) struct ReviveBatchDispatch {
     pub tombstones: Vec<RetainedDirectoryTombstone>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviveCredentialRenewal {
+    generation: u64,
+    scope_sha256: String,
+}
+
+impl ReviveCredentialRenewal {
+    fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
+        let credential = &sandbox.credential;
+        if !credential.source.is_managed() {
+            return Ok(None);
+        }
+        let deadline = u64::try_from(deadline_at_ms.div_euclid(1_000)).map_err(|_| conflict())?;
+        let current_is_usable = credential
+            .current
+            .as_ref()
+            .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at))
+            .is_some_and(|expires_at| expires_at > deadline);
+        if current_is_usable && !sandbox.needs_service_access_credential() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            generation: credential.next_generation().ok_or_else(conflict)?,
+            scope_sha256: Self::scope_fingerprint(sandbox)?,
+        }))
+    }
+
+    fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, ApplyError> {
+        let credential = &sandbox.credential;
+        layer2_core::profiles::content_digest(&(
+            &credential.source,
+            credential.effective_reaches(),
+            credential.selected_connection(),
+            credential.service_access_generation_floor(),
+        ))
+        .map_err(|error| corrupt(error.to_string()))
+    }
+}
+
 pub(crate) struct RetainedReviveInputs {
     pub(crate) lease: ActiveOpLease,
     pub(crate) sandbox: Sandbox,
@@ -508,6 +548,20 @@ impl MongoSandboxStore {
             let lease =
                 bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
+            let credential_renewal: Option<ReviveCredentialRenewal> = row
+                .get("op_revive_credential_renewal")
+                .filter(|value| *value != &Bson::Null)
+                .cloned()
+                .map(bson::deserialize_from_bson)
+                .transpose()
+                .map_err(|error| corrupt(error.to_string()))?;
+            if let Some(renewal) = credential_renewal {
+                if sandbox.credential.next_generation() != Some(renewal.generation)
+                    || renewal.scope_sha256 != ReviveCredentialRenewal::scope_fingerprint(&sandbox)?
+                {
+                    return Err(conflict());
+                }
+            }
             let tombstones = match row.get("op_revive_dispatch") {
                 Some(value) => {
                     bson::deserialize_from_bson::<ReviveBatchDispatch>(value.clone())
@@ -641,6 +695,7 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        fields.insert("op_revive_credential_renewal", Bson::Null);
         next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
@@ -1903,6 +1958,11 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        let renewal = ReviveCredentialRenewal::capture(&next, lease.deadline_at_ms)?;
+        fields.insert(
+            "op_revive_credential_renewal",
+            bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
+        );
         next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;

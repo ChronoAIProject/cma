@@ -385,6 +385,24 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         .unwrap();
     assert_eq!(row.get_str("runtime_image").unwrap(), retained_image);
     assert_eq!(row.get_str("pending_followup_update").unwrap(), target);
+    let authority = paused.credential.current.as_ref().unwrap();
+    let expires_at_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(&authority.expires_at).unwrap()).unwrap()
+            * 1_000;
+    if expires_at_ms <= lease.deadline_at_ms {
+        let renewed = row.get_document("op_revive_credential_renewal").unwrap();
+        assert_eq!(
+            renewed.get_i64("generation").unwrap() as u64,
+            paused.credential.next_generation().unwrap(),
+        );
+        assert_eq!(renewed.get_str("scope_sha256").unwrap().len(), 64);
+    } else {
+        assert_eq!(
+            row.get("op_revive_credential_renewal"),
+            Some(&mongodb::bson::Bson::Null)
+        );
+    }
+    assert_eq!(reviving.credential, paused.credential);
     assert_eq!(
         row.get_i64("runtime_generation").unwrap() as u64,
         paused.lifecycle.runtime_generation_high_water + 1,
