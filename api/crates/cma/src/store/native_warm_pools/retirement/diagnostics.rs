@@ -1,12 +1,12 @@
 //! Bounded, non-PII diagnostic classification for `sandbox_unsettled` deferrals.
 use super::*;
-use layer2_core::sandbox::{SandboxNativePool, SandboxWorkStep};
+use layer2_core::sandbox::SandboxNativePool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct UnsettledSandboxDiagnostics {
     pub(super) sandbox_status: &'static str,
     pub(super) deferral_subreason: &'static str,
-    pub(super) has_work_step: bool,
+    pub(super) runtime_transition_pending: bool,
     pub(super) has_operation: bool,
     pub(super) native_cleaned: bool,
     pub(super) has_cleanup: bool,
@@ -97,7 +97,7 @@ pub(super) fn log_unsettled_deferral(target: &PoolTarget, diag: UnsettledSandbox
         reason = "sandbox_unsettled",
         sandbox_status = diag.sandbox_status,
         deferral_subreason = diag.deferral_subreason,
-        has_work_step = diag.has_work_step,
+        runtime_transition_pending = diag.runtime_transition_pending,
         has_operation = diag.has_operation,
         native_cleaned = diag.native_cleaned,
         has_cleanup = diag.has_cleanup,
@@ -117,7 +117,7 @@ fn classify(
     UnsettledSandboxDiagnostics {
         sandbox_status: sandbox.status.name(),
         deferral_subreason,
-        has_work_step: sandbox.work.step != SandboxWorkStep::None,
+        runtime_transition_pending: eligibility::runtime_transition_pending(sandbox.status),
         has_operation: sandbox.lifecycle.operation.is_some(),
         native_cleaned: native.is_some_and(|n| n.cleaned),
         has_cleanup: native.is_some_and(|n| n.cleanup.is_some()),
@@ -142,7 +142,6 @@ mod tests {
         let (mut sandbox, target, image) = upgraded();
         sandbox.status = SandboxStatus::Failed;
         sandbox.runtime = None;
-        sandbox.work.step = SandboxWorkStep::None;
         sandbox.failure =
             Some(SandboxReviveFailureClass::ProvisioningFailed.typed_failure("claim unassigned"));
         {
@@ -171,7 +170,7 @@ mod tests {
             UnsettledSandboxDiagnostics {
                 sandbox_status: "failed",
                 deferral_subreason: "unassigned_claim",
-                has_work_step: false,
+                runtime_transition_pending: false,
                 has_operation: false,
                 native_cleaned: false,
                 has_cleanup: false,
@@ -190,13 +189,12 @@ mod tests {
         let mut no_pool = active_sandbox("no-pool");
         no_pool.status = SandboxStatus::Provisioning;
         no_pool.runtime = None;
-        no_pool.work.step = SandboxWorkStep::ProvisionRuntime;
         let diag = record_blocked_for_drain(&no_pool, &target, &mut NativePoolDrain::default())
             .unwrap()
             .unwrap();
         assert_eq!(diag.deferral_subreason, "no_native_pool");
         assert_eq!(diag.sandbox_status, "provisioning");
-        assert!(diag.has_work_step);
+        assert!(diag.runtime_transition_pending);
         assert!(!diag.has_native_pool);
 
         // 2. target_unbound

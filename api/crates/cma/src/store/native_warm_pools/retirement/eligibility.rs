@@ -148,6 +148,16 @@ fn is_settled_status(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Active | SandboxStatus::Paused) || is_terminal_status(status)
 }
 
+pub(super) fn runtime_transition_pending(status: SandboxStatus) -> bool {
+    matches!(
+        status,
+        SandboxStatus::Provisioning
+            | SandboxStatus::Pausing
+            | SandboxStatus::Reviving
+            | SandboxStatus::Rotating
+    )
+}
+
 fn is_settled_non_native(sandbox: &Sandbox, target: &PoolTarget) -> bool {
     if !is_settled_status(sandbox.status)
         || sandbox.lifecycle.operation.is_some()
@@ -265,9 +275,7 @@ fn is_parked_failed_runtime_update(
     if request.completed_at.is_some()
         || request.failure.is_none()
         || sandbox.lifecycle.home_restore.is_some()
-        || sandbox.work.step != layer2_core::sandbox::SandboxWorkStep::None
-        || sandbox.work.lease.is_some()
-        || sandbox.status == SandboxStatus::Provisioning
+        || runtime_transition_pending(sandbox.status)
     {
         return false;
     }

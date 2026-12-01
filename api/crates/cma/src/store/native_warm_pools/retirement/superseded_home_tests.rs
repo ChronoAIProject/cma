@@ -4,11 +4,12 @@ use super::{
     diagnostics::record_blocked_for_drain,
     eligibility::{owned_home, Owned},
     eligibility_tests::upgraded,
+    unsettled_subreason_tests::{runtime_update_state, sample_failure},
     *,
 };
 use layer2_core::sandbox::{
     SandboxHomeRestore, SandboxHomeRestoreEvidence, SandboxHomeRestoreEvidenceKind,
-    SandboxRotationIdentity, SandboxSupersededHome, TypedFailure,
+    SandboxSupersededHome,
 };
 
 fn other_pool_target(base: &PoolTarget, digit: char) -> PoolTarget {
@@ -63,33 +64,10 @@ fn parked_sandbox_with_superseded_home_on_pool_b() -> (Sandbox, PoolTarget, Pool
         });
     sandbox.validate().unwrap();
 
-    let target_uri = pool_b.plan.spec.image.uri.clone();
-    sandbox
-        .request_runtime_update(target_uri.clone(), false, "2026-11-29T00:01:00Z".into())
-        .unwrap();
-    let rot_id = SandboxRotationIdentity::capture(&sandbox, &[]).unwrap();
-    sandbox
-        .begin_image_rotation(target_uri, rot_id, "2026-11-29T00:01:01Z".into())
-        .unwrap();
-    let fence = sandbox
-        .work
-        .claim(
-            "worker".into(),
-            "2026-11-29T00:01:02Z",
-            "2026-11-29T00:10:00Z".into(),
-        )
-        .unwrap();
-    sandbox
-        .park_failed_runtime_update(
-            TypedFailure {
-                class: "runtime_update_failed".into(),
-                detail: "rotation failed".into(),
-            },
-            "worker",
-            fence,
-            "2026-11-29T00:01:03Z".into(),
-        )
-        .unwrap();
+    sandbox.lifecycle.runtime_update = Some(runtime_update_state(
+        pool_b.plan.spec.image.uri.clone(),
+        Some(sample_failure()),
+    ));
     sandbox.validate().unwrap();
     (sandbox, pool_a, pool_b, current_image)
 }
@@ -286,8 +264,7 @@ pub(super) async fn assert_retired_superseded_home_filter(
     sandbox.lifecycle.runtime_update = None;
     sandbox.lifecycle.operation = None;
     sandbox.lifecycle.home_recovery = None;
-    sandbox.work.step = layer2_core::sandbox::SandboxWorkStep::None;
-    sandbox.work.lease = None;
+
     let cur = sandbox.lifecycle.home.as_mut().unwrap();
     cur.request.sandbox_id = sandbox.id.to_string();
     cur.request.volume_id = format!("home-{}", sandbox.id);

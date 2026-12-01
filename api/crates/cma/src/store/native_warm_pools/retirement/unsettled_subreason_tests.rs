@@ -8,7 +8,7 @@ use layer2_core::sandbox::{
     RuntimeBinding, SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence,
     SandboxHomeRestoreEvidenceKind, SandboxLifecycleAuthority, SandboxLifecycleOperation,
     SandboxPausePhase, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState, SandboxWorkLease, SandboxWorkStep, TypedFailure,
+    SandboxRuntimeUpdateState, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -130,7 +130,7 @@ fn retired_sandbox_with_cleaned_native_home_unblocks_and_preserves_fail_closed_g
     sandbox.runtime = None;
     sandbox.lifecycle.suspended_runtime = None;
     sandbox.lifecycle.operation = None;
-    sandbox.work.step = SandboxWorkStep::WaitForPurge;
+
     {
         let home = sandbox.lifecycle.home.as_mut().unwrap();
         home.released = false;
@@ -233,7 +233,7 @@ fn pre_selection_terminal_native_vct_unblocks_only_when_provably_unclaimed() {
         sbx.runtime = None;
         sbx.lifecycle.suspended_runtime = None;
         sbx.lifecycle.operation = None;
-        sbx.work.step = SandboxWorkStep::None;
+
         if status == SandboxStatus::Failed {
             sbx.failure =
                 Some(SandboxReviveFailureClass::ProvisioningFailed.typed_failure("pre-selection"));
@@ -341,8 +341,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
         ] {
             let mut sbx = active_sandbox("settled-non-native-parked-update");
             sbx.status = status;
-            sbx.work.step = SandboxWorkStep::None;
-            sbx.work.lease = None;
+
             sbx.lifecycle.operation = None;
             sbx.lifecycle.runtime_update = Some(runtime_update_state(
                 old_image.clone(),
@@ -374,7 +373,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
         let mut sbx = active_sandbox("non-settled-failed-update");
         sbx.status = status;
         sbx.runtime = None;
-        sbx.work.step = SandboxWorkStep::None;
+
         sbx.lifecycle.runtime_update = Some(runtime_update_state(
             old_image.clone(),
             Some(sample_failure()),
@@ -386,7 +385,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
     }
 
     let mut scheduled = active_sandbox("ephemeral-scheduled");
-    scheduled.work.step = SandboxWorkStep::RunLifecycleOperation;
+    scheduled.status = SandboxStatus::Rotating;
     scheduled.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
@@ -397,11 +396,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
     ));
 
     let mut leased = active_sandbox("ephemeral-leased");
-    leased.work.lease = Some(SandboxWorkLease {
-        holder: "worker-1".into(),
-        fence: 1,
-        expires_at: "2026-11-30T00:05:00Z".into(),
-    });
+    leased.status = SandboxStatus::Reviving;
     leased.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
