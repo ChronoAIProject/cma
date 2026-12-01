@@ -6,7 +6,6 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
 };
 use layer2_core::{WorkspaceId, WorkspaceProfileId};
 use mongodb::event::command::CommandEvent;
