@@ -51,7 +51,7 @@ async fn workspace_admission_and_terminal_event_failures_roll_back_the_aggregate
         detail: "command failed".into(),
     };
     let mut failed = original.clone();
-    failed.work.schedule(WorkspaceWorkStep::None, NOW.into());
+    failed.work.reset_schedule(NOW.into());
     failed
         .transition(WorkspaceStatus::Failed, NOW.into(), Some(failure.clone()))
         .unwrap();

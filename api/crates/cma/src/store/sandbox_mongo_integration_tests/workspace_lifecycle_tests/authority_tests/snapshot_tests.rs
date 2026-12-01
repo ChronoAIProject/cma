@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
     use crate::store::work_lease_update::{sandbox_matches, workspace_matches};
+    use layer2_core::sandbox::WorkspaceWorkLease;
     let mut sandbox = sandbox("sbx_committed_renewal");
     sandbox
         .work
@@ -13,14 +14,12 @@ fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
         )
         .unwrap();
     let mut workspace = workspace(&sandbox, "wks_committed_renewal", "committed");
-    workspace
-        .work
-        .claim(
-            "original".into(),
-            "2026-09-05T00:00:00Z",
-            "2026-09-05T00:00:05Z".into(),
-        )
-        .unwrap();
+    workspace.work.lease = Some(WorkspaceWorkLease {
+        holder: "original".into(),
+        fence: workspace.work.next_fence,
+        expires_at: "2026-09-05T00:00:05Z".into(),
+    });
+    workspace.work.next_fence += 1;
     let mut renewed_sandbox = sandbox.clone();
     let mut renewed_workspace = workspace.clone();
     // Both dates are expired: this checks committed identity, not write authority.
@@ -117,11 +116,9 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
 
     // A terminal mutation clears this exact lease; preservation must not retain it.
     let revision = workspace.revision;
-    let lease = workspace.work.lease.clone().unwrap();
-    workspace
-        .work
-        .advance(&lease.holder, lease.fence, WorkspaceWorkStep::None, at(0))
-        .unwrap();
+    let lease = workspace.work.lease.as_ref().unwrap();
+    assert!(observed.work.owns(&lease.holder, lease.fence));
+    workspace.work.reset_schedule(at(0));
     let failure = TypedFailure {
         class: "fixture_failed".into(),
         detail: "test completion".into(),
