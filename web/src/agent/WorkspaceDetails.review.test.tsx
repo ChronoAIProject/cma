@@ -54,10 +54,10 @@ it('keeps usage in the settings tooltip and accessible description without a com
   const chip = await screen.findByRole('button', { name: /^Agent settings:/ });
   const description =
     'Context: 21,264 / 258,400 (8%). Latest context usage reported by the model provider. ' +
-    'Total tokens: 186,625 (186,070 input · 555 output). ' +
+    'Total tokens: 186,625 (186,070 input · 555 output · Cache split unknown). ' +
     'Input and output reported across all model calls for this Agent. Each call may include earlier context again. ' +
-    'This turn: 63,218 input · 256 output. Usage from the model calls in this turn. ' +
-    'Provider-reported input may include cache reads. Cache breakdown and billed usage are unavailable here.';
+    'This turn: 63,218 input · 256 output · Cache split unknown. Usage from the model calls in this turn. ' +
+    'Provider-reported input may include cache reads. Billed usage is unavailable here.';
   expect(chip).toHaveAttribute('title', expect.stringContaining(description));
   expect(chip).toHaveAccessibleDescription(description);
   expect(screen.queryByRole('button', { name: 'Context usage' })).toBeNull();

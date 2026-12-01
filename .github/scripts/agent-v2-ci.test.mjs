@@ -36,6 +36,7 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "usage-explanation.check.ts",
   ])
     assert.ok(
       matches?.includes(`'${file}'`),
@@ -63,6 +64,7 @@ test("omitting or filtering the browser execution fails the contract", () => {
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
+    ["'usage-explanation.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

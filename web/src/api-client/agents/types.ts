@@ -101,6 +101,7 @@ export type AgentRuntimeMetadata = Output<typeof agentRuntimeMetadata>;
 export const agentTurnUsage = object({
   turn_sequence: integer,
   input_tokens: integer,
+  cached_input_tokens: optional(nullable(integer)),
   output_tokens: integer,
 });
 export type AgentTurnUsage = Output<typeof agentTurnUsage>;
@@ -216,6 +217,7 @@ export const agentUsage = object({
   agent_id: text,
   through_seq: integer,
   input_tokens: integer,
+  cached_input_tokens: optional(nullable(integer)),
   output_tokens: integer,
   context_used: integer,
   context_window: optional(integer),

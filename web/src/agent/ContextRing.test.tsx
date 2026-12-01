@@ -37,12 +37,12 @@ it('explains repeated context across model calls and uses only the latest contex
   expect(tooltip).toHaveTextContent('Latest context usage reported by the model provider.');
   expect(tooltip).toHaveTextContent('Each call may include earlier context again.');
   expect(tooltip).toHaveTextContent('Usage from the model calls in this turn.');
-  expect(tooltip).toHaveTextContent('Cache breakdown and billed usage are unavailable here.');
+  expect(tooltip).toHaveTextContent('Billed usage is unavailable here.');
   expect(ring()).toHaveAccessibleDescription(
     /Context 21,264 \/ 258,400 \(8%\).*Total tokens 186,625 186,070 input · 555 output.*Each call may include earlier context again\..*This turn 63,218 input · 256 output.*Provider-reported input may include cache reads/,
   );
   expect(usageDescription(multiRequest)).toContain(
-    'Total tokens: 186,625 (186,070 input · 555 output). Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
+    'Total tokens: 186,625 (186,070 input · 555 output · Cache split unknown). Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
   );
 });
 
@@ -51,7 +51,7 @@ it('says not reported instead of drawing zero when usage or its ceiling is missi
   expect(container.querySelector('.context-ring__arc')).toBeNull();
   expect(ring()).toHaveAccessibleDescription(/Context not reported.*Total tokens not reported/);
   expect(usageDescription()).toContain('Total tokens: not reported.');
-  expect(usageDescription()).toContain('Cache breakdown and billed usage are unavailable here.');
+  expect(usageDescription()).toContain('Billed usage is unavailable here.');
   expect(usageDescription()).not.toContain('This turn');
   rerender(<ContextRing usage={{ ...usage, contextWindow: undefined, currentTurn: undefined }} />);
   expect(container.querySelector('.context-ring__arc')).toBeNull();

@@ -85,9 +85,9 @@ for (const width of [390, 360, 320]) {
         await insideViewport(settings);
         await expect(settings).toHaveAccessibleDescription(
           'Context: 0. Latest context usage reported by the model provider. ' +
-            'Total tokens: 0 (0 input · 0 output). ' +
+            'Total tokens: 0 (0 input · 0 output · Cache split unknown). ' +
             'Input and output reported across all model calls for this Agent. Each call may include earlier context again. ' +
-            'Provider-reported input may include cache reads. Cache breakdown and billed usage are unavailable here.',
+            'Provider-reported input may include cache reads. Billed usage is unavailable here.',
         );
         await expect(form.getByRole('button', { name: 'Context usage', exact: true })).toHaveCount(
           0,
