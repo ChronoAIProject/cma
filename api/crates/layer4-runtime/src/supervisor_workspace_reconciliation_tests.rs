@@ -16,12 +16,12 @@ use crate::writer_fence::SupervisorBoundary;
 async fn provision(name: &str) -> WorkspaceFixture {
     let fixture = WorkspaceFixture::new(name, SupervisorBoundary::default()).await;
     fixture.bootstrap().await;
-    fixture.initialize(2, 'b', "target-id", "target").await;
+    fixture.initialize(2, 'b', "target_id", "target").await;
     fixture
 }
 
 fn old_removal() -> WorkspaceRemoveRequest {
-    WorkspaceRemoveRequest::new("workspace:target-id:remove:v1", "target-id", "target")
+    WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target")
 }
 
 fn begin(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
@@ -104,14 +104,14 @@ async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_ca
         &fixture,
         4,
         'd',
-        vec![tombstone(&fixture, "target-id", &target)],
+        vec![tombstone(&fixture, "target_id", &target)],
     )
     .await;
     assert!(!target.exists());
     let (status, body) = fixture
         .post(
             INITIALIZE_WORKSPACE_PATH,
-            fixture.initialize_request(2, 'b', "target-id", "target"),
+            fixture.initialize_request(2, 'b', "target_id", "target"),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -133,7 +133,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
     let first: RemoveWorkspaceResponse = fixture
         .receipt(REMOVE_WORKSPACE_PATH, removal.clone())
         .await;
-    fixture.initialize(3, 'd', "successor-id", "target").await;
+    fixture.initialize(3, 'd', "successor_id", "target").await;
     let target = fixture.config.home.join("target");
     std::fs::write(target.join("successor"), b"never delete").unwrap();
 
@@ -143,7 +143,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
         &fixture,
         4,
         'e',
-        vec![tombstone(&fixture, "target-id", &target)],
+        vec![tombstone(&fixture, "target_id", &target)],
     )
     .await;
     assert_eq!(
@@ -152,7 +152,7 @@ async fn completed_successor_is_no_effect_and_never_current_absence() {
     );
     assert_eq!(
         std::fs::read_to_string(target.join(".git/info/cma-workspace-id")).unwrap(),
-        "successor-id"
+        "successor_id"
     );
 }
 
@@ -241,10 +241,10 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
         let mut fixture =
             WorkspaceFixture::new("reconcile-active-agent", SupervisorBoundary::default()).await;
         fixture.bootstrap().await;
-        let target = fixture.initialize(2, 'b', "target-id", "target").await;
+        let target = fixture.initialize(2, 'b', "target_id", "target").await;
         fixture.open(3, 'c', &target, "agent-target").await;
         let path = fixture.config.home.join("target");
-        let markers = vec![tombstone(&fixture, "target-id", &path)];
+        let markers = vec![tombstone(&fixture, "target_id", &path)];
 
         if restart {
             // An absent in-memory bridge does not settle the durable slot.
@@ -260,7 +260,7 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
             assert!(fixture.supervisor().bridge("agent-target").await.is_none());
             let error = fixture
                 .supervisor()
-                .ensure_historical_workspace_removal_idle("target-id", "target")
+                .ensure_historical_workspace_removal_idle("target_id", "target")
                 .await
                 .unwrap_err();
             assert_eq!(error.code, "workspace_agent_open");
@@ -337,7 +337,7 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
                     .unwrap();
             }
             "staged" => {
-                std::fs::create_dir_all(config.home.join(".cma/preparing/target-id")).unwrap()
+                std::fs::create_dir_all(config.home.join(".cma/preparing/target_id")).unwrap()
             }
             "quarantine-link" => {
                 std::fs::create_dir_all(config.home.join(".cma")).unwrap();
@@ -376,7 +376,7 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
 async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home() {
     let original = WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
     original.bootstrap().await;
-    let target = original.initialize(2, 'b', "target-id", "target").await;
+    let target = original.initialize(2, 'b', "target_id", "target").await;
     original.open(3, 'c', &target, "agent-target").await;
     original.stop(4, 'd', &target, "agent-target").await;
     let source = &original.config;
@@ -419,7 +419,7 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
         2,
         'b',
         vec![
-            tombstone(&replacement, "target-id", &target),
+            tombstone(&replacement, "target_id", &target),
             tombstone(&replacement, "agent-target", &agent_home),
         ],
     )

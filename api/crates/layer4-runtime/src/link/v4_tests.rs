@@ -1,23 +1,32 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use axum::http::StatusCode;
-use layer3_adapter::{owner_protocol::*, wire::v4::*};
+use layer3_adapter::{
+    owner_protocol::*,
+    runtime_bootstrap::{validate_bootstrap_receipt, validate_reopen_batch_receipt},
+    wire::v4::*,
+};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
 use crate::{config::RuntimeConfig, supervisor::Supervisor, writer_fence::SupervisorBoundary};
+
+use super::{
+    conversation::tests::ready,
+    ownership::tests::{assert_receipt_bound_attachment, connect},
+};
 
 const SLOT: &str = "agent-1";
 const WORKSPACE: &str = "workspace-1";
 const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PURGE: &str = "/runtime/agents/agent-1/purge";
 
-struct Fixture {
+pub(super) struct Fixture {
     root: PathBuf,
-    address: SocketAddr,
+    pub(super) address: SocketAddr,
     client: reqwest::Client,
-    token: String,
-    runtime: RuntimeIdentity,
+    pub(super) token: String,
+    pub(super) runtime: RuntimeIdentity,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -75,6 +84,7 @@ impl Fixture {
         let task = self.task.take().unwrap();
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
+        self.client = reqwest::Client::new();
         self.start().await;
     }
 
@@ -113,7 +123,7 @@ impl Fixture {
     async fn receipt<T: DeserializeOwned>(
         &self,
         path: &str,
-        request: &Value,
+        request: &impl Serialize,
         owner: Option<&TransportOwner>,
     ) -> T {
         let response = self.post(path, request, owner).await;
@@ -128,7 +138,7 @@ impl Fixture {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn confirm(&self, owner: &TransportOwner) {
+    pub(super) async fn confirm(&self, owner: &TransportOwner) {
         let base = format!("/runtime/agents/{SLOT}/manager-ownership");
         let challenge = self.post(&format!("{base}/challenge"), owner, None).await;
         assert_eq!(challenge.status(), StatusCode::OK);
@@ -151,7 +161,7 @@ impl Fixture {
     }
 
     async fn bootstrap(&self) -> BootstrapRuntimeResponse {
-        let request = self.envelope(
+        let request: BootstrapRuntimeRequest = serde_json::from_value(self.envelope(
             1,
             1,
             false,
@@ -162,8 +172,11 @@ impl Fixture {
                     "source": {"type":"init"}, "clone_depth": 1
                 }
             }),
-        );
-        self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await
+        ))
+        .unwrap();
+        let response = self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await;
+        validate_bootstrap_receipt(&request, &response).unwrap();
+        response
     }
 }
 
@@ -175,6 +188,28 @@ impl Drop for Fixture {
         if let Err(error) = std::fs::remove_dir_all(&self.root) {
             eprintln!("could not clean runtime HTTP fixture: {error}");
         }
+    }
+}
+
+#[tokio::test]
+async fn v4_legacy_routes_are_absent() {
+    let fixture = Fixture::new().await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/runtime/checkpoints/test"),
+        (reqwest::Method::PUT, "/runtime/checkpoints/test"),
+        (
+            reqwest::Method::POST,
+            "/runtime/agents/agent-1/manager-ownership/legacy",
+        ),
+    ] {
+        let response = fixture
+            .client
+            .request(method.clone(), format!("http://{}{path}", fixture.address))
+            .header("x-cma-runtime-token", &fixture.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
     }
 }
 
@@ -203,7 +238,7 @@ fn purge_request(fixture: &Fixture, fence: u64, origin: u64) -> Value {
     )
 }
 
-fn owner(epoch: u64) -> TransportOwner {
+pub(super) fn owner(epoch: u64) -> TransportOwner {
     TransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
         agent_id: SLOT.into(),
@@ -217,98 +252,9 @@ async fn failure(response: reqwest::Response, status: StatusCode, code: &str) {
     assert_eq!(response.json::<Value>().await.unwrap()["code"], code);
 }
 
-async fn assert_receipt_bound_attachment(fixture: &Fixture, receipt: &OpenAgentCompleteReceipt) {
-    use super::conversation::tests::{acknowledge_prefix, next, ready};
-    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
-    let first = owner(1);
-    fixture.confirm(&first).await;
-    let endpoint = format!(
-        "ws://{}/runtime/agents/{SLOT}/conversation",
-        fixture.address
-    );
-    let connect = |boot: &str, operation: &str, stream: Option<&str>, owner: &TransportOwner| {
-        let mut url = reqwest::Url::parse(&endpoint).unwrap();
-        url.query_pairs_mut().append_pair("outputAck", "1");
-        if !boot.is_empty() {
-            url.query_pairs_mut()
-                .append_pair("bootId", boot)
-                .append_pair("rtOpId", operation)
-                .append_pair("conversationId", &receipt.conversation_id.0);
-        }
-        if let Some(stream) = stream {
-            url.query_pairs_mut().append_pair("streamId", stream);
-        }
-        let mut request = url.as_str().into_client_request().unwrap();
-        request
-            .headers_mut()
-            .insert("x-cma-runtime-token", fixture.token.parse().unwrap());
-        request
-            .headers_mut()
-            .insert(OWNER_HEADER, owner.header().unwrap().parse().unwrap());
-        tokio_tungstenite::connect_async(request)
-    };
-    let boot = fixture.runtime.boot_id.as_str();
-    for (boot, operation, stream) in [
-        ("", "", None),
-        ("another-boot", receipt.rt_op_id.as_str(), None),
-        (boot, "another-operation", None),
-        (
-            boot,
-            receipt.rt_op_id.as_str(),
-            Some("00000000-0000-0000-0000-000000000000"),
-        ),
-    ] {
-        let Error::Http(response) = connect(boot, operation, stream, &first).await.unwrap_err()
-        else {
-            panic!("attachment must be refused before the upgrade");
-        };
-        assert_eq!(response.status().as_u16(), 409);
-        let body: Value = serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
-        assert_eq!(body["code"], "output_reattachment_refused");
-    }
-    let (mut socket, _) = connect(boot, &receipt.rt_op_id, None, &first)
-        .await
-        .unwrap();
-    let initial = ready(&mut socket).await;
-    let stream = initial["outputAcknowledgement"]["streamId"]
-        .as_str()
-        .unwrap();
-    assert_eq!(
-        initial["reattachedOutput"]["boundary"]["acknowledged_through"],
-        0
-    );
-    let (digest, terminal) = acknowledge_prefix(
-        &mut socket,
-        stream.parse().unwrap(),
-        &receipt.conversation_id,
-    )
-    .await;
-    socket.close(None).await.unwrap();
-    let successor = owner(2);
-    fixture.confirm(&successor).await;
-    assert!(matches!(
-        connect(boot, &receipt.rt_op_id, None, &first).await,
-        Err(Error::Http(response)) if response.status().as_u16() == 400
-    ));
-    assert!(matches!(
-        connect(boot, &receipt.rt_op_id, None, &successor).await,
-        Err(Error::Http(response)) if response.status().as_u16() == 409
-    ));
-    let (mut socket, _) = connect(boot, &receipt.rt_op_id, Some(stream), &successor)
-        .await
-        .unwrap();
-    let resumed = ready(&mut socket).await;
-    let output = &resumed["reattachedOutput"];
-    assert_eq!(output["boundary"]["acknowledged_through"], 1);
-    assert_eq!(output["boundary"]["stream_id"], stream);
-    assert_eq!(output["acknowledgedPayloadSha256"], digest);
-    assert_eq!(next(&mut socket).await, terminal);
-    socket.close(None).await.unwrap();
-}
-
 #[tokio::test]
 async fn v4_contract_routes_round_trip() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
     let reply = fixture.bootstrap().await;
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, id(10));
@@ -365,6 +311,64 @@ done
     );
     assert_receipt_bound_attachment(&fixture, &opened.receipt).await;
 
+    let confirmed = owner(2);
+    let stop = json!({"t": "stop_agent", "d": fixture.envelope(2, 2, true, json!({
+        "rt_op_id": id(16), "slot": SLOT
+    }))});
+    let ControlResponse::StopAgent(stopped) = fixture
+        .receipt("/runtime/control", &stop, Some(&confirmed))
+        .await
+    else {
+        panic!("expected a strict Stop receipt");
+    };
+    assert_eq!(stopped.receipt.live_processes, 0);
+
+    let prior_boot = fixture.runtime.boot_id.clone();
+    fixture.restart().await;
+    assert_ne!(fixture.runtime.boot_id, prior_boot);
+    let batch: RestoreAndReopenBatchRequest = serde_json::from_value(fixture.envelope(
+        2,
+        2,
+        false,
+        json!({
+            "rt_op_id": id(15), "credential": credential(), "pending_dir_tombstones": [],
+            "agents": [{"agent_id": SLOT, "conversation_id": opened.receipt.conversation_id,
+                        "cwd": opened.receipt.resources.worktree_path,
+                        "home": opened.receipt.resources.home, "launch": launch}]
+        }),
+    ))
+    .unwrap();
+    let reopened: RestoreAndReopenBatchResponse = fixture
+        .receipt(RESTORE_AND_REOPEN_BATCH_PATH, &batch, None)
+        .await;
+    validate_reopen_batch_receipt(&batch, &reopened).unwrap();
+    let [AgentReopenOutcome::Reopened(agent)] = reopened.receipt.agents.as_slice() else {
+        panic!(
+            "batch did not reopen the requested slot: {:?}",
+            reopened.receipt.agents
+        );
+    };
+    assert_eq!(agent.agent_id.as_str(), SLOT);
+    assert_eq!(agent.conversation_id, opened.receipt.conversation_id);
+    fixture.confirm(&confirmed).await;
+    let mut socket = connect(
+        &fixture,
+        &fixture.runtime.boot_id,
+        &reopened.receipt.rt_op_id,
+        &agent.conversation_id,
+        None,
+        &confirmed,
+    )
+    .await
+    .unwrap();
+    let attached = ready(&mut socket).await;
+    assert_eq!(
+        attached["reattachedOutput"]["boundary"]["acknowledged_through"],
+        0
+    );
+    assert_eq!(attached["agentId"], SLOT);
+    socket.close(None).await.unwrap();
+
     let mismatched = fixture.envelope(
         2,
         2,
@@ -378,7 +382,7 @@ done
     )
     .await;
     assert!(std::path::Path::new(&opened.receipt.resources.home).is_dir());
-    let purge = purge_request(&fixture, 2, 2);
+    let purge = purge_request(&fixture, 3, 3);
     let purged: PurgeAgentSlotResponse = fixture.receipt(PURGE, &purge, Some(&owner(2))).await;
     assert_eq!(purged.receipt.slot.as_str(), SLOT);
     assert!(!std::path::Path::new(&opened.receipt.resources.home).exists());
@@ -395,15 +399,6 @@ done
         fixture.receipt(REMOVE_WORKSPACE_PATH, &remove, None).await;
     assert_eq!(removed.receipt.workspace_id, WORKSPACE);
     assert!(!fixture.root.join("home/project").exists());
-
-    let batch = fixture.envelope(2, 2, false, json!({
-        "rt_op_id": id(15), "credential": credential(), "pending_dir_tombstones": [], "agents": []
-    }));
-    let reopened: RestoreAndReopenBatchResponse = fixture
-        .receipt(RESTORE_AND_REOPEN_BATCH_PATH, &batch, None)
-        .await;
-    assert_eq!(reopened.receipt.rt_op_id, id(15));
-    assert!(reopened.receipt.agents.is_empty());
 }
 
 #[tokio::test]

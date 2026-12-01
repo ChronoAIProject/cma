@@ -10,12 +10,12 @@ use layer2_core::sandbox::{
 };
 use std::sync::Arc;
 
-struct Data {
-    binding: ProviderBinding,
+pub(super) struct Data {
+    pub(super) binding: ProviderBinding,
     sandbox: Sandbox,
     workspace: Workspace,
-    key: ProvidedCredential,
-    intent: BindingPreparationIntent,
+    pub(super) key: ProvidedCredential,
+    pub(super) intent: BindingPreparationIntent,
 }
 impl Data {
     fn new() -> Self {
@@ -234,7 +234,7 @@ fn preparation_rejects_stale_owner_key_event_and_changed_receipt() {
     assert!(receipt.validate().is_err());
 }
 
-async fn fixture() -> (
+pub(super) async fn fixture() -> (
     mongodb::Client,
     String,
     Arc<MongoSandboxStore>,

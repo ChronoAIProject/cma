@@ -79,6 +79,18 @@ pub fn render_open_agent_plan(
     })
 }
 
+fn matches_worktree_branch(name: &str, branch: &str) -> bool {
+    branch
+        .strip_prefix(&format!("cma/{name}-"))
+        .is_some_and(crate::provider_finality::digest)
+}
+
+fn is_lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
 mod adapter;
 
 #[cfg(test)]

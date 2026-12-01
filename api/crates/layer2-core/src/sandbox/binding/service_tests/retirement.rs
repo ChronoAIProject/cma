@@ -165,3 +165,69 @@ async fn binding_retirement_rejects_stale_revision_and_foreign_credential_owners
         );
     }
 }
+
+#[tokio::test]
+async fn retired_binding_preparation_reuses_child_identities_for_the_same_admission() {
+    let f = fixture();
+    let binding = f.ready().await;
+    let mut sandbox = f
+        .store
+        .get_sandbox(&binding.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = f
+        .store
+        .get_workspace(&binding.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let at = crate::now_rfc3339();
+    let now = crate::seconds_from_rfc3339(&at).unwrap() as i64;
+    sandbox.status = SandboxStatus::Retired;
+    sandbox.retired_at = Some("2026-01-01T00:00:00Z".into());
+    let mut home = SandboxHome::reserve(
+        &sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "storage".into(),
+            capacity_gib: 64,
+            template_name: "seed".into(),
+            template_generation: "original".into(),
+        },
+    )
+    .unwrap();
+    home.released = true;
+    sandbox.lifecycle.home = Some(Box::new(home));
+    let mut intent = BindingPreparationIntent {
+        version: 1,
+        admission_id: "admitted-event".into(),
+        target_id: "recipient".into(),
+        request_hash: "a".repeat(64),
+        binding_id: binding.binding_id.clone(),
+        owner: binding.owner.clone(),
+        manager: binding.manager.clone(),
+        generation: binding.generation,
+        binding_revision: binding.revision,
+        binding_digest: content_digest(&binding).unwrap(),
+        sandbox_digest: content_digest(&sandbox).unwrap(),
+        workspace_digest: content_digest(&workspace).unwrap(),
+        admitted_at: now - 1,
+        expires_at: now + 600,
+    };
+    let reserve = |intent: &BindingPreparationIntent| {
+        binding.prepare_retired_hierarchy(intent, &sandbox, &workspace, &f.key, at.clone())
+    };
+    let first = reserve(&intent).unwrap();
+    assert_eq!(reserve(&intent).unwrap(), first);
+    assert_ne!(first.reserved.sandbox_id, sandbox.id);
+    assert_ne!(first.reserved.workspace_id, workspace.id);
+    assert_eq!(first.reserved.profile, binding.profile);
+
+    intent.admission_id = "another-event".into();
+    let other = reserve(&intent).unwrap();
+    assert_ne!(other.reserved.sandbox_id, first.reserved.sandbox_id);
+    assert_ne!(other.reserved.workspace_id, first.reserved.workspace_id);
+    intent.binding_revision -= 1;
+    assert!(reserve(&intent).is_err());
+}

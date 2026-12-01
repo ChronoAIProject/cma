@@ -1,11 +1,143 @@
 use super::*;
+use crate::store::agents::agent_document;
 use layer2_core::sandbox::{
-    AgentCleanupDebt, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
-    AgentStatus, AgentStopReason, AgentWorkLease, QueuedAgentMessage,
+    binding::BindingCredentialCustody, AgentOperationFailure, AgentOperationIntent,
+    AgentOperationRecord, AgentStatus, AgentStopReason, QueuedAgentMessage,
 };
 use serde_json::json;
 
 const AT: &str = "2026-10-29T08:13:00Z";
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
+    let (client, database, store, _, controller, data) = super::super::tests::fixture().await;
+    let mut binding = data.binding.clone();
+    binding.state = layer2_core::sandbox::binding::BindingState::Ready;
+    let mut target =
+        BindingConversation::new(&binding, "retained_conversation".into(), AT.into()).unwrap();
+    target.state = BindingConversationState::Retired;
+    store
+        .bindings
+        .conversations
+        .insert_one(conversation_document(&target).unwrap())
+        .await
+        .unwrap();
+    let target_id = target.agent_id.as_str();
+    let target_projections = |status, retained| {
+        (
+            status,
+            retained,
+            Bson::from(target_id),
+            Bson::from(target_id),
+        )
+    };
+    let array_id = Bson::Array(vec![target_id.into()]);
+    let unsettled = [
+        "admitted",
+        "pending_startup",
+        "queued",
+        "running",
+        "in_progress",
+        "waiting_action",
+        "unknown",
+    ]
+    .into_iter()
+    .map(|status| target_projections(Some(Bson::from(status)), Bson::from(status)))
+    .chain([
+        target_projections(None, "completed".into()),
+        target_projections(Some("interrupted".into()), "running".into()),
+        target_projections(Some("interrupted".into()), "cancelled".into()),
+        target_projections(
+            Some(Bson::Array(vec!["completed".into()])),
+            Bson::Array(vec!["completed".into()]),
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            target_id.into(),
+            "agt_foreign".into(),
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            "agt_foreign".into(),
+            target_id.into(),
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            array_id.clone(),
+            array_id,
+        ),
+    ]);
+    for (status, retained, agent_id, retained_agent_id) in unsettled {
+        let mut command = doc! {
+            "_id": "retained-command", "agent_id": &agent_id,
+            "scope": "retained-scope", "key_sha256": "a".repeat(64),
+            "record": {"receipt": {"envelope": {"agent_id": &retained_agent_id}}, "status": &retained}
+        };
+        if let Some(status) = &status {
+            command.insert("status", status.clone());
+        }
+        store
+            .agent_commands
+            .replace_one(doc! {"_id": "retained-command"}, command)
+            .upsert(true)
+            .await
+            .unwrap();
+        assert!(
+            controller
+                .prepare_retired_binding(&data.intent, &data.key)
+                .await
+                .is_err(),
+            "accepted command projections {status:?}, {retained:?} for {agent_id:?}, {retained_agent_id:?}"
+        );
+        assert_eq!(
+            store
+                .bindings
+                .preparations
+                .count_documents(doc! {})
+                .await
+                .unwrap(),
+            0
+        );
+    }
+    store
+        .agent_commands
+        .update_one(
+            doc! {"_id": "retained-command"},
+            doc! {"$set": {
+                "status": "interrupted", "record.status": "interrupted",
+                "agent_id": target_id, "record.receipt.envelope.agent_id": target_id,
+            }},
+        )
+        .await
+        .unwrap();
+    store
+        .agent_commands
+        .insert_one(doc! {
+            "_id": "foreign-command", "agent_id": "agt_foreign", "status": "running",
+            "scope": "foreign-scope", "key_sha256": "b".repeat(64),
+            "record": {"receipt": {"envelope": {"agent_id": "agt_foreign"}}, "status": "running"}
+        })
+        .await
+        .unwrap();
+    let receipt = controller
+        .prepare_retired_binding(&data.intent, &data.key)
+        .await
+        .unwrap();
+    assert_eq!(receipt.previous, data.binding);
+    assert_eq!(receipt.reserved.generation, target.generation + 1);
+    assert_eq!(
+        controller
+            .prepare_retired_binding(&data.intent, &data.key)
+            .await
+            .unwrap(),
+        receipt
+    );
+    client.database(&database).drop().await.unwrap();
+}
 
 fn completed_agent() -> Agent {
     let mut operation = AgentOperationRecord::new(
@@ -35,11 +167,19 @@ fn completed_agent() -> Agent {
 fn terminal_agent_keeps_valid_observed_operation_without_changing_history() {
     let agent = completed_agent();
     let original = serde_json::to_vec(&agent).unwrap();
-    assert!(settled_agent(&agent));
+    assert!(settled_agent(
+        &agent,
+        &agent_document(&agent).unwrap(),
+        None
+    ));
     assert_eq!(serde_json::to_vec(&agent).unwrap(), original);
     let mut without_operation = agent.clone();
     without_operation.conversation.operation = None;
-    assert!(settled_agent(&without_operation));
+    assert!(settled_agent(
+        &without_operation,
+        &agent_document(&without_operation).unwrap(),
+        None,
+    ));
     for status in [
         AgentStatus::Stopped,
         AgentStatus::Failed,
@@ -47,7 +187,10 @@ fn terminal_agent_keeps_valid_observed_operation_without_changing_history() {
     ] {
         let mut terminal = agent.clone();
         terminal.status = status;
-        assert!(settled_agent(&terminal), "rejected {status:?}");
+        assert!(
+            settled_agent(&terminal, &agent_document(&terminal).unwrap(), None),
+            "rejected {status:?}"
+        );
     }
 }
 
@@ -88,7 +231,10 @@ fn preparation_rejects_unresolved_failed_or_malformed_operation_receipts() {
         }
         assert!(operation.validate().is_ok());
         agent.conversation.operation = Some(operation);
-        assert!(!settled_agent(&agent), "accepted {state:?}");
+        assert!(
+            !settled_agent(&agent, &agent_document(&agent).unwrap(), None),
+            "accepted {state:?}"
+        );
     }
     for field in [
         "missing_timestamp",
@@ -116,29 +262,19 @@ fn preparation_rejects_unresolved_failed_or_malformed_operation_receipts() {
             }
             _ => unreachable!(),
         }
-        assert!(!settled_agent(&agent), "accepted {field}");
+        assert!(
+            !settled_agent(&agent, &agent_document(&agent).unwrap(), None),
+            "accepted {field}"
+        );
     }
 }
 
 #[test]
 fn observed_operation_does_not_bypass_live_work_or_stop_intent() {
-    for field in ["live", "step", "lease", "debt", "stop", "turn", "queue"] {
+    for field in ["live", "stop", "turn", "queue"] {
         let mut agent = completed_agent();
         match field {
             "live" => agent.status = AgentStatus::Ready,
-            "step" => agent.work.step = AgentWorkStep::CloseProcess,
-            "lease" => {
-                agent.work.lease = Some(AgentWorkLease {
-                    holder: "worker".into(),
-                    fence: 1,
-                    expires_at: AT.into(),
-                })
-            }
-            "debt" => agent.work.cleanup_debt.push(AgentCleanupDebt {
-                step: AgentWorkStep::RemoveHome,
-                operation_id: "cleanup".into(),
-                request_sha256: "c".repeat(64),
-            }),
             "stop" => agent.requested_stop_reason = Some(AgentStopReason::Owner),
             "turn" => agent.conversation.active_turn = Some(1),
             "queue" => agent
@@ -147,6 +283,114 @@ fn observed_operation_does_not_bypass_live_work_or_stop_intent() {
                 .push(QueuedAgentMessage::new(1, "queued".into(), AT.into()).unwrap()),
             _ => unreachable!(),
         }
-        assert!(!settled_agent(&agent), "accepted {field}");
+        assert!(
+            !settled_agent(&agent, &agent_document(&agent).unwrap(), None),
+            "accepted {field}"
+        );
     }
+}
+
+#[test]
+fn retained_work_metadata_prevents_reprovision_even_with_a_settled_status() {
+    let agent = completed_agent();
+    for fields in [
+        doc! {"work_pending": true},
+        doc! {"work_lease_holder": "worker"},
+        doc! {"record": {"work": {"cleanup_debt": [{"operation_id": "cleanup"}]}}},
+    ] {
+        let mut document = agent_document(&agent).unwrap();
+        document.extend(fields);
+        assert!(!settled_agent(&agent, &document, None));
+    }
+}
+
+#[test]
+fn terminal_agent_requires_settled_operation_custody() {
+    let agent = completed_agent();
+    let mut document = agent_document(&agent).unwrap();
+    for retained in [
+        Bson::Null,
+        Bson::Document(doc! {"op_fence": 1_i32}),
+        Bson::Document(doc! {"op_fence": 2_i64}),
+    ] {
+        document.insert("op_lease", retained);
+        assert!(settled_agent(&agent, &document, None));
+    }
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "agent-stop-fixture".into(),
+        MajorOpKind::StopAgent,
+        "fixture-worker".into(),
+        0,
+    )
+    .unwrap();
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        lease.phase = phase;
+        document.insert(
+            "op_lease",
+            crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+        );
+        assert!(
+            !settled_agent(&agent, &document, None),
+            "accepted {phase:?}"
+        );
+    }
+    for malformed in [
+        Bson::String("invalid".into()),
+        Bson::Document(doc! {}),
+        Bson::Document(doc! {"op_fence": 0_i64}),
+        Bson::Document(doc! {"op_fence": 1_i64, "owner_member": "fixture-worker"}),
+    ] {
+        document.insert("op_lease", malformed);
+        assert!(!settled_agent(&agent, &document, None));
+    }
+}
+
+#[test]
+fn deleted_agent_accepts_only_its_parents_retirement_operation() {
+    let mut agent = completed_agent();
+    agent.status = AgentStatus::Deleted;
+    let mut document = agent_document(&agent).unwrap();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "retirement-fixture".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.op_fence = 7;
+    document.insert(
+        "op_lease",
+        crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+    );
+    assert!(settled_agent(&agent, &document, Some(&lease.op_id)));
+    assert!(!settled_agent(&agent, &document, Some("other-retirement")));
+    assert!(!settled_agent(&agent, &document, None));
+
+    let mut operation = AgentOperationRecord::new(
+        1,
+        1,
+        1,
+        AgentOperationIntent::send_message("interrupted fixture message"),
+        AT.into(),
+    )
+    .unwrap();
+    agent.conversation.operation = Some(operation.clone());
+    assert!(!settled_agent(&agent, &document, Some(&lease.op_id)));
+    operation
+        .retire_lost_runtime(AgentOperationFailure::new("runtime_lost", "fixture", AT).unwrap())
+        .unwrap();
+    agent.conversation.operation = Some(operation);
+    assert!(settled_agent(&agent, &document, Some(&lease.op_id)));
+    assert!(!settled_agent(&agent, &document, Some("other-retirement")));
+    assert!(!settled_agent(
+        &agent,
+        &agent_document(&agent).unwrap(),
+        Some(&lease.op_id)
+    ));
+
+    agent.status = AgentStatus::Stopped;
+    assert!(!settled_agent(&agent, &document, Some(&lease.op_id)));
 }

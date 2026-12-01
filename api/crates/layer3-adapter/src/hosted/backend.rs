@@ -234,6 +234,57 @@ hosted_backend! {
             "provider suspension is unavailable".into(),
         ))
     }
+    /// Resolve the original provider for a fenced transition.
+    fn transition_backend(&self, _handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
+        Err(crate::AdapterError::Rejected(
+            "runtime has no provider transition authority".into(),
+        ))
+    }
+    async fn prepare_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        operation_id: &str,
+        action: crate::RuntimeTransitionAction,
+    ) -> Result<crate::RuntimeTransitionPermit> {
+        self.transition_backend(handle)?
+            .prepare_runtime_transition(handle, request, operation_id, action)
+            .await
+    }
+    async fn suspend_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        permit: &crate::RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.transition_backend(handle)?
+            .suspend_with_permit(handle, request, permit)
+            .await
+    }
+    async fn resume_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        next: &ProviderSandboxRequest,
+        home: Option<&crate::HomeVolumeAttachment>,
+        permit: &crate::RuntimeTransitionPermit,
+    ) -> Result<()> {
+        if let Some(home) = home {
+            self.verify_retained_home_route(handle, &home.request)?;
+        }
+        self.transition_backend(handle)?
+            .resume_with_permit(handle, previous, next, home, permit)
+            .await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        permit: &crate::RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.transition_backend(handle)?
+            .fence_runtime_transition(handle, permit)
+            .await
+    }
     async fn verify_suspended(
         &self,
         _handle: &RuntimeHandle,

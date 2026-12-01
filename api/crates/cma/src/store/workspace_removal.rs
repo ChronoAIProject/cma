@@ -45,39 +45,15 @@ pub(super) fn removal_tombstones(
     workspace: &Workspace,
     children: &RemovalChildren,
 ) -> Result<Vec<IncarnationPath>, ApplyError> {
-    let mut paths = vec![IncarnationPath {
-        incarnation_id: workspace.id.to_string(),
-        path: workspace.path.clone(),
-    }];
-    let corrupt = || {
-        ApplyError::Domain(SandboxStoreError::Corrupt(
-            "Workspace child directory differs from its admitted identity".into(),
-        ))
-    };
-    for worktree in children.worktrees.values() {
-        if worktree
-            .name
-            .strip_prefix("wt-")
-            .and_then(|number| number.parse::<u64>().ok())
-            .is_none_or(|number| number == 0)
-            || worktree.path != format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        {
-            return Err(corrupt());
-        }
-        // The Workspace rename carries its exact descendant checkout and
-        // Worktree metadata. Only directories outside it need their own proof.
-    }
-    for agent in &children.agents {
-        let slot = agent.id.as_str();
-        if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
-            return Err(corrupt());
-        }
-        paths.push(IncarnationPath {
-            incarnation_id: agent.id.to_string(),
-            path: format!("/home/cma/.cma/agents/{slot}"),
-        });
-    }
-    Ok(paths)
+    Ok(workspace
+        .removal_directory_paths(&children.agents, children.worktrees.values())
+        .map_err(ApplyError::Domain)?
+        .into_iter()
+        .map(|(incarnation_id, path)| IncarnationPath {
+            incarnation_id,
+            path,
+        })
+        .collect())
 }
 
 impl MongoSandboxStore {

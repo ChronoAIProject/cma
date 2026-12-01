@@ -10,7 +10,6 @@ use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus, Sand
 
 use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
-use super::reopen_publisher::record_failure_publication;
 
 impl SandboxWorker {
     pub(super) async fn lifecycle_agents(
@@ -142,6 +141,9 @@ impl SandboxWorker {
         now: SystemTime,
         retry_delay: Duration,
     ) -> Result<(), SandboxStoreError> {
+        if failure.is_stale_fence() {
+            return Err(SandboxStoreError::Conflict);
+        }
         let stamp = rfc3339_at(now);
         let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
         let mut next = sandbox.clone();
@@ -219,9 +221,6 @@ impl SandboxWorker {
                     source.refresh_after_stale().await;
                 }
             }
-            if result.is_ok() {
-                record_failure_publication("refusal_published");
-            }
             return result;
         }
         self.commit_lifecycle_phase(
@@ -233,11 +232,6 @@ impl SandboxWorker {
             vec![event],
         )
         .await?;
-        record_failure_publication(if retrying {
-            "retry_published"
-        } else {
-            "failure_published"
-        });
         if let Some(telemetry) = telemetry {
             telemetry.published();
         }

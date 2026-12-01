@@ -1,4 +1,5 @@
 use super::*;
+use crate::install::InstallIntent;
 use layer3_adapter::{
     AgentHomePlan, AgentLaunch, AgentSlot, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
 };
@@ -28,26 +29,19 @@ async fn real_browser_enablement_survives_cancelled_http_observation_without_res
         .into_owned();
     let supervisor = Supervisor::new(config, SupervisorBoundary::default()).unwrap();
     let router = crate::link::router(supervisor.clone());
-    exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Install(InstallRequest::new(
-            "browser-install",
-            Vec::new(),
-        )))
-        .unwrap(),
-    )
-    .await;
-    exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Credential(CredentialFrame {
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("browser-install", Vec::new()))
+        .await
+        .unwrap();
+    supervisor
+        .install_credential(&CredentialFrame {
             operation_id: "browser-credential".into(),
             value: RuntimeCredential::new("local-test"),
             custody_generation: Some(1),
             github_route: None,
-        }))
-        .unwrap(),
-    )
-    .await;
+        })
+        .await
+        .unwrap();
     let workspace = exchange(
         &router,
         serde_json::to_value(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(

@@ -7,7 +7,7 @@ use layer2_core::sandbox::binding::{
     BindingCredentialCustody, BindingState, BindingWork, ProvidedCredential,
 };
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{RuntimeBinding, SandboxStatus, SandboxWorkStep};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::sync::Arc;
 
@@ -46,6 +46,14 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
     store.save_binding(Some(1), binding.clone()).await.unwrap();
     let mut sandbox = super::admission_tests::sandbox(&binding);
     sandbox.status = SandboxStatus::Active;
+    sandbox.runtime = Some(RuntimeBinding {
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-version".into(),
+        provision_generation: Some(1),
+        boot_id: None,
+        bound_at: NOW.into(),
+    });
+    sandbox.lifecycle.runtime_generation_high_water = 1;
     sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
     sandbox.credential.current = Some(
         ManagedSandboxCredentials::binding_material(&binding, &original)
@@ -55,6 +63,15 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
     sandbox.credential.key_generation = 1;
     sandbox.credential.delivered = true;
     store.create_sandbox(sandbox.clone()).await.unwrap();
+    // Model the runtime generation projection consumed by rotation admission.
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": {"runtime_generation": 1_i64}},
+        )
+        .await
+        .unwrap();
     let conversation =
         BindingConversation::new(&binding, "conversation_rotation".into(), NOW.into()).unwrap();
     store
@@ -78,6 +95,10 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
     assert_eq!(
         store.binding(&binding.binding_id).await.unwrap().unwrap(),
         binding
+    );
+    assert_eq!(
+        store.get_sandbox(&sandbox.id).await.unwrap(),
+        Some(busy.clone())
     );
     sandbox.revision = busy.revision + 1;
     store
@@ -104,11 +125,27 @@ async fn mongo_binding_rotation_atomically_fences_key_sandbox_and_conversations(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored.status, SandboxStatus::CredentialRotating);
+    assert_eq!(stored.status, SandboxStatus::Active);
+    assert_eq!(stored.runtime, sandbox.runtime);
+    assert_eq!(stored.work, sandbox.work);
+    assert_eq!(stored.credential.key_generation, 2);
+    assert!(stored.credential.delivered);
     assert_eq!(stored.credential.current, sandbox.credential.current);
+    let staged = stored.credential.pending.as_ref().unwrap();
+    assert_eq!(staged.generation, 2);
     assert_eq!(
-        stored.credential.pending.as_ref().unwrap().provider_key_id,
+        staged.provider_key_id,
         format!("provided-{}", replacement.sha256())
+    );
+    assert_eq!(
+        custody
+            .get(&binding.sandbox_id, 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .value
+            .expose(),
+        original.expose()
     );
     assert_eq!(
         custody

@@ -243,6 +243,7 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
         (SandboxStatus::Paused, SandboxStatus::Retiring),
         (SandboxStatus::Reviving, SandboxStatus::Active),
         (SandboxStatus::Reviving, SandboxStatus::Pausing),
+        (SandboxStatus::Reviving, SandboxStatus::Paused),
         (SandboxStatus::Reviving, SandboxStatus::Retiring),
         (SandboxStatus::CredentialRotating, SandboxStatus::Active),
         (SandboxStatus::CredentialRotating, SandboxStatus::Reviving),

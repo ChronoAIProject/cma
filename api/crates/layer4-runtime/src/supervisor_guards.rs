@@ -1,9 +1,11 @@
-use std::{future::Future, path::Path, pin::Pin};
+use std::{future::Future, io, path::Path, pin::Pin};
 
 use layer3_adapter::wire::v4::{
-    RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity, WorktreeTarget,
+    OpenAgentCompletePayload, OpenAgentCompleteReceipt, RotateCredentialPayload,
+    RotateCredentialReceipt, RuntimeIdentity, WorktreeTarget,
 };
 use serde::{de::DeserializeOwned, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{Phase, Supervisor};
 use crate::failure::{Result, RuntimeError};
@@ -115,7 +117,30 @@ pub(crate) type MutationEffect<'a, R> = Pin<Box<dyn Future<Output = Fenced<R>> +
 pub(crate) type MutationExecutor<P, R> =
     for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>;
 
+type ReplayValidator<R> = for<'a> fn(
+    &'a Supervisor,
+    &'a MutationPermit,
+    &'a R,
+) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+pub(crate) struct MutationChecks<P, R> {
+    before_admission: fn(&Supervisor, &P) -> Result<()>,
+    on_replay: ReplayValidator<R>,
+}
+
 impl Supervisor {
+    pub(crate) fn open_agent_checks(
+    ) -> MutationChecks<OpenAgentCompletePayload, OpenAgentCompleteReceipt> {
+        MutationChecks {
+            before_admission: |supervisor, payload| {
+                supervisor.validate_slot_launch_plan(&payload.launch)
+            },
+            on_replay: |supervisor, permit, receipt| {
+                Box::pin(supervisor.validate_open_agent_receipt(permit, receipt))
+            },
+        }
+    }
+
     pub(crate) fn verify_mutation_runtime(&self, runtime: &RuntimeIdentity) -> Result<()> {
         if runtime.sandbox_id != self.config.sandbox_id
             || runtime.generation != self.config.generation
@@ -153,6 +178,23 @@ impl Supervisor {
         P: Send,
         R: DeserializeOwned + Serialize + Send,
     {
+        self.dispatch_mutation_checked(fence, mutation, payload, session, effect, None)
+            .await
+    }
+
+    pub(crate) async fn dispatch_mutation_checked<P, R>(
+        &self,
+        fence: u64,
+        mutation: Mutation,
+        payload: P,
+        session: Option<&OwnerSession>,
+        effect: MutationExecutor<P, R>,
+        checks: Option<MutationChecks<P, R>>,
+    ) -> Fenced<R>
+    where
+        P: Send,
+        R: DeserializeOwned + Serialize + Send,
+    {
         // Keep concurrent requests from driving a Started effect twice.
         let owner = match session {
             Some(session) => Some(session.permit().await?),
@@ -170,7 +212,7 @@ impl Supervisor {
             ));
         }
         let result = self
-            .dispatch_admitted(fence, mutation, payload, effect)
+            .dispatch_admitted(fence, mutation, payload, effect, checks)
             .await;
         drop(_operation);
         drop(owner);
@@ -186,6 +228,7 @@ impl Supervisor {
         mutation: Mutation,
         payload: P,
         effect: MutationExecutor<P, R>,
+        checks: Option<MutationChecks<P, R>>,
     ) -> Fenced<R>
     where
         R: DeserializeOwned + Serialize,
@@ -193,6 +236,12 @@ impl Supervisor {
         self.mutations.require_serving().await?;
         let _writer = self.removal_writer_guard()?;
         let ledger = self.mutations.mutation_ledger()?;
+        if let Some(checks) = &checks {
+            if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
+                return Ok(Err(refusal));
+            }
+            (checks.before_admission)(self, &payload)?;
+        }
         let permit = match ledger.admit_mutation(fence, mutation).await? {
             Ok(permit) => permit,
             Err(refusal) => return Ok(Err(refusal)),
@@ -200,7 +249,13 @@ impl Supervisor {
         let started = match ledger.begin_mutation(&permit).await? {
             Ok(MutationEntry::New) => false,
             Ok(MutationEntry::Started) => true,
-            Ok(MutationEntry::Settled(outcome)) => return mutation_receipt(outcome).map(Ok),
+            Ok(MutationEntry::Settled(outcome)) => {
+                let receipt = mutation_receipt(outcome)?;
+                if let Some(checks) = &checks {
+                    (checks.on_replay)(self, &permit, &receipt).await?;
+                }
+                return Ok(Ok(receipt));
+            }
             Err(refusal) => return Ok(Err(refusal)),
         };
         let result = effect(self, &permit, started, payload).await;
@@ -244,6 +299,28 @@ impl Supervisor {
     }
 }
 
+pub(crate) fn mutation_fingerprint<T: Serialize>(payload: &T) -> Result<[u8; 32]> {
+    struct DigestWriter(Sha256);
+    impl io::Write for DigestWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut digest = DigestWriter(Sha256::new());
+    serde_json::to_writer(&mut digest, payload).map_err(|_| {
+        RuntimeError::rejected(
+            "runtime_mutation_payload",
+            "could not fingerprint mutation payload",
+        )
+    })?;
+    Ok(digest.0.finalize().into())
+}
+
 fn mutation_receipt<R: DeserializeOwned>(outcome: MutationOutcome) -> Result<R> {
     match outcome {
         MutationOutcome::Completed { receipt } => {
@@ -272,6 +349,7 @@ mod mutation_tests {
     use layer3_adapter::owner_protocol::{
         OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
     };
+    use layer3_adapter::wire::v4::MutationRefusal;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -297,6 +375,82 @@ mod mutation_tests {
         registry.session("agent", Some(owner)).await.unwrap()
     }
 
+    fn fixture_mutation() -> Mutation {
+        Mutation {
+            scope: MutationScope::AgentSlot {
+                workspace: "workspace".into(),
+                slot: "agent".into(),
+            },
+            action: "fixture_effect",
+            rt_op_id: "1".repeat(64),
+            originating_fence: 1,
+            fingerprint: [1; 32],
+            descendants: Descendants::Preserve,
+            lifetime: MutationLifetime::Home,
+            historical_workspace: Some("project".into()),
+            historical_worktree: Some("agent".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_checks_preserve_corrected_retry_and_fence_settled_success() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-dispatch-checks-{}", uuid::Uuid::new_v4()));
+        let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+            .await
+            .unwrap();
+        let owner = confirmed_owner(&supervisor, 1).await;
+        let dispatch = |fence, mutation, valid| {
+            supervisor.dispatch_mutation_checked(
+                fence,
+                mutation,
+                valid,
+                Some(&owner),
+                |_, _, started, valid| {
+                    Box::pin(async move {
+                        assert!(!started && valid);
+                        Ok(Ok(true))
+                    })
+                },
+                Some(MutationChecks {
+                    before_admission: |_, valid| {
+                        if *valid {
+                            Ok(())
+                        } else {
+                            Err(RuntimeError::rejected("invalid_plan", "fixture refusal"))
+                        }
+                    },
+                    on_replay: |_, _, receipt| {
+                        Box::pin(async move {
+                            assert!(*receipt);
+                            Err(RuntimeError::rejected("stale_receipt", "fixture refusal"))
+                        })
+                    },
+                }),
+            )
+        };
+        let good = fixture_mutation();
+        let mut bad = good.clone();
+        bad.fingerprint = [2; 32];
+        assert_eq!(
+            dispatch(1, bad.clone(), false).await.unwrap_err().code,
+            "invalid_plan"
+        );
+        assert!(dispatch(1, good.clone(), true).await.unwrap().unwrap());
+        assert_eq!(
+            dispatch(2, good.clone(), true).await.unwrap_err().code,
+            "stale_receipt"
+        );
+        assert_eq!(
+            dispatch(1, bad, false).await.unwrap(),
+            Err(MutationRefusal::StaleFence { current_fence: 2 })
+        );
+        drop(supervisor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn expired_receiver_cannot_acknowledge_a_completed_effect() {
         let root = std::env::temp_dir()
@@ -316,20 +470,7 @@ mod mutation_tests {
                     Ok(Ok(serde_json::json!({"effect_sequence": sequence})))
                 })
             };
-        let mutation = Mutation {
-            scope: MutationScope::AgentSlot {
-                workspace: "workspace".into(),
-                slot: "agent".into(),
-            },
-            action: "fixture_effect",
-            rt_op_id: "1".repeat(64),
-            originating_fence: 1,
-            fingerprint: [1; 32],
-            descendants: Descendants::Preserve,
-            lifetime: MutationLifetime::Home,
-            historical_workspace: Some("project".into()),
-            historical_worktree: Some("agent".into()),
-        };
+        let mutation = fixture_mutation();
 
         let original = confirmed_owner(&supervisor, 1).await;
         let expired = supervisor

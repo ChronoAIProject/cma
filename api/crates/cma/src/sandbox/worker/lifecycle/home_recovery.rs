@@ -284,7 +284,10 @@ impl SandboxWorker {
                     boot_id,
                     image: &transition.request.target_image,
                     config_digest: &transition.request.target_config_digest,
-                    journal_recovery: transition.request.journal_recovery,
+                    expectation:
+                        layer3_adapter::RetainedStartupPolicyExpectation::HistoricalJournal {
+                            enabled: transition.request.journal_recovery,
+                        },
                 },
             )
             .await

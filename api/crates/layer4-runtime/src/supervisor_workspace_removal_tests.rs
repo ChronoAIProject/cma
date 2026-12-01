@@ -27,7 +27,7 @@ use crate::writer_fence::SupervisorBoundary;
 #[cfg(target_os = "linux")]
 fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
     let request =
-        WorkspaceRemoveRequest::new("workspace:target-id:remove:v1", "target-id", "target");
+        WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
     workspace_journal::begin(
         &config.state_root,
         &config.home,
@@ -47,8 +47,8 @@ fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveRecei
 async fn workspace_remove_keeps_gate_from_idle_check_through_queued_open() {
     let fixture = WorkspaceFixture::new("remove-open-race", SupervisorBoundary::default()).await;
     fixture.bootstrap().await;
-    let target = fixture.initialize(2, 'b', "target-id", "target").await;
-    let sibling = fixture.initialize(2, 'c', "sibling-id", "sibling").await;
+    let target = fixture.initialize(2, 'b', "target_id", "target").await;
+    let sibling = fixture.initialize(2, 'c', "sibling_id", "sibling").await;
     fixture.open(3, 'd', &sibling, "agent-sibling").await;
 
     // The v4 request retains the operation gate while its inventory read waits.
@@ -89,8 +89,8 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
         let mut fixture =
             WorkspaceFixture::new("historical-removal", SupervisorBoundary::default()).await;
         fixture.bootstrap().await;
-        let target = fixture.initialize(2, 'b', "target-id", "target").await;
-        let sibling = fixture.initialize(2, 'c', "sibling-id", "sibling").await;
+        let target = fixture.initialize(2, 'b', "target_id", "target").await;
+        let sibling = fixture.initialize(2, 'c', "sibling_id", "sibling").await;
         fixture.open(3, 'd', &target, "agent-target").await;
         fixture.open(3, 'e', &sibling, "agent-sibling").await;
         assert!(matches!(
@@ -125,7 +125,7 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
         assert_eq!(std::fs::read(target_sentinel).unwrap(), b"writer alive");
         assert!(fixture
             .supervisor()
-            .ensure_historical_workspace_removal_idle("target-id", "target")
+            .ensure_historical_workspace_removal_idle("target_id", "target")
             .await
             .is_err());
 
@@ -136,14 +136,14 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
             panic!("recovery did not complete the original historical removal");
         };
         let request =
-            WorkspaceRemoveRequest::new("workspace:target-id:remove:v1", "target-id", "target");
+            WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
         assert_eq!(receipt.operation_id, request.operation_id);
         assert_eq!(receipt.request_sha256, request.request_sha256);
         assert_eq!(receipt.workspace_id, request.workspace_id);
         assert_eq!(std::fs::read(sibling_sentinel).unwrap(), b"writer alive");
         assert!(fixture
             .supervisor()
-            .ensure_historical_workspace_removal_idle("sibling-id", "sibling")
+            .ensure_historical_workspace_removal_idle("sibling_id", "sibling")
             .await
             .is_err());
         if !restart {
@@ -157,7 +157,7 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
 async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancellation() {
     let fixture = WorkspaceFixture::new("remove-disconnect", SupervisorBoundary::default()).await;
     fixture.bootstrap().await;
-    fixture.initialize(2, 'b', "target-id", "target").await;
+    fixture.initialize(2, 'b', "target_id", "target").await;
     let inventory = fixture.supervisor().agents.write().await;
     let request = fixture.removal(3, 'c', &[]);
     let mut removal = Box::pin(fixture.post(REMOVE_WORKSPACE_PATH, request.clone()));
@@ -177,7 +177,7 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
     let receipt: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, request).await;
     assert_eq!(receipt.authority_fence, 3);
     assert_eq!(receipt.receipt.rt_op_id, "c".repeat(64));
-    assert_eq!(receipt.receipt.workspace_id, "target-id");
+    assert_eq!(receipt.receipt.workspace_id, "target_id");
 }
 
 pub(super) struct WorkspaceFixture {
@@ -300,11 +300,11 @@ impl WorkspaceFixture {
             BOOTSTRAP_RUNTIME_PATH,
             self.request(1, None, json!({
                 "rt_op_id": "a".repeat(64), "credential": {"value":"fixture-only","custody_generation":1},
-                "install": empty_commands(), "default_workspace": workspace("default-id", "default-project")
+                "install": empty_commands(), "default_workspace": workspace("default_id", "default-project")
             })),
         ).await;
         assert_eq!(receipt.authority_fence, 1);
-        assert_eq!(receipt.receipt.default_workspace.workspace_id, "default-id");
+        assert_eq!(receipt.receipt.default_workspace.workspace_id, "default_id");
     }
 
     pub(super) async fn initialize(
@@ -384,7 +384,7 @@ impl WorkspaceFixture {
 
     pub(super) fn removal(&self, fence: u64, key: char, slots: &[&str]) -> Value {
         self.request(fence, None, json!({
-            "rt_op_id":key.to_string().repeat(64), "workspace_id":"target-id","name":"target","agent_slots":slots
+            "rt_op_id":key.to_string().repeat(64), "workspace_id":"target_id","name":"target","agent_slots":slots
         }))
     }
 
@@ -453,8 +453,8 @@ pub(super) async fn exercise_linux_writer_boundary() {
     assert!(boundary.root.is_some());
     let fixture = WorkspaceFixture::new("real-writers", boundary).await;
     fixture.bootstrap().await;
-    let target = fixture.initialize(2, 'b', "target-id", "target").await;
-    let sibling = fixture.initialize(2, '9', "sibling-id", "sibling").await;
+    let target = fixture.initialize(2, 'b', "target_id", "target").await;
+    let sibling = fixture.initialize(2, '9', "sibling_id", "sibling").await;
     fixture.open(3, 'c', &target, "agent-target").await;
     fixture.open(3, 'd', &sibling, "agent-sibling").await;
     let target_sentinel = fixture.live_sentinel("agent-target").await;
@@ -475,7 +475,7 @@ pub(super) async fn exercise_linux_writer_boundary() {
         .await;
     assert_eq!(receipt.authority_fence, 4);
     assert_eq!(receipt.receipt.rt_op_id, "e".repeat(64));
-    assert_eq!(receipt.receipt.workspace_id, "target-id");
+    assert_eq!(receipt.receipt.workspace_id, "target_id");
     assert!(!fixture.config.home.join("target").exists());
     assert!(!target_sentinel.exists());
     assert!(fixture.supervisor().bridge("agent-target").await.is_none());

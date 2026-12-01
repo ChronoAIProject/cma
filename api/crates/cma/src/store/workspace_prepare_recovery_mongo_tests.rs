@@ -436,6 +436,142 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_sweeps_advance_past_a_full_page_of_blocked_parents() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::binding_lifecycle_test_support::{
+        WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use mongodb::bson::doc;
+
+    for scoped in [false, true] {
+        let (client, name, store) = database("workspace_sweep_cursor").await;
+        let store = Arc::new(store);
+        let blocked = sandbox(
+            "sbx_held",
+            "owner",
+            "held",
+            SandboxStatus::Active,
+            "fixture",
+        );
+        let ready = sandbox(
+            "sbx_ready",
+            "owner",
+            "ready",
+            SandboxStatus::Active,
+            "fixture",
+        );
+        for parent in [&blocked, &ready] {
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+            store
+                .sandboxes
+                .update_one(
+                    doc! {"_id": parent.id.as_str()},
+                    doc! {"$set": {"shard_id": i32::from(shard)}},
+                )
+                .await
+                .unwrap();
+        }
+        let pause = ActiveOpLease::successor(
+            None,
+            "fixture-pause".into(),
+            MajorOpKind::PauseSandbox,
+            "fixture-member".into(),
+            0,
+        )
+        .unwrap();
+        let now = SystemTime::now();
+        let at = layer2_core::rfc3339_at(now);
+        for index in 0..50 {
+            let mut target = workspace(&blocked);
+            target.id = WorkspaceId(format!("wks_a_{index:02}"));
+            target.name = format!("blocked-{index}");
+            target.path = format!("/home/cma/{}", target.name);
+            store.create_workspace(target.clone()).await.unwrap();
+            store
+                .begin_workspace_removal(&target.id, &target.owner, at.clone())
+                .await
+                .unwrap();
+        }
+        let mut eligible = workspace(&ready);
+        eligible.id = WorkspaceId("wks_z_eligible".into());
+        store.create_workspace(eligible.clone()).await.unwrap();
+        store
+            .begin_workspace_removal(&eligible.id, &eligible.owner, at.clone())
+            .await
+            .unwrap();
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": blocked.id.as_str()},
+                doc! {"$set": {"ledger_maintenance": true}},
+            )
+            .await
+            .unwrap();
+        let mut paused = sandbox(
+            "sbx_ready",
+            "owner",
+            "ready",
+            SandboxStatus::Paused,
+            "fixture",
+        );
+        retain_test_home(&mut paused);
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&paused).unwrap();
+        fields.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_bson(&pause).unwrap(),
+        );
+        store
+            .sandboxes
+            .update_one(doc! {"_id": ready.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap();
+
+        let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+        let worker = WorkspaceWorker::new(
+            WorkspaceWorkerDependencies {
+                store: store.clone(),
+                adapter: Arc::new(adapter),
+            },
+            WorkspaceWorkerConfig::new("fixture-member", "test"),
+        );
+        let routing = DispatchRouting::fixture();
+        let sweep = || async {
+            if scoped {
+                worker.run_due_in(now, &routing).await
+            } else {
+                worker.run_due(now).await
+            }
+        };
+        assert_eq!(sweep().await.unwrap(), 0);
+        assert_eq!(
+            store
+                .get_workspace(&eligible.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorkspaceStatus::Removing
+        );
+        assert_eq!(sweep().await.unwrap(), 1);
+        assert_eq!(
+            store
+                .get_workspace(&eligible.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorkspaceStatus::Removed
+        );
+        assert!(backend.requests().await.is_empty());
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
     use layer2_core::sandbox::store::WorkspaceWorkerStore;
     use layer2_core::sandbox::SandboxCredentialAuthority;
@@ -526,107 +662,187 @@ async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn paused_workspace_removal_rejects_changes_to_the_admitted_worktree_set() {
+async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::WorktreeStore;
     use layer2_core::sandbox::{Worktree, WorktreeStatus};
     use mongodb::bson::doc;
 
-    let (client, name, store) = database("workspace_offline_victim_drift").await;
-    let id = "sbx_offline_victims";
-    let parent = sandbox(
-        id,
-        "owner",
-        "offline",
-        SandboxStatus::Active,
-        "fixture-image",
-    );
-    store.create_sandbox(parent.clone()).await.unwrap();
-    let target = workspace(&parent);
-    store.create_workspace(target.clone()).await.unwrap();
-    let admitted = Worktree {
-        id: WorktreeId("wkt_admitted".into()),
-        workspace_id: target.id.clone(),
-        sandbox_id: parent.id.clone(),
-        owner: parent.owner.clone(),
-        name: "wt-1".into(),
-        path: "/home/cma/project/.worktrees/wt-1".into(),
-        branch: "fixture".into(),
-        base_commit: "b".repeat(40),
-        status: WorktreeStatus::Removed,
-        agent_id: None,
-        revision: 1,
-    };
-    store.create_worktree(admitted.clone()).await.unwrap();
-    let remove = || store.begin_workspace_removal(&target.id, &target.owner, NOW.into());
-    assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
+    for status in [SandboxStatus::Paused, SandboxStatus::Retired] {
+        let (client, name, store) = database("workspace_offline_victim_drift").await;
+        let id = "sbx_offline_victims";
+        let parent = sandbox(
+            id,
+            "owner",
+            "offline",
+            SandboxStatus::Active,
+            "fixture-image",
+        );
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let target = workspace(&parent);
+        store.create_workspace(target.clone()).await.unwrap();
+        let admitted_agent = agent(&parent, "agt_admitted", AgentStatus::Deleted);
+        let admitted_worktree = Worktree {
+            id: admitted_agent.worktree_id.clone(),
+            workspace_id: target.id.clone(),
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            name: "wt-1".into(),
+            path: "/home/cma/project/.worktrees/wt-1".into(),
+            branch: "fixture".into(),
+            base_commit: "b".repeat(40),
+            status: WorktreeStatus::Removed,
+            agent_id: Some(admitted_agent.id.clone()),
+            revision: 1,
+        };
+        store
+            .create_worktree(admitted_worktree.clone())
+            .await
+            .unwrap();
+        store.create_agent(admitted_agent.clone()).await.unwrap();
+        let remove = || store.begin_workspace_removal(&target.id, &target.owner, NOW.into());
+        let removing = remove().await.unwrap();
+        assert_eq!(removing.status, WorkspaceStatus::Removing);
 
-    let mut paused = sandbox(
-        id,
-        "owner",
-        "offline",
-        SandboxStatus::Paused,
-        "fixture-image",
-    );
-    retain_test_home(&mut paused);
-    let pause = ActiveOpLease::successor(
-        None,
-        "fixture-pause".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-member".into(),
-        0,
-    )
-    .unwrap();
-    let mut replacement = crate::store::sandboxes::sandbox_replacement_fields(&paused).unwrap();
-    replacement.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_bson(&pause).unwrap(),
-    );
-    store
-        .sandboxes
-        .update_one(doc! {"_id": id}, doc! {"$set": replacement})
-        .await
-        .unwrap();
+        let mut offline = sandbox(
+            id,
+            "owner",
+            "offline",
+            SandboxStatus::Paused,
+            "fixture-image",
+        );
+        if status == SandboxStatus::Paused {
+            retain_test_home(&mut offline);
+        } else {
+            offline.status = SandboxStatus::Retired;
+            offline.retired_at = Some(NOW.into());
+            offline.lifecycle.checkpoints.latest = None;
+        }
+        offline.validate().unwrap();
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&offline).unwrap();
+        if status == SandboxStatus::Paused {
+            let pause = ActiveOpLease::successor(
+                None,
+                "fixture-pause".into(),
+                MajorOpKind::PauseSandbox,
+                "fixture-member".into(),
+                0,
+            )
+            .unwrap();
+            fields.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_bson(&pause).unwrap(),
+            );
+        }
+        store
+            .sandboxes
+            .update_one(doc! {"_id": id}, doc! {"$set": fields})
+            .await
+            .unwrap();
 
-    let mut different = admitted.clone();
-    different.id = WorktreeId("wkt_substitute".into());
-    different.name = "wt-2".into();
-    different.path = "/home/cma/project/.worktrees/wt-2".into();
-    store.create_worktree(different.clone()).await.unwrap();
-    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
-    store
-        .worktrees
-        .delete_one(doc! {"_id": different.id.as_str()})
-        .await
-        .unwrap();
-    store
-        .worktrees
-        .delete_one(doc! {"_id": admitted.id.as_str()})
-        .await
-        .unwrap();
-    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
-    // A same-name checkout still has to match the original identity.
-    different.name = admitted.name.clone();
-    different.path = admitted.path.clone();
-    store.create_worktree(different.clone()).await.unwrap();
-    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
-    store
-        .worktrees
-        .delete_one(doc! {"_id": different.id.as_str()})
-        .await
-        .unwrap();
+        let mut other_worktree = admitted_worktree.clone();
+        other_worktree.id = WorktreeId("wkt_substitute".into());
+        other_worktree.name = "wt-2".into();
+        other_worktree.path = "/home/cma/project/.worktrees/wt-2".into();
+        other_worktree.agent_id = None;
+        store.create_worktree(other_worktree.clone()).await.unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        store
+            .worktrees
+            .delete_one(doc! {"_id": other_worktree.id.as_str()})
+            .await
+            .unwrap();
+        store
+            .worktrees
+            .delete_one(doc! {"_id": admitted_worktree.id.as_str()})
+            .await
+            .unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        other_worktree.name = admitted_worktree.name.clone();
+        other_worktree.path = admitted_worktree.path.clone();
+        store.create_worktree(other_worktree.clone()).await.unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        assert_eq!(
+            store.get_worktree(&other_worktree.id).await.unwrap(),
+            Some(other_worktree.clone())
+        );
+        store
+            .worktrees
+            .delete_one(doc! {"_id": other_worktree.id.as_str()})
+            .await
+            .unwrap();
+        store.create_worktree(admitted_worktree).await.unwrap();
 
-    let unchanged = store.get_workspace(&target.id).await.unwrap().unwrap();
-    assert_eq!(unchanged.status, WorkspaceStatus::Removing);
-    assert!(store
-        .sandboxes
-        .find_one(doc! {"_id": id})
-        .await
-        .unwrap()
-        .unwrap()
-        .get("pending_dir_tombstones")
-        .is_none());
-    store.create_worktree(admitted).await.unwrap();
-    assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removed);
-    client.database(&name).drop().await.unwrap();
+        let other_agent = agent(&parent, "agt_substitute", AgentStatus::Deleted);
+        store.create_agent(other_agent.clone()).await.unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        store
+            .agents
+            .delete_one(doc! {"_id": admitted_agent.id.as_str()})
+            .await
+            .unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        assert_eq!(
+            store.get_agent(&other_agent.id).await.unwrap(),
+            Some(other_agent.clone())
+        );
+        store
+            .agents
+            .delete_one(doc! {"_id": other_agent.id.as_str()})
+            .await
+            .unwrap();
+        assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+        let mut successor = target.clone();
+        successor.id = WorkspaceId("wks_same_name_successor".into());
+        assert!(matches!(
+            store.create_workspace(successor.clone()).await,
+            Err(SandboxStoreError::Duplicate)
+        ));
+        assert_eq!(
+            store.get_workspace(&target.id).await.unwrap(),
+            Some(removing)
+        );
+        assert!(store.get_workspace(&successor.id).await.unwrap().is_none());
+        assert!(store
+            .sandboxes
+            .find_one(doc! {"_id": id})
+            .await
+            .unwrap()
+            .unwrap()
+            .get("pending_dir_tombstones")
+            .is_none());
+
+        store.create_agent(admitted_agent).await.unwrap();
+        let receipt = remove().await.unwrap();
+        assert_eq!(receipt.status, WorkspaceStatus::Removed);
+        store.create_workspace(successor.clone()).await.unwrap();
+        assert_eq!(remove().await.unwrap(), receipt);
+        assert_eq!(
+            store.get_workspace(&successor.id).await.unwrap(),
+            Some(successor)
+        );
+        let current = store
+            .sandboxes
+            .find_one(doc! {"_id": id})
+            .await
+            .unwrap()
+            .unwrap();
+        if status == SandboxStatus::Paused {
+            let tombstones = current.get_array("pending_dir_tombstones").unwrap();
+            let ids = tombstones
+                .iter()
+                .map(|entry| {
+                    entry
+                        .as_document()
+                        .unwrap()
+                        .get_str("incarnation_id")
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["agt_admitted", target.id.as_str()]);
+        } else {
+            assert!(current.get("pending_dir_tombstones").is_none());
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }

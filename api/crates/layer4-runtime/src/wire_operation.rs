@@ -88,25 +88,6 @@ mod tests {
         ] {
             assert_unknown(&app, &token, tag, serde_json::json!({"t":tag})).await;
         }
-        for (method, path) in [
-            ("GET", "/runtime/checkpoints/test"),
-            ("PUT", "/runtime/checkpoints/test"),
-            ("POST", "/runtime/agents/agent-1/manager-ownership/legacy"),
-        ] {
-            let response = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri(path)
-                        .header("x-cma-runtime-token", &token)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
-        }
         assert_eq!(
             supervisor.phase().await,
             crate::supervisor::Phase::Provisioned

@@ -42,67 +42,6 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
     )
 }
 
-pub(super) async fn serve_open_replay(
-    listener: &tokio::net::TcpListener,
-    token: &str,
-    mut expected: crate::wire::v4::OpenAgentCompleteRequest,
-    receipt: crate::wire::v4::OpenAgentCompleteReceipt,
-) -> crate::wire::v4::OpenAgentCompleteReceipt {
-    use crate::wire::v4::{MutationRefusal, OpenAgentCompleteRequest, OPEN_AGENT_COMPLETE_PATH};
-    let mut recorded = BTreeMap::new();
-    for (attempt, fence) in [7, 7, 8, 8, 8].into_iter().enumerate() {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let request = read_request(&mut stream).await.unwrap();
-        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
-        assert_eq!(
-            headers.lines().next().unwrap(),
-            format!("POST {OPEN_AGENT_COMPLETE_PATH} HTTP/1.1")
-        );
-        assert!(headers
-            .lines()
-            .any(|line| line.split_once(": ").is_some_and(|(key, value)| {
-                key.eq_ignore_ascii_case("x-cma-runtime-token") && value == token
-            })));
-        let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
-        expected.authority_fence = fence;
-        assert_eq!(request, expected);
-        let key = request.request.rt_op_id;
-        if attempt == 0 {
-            assert!(recorded.insert(key, receipt.clone()).is_none());
-            stream.shutdown().await.unwrap();
-            continue;
-        }
-        let mut replay = recorded.get(&key).unwrap().clone();
-        let (status, body) = match attempt {
-            1 => (
-                "409 Conflict",
-                serde_json::to_vec(&MutationRefusal::StaleFence { current_fence: 8 }).unwrap(),
-            ),
-            2 => ("200 OK", b"malformed".to_vec()),
-            3 => {
-                replay.resources.agent_id = AgentSlot::new("different-agent");
-                (
-                    "200 OK",
-                    serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
-                )
-            }
-            _ => (
-                "200 OK",
-                serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
-            ),
-        };
-        let headers = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        stream.write_all(headers.as_bytes()).await.unwrap();
-        stream.write_all(&body).await.unwrap();
-        stream.shutdown().await.unwrap();
-    }
-    assert_eq!(recorded.len(), 1);
-    recorded.into_values().next().unwrap()
-}
-
 pub(super) async fn serve_runtime(
     mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     mode: Mode,

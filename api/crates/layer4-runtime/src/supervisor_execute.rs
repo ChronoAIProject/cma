@@ -6,9 +6,7 @@ impl Supervisor {
     pub(super) async fn execute(&self, request: RequestFrame) -> Result<ResponseFrame> {
         if !matches!(
             request,
-            RequestFrame::Credential(_)
-                | RequestFrame::CredentialForReceiver { .. }
-                | RequestFrame::Resources
+            RequestFrame::Credential(_) | RequestFrame::Resources
         ) {
             self.authorize_preparation(&request).await?;
         }
@@ -101,31 +99,9 @@ impl Supervisor {
                 "credential_receiver_required",
                 "a bound credential requires the negotiated runtime receiver",
             )),
-            RequestFrame::CredentialForReceiver {
-                receiver,
-                boot_id,
-                credential,
-            } => {
-                if credential.github_route.is_none()
-                    || receiver.sandbox_id != self.config.sandbox_id
-                    || receiver.generation != self.config.generation
-                    || Some(&receiver.home_identity) != self.config.home_identity.as_ref()
-                    || boot_id != self.boot_id
-                {
-                    return Err(RuntimeError::rejected(
-                        "credential_receiver_changed",
-                        "credential receiver does not match the negotiated runtime",
-                    ));
-                }
-                self.runtime_status(receiver).await?;
-                self.credential(credential).await
-            }
             RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
             | RequestFrame::RemoveWorkspace(_)
-            | RequestFrame::WorkspaceRemovalSupport(_)
-            | RequestFrame::ReconcileWorkspaceRemoval(_)
-            | RequestFrame::PrepareAgentResources(_)
             | RequestFrame::AddWorktree(_)
             | RequestFrame::RemoveWorktree(_)
             | RequestFrame::InstallAgentSkill(_)

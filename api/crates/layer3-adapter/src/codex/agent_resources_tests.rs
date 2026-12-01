@@ -124,7 +124,7 @@ fn received(request: &v4::PrepareAgentResourcesRequest) -> v4::PrepareAgentResou
             output_stream_id: uuid::Uuid::from_u128(0x12345678_1234_4234_8234_123456789abc),
             resources: v4::PreparedAgentResources {
                 worktree_path: "/home/cma/repo/.worktrees/wt-7".into(),
-                branch: "cma/wt-7".into(),
+                branch: format!("cma/wt-7-{}", "c".repeat(64)),
                 base_commit: "a".repeat(40),
                 home: "/home/cma/.cma/agents/agent-7/home".into(),
                 agent_id: AgentSlot::new("agent-7"),

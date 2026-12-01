@@ -139,9 +139,8 @@ impl Sandbox {
         let mut next = self.clone();
         next.credential.key_generation = scope.credential_generation_floor;
         next.credential.next_generation().ok_or_else(invalid)?;
+        // Maintenance discovers the scope from its generation floor after commit.
         next.credential.service_scope = Some(scope.clone());
-        next.work
-            .schedule(SandboxWorkStep::WaitForCredentialRotation, at.clone());
         next.revision = next.revision.checked_add(1).ok_or_else(invalid)?;
         next.updated_at = at;
         next.validate()?;

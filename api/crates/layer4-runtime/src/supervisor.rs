@@ -8,7 +8,6 @@ use tokio::sync::{Mutex, RwLock};
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
@@ -37,7 +36,7 @@ mod browser;
 mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
-pub(crate) use guards::MutationExecutor;
+pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -255,6 +254,46 @@ impl Supervisor {
 
     pub(crate) async fn phase(&self) -> Phase {
         *self.phase.read().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_bridge_for_test(
+        &self,
+        launch: AgentLaunch,
+    ) -> std::io::Result<Arc<Bridge>> {
+        let bridge = Arc::new(Bridge::start(&launch, &self.config.process_env)?);
+        self.agents.write().await.insert(
+            launch.agent_id.clone(),
+            AgentProcess {
+                launch,
+                bridge: Arc::clone(&bridge),
+                slot: None,
+            },
+        );
+        Ok(bridge)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_credential_for_test(
+        &self,
+        frame: &layer3_adapter::CredentialFrame,
+    ) -> Result<()> {
+        self.install_credential(frame).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn prepare_installation_for_test(
+        &self,
+        request: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        let _operation = self.operation_gate.lock().await;
+        self.recover_journals_locked().await?;
+        let completed = crate::install::run(&self.config, request).await?;
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(completed)
     }
 }
 
