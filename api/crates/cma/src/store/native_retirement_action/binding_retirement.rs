@@ -3,6 +3,9 @@ use super::*;
 use crate::store::sandbox_transactions::atomic_retire::Parent;
 use layer2_core::sandbox::{store::BindingSandboxRetirement, SandboxStatus};
 
+#[cfg(test)]
+mod tests;
+
 impl MongoSandboxStore {
     pub(in crate::store) async fn retire_bound_sandbox(
         &self,
