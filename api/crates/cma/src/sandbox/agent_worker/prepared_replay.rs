@@ -68,10 +68,93 @@ impl AgentWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let result = self
-            .open_conversation_with_context(claimed.clone(), Some(context), at)
+            .attach_prepared_fixture(claimed.clone(), context, at)
             .await;
         self.finish_capacity_attempt(&claimed, result, now + started.elapsed())
             .await
+    }
+
+    #[cfg(test)]
+    async fn attach_prepared_fixture(
+        &self,
+        agent: Agent,
+        context: AgentContext,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let started = tokio::time::Instant::now();
+        let context = match self.prepared_open_context(&agent, context).await {
+            Ok(context) => context,
+            Err(failure) => return self.handle_failure(agent, failure, now).await,
+        };
+        if agent.conversation.conversation_id.is_some()
+            || agent.conversation.runtime_generation.is_some()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let request = super::startup_support::initial_open_request(&agent, &context);
+        let evidence = request_evidence(
+            AgentWorkStep::OpenConversation,
+            &request.operation_id,
+            &request.request_sha256,
+        );
+        let mut agent = self
+            .prepare_side_effect(
+                agent,
+                &evidence,
+                None,
+                &context.sandbox,
+                now + started.elapsed(),
+            )
+            .await?;
+        let fence = claimed_fence(&agent, &self.config.holder)?;
+        let (channel, updates) = match self
+            .attach_retained_startup(
+                &mut agent,
+                &context,
+                fence,
+                &request,
+                now + started.elapsed(),
+            )
+            .await
+        {
+            Ok(attachment) => attachment,
+            Err(failure) => {
+                return self
+                    .handle_context_failure(&context, agent, failure, now + started.elapsed())
+                    .await;
+            }
+        };
+        let conversation_id =
+            super::startup_support::valid_conversation_id(channel.conversation_id)
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        let attachment = self
+            .attach(&agent, conversation_id, 1, channel.input, updates)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let at = now + started.elapsed();
+        let result = match self
+            .publish_prepared_open_ready(&agent, &context, &evidence, &attachment, at)
+            .await
+        {
+            Ok(true) => {
+                self.publish_prepared_connection(&agent, &context, &attachment, at)
+                    .await
+            }
+            Ok(false) | Err(SandboxStoreError::Conflict) => {
+                self.retain_completed_open_after_conflict(
+                    &agent,
+                    &context.sandbox,
+                    &request,
+                    &attachment,
+                    at,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            self.dependencies.registry.rollback(&attachment);
+        }
+        result
     }
 
     #[cfg(test)]
