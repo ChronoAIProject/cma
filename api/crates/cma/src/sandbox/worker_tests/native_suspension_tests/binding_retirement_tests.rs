@@ -160,7 +160,13 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
         assert_eq!(retained_home.request, original_home.request);
         assert_eq!(retained_home.receipt, original_home.receipt);
         assert!(!retained_home.released);
-        let requests_before = f.harness.backend.requests().await.len();
+        let receiver_calls_before = f.backend.agent_receiver_calls();
+        assert!(receiver_calls_before
+            .iter()
+            .any(|call| call == "agent-receiver:open"));
+        assert!(receiver_calls_before
+            .iter()
+            .any(|call| call == "agent-receiver:attach"));
         // Reproduce an already pending BindingRetired stop admitted by the older release.
         f.harness
             .store
@@ -252,10 +258,11 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
             .await
             .unwrap()
             .is_empty());
-        let requests = f.harness.backend.requests().await;
-        assert!(requests[requests_before..]
-            .iter()
-            .all(|(_, r)| !matches!(r, RequestFrame::OpenAgent(_) | RequestFrame::CloseAgent(_))));
+        assert_eq!(
+            f.backend.agent_receiver_calls(),
+            receiver_calls_before,
+            "retiring a suspended binding must not contact its parked Agent receiver"
+        );
         assert_eq!(
             f.backend
                 .calls
