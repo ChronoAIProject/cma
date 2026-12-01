@@ -282,7 +282,7 @@ pub(super) async fn save_reviewed_retirement(
     )
     .await?
     {
-        Receipt::SaveSandbox(event, None, false) => Ok(event),
+        Receipt::SaveSandbox(event, None) => Ok(event),
         _ => Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "reviewed retirement did not produce a Sandbox event",
         ))),
@@ -290,7 +290,7 @@ pub(super) async fn save_reviewed_retirement(
 }
 enum Receipt {
     Create(SandboxEvent),
-    SaveSandbox(SandboxEvent, Option<command_revival::Receipt>, bool),
+    SaveSandbox(SandboxEvent, Option<command_revival::Receipt>),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
 
