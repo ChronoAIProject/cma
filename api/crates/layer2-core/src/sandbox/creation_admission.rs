@@ -9,11 +9,18 @@ impl WorkspaceAdmissionKind {
     pub fn accepts(self, sandbox: &Sandbox) -> bool {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => sandbox.accepts_creation_admission(),
-            Self::SandboxProfile => matches!(
-                &sandbox.origin,
-                super::SandboxOrigin::Lifecycle { operation_id }
-                    if sandbox.accepts_lifecycle_bootstrap(operation_id)
-            ),
+            Self::SandboxProfile => match &sandbox.origin {
+                super::SandboxOrigin::Lifecycle { operation_id } => {
+                    sandbox.accepts_lifecycle_bootstrap(operation_id)
+                }
+                _ => {
+                    sandbox.status == SandboxStatus::Provisioning
+                        && sandbox.runtime.is_some()
+                        && sandbox
+                            .in_flight_operation()
+                            .is_some_and(|lease| lease.phase == OpExecPhase::Executing)
+                }
+            },
         }
     }
 }
@@ -60,7 +67,7 @@ impl Sandbox {
         let event = if next.status == SandboxStatus::Paused {
             let lease = revive_lease
                 .ok_or_else(|| SandboxModelError::invalid_value("sandbox.creation_admission"))?;
-            next.validate_revive_lease(&lease)?;
+            next.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
             next.lifecycle.home_recovery =
                 Some(next.lifecycle.select_home_recovery()?.ok_or_else(|| {
                     SandboxModelError::invalid_value("sandbox.creation_admission.home")
@@ -83,31 +90,6 @@ impl Sandbox {
         next.validate()?;
         *self = next;
         Ok(event)
-    }
-
-    pub(super) fn validate_revive_lease(
-        &self,
-        lease: &ActiveOpLease,
-    ) -> Result<(), SandboxModelError> {
-        let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
-            .expect("the fixed lease duration fits in i64");
-        let expected = lease
-            .lease_until_ms
-            .checked_sub(duration)
-            .filter(|time| *time >= 0)
-            .and_then(|admitted_at| {
-                ActiveOpLease::successor(
-                    self.operation_lease(),
-                    lease.op_id.clone(),
-                    MajorOpKind::ReviveSandbox,
-                    lease.owner_member.clone(),
-                    admitted_at,
-                )
-            });
-        if expected.as_ref() != Some(lease) {
-            return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
-        }
-        Ok(())
     }
 
     /// Only Agents with published runtime identity participate in retained Home recovery.

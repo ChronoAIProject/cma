@@ -31,7 +31,7 @@ async fn ready_agent(f: &Fixture, owner_kind: &str) -> (ProviderBinding, Binding
     agent.ready_at = Some(crate::now_rfc3339());
     agent.conversation.conversation_id = Some("existing-runtime-conversation".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, crate::now_rfc3339());
+    agent.work = AgentWorkState::settled(crate::now_rfc3339());
     agent.revision += 1;
     f.store.save_agent(revision, agent).await.unwrap();
     (binding, conversation)

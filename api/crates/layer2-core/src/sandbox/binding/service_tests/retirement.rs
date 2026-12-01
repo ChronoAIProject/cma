@@ -100,7 +100,13 @@ async fn binding_retirement_fences_paused_parent_before_waiting_for_conversation
         .unwrap()
         .unwrap();
     assert_eq!(parent.status, SandboxStatus::Retiring);
-    assert_eq!(parent.work.step, SandboxWorkStep::StopAgents);
+    let lease = parent
+        .operation_lease()
+        .expect("retirement keeps its operation lease");
+    assert_eq!(
+        lease.op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::RetireSandbox
+    );
     assert!(parent.revive_eligibility().is_err());
     assert_eq!(
         f.binding().await.work,

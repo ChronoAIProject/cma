@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::lifecycle::ActiveOpLease;
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     store::SandboxStoreError, AgentOperationDelivery, AgentStatus, RetainedRecoverySnapshot,
     RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus, WorkspaceStatus, Worktree,
@@ -311,7 +311,11 @@ pub(super) fn admit_retained_revive(
     lease: ActiveOpLease,
     at: &str,
 ) -> Result<Sandbox, SandboxStoreError> {
-    if previous.status != SandboxStatus::Failed || previous.validate_revive_lease(&lease).is_err() {
+    if previous.status != SandboxStatus::Failed
+        || previous
+            .validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)
+            .is_err()
+    {
         return Err(SandboxStoreError::Conflict);
     }
     let mut next = previous.clone();

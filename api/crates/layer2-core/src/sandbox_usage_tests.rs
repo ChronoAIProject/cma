@@ -23,6 +23,7 @@ fn sandbox_usage_start_pause_resume_terminate_counts_runtime_intervals_once() {
         .unwrap()
         .unwrap();
     assert_eq!(event.kind, UsageEventKind::Started);
+    assert_eq!(event.status, "provisioning");
     assert_eq!(event.quantity.uptime_seconds, 0);
     assert_eq!(event.status, "provisioning");
     assert!(observe(Some(&started), &value, 2, &at(10), false)
