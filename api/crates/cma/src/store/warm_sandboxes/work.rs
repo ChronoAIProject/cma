@@ -154,10 +154,13 @@ impl MongoSandboxStore {
 
 fn claim_filter(claim: &WarmSandboxClaim) -> Result<mongodb::bson::Document, SandboxStoreError> {
     Ok(
-        // Token identity never revives an expired cleanup attempt, even before
-        // another replica acquires the durable retirement debt.
-        doc! { "_id": claim.record.id.as_str(), "lease_token": &claim.token,
-            "$expr":{"$gt":["$lease_until",server_now()]},
+        // Compare the whole token as a scalar. MongoDB query equality can match
+        // an array element, which is not valid persisted cleanup custody.
+        doc! { "_id": claim.record.id.as_str(),
+            "$expr":{"$and":[
+                {"$eq":["$lease_token",{"$literal": &claim.token}]},
+                {"$gt":["$lease_until",server_now()]},
+            ]},
             "revision": signed(claim.record.revision, "warm Sandbox revision").map_err(SandboxStoreError::Corrupt)?,
         },
     )
