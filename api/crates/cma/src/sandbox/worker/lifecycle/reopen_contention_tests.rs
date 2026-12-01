@@ -172,14 +172,9 @@ async fn concurrent_open_completion_cannot_hide_a_refused_receipt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn expired_reopen_releases_the_writer_without_acknowledging_uncommitted_output() {
+async fn timed_out_reopen_releases_the_writer_without_acknowledging_uncommitted_output() {
     let recorder = ContendedRecorder::default();
-    let mut guard = guard();
-    guard.sandbox.lease = Some(layer2_core::sandbox::SandboxWorkLease {
-        holder: "reopen-worker".into(),
-        fence: 1,
-        expires_at: layer2_core::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(2)),
-    });
+    let guard = guard();
     let (send, mut receiver) = mpsc::channel(1);
     let (ack, mut acknowledged) = mpsc::channel(1);
     let opening = async {
@@ -188,22 +183,22 @@ async fn expired_reopen_releases_the_writer_without_acknowledging_uncommitted_ou
         std::future::pending::<layer3_adapter::Result<()>>().await
     };
     let started = tokio::time::Instant::now();
-    let result = drain_while(
-        opening,
-        &mut receiver,
-        &recorder,
-        &AgentId("agt_reopen".into()),
-        &guard,
-        false,
+    // The restart caller applies its remaining budget around the drain.
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        drain(
+            opening,
+            &mut receiver,
+            &recorder,
+            &AgentId("agt_reopen".into()),
+            &guard,
+            false,
+        ),
     )
     .await;
-    assert_eq!(
-        result,
-        Err(AdapterError::Unavailable(
-            "reopen output lifecycle lease expired".into()
-        ))
-    );
+    assert!(result.is_err());
     assert!(started.elapsed() <= Duration::from_secs(2));
+    assert_eq!(recorder.attempts.load(Ordering::SeqCst), 1);
     assert_eq!(recorder.committed.load(Ordering::SeqCst), 0);
     assert!(acknowledged.try_recv().is_err());
     assert!(

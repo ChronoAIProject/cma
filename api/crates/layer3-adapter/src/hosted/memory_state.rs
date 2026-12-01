@@ -402,13 +402,6 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(super) fn channel(conversation_id: Option<String>) -> crate::ConversationChannel {
-    crate::ConversationChannel {
-        input: crate::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
-        conversation_id,
-    }
-}
-
 pub(super) fn inspect(
     runtime: &MemoryRuntime,
     request: crate::RuntimeStatusRequest,

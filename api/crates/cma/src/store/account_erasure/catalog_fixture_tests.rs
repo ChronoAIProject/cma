@@ -369,7 +369,7 @@ pub(super) fn orphan_debt(owner: &str, sandbox: &str, status: &str) -> Document 
     use crate::store::outbox_debts::{DebtResource, Origin};
     use layer2_core::{CompensationDebtKind, SandboxId};
 
-    let sandbox_id = SandboxId::new(sandbox);
+    let sandbox_id = SandboxId(sandbox.to_owned());
     let origin = Origin {
         resource: DebtResource::Sandbox(sandbox_id.clone()),
         sandbox_id,

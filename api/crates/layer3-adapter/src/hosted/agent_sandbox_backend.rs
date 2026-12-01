@@ -6,7 +6,7 @@ use crate::ingress_budget::{
 use crate::{
     agent_sandbox::AgentSandboxClient,
     provider::ProviderSandboxRequest,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    wire::{RequestFrame, ResponseFrame},
     *,
 };
 use kube::{api::DynamicObject, ResourceExt};
@@ -38,8 +38,7 @@ mod status;
 use context::observation;
 pub use context::NativeStatusInspection;
 
-#[async_trait::async_trait]
-impl HostedBackend for AgentSandboxBackend {
+super::adapter::native_hosted_backend! {
     fn stale_turn_producer(
         &self,
         _: &RuntimeHandle,
@@ -226,12 +225,7 @@ impl HostedBackend for AgentSandboxBackend {
         next: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.client.resume(handle, previous, next).await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn resume_with_home(
         &self,
@@ -243,12 +237,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .resume_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn upgrade_with_home(
         &self,
@@ -260,12 +249,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .upgrade_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn provision_receipted(
         &self,
@@ -401,6 +385,14 @@ impl HostedBackend for AgentSandboxBackend {
         }
         self.teardown(&expected.handle).await
     }
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.transport.exchange_mutation(handle, request).await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -423,23 +415,27 @@ impl HostedBackend for AgentSandboxBackend {
     ) -> Result<Vec<u8>> {
         self.transport.export_agent_history(handle, agent).await
     }
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.transport.verify_checkpoint_hold(handle, request).await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.transport
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {

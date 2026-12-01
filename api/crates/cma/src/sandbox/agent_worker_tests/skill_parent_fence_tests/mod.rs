@@ -51,6 +51,7 @@ async fn run(case: Case, segmented: bool) {
         app,
         database,
         observation,
+        faults,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
@@ -129,11 +130,9 @@ async fn run(case: Case, segmented: bool) {
     crate::store::test_visibility::majority_barrier(&admin, &database).await;
     let saved = h.stored(&claimed.id).await;
     let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-    let requests = h.backend.requests().await;
-    let installs = requests
-        .iter()
-        .filter(|(_, r)| r.operation() == WireOperation::InstallAgentSkill)
-        .count();
+    let mut requests = h.backend.install_skill_requests();
+    requests.extend(faults.refused_skills.lock().unwrap().iter().cloned());
+    let installs = requests.len();
     let terminals = logs
         .iter()
         .filter(|e| {
@@ -155,24 +154,23 @@ async fn run(case: Case, segmented: bool) {
     // Cleanup precedes assertions so a reproduced product failure leaves no database.
     admin.database(&database).drop().await.unwrap();
     assert_eq!(installs, 1, "{case:?}: native installation count");
-    let installed = requests
-        .iter()
-        .find_map(|(_, request)| match request {
-            layer3_adapter::wire::RequestFrame::InstallAgentSkill(request) => Some(request),
-            _ => None,
-        })
-        .unwrap();
+    let (runtime, installed) = &requests[0];
+    assert_eq!(runtime, &h.runtime);
     assert_eq!(
         installed.authority_fence,
         claimed.work.lease.as_ref().unwrap().fence
     );
     assert_eq!(
-        installed.request,
+        installed.request.install,
         layer3_adapter::AgentSkillInstallRequest::new(
             layer3_adapter::AgentSlot::new(claimed.id.as_str()),
             super::runtime_skill("7.0", 'a', "archive"),
         ),
         "the original operation ID, digest and material must reach the runtime"
+    );
+    assert_eq!(
+        installed.request.rt_op_id,
+        super::skill_material_tests::install_skill_key(&claimed).as_str()
     );
     assert_eq!(saved.profile, claimed.profile);
     if matches!(case, Case::Delete) {

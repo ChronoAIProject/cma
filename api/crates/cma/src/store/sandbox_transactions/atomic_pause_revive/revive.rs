@@ -370,7 +370,7 @@ fn revive_attachment_fields(
             || proof.authority_fence == 0
             || proof.rt_op_id.is_empty()
             || agent.conversation.conversation_id.as_deref()
-                != Some(proof.conversation_id.0.as_str())
+                != Some(proof.conversation_id.0.as_ref())
             || agent.conversation.runtime_generation != Some(generation)
         {
             return Err(conflict());
@@ -382,7 +382,7 @@ fn revive_attachment_fields(
             "boot_id": proof.boot_id,
             "rt_op_id": proof.rt_op_id,
             "authority_fence": signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
-            "conversation_id": proof.conversation_id.0,
+            "conversation_id": proof.conversation_id.0.as_ref(),
             "conversation_generation": generation_bson,
             "stream_id": proof.stream_id.map(|stream| stream.to_string()),
         };

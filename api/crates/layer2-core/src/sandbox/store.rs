@@ -51,7 +51,7 @@ mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
-    AgentRestartWork,
+    AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
 pub use agent_control::{

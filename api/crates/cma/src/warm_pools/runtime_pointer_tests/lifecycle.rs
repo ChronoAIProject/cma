@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::{
     seed_sandbox_profile_with_capacity,
     worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies},
-    ActionLog, AgentStopRecorder, LiveAgentRegistry, MemoryCredentials, WorkspaceRecorder,
+    ActionLog, LiveAgentRegistry, MemoryCredentials, WorkspaceRecorder,
 };
 use crate::store::{open_pointer_fixture_sandbox_store, MongoProfileStore, MongoSandboxStore};
 use layer2_core::profiles::SandboxProfileRef;
@@ -138,7 +138,6 @@ impl Lifecycle {
                 workspaces: Arc::new(WorkspaceRecorder {
                     actions: actions.clone(),
                 }),
-                agents: Arc::new(AgentStopRecorder { actions }),
                 registry: registry.clone(),
                 updates: DurableAgentUpdateRecorder::new(store.clone()),
                 operations: AgentOperationService::new(store.clone(), registry),

@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::hosted::{HostedMutation, HostedMutationReceipt};
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{

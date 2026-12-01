@@ -8,6 +8,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::ledger_format::io;
 use crate::mutation_journal::Operation;
+use crate::mutation_ledger::Mutation;
 use crate::retirement_archive::{Archive, Version};
 use descriptor::Descriptor;
 
@@ -97,6 +98,19 @@ impl Reader {
         self.require_ready().await?;
         self.archive.authorize(operations).await?;
         self.verify()
+    }
+
+    pub(crate) async fn authorize_retired_mutation(&self, mutation: &Mutation) -> Result<()> {
+        self.require_ready().await?;
+        let retired = self.archive.mutation_is_retired(mutation).await?;
+        self.verify()?;
+        if retired {
+            return Err(RuntimeError::rejected(
+                "mutation_resource_retired",
+                "runtime mutation resource or operation has been permanently retired",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) async fn require_ready(&self) -> Result<()> {

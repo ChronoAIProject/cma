@@ -17,9 +17,10 @@ use crate::{
 #[path = "memory_state.rs"]
 mod state;
 use authority::{MutationLedger, MutationScope};
+use observations::MemoryObservations;
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    channel, memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
+    memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
     OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
@@ -30,6 +31,8 @@ mod bootstrap;
 mod home;
 #[path = "memory_mutations.rs"]
 mod mutations;
+#[path = "memory_observations.rs"]
+mod observations;
 #[path = "memory_probes.rs"]
 mod probes;
 #[path = "memory_process.rs"]
@@ -51,6 +54,7 @@ struct MemoryAgent {
     output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
+    observed_attachment: Option<Arc<()>>,
     updates: mpsc::Sender<ConversationUpdate>,
 }
 
@@ -91,6 +95,7 @@ pub struct InMemoryHostedBackend {
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
     workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
+    observations: Arc<OnceLock<MemoryObservations>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
@@ -98,6 +103,17 @@ pub struct InMemoryHostedBackend {
     corrupt_install_receipt: Arc<AtomicBool>,
     corrupt_capture_digest: Arc<AtomicBool>,
     inventory_unavailable: Arc<AtomicBool>,
+}
+
+impl InMemoryHostedBackend {
+    fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
+        self.observations
+            .get()?
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .remove(workspace_id)
+    }
 }
 
 #[async_trait::async_trait]
@@ -182,7 +198,21 @@ impl HostedBackend for InMemoryHostedBackend {
                 MutationScope::Runtime,
                 "bootstrap",
                 request,
-                bootstrap::bootstrap,
+                |runtime, payload| {
+                    bootstrap::bootstrap(runtime, payload, || {
+                        if let Some(reason) = self
+                            .take_workspace_source_refusal(&payload.default_workspace.workspace_id)
+                        {
+                            return Err(
+                                crate::ingress_budget::diagnostic::make_preserving_category(
+                                    AdapterError::Rejected,
+                                    format_args!("{reason}"),
+                                ),
+                            );
+                        }
+                        Ok(())
+                    })
+                },
             )
             .await?;
         if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
@@ -212,14 +242,7 @@ impl HostedBackend for InMemoryHostedBackend {
                 HostedMutation::InitializeWorkspace(request.clone()),
             ));
         }
-        self.mutate(
-            handle,
-            MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
-            "initialize_workspace",
-            request,
-            workspace::initialize,
-        )
-        .await
+        self.observe_initialize_workspace(handle, request).await
     }
 
     async fn remove_workspace(
@@ -242,28 +265,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::OpenAgentCompleteRequest,
     ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
-        let mut pause = None;
-        let fence = request.authority_fence;
-        let response = self
-            .mutate(
-                handle,
-                MutationScope::agent(request, &request.request.resources.agent_id)?,
-                "open_agent_complete",
-                request,
-                |runtime, request| {
-                    let receipt = process::open(runtime, request, fence)?;
-                    pause = self
-                        .open_complete_reply_pauses
-                        .get()
-                        .and_then(|pauses| pauses.take(handle, &request.rt_op_id));
-                    Ok(receipt)
-                },
-            )
-            .await?;
-        if let Some(pause) = pause {
-            pause.wait().await;
-        }
-        Ok(response)
+        self.observe_open_complete(handle, request).await
     }
 
     async fn purge_agent_slot(
@@ -468,7 +470,7 @@ impl HostedBackend for InMemoryHostedBackend {
         state::require_current_authority()?;
         agent.connection_fence = authority_fence;
         agent.updates = updates;
-        Ok(channel(Some(conversation_id.to_owned())))
+        Ok(self.observed_channel(handle, slot, agent))
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {

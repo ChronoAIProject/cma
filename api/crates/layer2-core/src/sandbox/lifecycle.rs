@@ -210,6 +210,9 @@ pub struct SandboxLifecycleState {
     /// Hydrated from the store's canonical lifecycle metadata on reads.
     #[serde(skip)]
     pub pending_followup_update: Option<super::lifecycle::PendingFollowupUpdate>,
+    /// Hydrated from the store's retained operation lease on reads.
+    #[serde(skip)]
+    pub op_lease: Option<super::lifecycle::ActiveOpLease>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image_origin: Option<super::SandboxRuntimeImageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,6 +260,7 @@ impl Default for SandboxLifecycleState {
             rotation: SandboxRotationAccounting::default(),
             runtime_update: None,
             pending_followup_update: None,
+            op_lease: None,
             runtime_image_origin: None,
             retained_startup_policy: None,
             custom_runtime: None,

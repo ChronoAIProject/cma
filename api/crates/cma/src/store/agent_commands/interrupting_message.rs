@@ -7,7 +7,7 @@ use mongodb::{bson::doc, ClientSession};
 
 use super::{records, reserve, retry::CommandAdmissionRetries, targeted_control, ApplyError};
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
     MongoSandboxStore,
 };
 
@@ -56,7 +56,7 @@ pub(super) async fn run(
             }
             Err(ApplyError::Driver(error)) => {
                 let _ = session.abort_guarded().await;
-                if is_transient(&error) || is_duplicate_key(&error) {
+                if is_confirmed_body_retry(&error) {
                     continue;
                 }
                 return Err(CommandLedgerError::Unavailable);

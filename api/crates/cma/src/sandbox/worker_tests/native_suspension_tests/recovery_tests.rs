@@ -241,10 +241,20 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     worker.run_due(expires).await.unwrap();
     let current = fixture.harness.stored(&active.id).await;
     let calls = fixture.backend.calls.snapshot();
-    assert!(worker
-        .execute_claimed_for_test(stale, expires)
-        .await
-        .is_err());
+    assert_eq!(
+        fixture
+            .harness
+            .store
+            .renew_sandbox_authority(
+                &stale,
+                &rfc3339_at(expires),
+                &rfc3339_at(expires + Duration::from_secs(15)),
+            )
+            .await
+            .unwrap(),
+        None,
+        "the stale worker cannot renew the lease needed to dispatch a receiver effect"
+    );
     assert_eq!(fixture.harness.stored(&active.id).await, current);
     assert_eq!(fixture.backend.calls.snapshot(), calls);
 }

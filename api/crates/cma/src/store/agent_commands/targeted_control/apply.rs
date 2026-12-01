@@ -1,8 +1,10 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
     AgentCommand, CommandLedgerError, CommandReservationResult, TargetedControlBinding,
     TargetedControlInspection, TargetedControlReservation,
 };
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::PendingAgentApprovals;
 use mongodb::{
     bson::{doc, Document},
@@ -21,6 +23,9 @@ pub(super) async fn apply(
     mode: Mode,
     session: &mut ClientSession,
 ) -> Result<TargetedControlInspection, ApplyError> {
+    let (agent, parent, output_floor) = fences::current(store, request, session)
+        .await
+        .map_err(|error| trace_rejection(request, "current", error))?;
     let existing = store
         .agent_commands
         .find_one(doc! {
@@ -30,11 +35,12 @@ pub(super) async fn apply(
         .await
         .map_err(|error| trace_rejection(request, "existing_lookup", error.into()))?
         .as_ref()
-        .map(|document| request.replay(records::read(document)?, binding(document)?))
+        .map(|document| {
+            let retained = request.replay(records::read(document)?, binding(document)?)?;
+            validate_cancel_receipt(document, &retained.record, &retained.binding)?;
+            Ok::<_, CommandLedgerError>(retained)
+        })
         .transpose()?;
-    let (agent, parent, output_floor) = fences::current(store, request, session)
-        .await
-        .map_err(|error| trace_rejection(request, "current", error))?;
     if let Some(existing) = existing {
         let response = store
             .agent_commands
@@ -64,16 +70,14 @@ pub(super) async fn apply(
             TargetedControlInspection::Missing
         });
     }
-    let response = store
+    let response_row = store
         .agent_commands
         .find_one(doc! { "response_id": request.target.response_id.as_str() })
         .session(&mut *session)
         .await
         .map_err(|error| trace_rejection(request, "response_lookup", error.into()))?
-        .as_ref()
-        .map(records::read)
-        .transpose()?
         .ok_or(CommandLedgerError::NotFound)?;
+    let response = records::read(&response_row)?;
     if mode == Mode::Inspect {
         request.validate_source(&agent, &response)?;
         // This successful outcome is returned only after commit. Writing the
@@ -85,6 +89,20 @@ pub(super) async fn apply(
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;
+    if matches!(request.command.envelope.command, AgentCommand::Interrupt)
+        && response
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.runtime_generation)
+            != agent.conversation.runtime_generation
+    {
+        return Err(trace_rejection(
+            request,
+            "target_generation",
+            CommandLedgerError::StaleClaim.into(),
+        ));
+    }
     if let AgentCommand::AnswerApproval { approval_id, .. } = &request.command.envelope.command {
         let projected = crate::store::agent_log_segments::ordinary::approval(
             store,
@@ -121,7 +139,7 @@ pub(super) async fn apply(
         };
         request.validate_approval(&entries)?;
     }
-    fences::response(store, &response, session)
+    let cancel_fence = fences::response(store, &response, &response_row, session)
         .await
         .map_err(|error| trace_rejection(request, "response_fence", error))?;
     // The generic helper supplies current policy/resource writes, queue order,
@@ -130,6 +148,27 @@ pub(super) async fn apply(
     // Keep the original revision in the targeted intent and its receipt.
     let mut command = request.command.clone();
     command.expected_agent_revision = agent.revision;
+    let cancel_deadline = if matches!(command.envelope.command, AgentCommand::Interrupt) {
+        use layer2_core::{rfc3339_at, seconds_from_rfc3339};
+        use std::time::{Duration, UNIX_EPOCH};
+        let admitted =
+            seconds_from_rfc3339(&command.admitted_at).ok_or(CommandLedgerError::Invalid)?;
+        let existing =
+            seconds_from_rfc3339(&command.queue_deadline).ok_or(CommandLedgerError::Invalid)?;
+        let limit = admitted
+            .checked_add(MajorOpKind::Turn.hard_deadline().as_secs())
+            .ok_or(CommandLedgerError::Invalid)?;
+        if limit < existing {
+            command.queue_deadline = rfc3339_at(
+                UNIX_EPOCH
+                    .checked_add(Duration::from_secs(limit))
+                    .ok_or(CommandLedgerError::Invalid)?,
+            );
+        }
+        Some(command.queue_deadline.clone())
+    } else {
+        None
+    };
     let CommandReservationResult::Created(record) = reserve::apply(store, &command, session)
         .await
         .map_err(|error| trace_rejection(request, "command_reservation", error))?
@@ -140,9 +179,31 @@ pub(super) async fn apply(
     let revision = signed(result.record.revision, "command revision")
         .map_err(|_| CommandLedgerError::Corrupt)?;
     let sidecar = record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?;
+    let mut fields = doc! { "explicit_control": sidecar };
+    if let Some(deadline) = cancel_deadline {
+        let dispatch = response
+            .work
+            .dispatch
+            .as_ref()
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let effect = DeterministicKeyTree::new(
+            agent.id.as_str(),
+            result.binding.command_id.as_str(),
+            cancel_fence,
+        )
+        .supervisor_operation_key("cancel_turn");
+        fields.insert("turn_cancel", doc! {
+            "op_key": effect.as_str(),
+            "fence": signed(cancel_fence, "cancel fence").map_err(|_| CommandLedgerError::Corrupt)?,
+            "turn_sequence": signed(dispatch.turn_sequence, "cancel turn").map_err(|_| CommandLedgerError::Corrupt)?,
+            "runtime_generation": signed(dispatch.runtime_generation, "cancel generation")
+                .map_err(|_| CommandLedgerError::Corrupt)?,
+            "deadline": deadline,
+        });
+    }
     let changed = store.agent_commands.update_one(
         doc! { "_id": result.binding.command_id.as_str(), "revision": revision, "explicit_control": { "$exists": false } },
-        doc! { "$set": { "explicit_control": sidecar } },
+        doc! { "$set": fields },
     ).session(&mut *session).await
         .map_err(|error| trace_rejection(request, "sidecar", error.into()))?;
     if changed.matched_count != 1 {
@@ -165,4 +226,45 @@ pub(super) fn binding(
                 .map_err(|_| CommandLedgerError::Corrupt)
         })
         .transpose()
+}
+
+pub(super) fn validate_cancel_receipt(
+    document: &Document,
+    record: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    binding: &TargetedControlBinding,
+) -> Result<(), CommandLedgerError> {
+    let Some(value) = document.get("turn_cancel") else {
+        // The historical control receipt has the target binding only.
+        return Ok(());
+    };
+    let cancel = value.as_document().ok_or(CommandLedgerError::Corrupt)?;
+    let positive = |field| {
+        cancel
+            .get_i64(field)
+            .ok()
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or(CommandLedgerError::Corrupt)
+    };
+    let fence = positive("fence")?;
+    let generation = positive("runtime_generation")?;
+    let effect = DeterministicKeyTree::new(
+        record.receipt.envelope.agent_id.as_str(),
+        binding.command_id.as_str(),
+        fence,
+    )
+    .supervisor_operation_key("cancel_turn");
+    if !matches!(record.receipt.envelope.command, AgentCommand::Interrupt)
+        || positive("turn_sequence")? != binding.turn_sequence
+        || cancel.get_str("deadline").ok() != Some(record.queue_deadline.as_str())
+        || cancel.get_str("op_key").ok() != Some(effect.as_str())
+        || record
+            .work
+            .dispatch
+            .as_ref()
+            .is_some_and(|dispatch| dispatch.runtime_generation != generation)
+    {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    Ok(())
 }

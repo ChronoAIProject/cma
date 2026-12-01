@@ -1,6 +1,165 @@
 use super::*;
 use layer2_core::sandbox::{AgentCleanupDebt, AgentWorkReceipt};
 
+use layer3_adapter::wire::v4::{
+    InstallSkillRequest, InstallSkillResponse, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+};
+
+/// Fail a typed mutation before it reaches the in-memory receiver.
+pub(super) struct MutationFaults {
+    inner: Arc<dyn SandboxAdapter>,
+    open: Mutex<Option<OpenFault>>,
+    skill: Mutex<VecDeque<AdapterError>>,
+    pub(super) refused_skills: Mutex<Vec<(RuntimeHandle, InstallSkillRequest)>>,
+}
+
+enum OpenFault {
+    Refuse(AdapterError),
+    LoseReceipt,
+}
+
+impl MutationFaults {
+    pub(super) fn new(inner: Arc<dyn SandboxAdapter>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            open: Mutex::new(None),
+            skill: Mutex::new(VecDeque::new()),
+            refused_skills: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub(super) fn refuse_skill(&self, error: AdapterError) {
+        self.skill.lock().unwrap().push_back(error);
+    }
+
+    fn refuse_open(&self, error: AdapterError) {
+        *self.open.lock().unwrap() = Some(OpenFault::Refuse(error));
+    }
+
+    pub(super) fn lose_open_receipt(&self) {
+        *self.open.lock().unwrap() = Some(OpenFault::LoseReceipt);
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for MutationFaults {
+    fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn home_volumes(&self) -> Option<&dyn layer3_adapter::HomeVolumeStore> {
+        self.inner.home_volumes()
+    }
+
+    fn verify_retained_home_route(
+        &self,
+        handle: &RuntimeHandle,
+        home: &layer3_adapter::HomeVolumeRequest,
+    ) -> layer3_adapter::Result<()> {
+        self.inner.verify_retained_home_route(handle, home)
+    }
+
+    async fn provision(&self, spec: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+        self.inner.provision(spec).await
+    }
+
+    async fn inspect_runtime(
+        &self,
+        request: &layer3_adapter::RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.inner.inspect_runtime(request).await
+    }
+
+    async fn runtime_status(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+        self.inner.runtime_status(handle).await
+    }
+
+    async fn open_agent_complete(
+        &self,
+        handle: &RuntimeHandle,
+        request: &OpenAgentCompleteRequest,
+    ) -> layer3_adapter::Result<OpenAgentCompleteResponse> {
+        let failure = self.open.lock().unwrap().take();
+        match failure {
+            Some(OpenFault::Refuse(error)) => Err(error),
+            Some(OpenFault::LoseReceipt) => {
+                self.inner.open_agent_complete(handle, request).await?;
+                Err(AdapterError::Unavailable(
+                    "synthetic lost Open reply".into(),
+                ))
+            }
+            None => self.inner.open_agent_complete(handle, request).await,
+        }
+    }
+
+    async fn install_skill(
+        &self,
+        handle: &RuntimeHandle,
+        request: &InstallSkillRequest,
+    ) -> layer3_adapter::Result<InstallSkillResponse> {
+        let failure = self.skill.lock().unwrap().pop_front();
+        if let Some(error) = failure {
+            self.refused_skills
+                .lock()
+                .unwrap()
+                .push((handle.clone(), request.clone()));
+            return Err(error);
+        }
+        self.inner.install_skill(handle, request).await
+    }
+
+    async fn reconnect_agent(
+        &self,
+        handle: &RuntimeHandle,
+        fence: u64,
+        request: &layer3_adapter::AgentOpenRequest,
+        conversation: &str,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+        self.inner
+            .reconnect_agent(handle, fence, request, conversation, updates)
+            .await
+    }
+
+    async fn resources(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+        self.inner.resources(handle).await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.inner.teardown(handle).await
+    }
+}
+
+pub(super) fn attach_mutation_faults<S: FixtureStore>(
+    h: &mut Harness<S>,
+    skills: Arc<dyn AgentSkillResolver>,
+) -> Arc<MutationFaults> {
+    let faults = MutationFaults::new(h.adapter.clone());
+    h.adapter = faults.clone();
+    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    config.open_timeout = Duration::from_secs(2);
+    h.worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: h.store.clone(),
+            adapter: h.adapter.clone(),
+            skills,
+            registry: h.registry.clone(),
+            updates: h.updates.clone(),
+            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
+        },
+        config,
+    );
+    faults
+}
+
 fn restarted(harness: &Harness, skills: Arc<dyn AgentSkillResolver>) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
     let dependencies = AgentWorkerDependencies {
@@ -32,7 +191,8 @@ pub(super) fn runtime_skill(version: &str, hash: char, locator: &str) -> AgentSk
 async fn selected_material_survives_failure_stop_and_delete_without_resolution() {
     for rejected in [false, true] {
         let skills = ScriptedSkills::new([Ok(vec![runtime_skill("7.0", 'a', "archive")])]);
-        let harness = Harness::new(skills.clone()).await;
+        let mut harness = Harness::with_upgrade_support(skills.clone()).await;
+        let faults = attach_mutation_faults(&mut harness, skills.clone());
         let agent = harness
             .admit(
                 "material-cleanup",
@@ -45,11 +205,7 @@ async fn selected_material_survives_failure_stop_and_delete_without_resolution()
             .await;
         let terminal = if rejected {
             harness.run(&agent.id, harness.now).await;
-            harness.backend.fail_next(
-                WireOperation::MaterializeAgentHome,
-                "request_rejected",
-                "home was not created",
-            );
+            faults.refuse_open(AdapterError::Rejected("home was not created".into()));
             harness.run(&agent.id, harness.now).await;
             let failed = harness.stored(&agent.id).await;
             assert_eq!(failed.status, AgentStatus::Failed);
@@ -109,7 +265,8 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
     for unavailable in [false, true] {
         let first = runtime_skill("7.0", 'a', "original");
         let original = ScriptedSkills::new([Ok(vec![first.clone()])]);
-        let harness = Harness::new(original.clone()).await;
+        let mut harness = Harness::with_upgrade_support(original.clone()).await;
+        let faults = attach_mutation_faults(&mut harness, original.clone());
         let agent = harness
             .admit(
                 "restart-material",
@@ -121,9 +278,7 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
             )
             .await;
         harness.run(&agent.id, harness.now).await;
-        harness
-            .backend
-            .lose_next_response(WireOperation::MaterializeAgentHome);
+        faults.lose_open_receipt();
         harness.run(&agent.id, harness.now).await;
         let retrying = harness.stored(&agent.id).await;
         let intent = retrying.work.cleanup_debt[0].clone();
@@ -178,13 +333,12 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
 #[tokio::test]
 async fn empty_skill_selection_is_committed_once_across_a_lost_reply_and_restart() {
     let original = ScriptedSkills::new([Ok(vec![])]);
-    let harness = Harness::new(original.clone()).await;
+    let mut harness = Harness::with_upgrade_support(original.clone()).await;
+    let faults = attach_mutation_faults(&mut harness, original.clone());
     let agent = harness.admit("restart-empty", vec![]).await;
     assert_eq!(agent.work.resolved_skills, None);
     harness.run(&agent.id, harness.now).await;
-    harness
-        .backend
-        .lose_next_response(WireOperation::MaterializeAgentHome);
+    faults.lose_open_receipt();
     harness.run(&agent.id, harness.now).await;
     assert_eq!(
         harness.stored(&agent.id).await.work.resolved_skills,
@@ -308,7 +462,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
     use layer2_core::{Authorization, Caller, Capability};
     let original_skill = runtime_skill("7.0", 'a', "archive");
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![original_skill.clone()])]);
-    let harness = Harness::new(skills.clone()).await;
+    let harness = Harness::with_upgrade_support(skills.clone()).await;
     let admitted = harness.admit("live-skill", Vec::new()).await;
     let ready = harness.drive_ready(&admitted.id).await;
     let caller = Caller::new(
@@ -316,7 +470,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    operations
+    let admitted_skill = operations
         .install_skill(
             &caller,
             &ready.id,
@@ -328,9 +482,11 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         )
         .await
         .unwrap();
+    let key = install_skill_key(&admitted_skill);
+    harness.backend.record_install_skill_requests();
     harness
         .backend
-        .lose_next_response(WireOperation::InstallAgentSkill);
+        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
     harness.run(&ready.id, SystemTime::now()).await;
     let pending = harness.stored(&ready.id).await;
     assert_eq!(pending.work.step, AgentWorkStep::InstallSkill);
@@ -388,6 +544,12 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         .await
         .unwrap());
     let installed = harness.stored(&ready.id).await;
+    let requests = harness.backend.install_skill_requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|(runtime, request)| {
+        runtime == &harness.runtime && request.request.rt_op_id == key.as_str()
+    }));
+    assert_eq!(requests[0].1.request.install, requests[1].1.request.install);
     assert_eq!(installed.work.step, AgentWorkStep::None);
     assert_eq!(
         installed.work.live_skills[0].status,
@@ -406,6 +568,23 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         snapshot.homes[&AgentSlot::new(ready.id.as_str())].skills,
         vec![original_skill]
     );
+}
+
+pub(super) fn install_skill_key(agent: &Agent) -> layer2_core::operation_keys::DerivedOpKey {
+    let origin = agent
+        .work
+        .live_skills
+        .last()
+        .unwrap()
+        .origin
+        .as_ref()
+        .unwrap();
+    layer2_core::operation_keys::DeterministicKeyTree::new(
+        agent.id.as_str(),
+        &origin.operation_id,
+        origin.originating_fence,
+    )
+    .supervisor_operation_key("install_skill")
 }
 
 #[tokio::test]

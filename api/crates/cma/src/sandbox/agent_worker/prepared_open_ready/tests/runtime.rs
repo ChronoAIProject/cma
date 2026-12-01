@@ -1,9 +1,14 @@
 use super::*;
 use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, CredentialFrame, HomeVolumeAttachment, HomeVolumeReceipt,
-    HomeVolumeRequest, HomeVolumeStore, InstallRequest, RuntimeCredential, RuntimeProvisionRequest,
-    SandboxAdapter, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+    codex::{render_open_agent_plan, CodexConfig},
+    wire::v4::{
+        BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
+        MutationProvenance, OpenAgentCompleteRequest, RuntimeIdentity, WorkspacePlan,
+        WorktreeTarget,
+    },
+    AgentHomeRequest, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
+    RuntimeCredential, RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource,
 };
 use mongodb::bson::{doc, Document};
 
@@ -75,67 +80,84 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
         .provision_runtime(&RuntimeProvisionRequest::new(1, spec))
         .await
         .unwrap();
-    adapter
-        .run_install(
-            &runtime,
-            &InstallRequest::new("prepared-open-install", vec![]),
-        )
-        .await
-        .unwrap();
-    adapter
-        .deliver_credential(
-            &runtime,
-            CredentialFrame {
-                operation_id: "prepared-open-credential".into(),
-                value: RuntimeCredential::new("opaque-sandbox-key"),
-                custody_generation: Some(3),
-                github_route: None,
-            },
-        )
-        .await
-        .unwrap();
     let status = adapter.runtime_status(&runtime).await.unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: 1,
+        runtime: RuntimeIdentity {
+            sandbox_id: status.sandbox_id.clone(),
+            generation: status.generation,
+            home_identity: status.home_identity.clone(),
+            boot_id: status.boot_id.clone(),
+        },
+        workspace_id: None,
+    };
     let workspace = adapter
-        .prepare_workspace(
+        .bootstrap_runtime(
             &runtime,
-            &WorkspaceRequest::new(
-                format!("workspace:{}:prepare:v1", fixture.context.workspace.id),
-                fixture.context.workspace.id.to_string(),
-                "workspace",
-                WorkspaceSource::Init,
+            &BootstrapRuntimeRequest::new_v4(
+                1,
+                BootstrapRuntimePayload {
+                    rt_op_id: layer2_core::DeterministicKeyTree::new(
+                        fixture.context.sandbox.id.as_str(),
+                        "fixture-bootstrap",
+                        1,
+                    )
+                    .supervisor_operation_key("bootstrap_runtime")
+                    .to_string(),
+                    credential: CredentialPlan {
+                        value: RuntimeCredential::new("opaque-sandbox-key"),
+                        custody_generation: Some(3),
+                        github_route: None,
+                    },
+                    install: CommandPlan {
+                        commands: vec![],
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                    default_workspace: WorkspacePlan {
+                        workspace_id: fixture.context.workspace.id.to_string(),
+                        name: fixture.context.workspace.name.clone(),
+                        source: WorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                },
+                provenance.clone(),
             ),
         )
         .await
-        .unwrap();
-    let add = WorktreeRequest::new(
-        "worktree:workspace:wt-1:add:v1",
-        "workspace",
-        "wt-1",
-        workspace.resolved_commit.clone(),
-    );
-    adapter.add_worktree(&runtime, 1, &add).await.unwrap();
+        .unwrap()
+        .receipt
+        .default_workspace;
+    let key = layer2_core::DeterministicKeyTree::new(
+        fixture.agent.id.as_str(),
+        "fixture-prepared-open",
+        1,
+    )
+    .supervisor_operation_key("open_agent_complete");
     let options = crate::sandbox::runtime_options(
         &fixture.agent,
         &fixture.context.sandbox,
         &fixture.context.worktree,
     );
-    let home = AgentHomeRequest::new(
-        format!("agent:{}:home:create:v1", fixture.agent.id),
-        options.clone(),
-        String::new(),
-        vec![],
-    );
-    adapter
-        .materialize_agent_home(&runtime, 1, &home)
-        .await
-        .unwrap();
-    let open = AgentOpenRequest::new(format!("agent:{}:open:v1", fixture.agent.id), options, None);
-    let (updates, _receiver) = tokio::sync::mpsc::channel(256);
-    let channel = adapter
-        .open_agent(&runtime, 1, &open, updates)
-        .await
-        .unwrap();
-    let conversation = channel.conversation_id.unwrap();
+    let home = AgentHomeRequest::new(key.as_str(), options, String::new(), vec![]);
+    let payload = render_open_agent_plan(
+        &home,
+        WorktreeTarget {
+            workspace: fixture.context.workspace.name.clone(),
+            name: fixture.context.worktree.name.clone(),
+        },
+        workspace.resolved_commit.clone(),
+        &CodexConfig::default(),
+    )
+    .unwrap();
+    let mut provenance = provenance;
+    provenance.workspace_id = Some(fixture.context.workspace.id.to_string());
+    let open = OpenAgentCompleteRequest::new_v4(1, payload, provenance);
+    backend.record_receiver_observations();
+    let opened = adapter.open_agent_complete(&runtime, &open).await.unwrap();
+    let conversation = opened.receipt.conversation_id.to_string();
 
     let previous = fixture.context.sandbox.revision;
     let binding = fixture.context.sandbox.runtime.as_mut().unwrap();
@@ -171,7 +193,8 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
         }}).await.unwrap();
     let previous = fixture.agent.revision;
     fixture.agent.work.warm_conversation_id = Some(conversation.clone());
-    fixture.agent.work.receipts[0].request_sha256 = add.request_sha256;
+    fixture.agent.work.receipts[0].request_sha256 =
+        layer2_core::profiles::content_digest(&open.request).unwrap();
     fixture.agent.work.lease.as_mut().unwrap().fence = 2;
     fixture.agent.work.next_fence = 3;
     fixture.agent.revision += 1;
@@ -197,6 +220,8 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
             layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap(),
         );
     let before = backend.requests().await.len();
+    let opens_before = backend.open_agent_complete_observations().len();
+    assert_eq!(opens_before, 1);
     fixture
         .worker
         .open_conversation(fixture.agent.clone(), now)
@@ -218,11 +243,8 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
         1
     );
     assert_eq!(
-        requests[before..]
-            .iter()
-            .filter(|(_, r)| matches!(r, layer3_adapter::wire::RequestFrame::OpenAgent(_)))
-            .count(),
-        1
+        backend.open_agent_complete_observations().len(),
+        opens_before
     );
     assert_eq!(ready.work.step, AgentWorkStep::None);
     assert_eq!(

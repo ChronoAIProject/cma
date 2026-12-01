@@ -70,10 +70,12 @@ pub(super) fn plan(
 pub(super) fn initialize(
     runtime: &mut MemoryRuntime,
     request: &InitializeWorkspacePayload,
+    refuse_source: impl FnOnce() -> crate::Result<()>,
 ) -> crate::Result<InitializeWorkspaceReceipt> {
     super::state::require_credential(runtime)?;
     super::bootstrap::validate_commands(&request.setup)?;
     let workspace = plan(runtime, &request.workspace)?;
+    refuse_source()?;
     let setup_commands = successful_commands(&request.setup.commands);
     runtime
         .workspaces

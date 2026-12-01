@@ -214,17 +214,16 @@ async fn reach_tail_failure(reconciler: &SandboxReconciler) {
 
 mod slow_inventory {
     use layer3_adapter::{
-        hosted::{HostedAgentOpenSettings, HostedBackend},
+        hosted::HostedBackend,
         provider::ProviderSandboxRequest,
-        wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-        AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle,
-        RuntimeObservation,
+        wire::{RequestFrame, ResponseFrame},
+        Result, RuntimeHandle, RuntimeObservation,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
-    use tokio::sync::{mpsc, Mutex, Notify};
+    use tokio::sync::{Mutex, Notify};
 
     pub(super) struct SlowInventory {
         pub(super) runtimes: Mutex<Vec<RuntimeObservation>>,
@@ -260,17 +259,6 @@ mod slow_inventory {
         }
 
         async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
-            unreachable!("inventory fixture")
-        }
-
-        async fn open_agent(
-            &self,
-            _: &RuntimeHandle,
-            _: FencedRequest<AgentLaunch>,
-            _: Option<String>,
-            _: HostedAgentOpenSettings,
-            _: mpsc::Sender<ConversationUpdate>,
-        ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
             unreachable!("inventory fixture")
         }
 

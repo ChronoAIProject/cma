@@ -1,9 +1,11 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(test, target_os = "linux"))]
+use std::time::Instant;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 const TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_millis(10);
@@ -12,11 +14,17 @@ const POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ProcessRecord {
     pub parent: i32,
+    pub group: i32,
     pub session: i32,
     pub state: char,
+    pub started: u64,
 }
 
 #[cfg(target_os = "linux")]
+#[path = "slot_process_group.rs"]
+pub(crate) mod slot_process_group;
+
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn quiesce(
     roots: &BTreeSet<i32>,
     supervisor: Option<i32>,
@@ -65,7 +73,7 @@ pub(super) fn quiesce(
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn writer_states(
     table: &BTreeMap<i32, ProcessRecord>,
     roots: &BTreeSet<i32>,
@@ -111,6 +119,77 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
             (*pid != supervisor && !matches!(record.state, 'Z' | 'X')).then_some(*pid)
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+    let supervisor = std::process::id() as i32;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)?;
+    tokio::time::sleep(POLL).await;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_fallback_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    siblings: &[(i32, u64)],
+) -> Result<(), String> {
+    let mut ancestors = BTreeSet::new();
+    let mut next = supervisor;
+    while next > 0 && ancestors.insert(next) {
+        let current = table
+            .get(&next)
+            .ok_or("supervisor ancestry changed during slot scan")?;
+        next = current.parent;
+    }
+    let verified = siblings
+        .iter()
+        .filter_map(|&(pid, started)| {
+            let root = table.get(&pid)?;
+            if root.started == started
+                && root.session == pid
+                && root.group == pid
+                && !matches!(root.state, 'Z' | 'X')
+            {
+                Some((pid, started))
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut sibling_processes = table
+        .iter()
+        .filter_map(|(&pid, record)| {
+            verified
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = sibling_processes.len();
+        for (&pid, record) in table {
+            if sibling_processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started)
+            {
+                sibling_processes.insert(pid);
+            }
+        }
+        if sibling_processes.len() == before {
+            break;
+        }
+    }
+    if table.iter().any(|(pid, record)| {
+        !matches!(record.state, 'Z' | 'X')
+            && !ancestors.contains(pid)
+            && !sibling_processes.contains(pid)
+    }) {
+        return Err("unattributed live processes prevent process-zero proof by session".into());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -162,48 +241,59 @@ fn process_table_from(
             }
             Err(error) => return Err(format!("inspect process {pid}: {error}")),
         };
-        let fields = stat
-            .rsplit_once(')')
-            .map(|(_, fields)| fields.trim())
-            .ok_or_else(|| format!("process {pid} has malformed stat"))?;
-        let mut fields = fields.split_whitespace();
-        let state = fields
-            .next()
-            .and_then(|field| field.chars().next())
-            .ok_or_else(|| format!("process {pid} has no state"))?;
-        let parent = number(&mut fields, pid, "parent")?;
-        let _group = number(&mut fields, pid, "group")?;
-        let session = number(&mut fields, pid, "session")?;
-        table.insert(
-            pid,
-            ProcessRecord {
-                parent,
-                session,
-                state,
-            },
-        );
+        table.insert(pid, parse_stat(pid, &stat)?);
     }
     Ok(table)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn number<'a>(
+fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
+    let (prefix, fields) = stat
+        .rsplit_once(')')
+        .ok_or_else(|| format!("process {pid} has malformed stat"))?;
+    let observed_pid = prefix
+        .split_once(" (")
+        .and_then(|(pid, _)| pid.parse().ok());
+    if observed_pid != Some(pid) {
+        return Err(format!("process {pid} has contradictory stat identity"));
+    }
+    let mut fields = fields.split_whitespace();
+    let state = fields
+        .next()
+        .filter(|field| field.len() == 1)
+        .and_then(|field| field.chars().next())
+        .ok_or_else(|| format!("process {pid} has no state"))?;
+    let parent = number(&mut fields, pid, "parent")?;
+    let group = number(&mut fields, pid, "group")?;
+    let session = number(&mut fields, pid, "session")?;
+    let started = number(&mut fields.skip(15), pid, "start time")?;
+    Ok(ProcessRecord {
+        parent,
+        group,
+        session,
+        state,
+        started,
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn number<'a, T: std::str::FromStr>(
     fields: &mut impl Iterator<Item = &'a str>,
     pid: i32,
     name: &str,
-) -> Result<i32, String> {
+) -> Result<T, String> {
     fields
         .next()
         .and_then(|field| field.parse().ok())
         .ok_or_else(|| format!("process {pid} has no {name}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn quiet(state: char) -> bool {
     matches!(state, 'T' | 't' | 'Z' | 'X')
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     if unsafe { libc::kill(pid, signal) } == 0 {
         return Ok(true);
@@ -215,7 +305,7 @@ fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     Err(format!("{operation} writer process {pid}: {error}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     for pid in members {
         signal(*pid, libc::SIGCONT, "resume")?;
@@ -240,22 +330,22 @@ pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume(_members: &[i32]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume_best_effort(members: &[i32]) {
     for pid in members {
         let _ = signal(*pid, libc::SIGCONT, "resume");
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume_best_effort(_members: &[i32]) {}
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn resume_best_effort_set(members: &BTreeSet<i32>) {
     resume_best_effort(&members.iter().copied().collect::<Vec<_>>());
 }
@@ -272,16 +362,20 @@ fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
             1,
             ProcessRecord {
                 parent: 0,
+                group: 1,
                 session: 1,
                 state: 'S',
+                started: 1,
             },
         ),
         (
             10,
             ProcessRecord {
                 parent: 1,
+                group: 10,
                 session: 10,
                 state: 'S',
+                started: 10,
             },
         ),
     ]);
@@ -292,8 +386,10 @@ fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
             pid,
             ProcessRecord {
                 parent,
+                group: pid,
                 session: pid,
                 state,
+                started: pid as u64,
             },
         );
     }

@@ -8,7 +8,8 @@ use layer2_core::{now_rfc3339, AgentId};
 use layer3_adapter::{AdapterError, ConversationUpdate};
 use tokio::sync::mpsc;
 
-pub(super) use crate::agent_manager::relay::{output_refused, OUTPUT_REFUSED};
+const OUTPUT_REFUSED: &str =
+    "durable reopen output was refused: runtime output receipt is not contiguous with its conversation";
 
 /// Acknowledge output after the fenced Agent restart recorder commits it.
 pub(crate) async fn drain<T>(
@@ -68,7 +69,7 @@ pub(crate) async fn drain<T>(
                     }
                 };
                 if let Err(error) = recorded {
-                    if output_refused(&error) {
+                    if matches!(&error, AdapterError::Rejected(detail) if detail == OUTPUT_REFUSED) {
                         return Err(error);
                     }
                     return match completed {

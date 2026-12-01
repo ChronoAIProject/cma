@@ -258,7 +258,7 @@ pub(super) async fn settled_retirement(
         return Ok(false);
     }
     let invalid = |_| Error::InvalidRecord("retirement settlement").attribute(owner.as_str());
-    let sandbox = layer2_core::SandboxId::new(row.get_str("_id").map_err(invalid)?);
+    let sandbox = layer2_core::SandboxId(row.get_str("_id").map_err(invalid)?.to_owned());
     let shard = row
         .get_i64("shard_id")
         .or_else(|_| row.get_i32("shard_id").map(i64::from));

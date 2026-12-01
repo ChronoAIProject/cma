@@ -1,3 +1,4 @@
+use super::super::skill_material_tests::MutationFaults;
 use super::*;
 
 #[tokio::test]
@@ -19,19 +20,21 @@ async fn completed_result(rejected: bool) {
         Change::WorktreeRevision,
     ] {
         let (mut h, skills, claimed) = skill_fixture().await;
+        h.backend.record_install_skill_requests();
+        let faults = MutationFaults::new(h.adapter.clone());
         if rejected {
-            h.backend.fail_next(
-                WireOperation::InstallAgentSkill,
-                "request_rejected",
-                "skill refused",
-            );
+            faults.refuse_skill(AdapterError::Rejected("skill refused".into()));
         }
+        h.adapter = faults.clone();
         let store = inject(&mut h, skills.clone(), Fault::Abort(change));
         let result = h
             .worker
             .execute_claimed_for_test(claimed.clone(), h.now)
             .await;
-        assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+        assert_eq!(
+            h.backend.install_skill_requests().len() + faults.refused_skills.lock().unwrap().len(),
+            1
+        );
         result.unwrap();
         let saved = h.stored(&claimed.id).await;
         assert_eq!(attempts(&store), 2, "{change:?} rejected={rejected}");
@@ -65,7 +68,10 @@ async fn completed_result(rejected: bool) {
             2,
             "one initial resolution and one live-skill resolution"
         );
-        assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+        assert_eq!(
+            h.backend.install_skill_requests().len() + faults.refused_skills.lock().unwrap().len(),
+            1
+        );
         preserves_metadata(&h, &claimed.id, change).await;
         let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
         assert_eq!(
@@ -88,6 +94,7 @@ async fn completed_result(rejected: bool) {
 async fn skill_result_refuses_changed_intent_claim_or_parent_after_native_effect() {
     for &change in INCOMPATIBLE {
         let (mut h, skills, claimed) = skill_fixture().await;
+        h.backend.record_install_skill_requests();
         let store = inject(&mut h, skills, Fault::Abort(change));
         let result = h
             .worker
@@ -98,11 +105,7 @@ async fn skill_result_refuses_changed_intent_claim_or_parent_after_native_effect
             "{change:?}: {result:?}"
         );
         assert_eq!(attempts(&store), 1, "{change:?}");
-        assert_eq!(
-            calls(&h, WireOperation::InstallAgentSkill).await,
-            1,
-            "{change:?}"
-        );
+        assert_eq!(h.backend.install_skill_requests().len(), 1, "{change:?}");
         let saved = h.stored(&claimed.id).await;
         let installation = &saved.work.live_skills[0];
         if matches!(change, Change::Stop | Change::Delete) {
@@ -145,13 +148,14 @@ async fn skill_result_refuses_changed_intent_claim_or_parent_after_native_effect
 #[tokio::test]
 async fn skill_result_abort_budget_never_repeats_install() {
     let (mut h, skills, claimed) = skill_fixture().await;
+    h.backend.record_install_skill_requests();
     let store = inject(&mut h, skills, Fault::AlwaysAbort);
     let result = h
         .worker
         .execute_claimed_for_test(claimed.clone(), h.now)
         .await;
     assert!(matches!(result, Err(SandboxStoreError::Conflict)));
-    assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+    assert_eq!(h.backend.install_skill_requests().len(), 1);
     assert_eq!(attempts(&store), 8);
     let saved = h.stored(&claimed.id).await;
     assert_eq!(saved.work.lease, claimed.work.lease);
@@ -170,6 +174,7 @@ async fn skill_result_unknown_commit_is_not_replayed() {
         Fault::ReadbackUnavailable,
     ] {
         let (mut h, skills, claimed) = skill_fixture().await;
+        h.backend.record_install_skill_requests();
         let store = inject(&mut h, skills, fault);
         let result = h
             .worker
@@ -180,7 +185,7 @@ async fn skill_result_unknown_commit_is_not_replayed() {
             "{fault:?}: {result:?}"
         );
         assert_eq!(attempts(&store), 1);
-        assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+        assert_eq!(h.backend.install_skill_requests().len(), 1);
         let saved = h.stored(&claimed.id).await;
         assert_eq!(
             saved.work.live_skills[0].status,
@@ -196,13 +201,14 @@ async fn skill_result_unknown_commit_is_not_replayed() {
 #[tokio::test]
 async fn skill_result_store_receipt_recovery_does_not_repeat_publication_or_install() {
     let (mut h, skills, claimed) = skill_fixture().await;
+    h.backend.record_install_skill_requests();
     let store = inject(&mut h, skills, Fault::Reconciled);
     h.worker
         .execute_claimed_for_test(claimed.clone(), h.now)
         .await
         .unwrap();
     assert_eq!(attempts(&store), 1);
-    assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+    assert_eq!(h.backend.install_skill_requests().len(), 1);
     assert_eq!(
         h.stored(&claimed.id).await.work.live_skills[0].status,
         AgentSkillInstallStatus::Installed
@@ -212,5 +218,5 @@ async fn skill_result_store_receipt_recovery_does_not_repeat_publication_or_inst
         .run_one(&claimed.id, h.now + Duration::from_secs(31))
         .await
         .unwrap());
-    assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+    assert_eq!(h.backend.install_skill_requests().len(), 1);
 }

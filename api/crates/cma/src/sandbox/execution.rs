@@ -255,6 +255,7 @@ mod tests {
                 None => Ok(()),
                 Some(PhaseBError::RetryAfter(delay)) => Err(PhaseBError::RetryAfter(*delay)),
                 Some(PhaseBError::Fatal) => Err(PhaseBError::Fatal),
+                Some(PhaseBError::CustodyLost) => Err(PhaseBError::CustodyLost),
             }
         }
     }
@@ -453,7 +454,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retry_does_not_extend_the_deadline() {
+    async fn dispatcher_separates_retry_failure_and_custody_loss() {
         let op = operation(MajorOpKind::ReviveSandbox);
         for (error, expected, steps) in [
             (
@@ -466,6 +467,7 @@ mod tests {
                 Outcome::RolledBack,
                 &["revive", "r1", "r2", "r3"],
             ),
+            (PhaseBError::CustodyLost, Outcome::Superseded, &["revive"]),
         ] {
             let execution = Execution {
                 error: Some(error),

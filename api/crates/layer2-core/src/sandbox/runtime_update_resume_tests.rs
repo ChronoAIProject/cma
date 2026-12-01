@@ -118,8 +118,6 @@ fn retained_startup_policy_keeps_the_admitted_image_on_ordinary_resume() {
                 agent_skill_install: false,
                 agent_skill_upgrade: false,
                 agent_model_catalog: false,
-                agent_resource_preparation: false,
-                agent_process_restart: false,
                 exact_github_credential_route: false,
                 github_repository_scope: false,
                 sandbox_id: sandbox.id.to_string(),
