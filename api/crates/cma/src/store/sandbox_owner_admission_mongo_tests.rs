@@ -75,7 +75,7 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
         } else {
             assert!(!parent.retirement_released_owner_slot());
         }
-        let mut fields = super::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
         fields.insert(
             "op_lease",
             mongodb::bson::serialize_to_document(&lease).unwrap(),
