@@ -2,9 +2,7 @@ use super::*;
 use crate::sandbox::lifecycle_tests::lease;
 mod parked_runtime_update;
 mod predecessor;
-use crate::sandbox::{
-    lifecycle_test_support, SandboxLifecycleOperation, SandboxReviveCause, SandboxRevivePhase,
-};
+use crate::sandbox::{lifecycle_test_support, SandboxReviveCause};
 
 fn at(offset: u64) -> SystemTime {
     UNIX_EPOCH
@@ -70,10 +68,15 @@ fn durable_admission_bounds_observation_without_cancelling_slow_reopen() {
     assert!(overdue.continuing);
     assert_eq!(overdue.retry_after_seconds, Some(5));
     assert!(overdue.actions.contains(&SandboxLifecycleAction::Retire));
-    if let Some(SandboxLifecycleOperation::Revive { phase, .. }) = &mut sandbox.lifecycle.operation
-    {
-        *phase = SandboxRevivePhase::ConversationReopen;
-    }
+    let writer = sandbox.in_flight_operation().unwrap();
+    assert_eq!(writer.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(writer.phase, OpExecPhase::Executing);
+    let takeover = writer
+        .take_over("replacement-member".into(), writer.lease_until_ms)
+        .unwrap();
+    assert!(takeover.op_fence > writer.op_fence);
+    assert_eq!(takeover.deadline_at_ms, writer.deadline_at_ms);
+    sandbox.hydrate_operation_lease(Some(takeover));
     sandbox.updated_at = crate::rfc3339_at(at(200));
     sandbox.work.ready_at = crate::rfc3339_at(at(230));
     sandbox.work.attempts = 10;

@@ -377,8 +377,7 @@ pub use inactivity::{
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
 pub use legacy_lifecycle::{
-    SandboxImageRotationPhase, SandboxLifecycleAuthority, SandboxLifecycleOperation,
-    SandboxLifecycleState, SandboxPausePhase,
+    SandboxLifecycleAuthority, SandboxLifecycleOperation, SandboxLifecycleState,
 };
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
@@ -386,9 +385,7 @@ pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-pub use revive::{
-    SandboxReviveCause, SandboxReviveFailureClass, SandboxRevivePhase, SANDBOX_REVIVE_PHASE_ORDER,
-};
+pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
     SandboxRotationAgentIdentity, SandboxRotationIdentity,
