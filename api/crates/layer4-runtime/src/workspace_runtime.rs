@@ -197,8 +197,7 @@ fn execute_remove(
     request: layer3_adapter::WorkspaceRemoveRequest,
     ticket: Ticket,
 ) -> Result<()> {
-    let result =
-        crate::workspace_source::remove(&config.home, &request.workspace_id, &request.name);
+    let result = crate::workspace_source::remove(&config.home, &request);
     let receipt = WorkspaceRemoveReceipt {
         operation_id: request.operation_id,
         request_sha256: request.request_sha256,

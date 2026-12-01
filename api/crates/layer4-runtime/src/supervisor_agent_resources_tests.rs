@@ -1,202 +1,491 @@
-use super::*;
-use layer3_adapter::wire::{AgentResourcesPlan, AgentResourcesReceipt};
+use std::path::PathBuf;
+use std::sync::Arc;
 
-fn batch(fence: u64, plan: &AgentResourcesPlan) -> RequestFrame {
-    RequestFrame::PrepareAgentResources(FencedRequest::new(fence, plan.clone()))
-}
+use super::super::*;
 
-async fn plan(supervisor: &Supervisor) -> AgentResourcesPlan {
-    let workspace = prepare_workspace(supervisor).await;
-    AgentResourcesPlan {
-        worktree: WorktreeRequest::new(
-            "worktree:project:agent-1:add:v1",
-            "project",
-            "agent-1",
-            workspace.resolved_commit,
-        ),
-        home: home_plan("agent-1", b"prepared profile"),
+pub(crate) mod v4_slots {
+    use super::*;
+    use layer3_adapter::wire::v4::*;
+    use layer3_adapter::{wire::FencedRequest, HomeFile};
+
+    pub(crate) struct SlotFixture {
+        directory: PathBuf,
+        config: RuntimeConfig,
+        pub(crate) supervisor: Arc<Supervisor>,
+        client: reqwest::Client,
+        address: std::net::SocketAddr,
+        server: tokio::task::JoinHandle<()>,
     }
-}
 
-fn receipt(response: ResponseFrame, fence: u64) -> AgentResourcesReceipt {
-    match response {
-        ResponseFrame::PrepareAgentResources(receipt) => {
-            assert_eq!(receipt.authority_fence, fence);
-            receipt.receipt
-        }
-        other => panic!("resource preparation failed: {other:?}"),
-    }
-}
+    const WORKSPACE: &str = "workspace-1";
+    const SLOT: &str = "agent-1";
+    const TOKEN: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const HOME_IDENTITY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const BRIDGE: &str = r#"
+        printf '%s\n' "$$" > "$HOME/process"
+        while IFS= read -r packet; do
+          case "$packet" in
+            *'"method":"initialize"'*)
+              printf '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":%s,"agentCapabilities":{"loadSession":true}}}\n' "$1"
+              ;;
+            *'"method":"session/new"'*)
+              printf 'created\n' >> "$HOME/conversation-effects"
+              mkdir -p "$HOME/sessions"
+              printf '{"payload":{"id":"conversation-1"}}\n' > "$HOME/sessions/conversation.jsonl"
+              printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation-1"}}\n'
+              ;;
+            *'"method":"session/load"'*'"sessionId":"conversation-1"'*)
+              printf 'loaded\n' >> "$HOME/conversation-effects"
+              printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{}}\n'
+              ;;
+          esac
+        done
+    "#;
 
-#[tokio::test]
-async fn agent_resources_replay_preserves_both_journals_and_dirty_files_across_restart() {
-    let config = RuntimeConfig::for_test(root("resource-replay"));
-    let supervisor = provision(&config).await;
-    let plan = plan(&supervisor).await;
-    let original_worktree = supervisor
-        .dispatch(add_worktree_request(plan.worktree.clone()))
-        .await;
-    let original_home = supervisor
-        .dispatch(materialize_home_request(plan.home.clone()))
-        .await;
-    let first = receipt(supervisor.dispatch(batch(2, &plan)).await, 2);
-    assert_eq!(
-        original_worktree,
-        ResponseFrame::AddWorktree(FencedReceipt::new(1, first.worktree.clone()))
-    );
-    assert_eq!(
-        original_home,
-        ResponseFrame::MaterializeAgentHome(FencedReceipt::new(1, first.home.clone()))
-    );
-    let dirty = std::path::Path::new(&first.worktree.path).join("owner-work.txt");
-    std::fs::write(&dirty, b"retained work").unwrap();
-    let profile = config.agent_home("agent-1").join("config.toml");
-    std::fs::write(&profile, b"owner-edited profile").unwrap();
-    drop(supervisor);
-    let supervisor = recreate(&config).await;
-    assert_eq!(
-        receipt(supervisor.dispatch(batch(3, &plan)).await, 3),
-        first
-    );
-    assert_eq!(std::fs::read(dirty).unwrap(), b"retained work");
-    assert_eq!(std::fs::read(profile).unwrap(), b"owner-edited profile");
-    for operation in [
-        Operation::add_worktree(&plan.worktree),
-        Operation::create_agent_home(&plan.home),
-    ] {
-        assert!(mutation_journal::admitted(&config, &operation).unwrap());
-    }
-    cleanup(&config);
-}
-
-#[tokio::test]
-async fn agent_resources_second_effect_failure_keeps_first_receipt_and_recovers_exactly() {
-    let config = RuntimeConfig::for_test(root("resource-partial"));
-    let supervisor = provision(&config).await;
-    let plan = plan(&supervisor).await;
-    let blocked = config.agent_home("agent-1");
-    std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
-    std::fs::write(&blocked, b"unrelated file").unwrap();
-    let failed = failure(supervisor.dispatch(batch(2, &plan)).await);
-    assert_eq!(
-        failed.operation,
-        layer3_adapter::wire::WireOperation::PrepareAgentResources
-    );
-    let Begin::Completed(first) = mutation_journal::begin::<WorktreeReceipt>(
-        &config,
-        &Operation::add_worktree(&plan.worktree),
-    )
-    .unwrap() else {
-        panic!("first operation must retain its own completed receipt");
-    };
-    assert_eq!(std::fs::read(&blocked).unwrap(), b"unrelated file");
-    let dirty = std::path::Path::new(&first.path).join("keep.txt");
-    std::fs::write(&dirty, b"partial-effect work").unwrap();
-    std::fs::remove_file(blocked).unwrap();
-    drop(supervisor);
-    let supervisor = recreate(&config).await;
-    let completed = receipt(supervisor.dispatch(batch(3, &plan)).await, 3);
-    assert_eq!(completed.worktree, first);
-    assert_eq!(std::fs::read(dirty).unwrap(), b"partial-effect work");
-    cleanup(&config);
-}
-
-#[tokio::test]
-async fn agent_resources_refuses_stale_or_retired_either_resource_before_effects() {
-    for home in [false, true] {
-        for retired in [false, true] {
-            let config = RuntimeConfig::for_test(root("resource-fences"));
-            let supervisor = provision(&config).await;
-            let plan = plan(&supervisor).await;
-            let operation = match (home, retired) {
-                (false, false) => Operation::add_worktree(&plan.worktree),
-                (true, false) => Operation::create_agent_home(&plan.home),
-                (false, true) => Operation::remove_worktree(&WorktreeRef::new(
-                    "worktree:project:agent-1:remove:v1",
-                    "project",
-                    "agent-1",
-                )),
-                (true, true) => Operation::remove_agent_home(&AgentHomeRemoveRequest::new(
-                    "agent:agent-1:home:remove:v1",
-                    AgentSlot::new("agent-1"),
-                )),
+    impl SlotFixture {
+        pub(crate) async fn new() -> Self {
+            let directory =
+                std::env::temp_dir().join(format!("cma-v4-slot-{}", uuid::Uuid::new_v4()));
+            let mut config = RuntimeConfig::for_test(directory.join("home"));
+            config.home_identity = Some(HOME_IDENTITY.into());
+            let transfer = directory.join("transfer");
+            config.checkpoint_root = transfer.join("cma-checkpoints");
+            config
+                .process_env
+                .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+            let workspace = config.home.join("project");
+            for path in [&workspace, &config.state_root, &transfer] {
+                std::fs::create_dir_all(path).unwrap();
+            }
+            let git = |args: &[&str]| {
+                let output = std::process::Command::new("git")
+                    .current_dir(&workspace)
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
             };
-            crate::mutation_authority::admit(&config, 9, &operation).unwrap();
-            assert!(matches!(
-                supervisor.dispatch(batch(2, &plan)).await,
-                ResponseFrame::Failure(_)
-            ));
-            assert!(!config.home.join("project/.worktrees/agent-1").exists());
-            assert!(!config.agent_home("agent-1").exists());
-            cleanup(&config);
+            git(&["init"]);
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "initial",
+            ]);
+            std::fs::write(workspace.join(".git/info/cma-workspace-id"), WORKSPACE).unwrap();
+            let supervisor = Supervisor::start(config.clone(), SupervisorBoundary::default())
+                .await
+                .unwrap();
+            worktree_successor_tests::serve_slot_fixture(directory, config, supervisor).await
         }
-    }
-}
 
-#[tokio::test]
-async fn agent_resources_requires_credentials_and_refuses_restore_or_checkpoint_fences() {
-    let config = RuntimeConfig::for_test(root("resource-guards"));
-    let supervisor = provision(&config).await;
-    let plan = plan(&supervisor).await;
-    for phase in [
-        Phase::Provisioned,
-        Phase::Installed,
-        Phase::RestorePending,
-        Phase::RestoreCredentialed,
-    ] {
-        *supervisor.phase.write().await = phase;
-        let error = failure(supervisor.dispatch(batch(2, &plan)).await);
-        assert!(matches!(
-            error.code.as_str(),
-            "credential_not_installed" | "restore_not_completed"
-        ));
-        assert!(!config.home.join("project/.worktrees/agent-1").exists());
-    }
-    *supervisor.phase.write().await = Phase::Credentialed;
-    let hold = supervisor
-        .dispatch(RequestFrame::CheckpointForTeardown(
-            layer3_adapter::CheckpointHoldRequest {
-                checkpoint: layer3_adapter::CheckpointRequest {
-                    epoch: 1,
-                    exclusions: vec![],
+        pub(in crate::supervisor) fn request<T>(
+            &self,
+            fence: u64,
+            origin: u64,
+            request: T,
+        ) -> FencedRequest<T> {
+            FencedRequest::new_v4(fence, request, self.provenance(origin))
+        }
+
+        pub(crate) fn provenance(&self, origin: u64) -> MutationProvenance {
+            MutationProvenance {
+                originating_fence: origin,
+                workspace_id: Some(WORKSPACE.into()),
+                runtime: RuntimeIdentity {
+                    sandbox_id: self.config.sandbox_id.clone(),
+                    generation: self.config.generation,
+                    home_identity: HOME_IDENTITY.into(),
+                    boot_id: self.supervisor.boot_id().into(),
                 },
-                writer_resume_token: "a".repeat(64),
+            }
+        }
+
+        pub(in crate::supervisor) async fn post(
+            &self,
+            path: &str,
+            body: &impl serde::Serialize,
+        ) -> reqwest::Response {
+            self.client
+                .post(format!("http://{}{path}", self.address))
+                .header("x-cma-runtime-token", TOKEN)
+                .json(body)
+                .send()
+                .await
+                .unwrap()
+        }
+
+        pub(in crate::supervisor) fn open(
+            &self,
+            fence: u64,
+            key: char,
+            protocol: &str,
+        ) -> OpenAgentCompleteRequest {
+            self.request(
+                fence,
+                fence,
+                OpenAgentCompletePayload {
+                    rt_op_id: key.to_string().repeat(64),
+                    resources: AgentResourcePlan {
+                        agent_id: AgentSlot::new(SLOT),
+                        worktree: WorktreeTarget {
+                            workspace: "project".into(),
+                            name: SLOT.into(),
+                        },
+                        base: "HEAD".into(),
+                        files: vec![HomeFile {
+                            path: "profile".into(),
+                            bytes: b"retained".to_vec(),
+                        }],
+                        symlinks: Vec::new(),
+                        skills: Vec::new(),
+                    },
+                    launch: Self::launch(protocol),
+                },
+            )
+        }
+
+        fn launch(protocol: &str) -> AgentProcessPlan {
+            AgentProcessPlan {
+                program: "/bin/sh".into(),
+                args: vec![
+                    "-c".into(),
+                    BRIDGE.into(),
+                    "slot-fixture".into(),
+                    protocol.into(),
+                ],
+                env: Default::default(),
+            }
+        }
+
+        pub(crate) async fn opened(&self) -> OpenAgentCompleteResponse {
+            self.open_at(1).await
+        }
+
+        pub(crate) async fn open_at(&self, fence: u64) -> OpenAgentCompleteResponse {
+            self.post(OPEN_AGENT_COMPLETE_PATH, &self.open(fence, 'a', "1"))
+                .await
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap()
+        }
+
+        pub(crate) async fn bootstrap(&self) {
+            *self.supervisor.phase.write().await = Phase::Provisioned;
+            let provenance = MutationProvenance {
+                workspace_id: None,
+                ..self.provenance(1)
+            };
+            let payload = serde_json::json!({
+                "rt_op_id": "0".repeat(64),
+                "credential": {"value":"fixture-only", "custody_generation":1},
+                "install": {"commands":[], "timeout_s":5, "total_timeout_s":10, "output_limit":1024},
+                "default_workspace": {"workspace_id":"default_id", "name":"default-project",
+                    "source":{"type":"init"}, "clone_depth":1}
+            });
+            let response = self
+                .post(
+                    BOOTSTRAP_RUNTIME_PATH,
+                    &FencedRequest::new_v4(1, payload, provenance),
+                )
+                .await;
+            let status = response.status();
+            assert!(
+                status.is_success(),
+                "{status}: {}",
+                response.text().await.unwrap()
+            );
+        }
+
+        async fn output_stream(&self) -> uuid::Uuid {
+            let bridge = self.supervisor.bridge(SLOT).await.unwrap();
+            bridge.retained_output.stream_id()
+        }
+
+        fn stop_request(&self, fence: u64) -> ControlRequest {
+            ControlRequest::StopAgent(self.request(
+                fence,
+                fence,
+                StopAgentPayload {
+                    rt_op_id: format!("{fence:064x}"),
+                    slot: AgentSlot::new(SLOT),
+                },
+            ))
+        }
+
+        pub(in crate::supervisor) async fn stop(&self, fence: u64) {
+            let request = self.stop_request(fence);
+            let response: ControlResponse = self
+                .post("/runtime/control", &request)
+                .await
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let ControlResponse::StopAgent(receipt) = response else {
+                panic!("expected Stop receipt");
+            };
+            assert_eq!(receipt.authority_fence, fence);
+            assert_eq!(receipt.receipt.live_processes, 0);
+        }
+    }
+
+    impl Drop for SlotFixture {
+        fn drop(&mut self) {
+            self.server.abort();
+            if !self.directory.as_os_str().is_empty() {
+                std::fs::remove_dir_all(&self.directory).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn v4_slot_warm_adoption_reuses_process_and_transfers_attachment_key() {
+        let fixture = SlotFixture::new().await;
+        let opened = fixture.opened().await.receipt;
+        let original_stream = fixture.output_stream().await;
+        let home = fixture.config.agent_home(SLOT);
+        let pid = std::fs::read(home.join("process")).unwrap();
+        let operation = "b".repeat(64);
+        let request = ControlRequest::PrepareAgentResources(Box::new(fixture.request(
+            2,
+            2,
+            PrepareAgentResourcesPayload {
+                rt_op_id: operation.clone(),
+                resources: fixture.open(2, 'b', "1").request.resources,
+                conversation_id: opened.conversation_id.clone(),
+                credential: CredentialPlan {
+                    value: layer3_adapter::RuntimeCredential::new("fixture"),
+                    custody_generation: Some(1),
+                    github_route: None,
+                },
+                launch: SlotFixture::launch("1"),
             },
-        ))
-        .await;
-    assert!(
-        matches!(hold, ResponseFrame::CheckpointForTeardown(_)),
-        "{hold:?}"
-    );
-    let error = failure(supervisor.dispatch(batch(2, &plan)).await);
-    assert_eq!(error.code, "checkpoint_writers_held");
-    assert!(!config.home.join("project/.worktrees/agent-1").exists());
-    cleanup(&config);
+        )));
+        let response: ControlResponse = fixture
+            .post("/runtime/control", &request)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ControlResponse::PrepareAgentResources(receipt) = response else {
+            panic!("expected prepared-adoption receipt");
+        };
+        assert_eq!(receipt.receipt.rt_op_id, operation);
+        assert_eq!(receipt.receipt.conversation_id, opened.conversation_id);
+        assert_eq!(receipt.receipt.output_stream_id, original_stream);
+        assert_eq!(std::fs::read(home.join("process")).unwrap(), pid);
+        assert_eq!(
+            std::fs::read(home.join("conversation-effects")).unwrap(),
+            b"created\n"
+        );
+        let slot = &opened.resources.agent_id;
+        assert_eq!(
+            fixture
+                .supervisor
+                .slot_attachment_launch_key(slot, &operation)
+                .await,
+            Some(opened.rt_op_id.clone())
+        );
+        assert!(fixture
+            .supervisor
+            .slot_attachment_launch_key(slot, &opened.rt_op_id)
+            .await
+            .is_none());
+        fixture.stop(3).await;
+    }
+
+    #[tokio::test]
+    async fn v4_slot_bad_handshake_rolls_back_git_home_and_process() {
+        let fixture = SlotFixture::new().await;
+        let response = fixture
+            .post(OPEN_AGENT_COMPLETE_PATH, &fixture.open(1, 'a', "7"))
+            .await;
+        assert!(!response.status().is_success());
+        assert!(fixture.supervisor.bridge(SLOT).await.is_none());
+        assert!(!fixture.config.agent_home(SLOT).exists());
+        assert!(!fixture
+            .config
+            .home
+            .join("project/.worktrees")
+            .join(SLOT)
+            .exists());
+        assert_eq!(
+            std::fs::read_dir(fixture.config.home.join("project/.git/worktrees"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn v4_slot_restart_loads_exact_conversation() {
+        let fixture = SlotFixture::new().await;
+        let opened = fixture.opened().await.receipt;
+        fixture.stop(2).await;
+        let request = ControlRequest::RestartAgent(fixture.request(
+            3,
+            3,
+            RestartAgentPayload {
+                rt_op_id: "c".repeat(64),
+                agent: ReopenAgent {
+                    agent_id: opened.resources.agent_id,
+                    conversation_id: opened.conversation_id.clone(),
+                    cwd: opened.resources.worktree_path,
+                    home: opened.resources.home,
+                    launch: SlotFixture::launch("1"),
+                },
+            },
+        ));
+        let response: ControlResponse = fixture
+            .post("/runtime/control", &request)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ControlResponse::RestartAgent(receipt) = response else {
+            panic!("expected Restart receipt");
+        };
+        assert_eq!(
+            receipt.receipt.reopened.conversation_id,
+            opened.conversation_id
+        );
+        let marker = fixture.config.agent_home(SLOT).join("conversation-effects");
+        assert_eq!(std::fs::read(marker).unwrap(), b"created\nloaded\n");
+        fixture.stop(4).await;
+    }
+
+    #[tokio::test]
+    async fn v4_slot_purge_half_created_never_opens_conversation() {
+        use super::super::super::agent::receipts::{DirectoryIdentity, SlotBinding};
+
+        let fixture = SlotFixture::new().await;
+        let open = fixture.open(1, 'a', "1").request;
+        let slot = open.resources.agent_id;
+        let target = open.resources.worktree;
+        let home = fixture.config.agent_home(SLOT);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("partial"), b"incomplete work").unwrap();
+        let binding = SlotBinding {
+            slot: slot.clone(),
+            workspace: WORKSPACE.into(),
+            worktree: target.clone(),
+            operation: open.rt_op_id,
+            resources: None,
+            home_identity: DirectoryIdentity::inspect(&home).unwrap(),
+            home_plan_digest: None,
+            home_adoption: None,
+            worktree_identity: None,
+            worktree_stage_attempt: 0,
+            registration: None,
+            conversation: None,
+            writer: None,
+        };
+        binding.write(&fixture.config).unwrap();
+        let purge = fixture.request(
+            2,
+            2,
+            PurgeAgentSlotPayload {
+                rt_op_id: "b".repeat(64),
+                slot,
+                worktree: Some(target),
+            },
+        );
+        for _ in 0..2 {
+            let receipt: PurgeAgentSlotResponse = fixture
+                .post("/runtime/agents/agent-1/purge", &purge)
+                .await
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(receipt.authority_fence, 2);
+            assert_eq!(receipt.receipt.rt_op_id, purge.request.rt_op_id);
+        }
+        assert!(fixture.supervisor.bridge(SLOT).await.is_none());
+        assert!(!home.exists());
+    }
+
+    #[tokio::test]
+    async fn v4_slot_open_reply_loss_reuses_conversation_and_pid() {
+        let fixture = Supervisor::slot_fixture().await;
+        let request = fixture.open(1, 'a', "1");
+        let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &request).await;
+        assert!(response.status().is_success());
+        drop(response);
+        let home = fixture.supervisor.config.agent_home(SLOT);
+        let process = std::fs::read(home.join("process")).unwrap();
+        let cwd = fixture
+            .supervisor
+            .config
+            .home
+            .join("project/.worktrees/agent-1");
+        let advanced = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "advance live Worktree",
+            ])
+            .output()
+            .unwrap();
+        assert!(advanced.status.success(), "{advanced:?}");
+        let replay = fixture.opened().await;
+        assert_eq!(replay.authority_fence, 1);
+        assert_eq!(replay.receipt.rt_op_id, request.request.rt_op_id);
+        assert_eq!(
+            replay.receipt.conversation_id,
+            layer3_adapter::ConversationId::new("conversation-1")
+        );
+        assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
+        assert_eq!(
+            std::fs::read(home.join("conversation-effects")).unwrap(),
+            b"created\n"
+        );
+        fixture.stop(2).await;
+    }
+
+    mod worktree_successor_tests {
+        include!("supervisor_worktree_successor_tests.rs");
+    }
 }
 
-#[tokio::test]
-async fn capacity_checks_both_preparation_intents_before_either_effect() {
-    for (count, accepted) in [(1020, false), (1019, true)] {
-        let config = RuntimeConfig::for_test(root("resource-capacity"));
-        let supervisor = provision(&config).await;
-        let plan = plan(&supervisor).await;
-        crate::mutation_journal::capacity_tests::fill(&config, count);
-        let response = supervisor.dispatch(batch(2, &plan)).await;
-        if accepted {
-            let result = receipt(response, 2);
-            assert!(std::path::Path::new(&result.worktree.path).is_dir());
-            assert!(config.agent_home("agent-1").is_dir());
-        } else {
-            let error = failure(response);
-            assert_eq!(error.code, "mutation_ledger_capacity");
-            assert_eq!(error.detail, crate::mutation_capacity::DETAIL);
-            assert!(!error.retryable);
-            assert!(!crate::worktree::expected_path(&config.home, "project", "agent-1").exists());
-            assert!(!config.agent_home("agent-1").exists());
-            assert!(crate::mutation_authority::records(&config)
-                .unwrap()
-                .is_empty());
-        }
-        cleanup(&config);
+impl Supervisor {
+    pub(in crate::supervisor) async fn slot_fixture() -> v4_slots::SlotFixture {
+        v4_slots::SlotFixture::new().await
+    }
+
+    pub(crate) async fn opened_slot_fixture() -> v4_slots::SlotFixture {
+        let fixture = Self::slot_fixture().await;
+        fixture.opened().await;
+        fixture
+    }
+
+    pub(crate) async fn bootstrapped_slot_fixture() -> v4_slots::SlotFixture {
+        let fixture = Self::slot_fixture().await;
+        fixture.bootstrap().await;
+        fixture.open_at(2).await;
+        fixture
     }
 }

@@ -43,8 +43,14 @@ impl Supervisor {
                     "Agent slot inventory contains a non-directory",
                 ));
             }
-            let Some(binding) = SlotBinding::read(&self.config, &AgentSlot::new(name))? else {
-                continue;
+            let binding = match SlotBinding::read(&self.config, &AgentSlot::new(name)) {
+                Ok(Some(binding)) => binding,
+                Ok(None) => continue,
+                // The slot reader can reject mismatched resource paths before the writer check.
+                Err(error) if error.code == "agent_slot_identity_changed" => {
+                    return Err(writer_unconfirmed());
+                }
+                Err(error) => return Err(error),
             };
             let Some(worktree) = verified_writer_worktree(&self.config, &binding)? else {
                 continue;
