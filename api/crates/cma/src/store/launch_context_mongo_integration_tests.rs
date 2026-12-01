@@ -13,8 +13,8 @@ use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, MAX_
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState, Sandbox,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState,
+    SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{LaunchContextReader, LaunchResolutionError, TriggerId};
 use mongodb::Client;
