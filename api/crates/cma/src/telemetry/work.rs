@@ -1,6 +1,6 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
@@ -343,12 +343,11 @@ fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static st
         } => Some("settings"),
         AgentLogKind::FirstMessageChanged { .. } => Some("first_message"),
         AgentLogKind::TurnStarted { .. } => Some("turn_started"),
-        AgentLogKind::WorkStepCompleted {
-            step:
-                step @ (AgentWorkStep::PublishReady
-                | AgentWorkStep::PublishConnection
-                | AgentWorkStep::DispatchFirstMessage),
-        } => Some(step.operation_name()),
+        AgentLogKind::ConversationOpened { .. } => Some("publish_connection"),
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        } => Some("publish_ready"),
         _ => None,
     }
 }
@@ -368,7 +367,6 @@ fn observed_delay(at: &str, now: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn lifecycle_recorders_preserve_transaction_and_conditional_write_outcomes() {
         use cma_am_mongo_primitives::guarded::{PreemptionOutcome, TransitionOutcome};
@@ -419,36 +417,45 @@ mod tests {
 
     #[test]
     fn admission_write_families_use_typed_events_and_skip_text() {
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::RuntimeMetadataChanged {
+        for (event, expected) in [
+            (
+                AgentLogKind::RuntimeMetadataChanged {
                     metadata: layer2_core::sandbox::AgentRuntimeMetadata::default(),
                 },
-                true
+                Some("runtime_metadata"),
             ),
-            Some("runtime_metadata")
-        );
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::OperationDeliveryChanged {
+            (
+                AgentLogKind::OperationDeliveryChanged {
                     operation_sequence: 1,
                     operation: AgentOperationKind::RefreshContext,
                     state: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
                 },
-                true
+                Some("managed_context"),
             ),
-            Some("managed_context")
-        );
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::AgentMessageDelta {
+            (
+                AgentLogKind::ConversationOpened {
+                    conversation_id: "fixture-conversation".into(),
+                    runtime_generation: 1,
+                },
+                Some("publish_connection"),
+            ),
+            (
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Ready,
+                },
+                Some("publish_ready"),
+            ),
+            (
+                AgentLogKind::AgentMessageDelta {
                     offset: 0,
                     content: "example text".into(),
                 },
-                false
+                None,
             ),
-            None
-        );
+        ] {
+            assert_eq!(admission_write_family(&event, true), expected, "{event:?}");
+        }
     }
 
     #[test]
