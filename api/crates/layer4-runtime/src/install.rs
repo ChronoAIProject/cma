@@ -1,4 +1,4 @@
-use layer3_adapter::{InstallReceipt, InstallRequest};
+use layer3_adapter::{wire::v4::CommandPlan, InstallReceipt, InstallRequest};
 
 use crate::command::{run_shell_commands, CommandLimits};
 use crate::config::RuntimeConfig;
@@ -7,6 +7,21 @@ use crate::install_state::{self, InstallRecord, RecoveryState};
 
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     install_state::recover(config)
+}
+
+pub(crate) async fn run_bootstrap(
+    config: &RuntimeConfig,
+    operation: &str,
+    plan: CommandPlan,
+) -> Result<InstallReceipt> {
+    let request = InstallRequest::with_timeouts(
+        operation,
+        plan.commands,
+        plan.timeout_seconds,
+        plan.total_timeout_seconds,
+        plan.output_limit_bytes,
+    );
+    run(config, &request).await
 }
 
 pub(crate) async fn run(
@@ -67,7 +82,7 @@ async fn run_owned(config: &RuntimeConfig, request: &InstallRequest) -> Result<I
 fn replay(request: &InstallRequest, record: InstallRecord) -> Result<InstallReceipt> {
     if record.install_request() != Some(request) {
         return Err(RuntimeError::rejected(
-            if record.bootstrap_receipt().is_some() {
+            if matches!(record, InstallRecord::Inherited { .. }) {
                 "install_mode_conflict"
             } else {
                 "install_replay_mismatch"

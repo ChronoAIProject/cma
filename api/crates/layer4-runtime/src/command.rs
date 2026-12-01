@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use layer3_adapter::CommandReceipt;
+use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
@@ -62,6 +63,104 @@ impl CommandLimits {
 struct StreamDigest {
     bytes: usize,
     sha256: String,
+}
+
+pub(crate) async fn run_workspace_setup(
+    config: &crate::config::RuntimeConfig,
+    operation: &str,
+    cwd: &Path,
+    plan: &CommandPlan,
+) -> Result<Vec<CommandReceipt>> {
+    validate_setup_directory(config, operation, cwd)?;
+    if !crate::paths::path_is_directory(cwd) {
+        return Err(RuntimeError::rejected(
+            "workspace_setup_path_invalid",
+            "workspace setup checkout is absent or unsafe",
+        ));
+    }
+    run_shell_commands(
+        &plan.commands,
+        cwd,
+        &config.process_env,
+        CommandLimits::install(
+            plan.timeout_seconds,
+            plan.total_timeout_seconds,
+            plan.output_limit_bytes,
+        )?,
+    )
+    .await
+}
+
+pub(crate) async fn join_workspace_setup(
+    config: &crate::config::RuntimeConfig,
+    operation: &str,
+    cwd: &Path,
+) -> Result<()> {
+    validate_setup_directory(config, operation, cwd)?;
+    #[cfg(target_os = "linux")]
+    {
+        let cwd = cwd.to_owned();
+        tokio::task::spawn_blocking(move || require_setup_writer_absent(&cwd))
+            .await
+            .map_err(|_| command_join_error())??;
+    }
+    Ok(())
+}
+
+fn validate_setup_directory(
+    config: &crate::config::RuntimeConfig,
+    operation: &str,
+    cwd: &Path,
+) -> Result<()> {
+    let checkout = config
+        .home
+        .join(".cma/staging")
+        .join(operation)
+        .join("checkout");
+    let name = cwd.file_name().and_then(|name| name.to_str());
+    if operation.len() != 64
+        || !operation
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || cwd.parent() != Some(checkout.as_path())
+        || name.is_none_or(|name| crate::paths::safe_component(name, "workspace name").is_err())
+    {
+        return Err(RuntimeError::rejected(
+            "workspace_setup_path_invalid",
+            "workspace setup must use the admitted staging checkout",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn require_setup_writer_absent(cwd: &Path) -> Result<()> {
+    let processes = crate::writer_process::process_table().map_err(|error| {
+        tracing::warn!(%error, "could not inspect workspace setup writers");
+        command_join_error()
+    })?;
+    for (pid, process) in processes {
+        if matches!(process.state, 'Z' | 'X') {
+            continue;
+        }
+        match std::fs::read_link(format!("/proc/{pid}/cwd")) {
+            Ok(path) if path.starts_with(cwd) => return Err(command_join_error()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(pid, %error, "could not inspect a process working directory");
+                return Err(command_join_error());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn command_join_error() -> RuntimeError {
+    RuntimeError::unavailable(
+        "command_writer_unconfirmed",
+        "the runtime could not confirm command process finality",
+    )
 }
 
 pub(crate) async fn run_shell_commands(
@@ -155,41 +254,42 @@ async fn run_one(
     })?;
     let (overflow_tx, mut overflow_rx) = tokio::sync::mpsc::channel(2);
     let overflow_guard = overflow_tx.clone();
-    let stdout_task = tokio::spawn(digest_stream(
+    let mut stdout_task = tokio::spawn(digest_stream(
         stdout,
         output_limit,
         "stdout",
         overflow_tx.clone(),
     ));
-    let stderr_task = tokio::spawn(digest_stream(stderr, output_limit, "stderr", overflow_tx));
+    let mut stderr_task = tokio::spawn(digest_stream(stderr, output_limit, "stderr", overflow_tx));
 
     let mut timed_out = false;
     let mut overflowed = None;
     let status = tokio::select! {
-        status = child.wait() => status.map_err(|error| RuntimeError::unavailable(
-            "command_wait_failed", format!("wait for command {index}: {error}")))?,
+        status = child.wait() => status,
         _ = tokio::time::sleep_until(deadline) => {
             timed_out = true;
-            terminate_session(session, libc::SIGTERM);
-            let _ = child.kill().await;
-            child.wait().await.map_err(|error| RuntimeError::unavailable(
-                "command_wait_failed", format!("reap timed-out command {index}: {error}")))?
+            terminate_session(session, libc::SIGKILL)?;
+            child.wait().await
         }
         stream = overflow_rx.recv() => {
             overflowed = stream;
-            terminate_session(session, libc::SIGTERM);
-            let _ = child.kill().await;
-            child.wait().await.map_err(|error| RuntimeError::unavailable(
-                "command_wait_failed", format!("reap oversized command {index}: {error}")))?
+            terminate_session(session, libc::SIGKILL)?;
+            child.wait().await
         }
     };
     drop(overflow_guard);
+    let remaining = terminate_session(session, libc::SIGKILL)?;
+    confirm_command_joined(session).await?;
     drop(managed);
+    let status = status.map_err(|error| {
+        RuntimeError::unavailable(
+            "command_wait_failed",
+            format!("wait for command {index}: {error}"),
+        )
+    })?;
 
     let streams = tokio::time::timeout(Duration::from_secs(OUTPUT_DRAIN_SECONDS), async {
-        let stdout = stdout_task.await;
-        let stderr = stderr_task.await;
-        (stdout, stderr)
+        tokio::join!(&mut stdout_task, &mut stderr_task)
     })
     .await;
     let (stdout, stderr) = match streams {
@@ -201,7 +301,8 @@ async fn run_one(
             ))
         }
         Err(_) => {
-            terminate_session(session, libc::SIGKILL);
+            stdout_task.abort();
+            stderr_task.abort();
             return Err(RuntimeError::rejected(
                 "command_left_processes",
                 format!("command {index} left a process holding its output streams"),
@@ -224,6 +325,12 @@ async fn run_one(
         return Err(RuntimeError::rejected(
             "command_output_limit",
             format!("command {index} exceeded its {stream} output limit"),
+        ));
+    }
+    if remaining {
+        return Err(RuntimeError::rejected(
+            "command_left_processes",
+            format!("command {index} exited with live descendants"),
         ));
     }
     let exit_code = exit_code(status);
@@ -283,16 +390,60 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 #[cfg(unix)]
-fn terminate_session(session: Option<i32>, signal: i32) {
-    if let Some(session) = session {
-        unsafe {
-            libc::kill(-session, signal);
-        }
+fn terminate_session(session: Option<i32>, signal: i32) -> Result<bool> {
+    let session = session.ok_or_else(command_join_error)?;
+    if unsafe { libc::kill(-session, signal) } == 0 {
+        return Ok(true);
     }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(false);
+    }
+    tracing::warn!(session, %error, "could not terminate command process group");
+    Err(command_join_error())
 }
 
 #[cfg(not(unix))]
-fn terminate_session(_session: Option<i32>, _signal: i32) {}
+fn terminate_session(_session: Option<i32>, _signal: i32) -> Result<bool> {
+    Err(command_join_error())
+}
+
+async fn confirm_command_joined(session: Option<i32>) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let session = session.ok_or_else(command_join_error)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let live = tokio::task::spawn_blocking(move || {
+                Ok::<_, RuntimeError>(
+                    crate::writer_process::process_table()
+                        .map_err(|error| {
+                            tracing::warn!(%error, "could not verify command process group");
+                            command_join_error()
+                        })?
+                        .values()
+                        .any(|process| {
+                            process.session == session && !matches!(process.state, 'Z' | 'X')
+                        }),
+                )
+            })
+            .await
+            .map_err(|_| command_join_error())??;
+            if !live {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(command_join_error());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = session;
+        Ok(())
+    }
+}
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
