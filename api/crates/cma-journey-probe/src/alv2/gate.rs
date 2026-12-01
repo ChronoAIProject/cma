@@ -1,6 +1,7 @@
 use std::{io, path::Path};
 
 mod canonical;
+mod case_report;
 mod catalog;
 mod checksums;
 mod coverage;
@@ -59,7 +60,7 @@ fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
     use crate::alv2::{evidence::EvidenceBundle, types::Verdict};
     let verified = (|| {
         let bundle = EvidenceBundle::read(directory)?;
-        let report = report::compute(&bundle)?;
+        let report = report::compute(directory, &bundle)?;
         report::write(directory, &report)?;
         let review = review::verify(directory, &report, |decision, _| {
             tracing::debug!(

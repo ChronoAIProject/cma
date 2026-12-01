@@ -7,6 +7,16 @@ use crate::alv2::{
 };
 
 fn assess(row: Row, variant: &str, class: CaseClass, values: &[(&str, &[u128])]) -> Vec<Stats> {
+    assess_observation(row, variant, class, values, |_, _| true)
+}
+
+fn assess_observation(
+    row: Row,
+    variant: &str,
+    class: CaseClass,
+    values: &[(&str, &[u128])],
+    retain: impl Fn(usize, &mut crate::alv2::types::Sample) -> bool,
+) -> Vec<Stats> {
     let manifest = fixture::manifest();
     let now = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1);
     let witness = fixture::witness("runner", Source::Runner);
@@ -62,7 +72,7 @@ fn assess(row: Row, variant: &str, class: CaseClass, values: &[(&str, &[u128])])
                     },
                 );
             }
-            (case, sample)
+            (case, retain(index, &mut sample).then_some(sample))
         })
         .collect();
     let required = coverage::requirement(row)
@@ -72,7 +82,7 @@ fn assess(row: Row, variant: &str, class: CaseClass, values: &[(&str, &[u128])])
         .unwrap();
     let plans = cases
         .iter()
-        .map(|(case, sample)| (case, Some(sample)))
+        .map(|(case, sample)| (case, sample.as_ref()))
         .collect::<Vec<_>>();
     required
         .measurements
@@ -263,4 +273,128 @@ fn f12_retire_fault_api_limit_is_strict() {
     );
     assert_eq!(verdict(&values[0], "max.case-2"), Verdict::Fail);
     assert_eq!(verdict(&values[1], "max.case-2"), Verdict::Pass);
+}
+
+#[test]
+fn f21_one_missing_sample_blocks_the_population() {
+    let stats = assess_observation(
+        Row::Row814,
+        "turn_admit",
+        CaseClass::Sla,
+        &[("e2e", &[20_000_000; 100])],
+        |index, _| index != 99,
+    )
+    .pop()
+    .unwrap();
+    assert_eq!(stats.n_planned.get(), 100);
+    assert_eq!(stats.n.get(), 99);
+    assert_eq!(stats.n_missing.get(), 1);
+    assert_eq!(verdict(&stats, "missing_sample.case-100"), Verdict::Blocked);
+    assert_eq!(verdict(&stats, "minimum_observations"), Verdict::Blocked);
+}
+
+#[test]
+fn f22_missing_population_has_null_statistics() {
+    let stats = assess_observation(
+        Row::Row814,
+        "turn_admit",
+        CaseClass::Sla,
+        &[("e2e", &[20_000_000; 100])],
+        |_, _| false,
+    )
+    .pop()
+    .unwrap();
+    assert_eq!(stats.n.get(), 0);
+    assert_eq!(stats.n_missing.get(), 100);
+    assert_eq!(
+        (stats.p50_ns, stats.p95_ns, stats.min_ns, stats.max_ns),
+        (None, None, None, None)
+    );
+    assert_eq!(verdict(&stats, "p95"), Verdict::Blocked);
+}
+
+#[test]
+fn f23_failed_healthy_attempt_survives_a_successful_retry() {
+    use crate::alv2::types::{Attempt, AttemptOutcome};
+    let stats = assess_observation(
+        Row::Row814,
+        "turn_admit",
+        CaseClass::Sla,
+        &[("e2e", &[20_000_000; 100])],
+        |index, sample| {
+            if index == 49 {
+                let failed = Attempt {
+                    attempt_id: fixture::id("failed"),
+                    ordinal: fixture::uint(1),
+                    subject_ref: fixture::id("primary"),
+                    replica_ref: None,
+                    request_sha256: None,
+                    logical_key_sha256: None,
+                    dispatch: fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1),
+                    finished: None,
+                    http_status: None,
+                    outcome: AttemptOutcome::TransportError,
+                    receipt_sha256: None,
+                    resource_refs: vec![],
+                    witness: fixture::witness("runner", Source::Runner),
+                };
+                let retry = Attempt {
+                    attempt_id: fixture::id("retried"),
+                    ordinal: fixture::uint(2),
+                    http_status: Some(200),
+                    outcome: AttemptOutcome::Response,
+                    ..failed.clone()
+                };
+                sample.attempts = vec![failed, retry];
+            }
+            true
+        },
+    )
+    .pop()
+    .unwrap();
+    assert_eq!(stats.n_failed.get(), 1);
+    assert_eq!(
+        verdict(&stats, "execution_incomplete.case-50"),
+        Verdict::Fail
+    );
+    assert_eq!(verdict(&stats, "minimum_observations"), Verdict::Blocked);
+}
+
+#[test]
+fn f24_manifest_cannot_declare_an_insufficient_population() {
+    let stats = single_sla(Row::Row814, "turn_admit", &[20_000_000; 99]);
+    assert_eq!(stats.n_planned.get(), 99);
+    assert_eq!(stats.n.get(), 99);
+    assert_eq!(stats.n_missing.get(), 0);
+    assert_eq!(verdict(&stats, "minimum_observations"), Verdict::Blocked);
+}
+
+#[test]
+fn f25_unstarted_or_missing_fault_does_not_count() {
+    for missing in [true, false] {
+        let stats = assess_observation(
+            Row::Row819,
+            "retire_paused",
+            CaseClass::Fault,
+            &[("api", &[49_000_000; 3]), ("full", &[25_000_000_000; 3])],
+            |index, sample| {
+                if index == 2 {
+                    sample.execution = Execution::NotStarted;
+                }
+                !missing || index != 2
+            },
+        );
+        assert_eq!(verdict(&stats[0], "minimum_observations"), Verdict::Blocked);
+        assert_eq!(
+            verdict(
+                &stats[0],
+                if missing {
+                    "missing_sample.case-3"
+                } else {
+                    "execution_incomplete.case-3"
+                }
+            ),
+            Verdict::Blocked
+        );
+    }
 }

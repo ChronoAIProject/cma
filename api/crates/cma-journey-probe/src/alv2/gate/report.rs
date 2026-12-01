@@ -1,18 +1,15 @@
-use super::{coverage, timing};
+use super::{case_report, coverage, timing};
 use crate::alv2::{
-    create,
     evidence::{self, Error, EvidenceBundle, Result},
-    idempotency,
-    reconcile::{combine, scope_complete},
+    reconcile::combine,
     types::{
         Check, CheckOperator, Execution, FactValue, Id, PlanCase, Purpose, Report, ReportCoverage,
         Row, RowReport, Sample, Verdict,
     },
-    workspace_agent,
 };
 use std::{collections::BTreeMap, io::Write, path::Path};
 
-pub(super) fn compute(bundle: &EvidenceBundle) -> Result<Report> {
+pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
     let samples: BTreeMap<_, _> = bundle
         .samples
         .iter()
@@ -30,7 +27,7 @@ pub(super) fn compute(bundle: &EvidenceBundle) -> Result<Report> {
 
     let rows: Vec<_> = by_row
         .iter()
-        .map(|(&row, plans)| assess_row(bundle, &samples, row, plans))
+        .map(|(&row, plans)| assess_row(root, bundle, &samples, row, plans))
         .collect();
     let mut global_checks = vec![missing("physical_gates"), missing("cleanup_witness")];
     if bundle.manifest.purpose == Purpose::RowDiagnostic {
@@ -89,6 +86,7 @@ pub(super) fn compute(bundle: &EvidenceBundle) -> Result<Report> {
 }
 
 fn assess_row(
+    root: &Path,
     bundle: &EvidenceBundle,
     samples: &BTreeMap<&Id, &Sample>,
     row: Row,
@@ -103,64 +101,9 @@ fn assess_row(
     let mut realism = 0;
     for case in plan.iter().copied() {
         let result = bundle.case_result(&case.case_id);
-        let case_verdict = match result.as_ref() {
-            None => Verdict::Blocked,
-            Some(result) if timing::execution_verdict(&result.sample) != Verdict::Pass => {
-                timing::execution_verdict(&result.sample)
-            }
-            Some(result) => {
-                let scope = scope_complete(&result.sample, &result.reconciliation, &[]).verdict;
-                if matches!(row, Row::Row811A | Row::Row811B) {
-                    let row_checks = create::validate_creation(result, &bundle.manifest.clocks);
-                    let verdict = combine(
-                        std::iter::once(scope).chain(row_checks.iter().map(|check| check.verdict)),
-                    );
-                    checks.extend(row_checks);
-                    verdict
-                } else if matches!(row, Row::Row812 | Row::Row813 | Row::Row814 | Row::Row815) {
-                    let findings = workspace_agent::assess(case, result, &bundle.manifest.clocks);
-                    let mut verdicts = vec![scope];
-                    for (index, finding) in findings.into_iter().enumerate() {
-                        let (verdict, reason) = match finding {
-                            workspace_agent::Rejection::Missing(reason) => {
-                                (Verdict::Blocked, reason)
-                            }
-                            workspace_agent::Rejection::Contradicted(reason) => {
-                                (Verdict::Fail, reason)
-                            }
-                        };
-                        let mut check = missing(&format!("{}.{}", case.case_id.as_str(), index));
-                        check.verdict = verdict;
-                        check.reason_code = timing::id(reason);
-                        check.sample_ids = vec![result.sample.sample_id.clone()];
-                        check.evidence_refs = result.sample.raw_refs.clone();
-                        checks.push(check);
-                        verdicts.push(verdict);
-                    }
-                    combine(verdicts)
-                } else if matches!(
-                    row,
-                    Row::Row831 | Row::Row832 | Row::Row833 | Row::Row834 | Row::Row835
-                ) {
-                    let registered = idempotency::cases();
-                    let spec = registered.iter().find(|spec| {
-                        spec.row == row
-                            && spec.variant == case.variant.as_str()
-                            && spec.class == case.class
-                    });
-                    let result = spec.map_or(Verdict::Fail, |spec| {
-                        match idempotency::validate_imported(&bundle.manifest, spec, result, None) {
-                            Ok(()) => Verdict::Pass,
-                            Err(idempotency::Issue::Contradiction(_)) => Verdict::Fail,
-                            Err(idempotency::Issue::Missing(_)) => Verdict::Blocked,
-                        }
-                    });
-                    combine([scope, result])
-                } else {
-                    combine([scope, Verdict::Blocked])
-                }
-            }
-        };
+        let case_verdict = result.as_ref().map_or(Verdict::Blocked, |result| {
+            case_report::assess(root, &bundle.manifest, case, result, &mut checks)
+        });
         failed += usize::from(case_verdict == Verdict::Fail);
         blocked += usize::from(case_verdict == Verdict::Blocked);
         completed += usize::from(
@@ -270,7 +213,7 @@ fn assess_row(
     }
 }
 
-fn missing(check_id: &str) -> Check {
+pub(super) fn missing(check_id: &str) -> Check {
     Check {
         check_id: timing::id(check_id),
         rule_ref: timing::id(check_id),
