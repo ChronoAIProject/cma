@@ -1,5 +1,6 @@
-//! Shared physical slots; observers leave an optional reserve for controls.
+//! Relay request classes retain independent permits through response completion.
 use super::*;
+use crate::config::RelayCapacityConfig;
 use tokio::sync::OwnedSemaphorePermit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,30 @@ impl Class {
         }
     }
 }
+pub(super) struct Pools {
+    control: Arc<Semaphore>,
+    observer: Arc<Semaphore>,
+    ordinary: Arc<Semaphore>,
+}
+
+impl Pools {
+    pub(super) fn new(capacity: RelayCapacityConfig) -> Self {
+        Self {
+            control: Arc::new(Semaphore::new(capacity.control_limit)),
+            observer: Arc::new(Semaphore::new(capacity.observer_limit)),
+            ordinary: Arc::new(Semaphore::new(capacity.ordinary_limit)),
+        }
+    }
+
+    fn for_class(&self, class: Class) -> &Arc<Semaphore> {
+        match class {
+            Class::Control => &self.control,
+            Class::Observer => &self.observer,
+            Class::Ordinary => &self.ordinary,
+        }
+    }
+}
+
 pub(super) struct Permit {
     permit: Option<OwnedSemaphorePermit>,
     class: Class,
@@ -42,15 +67,7 @@ impl Drop for Permit {
 }
 impl Relay {
     pub(super) fn acquire(&self, class: Class) -> Result<Permit, ()> {
-        let _gate = self.capacity_gate.lock().unwrap();
-        let permit = if !matches!(class, Class::Control)
-            && self.slots.available_permits() <= self.capacity.control_reserve
-        {
-            None
-        } else {
-            self.slots.clone().try_acquire_owned().ok()
-        };
-        let Some(permit) = permit else {
+        let Ok(permit) = self.pools.for_class(class).clone().try_acquire_owned() else {
             metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "slots_exhausted").increment(1);
             return Err(());
         };
@@ -76,6 +93,10 @@ pub(super) fn refused(observer: bool) -> axum::response::Response {
 #[cfg(test)]
 impl Relay {
     pub(crate) fn available_test_slots(&self) -> usize {
-        self.slots.available_permits()
+        self.available_slots(Class::Observer)
+    }
+
+    pub(super) fn available_slots(&self, class: Class) -> usize {
+        self.pools.for_class(class).available_permits()
     }
 }
