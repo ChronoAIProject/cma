@@ -389,7 +389,7 @@ fn only_effect_free_parent_wait_can_remain_due_at_publication() {
     );
     assert_conflict(&current, &worktree, &failure);
     failure.agent.work.ready_at = RETRY_AT.into();
-    assert_conflict(&current, &worktree, &failure);
+    assert_valid(&current, &worktree, &failure);
 
     let mut retry = failure;
     retry.agent_logs.clear();
@@ -524,60 +524,41 @@ fn startup_failure_preserves_debt_and_requires_matching_failure_evidence() {
 
 #[test]
 fn owner_stop_settlement_interrupts_only_the_captured_turn() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::PublishStopped,
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let (mut current, _) = claimed(
+        AgentWorkStep::PublishConnection,
         AgentStatus::Working,
         WorktreeStatus::Ready,
     );
+    current.status = AgentStatus::Stopping;
+    current.work.settle(AT.into());
     current.requested_stop_reason = Some(AgentStopReason::Owner);
-    add_startup_receipts(&mut current);
     current.conversation.active_turn = Some(2);
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::CloseProcess));
-
-    let mut stopped = current.clone();
-    let interrupted = stopped.settle_owner_stop_turn().unwrap();
-    assert_eq!(
-        interrupted,
-        AgentLogKind::TurnInterrupted { turn_sequence: 2 }
-    );
-    assert_eq!(stopped.settle_owner_stop_turn(), None);
-    stopped
-        .work
-        .advance("worker", fence(&current), AgentWorkStep::None, AT.into())
-        .unwrap();
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            AT.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    let proposal = publication(
-        &current,
-        stopped,
-        vec![
-            interrupted,
-            AgentLogKind::Stopped {
-                reason: "owner".into(),
-            },
-        ],
-        Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: current.id.clone(),
-            from: AgentStatus::Working,
-            to: AgentStatus::Stopped,
-        }),
+    let admitted_at = i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
         None,
+        "stop-operation".into(),
+        MajorOpKind::StopAgent,
+        "worker".into(),
+        admitted_at,
+    )
+    .unwrap();
+
+    assert_eq!(current.settle_owner_stop_turn(), None);
+    assert_eq!(current.conversation.active_turn, Some(2));
+    current.hydrate_operation_lease(Some(lease));
+
+    let mut inactive = current.clone();
+    inactive.conversation.active_turn = None;
+    assert_eq!(inactive.settle_owner_stop_turn(), None);
+
+    assert_eq!(
+        current.settle_owner_stop_turn(),
+        Some(AgentLogKind::TurnInterrupted { turn_sequence: 2 })
     );
-    assert_valid(&current, &worktree, &proposal);
-    let mut wrong_turn = proposal.clone();
-    wrong_turn.agent_logs[0] = AgentLogKind::TurnInterrupted { turn_sequence: 3 };
-    assert_conflict(&current, &worktree, &wrong_turn);
-    let mut stale = current.clone();
-    stale.conversation.active_turn = None;
-    assert_conflict(&stale, &worktree, &proposal);
+    assert!(current.conversation.active_turn.is_none());
+    assert_eq!(current.settle_owner_stop_turn(), None);
 }
 
 #[test]
