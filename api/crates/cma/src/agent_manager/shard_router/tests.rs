@@ -141,12 +141,14 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
     tokio::time::advance(Duration::from_secs(8)).await;
     let renewed = Instant::now();
     assert!(held.snapshot(renewed).is_none());
+    assert_eq!(bucket_count(), Some(0));
     let change = router
         .replace_membership(&sample(renewed, 2, 1, vec![member("local")]), renewed)
         .unwrap();
     assert!(change.wake_local_lanes);
     let restored = held.snapshot(renewed).unwrap();
     assert_eq!(restored.my_assigned_buckets().len(), BUCKETS);
+    assert_eq!(bucket_count(), Some(BUCKETS));
     assert_ne!(restored.placement_revision(), initial.placement_revision());
 
     router.drain();
