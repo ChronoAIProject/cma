@@ -101,12 +101,7 @@ impl Lineage {
                         AgentLogKind::StatusChanged { .. }
                     ]
                 ))
-                || (current.work.step == AgentWorkStep::PublishConnection
-                    && mutation.agent.work.step == AgentWorkStep::DispatchFirstMessage
-                    && mutation.agent_logs.is_empty()
-                    && current.conversation.last_seq == mutation.agent.conversation.last_seq
-                    && mutation.worktree.is_none()
-                    && mutation.sandbox_event.is_none()))
+                || is_connection_completion(current, mutation))
         {
             return Err(witness::unresolved());
         }
