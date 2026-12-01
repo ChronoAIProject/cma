@@ -31,7 +31,7 @@ it.each(['agent', 'sandbox'] as const)(
       screen.getByRole('menuitem', { name: /^Delete Sandbox status is unavailable/ }),
     ).toHaveAttribute('aria-disabled', 'true');
     expect(
-      screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+      screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
     ).not.toBeInTheDocument();
     expect(onNavigate).not.toHaveBeenCalled();
   },
@@ -61,7 +61,7 @@ it.each([
     expect(remove).toHaveTextContent(
       'Resume the Sandbox before deleting this Agent and its Worktree.',
     );
-    const resume = screen.getByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');
     await user.click(resume);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });

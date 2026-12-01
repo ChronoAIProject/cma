@@ -248,7 +248,7 @@ function ChoicePage({
             <Picker
               label={`Choose ${kind}`}
               value={value}
-              placeholder={value ? selectedName : 'Select a choice'}
+              unknownValueLabel={value ? selectedName : 'Select a choice'}
               options={page.data.options}
               onChange={(id) => {
                 const option = page.data?.options.find((item) => item.value === id);

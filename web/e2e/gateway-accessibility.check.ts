@@ -65,7 +65,7 @@ async function sectionDialog(page: Page, baseURL: string, theme: 'light' | 'dark
   await expect(dialog).toBeVisible();
   const longTitleOpener = page
     .getByRole('region', { name: 'Delivery map' })
-    .getByRole('button', { name: `Consumer: ${name} (cma_codex)`, exact: true });
+    .getByRole('button', { name: `Consumer: ${name}, cma_codex, Default consumer`, exact: true });
   return { boundary, dialog, opener, longTitleOpener, name };
 }
 

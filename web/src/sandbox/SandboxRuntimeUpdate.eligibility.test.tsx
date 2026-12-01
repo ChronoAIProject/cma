@@ -5,6 +5,7 @@ import { agentClient } from '../test/agent';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 
 const latestVersion = 'registry.example/runtime:latest';
+const unconfirmedWarning = 'The current Desktop runtime could not be confirmed.';
 const update: Update = {
   currentVersion: 'registry.example/custom:pinned',
   latestVersion,
@@ -206,10 +207,36 @@ it('waits for Desktop runtime confirmation before showing a schedule', () => {
   });
   expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
   expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
-    'The current Desktop runtime could not be confirmed',
+    'Unavailable until the runtime version is confirmed',
   );
   expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
 });
+
+it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for this Sandbox.'])(
+  'shows one warning while Shared desktop resumes with reason %s',
+  (blockedReason) => {
+    view(
+      {
+        ...update,
+        imageOrigin: 'managed_machine',
+        currentVersion: null,
+        currentVersionConfirmed: false,
+        preservesHome: true,
+        blockedReason,
+        automaticUpdateBlockedReason: unconfirmedWarning,
+      },
+      'reviving',
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+    expect(screen.getAllByText(unconfirmedWarning, { exact: true })).toHaveLength(1);
+    expect(screen.getByText(blockedReason, { exact: true })).toBeVisible();
+    expect(
+      screen.getByText('Your existing home disk, files and conversations are preserved.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
+  },
+);
 
 it('shows the current queued update while the Sandbox retains daily eligibility', () => {
   view({
