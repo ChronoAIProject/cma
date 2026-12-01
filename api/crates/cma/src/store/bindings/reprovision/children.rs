@@ -6,15 +6,7 @@ use layer2_core::sandbox::{
 use mongodb::bson::Bson;
 use std::collections::{BTreeMap, BTreeSet};
 
-const UNFINISHED_COMMAND_STATES: [&str; 6] = [
-    "admitted",
-    "pending_startup",
-    "queued",
-    "running",
-    // Retained response ledger records can still carry these public outcomes.
-    "in_progress",
-    "waiting_action",
-];
+const SETTLED_COMMAND_STATES: [&str; 4] = ["completed", "failed", "cancelled", "interrupted"];
 
 impl MongoBindingCredentials {
     pub(super) async fn require_terminal_children(
@@ -206,12 +198,15 @@ impl MongoBindingCredentials {
                             {"agent_id": {"$in": &ids}},
                             {"record.receipt.envelope.agent_id": {"$in": &ids}}
                         ]},
-                        {"$or": [
-                            {"status": {"$in": UNFINISHED_COMMAND_STATES}},
-                            {"record.status": {"$in": UNFINISHED_COMMAND_STATES}}
-                        ]}
+                        // Both projections must attest settlement for the same Agent.
+                        {"$expr": {"$not": [{"$and": [
+                            {"$eq": ["$agent_id", "$record.receipt.envelope.agent_id"]},
+                            {"$eq": ["$status", "$record.status"]},
+                            {"$in": ["$status", SETTLED_COMMAND_STATES]}
+                        ]}]}}
                     ]
                 })
+                .projection(doc! {"_id": 1})
                 .session(&mut *session)
                 .await
                 .map_err(unavailable)?

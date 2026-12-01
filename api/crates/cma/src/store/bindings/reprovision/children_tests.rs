@@ -23,19 +23,40 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
         .insert_one(conversation_document(&target).unwrap())
         .await
         .unwrap();
-    for status in ["admitted", "pending_startup", "queued", "running"] {
+    let target_id = target.agent_id.as_str();
+    let unsettled = [
+        "admitted",
+        "pending_startup",
+        "queued",
+        "running",
+        "in_progress",
+        "waiting_action",
+        "unknown",
+    ]
+    .into_iter()
+    .map(|status| (Some(Bson::from(status)), Bson::from(status), target_id))
+    .chain([
+        (None, "completed".into(), target_id),
+        (Some("interrupted".into()), "running".into(), target_id),
+        (Some("interrupted".into()), "cancelled".into(), target_id),
+        (Some("completed".into()), "completed".into(), "agt_foreign"),
+        (
+            Some(Bson::Array(vec!["completed".into()])),
+            Bson::Array(vec!["completed".into()]),
+            target_id,
+        ),
+    ]);
+    for (status, retained, agent_id) in unsettled {
+        let mut command = doc! {
+            "_id": "retained-command", "agent_id": target_id,
+            "record": {"receipt": {"envelope": {"agent_id": agent_id}}, "status": &retained}
+        };
+        if let Some(status) = &status {
+            command.insert("status", status.clone());
+        }
         store
             .agent_commands
-            .replace_one(
-                doc! {"_id": "retained-command"},
-                doc! {
-                    "_id": "retained-command", "agent_id": target.agent_id.as_str(),
-                    "status": status, "record": {
-                        "receipt": {"envelope": {"agent_id": target.agent_id.as_str()}},
-                        "status": status
-                    }
-                },
-            )
+            .replace_one(doc! {"_id": "retained-command"}, command)
             .upsert(true)
             .await
             .unwrap();
@@ -44,7 +65,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
                 .prepare_retired_binding(&data.intent, &data.key)
                 .await
                 .is_err(),
-            "accepted unfinished child command in {status}"
+            "accepted command projections {status:?}, {retained:?} for {agent_id}"
         );
         assert_eq!(
             store
@@ -60,8 +81,19 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
         .agent_commands
         .update_one(
             doc! {"_id": "retained-command"},
-            doc! {"$set": {"status": "interrupted", "record.status": "interrupted"}},
+            doc! {"$set": {
+                "status": "interrupted", "record.status": "interrupted",
+                "record.receipt.envelope.agent_id": target.agent_id.as_str(),
+            }},
         )
+        .await
+        .unwrap();
+    store
+        .agent_commands
+        .insert_one(doc! {
+            "_id": "foreign-command", "agent_id": "agt_foreign", "status": "running",
+            "record": {"receipt": {"envelope": {"agent_id": "agt_foreign"}}, "status": "running"}
+        })
         .await
         .unwrap();
     let receipt = controller
