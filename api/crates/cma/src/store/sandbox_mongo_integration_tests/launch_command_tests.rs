@@ -311,16 +311,17 @@ async fn launch_repair_requires_original_workspace_lineage_from_a_later_lease() 
     assert_ne!(later.op_id, original.op_id);
 
     // Seed a retained Failed row after a later repair, preserving its lease.
+    let mut failed_later = first.sandbox.clone();
+    failed_later.status = SandboxStatus::Failed;
+    failed_later.failure.clone_from(&failed.failure);
+    failed_later.revision += 1;
+    let fields = crate::store::sandboxes::sandbox_replacement_fields(&failed_later).unwrap();
     let update = store
         .sandboxes
         .update_one(
             doc! { "_id": failed.id.as_str(), "status": "provisioning" },
             doc! {
-                "$set": {
-                    "status": "failed",
-                    "failure": mongodb::bson::serialize_to_document(failed.failure.as_ref().unwrap()).unwrap(),
-                },
-                "$inc": { "revision": 1_i64 },
+                "$set": fields,
                 "$unset": { WORKSPACE_PIN: "", WORKSPACE_LINEAGE: "" },
             },
         )
@@ -935,16 +936,44 @@ async fn admit_paused(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
 
 async fn seed_launch(store: &MongoSandboxStore, sandbox: &Sandbox) {
     // Reproduce the persisted shape of a Launch admitted before numbered Create.
-    let parent = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
-    let event = crate::store::sandbox_events::event_document(&SandboxEvent {
+    let admission = SandboxAdmission::new(
+        sandbox.clone(),
+        SandboxAdmissionName::Exact(sandbox.name.clone()),
+        100,
+        NOW.into(),
+    )
+    .unwrap();
+    let parent = crate::store::sandboxes::admitted_sandbox_document(
+        &admission.sandbox,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .unwrap();
+    let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq: 1,
         appended_at: NOW.into(),
         kind: SandboxEventKind::Created,
-    })
-    .unwrap();
-    store.sandboxes.insert_one(parent).await.unwrap();
-    store.sandbox_events.insert_one(event).await.unwrap();
+    };
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    store
+        .sandboxes
+        .insert_one(parent)
+        .session(&mut session)
+        .await
+        .unwrap();
+    store
+        .sandbox_events
+        .insert_one(event_document(&event).unwrap())
+        .session(&mut session)
+        .await
+        .unwrap();
+    crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
 }
 
 fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
