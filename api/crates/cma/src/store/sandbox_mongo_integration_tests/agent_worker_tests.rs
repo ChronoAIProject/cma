@@ -179,20 +179,25 @@ async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
         .await
         .unwrap();
     let first = agent_for_worker("agt_a_due", NOW);
-    let mut held = agent_for_worker("agt_b_held", BEFORE);
-    held.work
-        .claim("worker-a".into(), BEFORE, MINUTE.into())
-        .unwrap();
+    let held = agent_for_worker("agt_b_held", BEFORE);
     let future = agent_for_worker("agt_c_future", MINUTE);
-    let mut expired = agent_for_worker("agt_m_expired", BEFORE);
-    expired
-        .work
-        .claim("worker-a".into(), BEFORE, NOW.into())
-        .unwrap();
+    let expired = agent_for_worker("agt_m_expired", BEFORE);
     let last = agent_for_worker("agt_z_due", BEFORE);
     for agent in [&last, &expired, &future, &held, &first] {
         store.create_agent(agent.clone()).await.unwrap();
     }
+    let held_claim = store
+        .claim_agent_work(&held.id, "worker-a", BEFORE.into(), MINUTE.into())
+        .await
+        .unwrap()
+        .unwrap();
+    let expired_claim = store
+        .claim_agent_work(&expired.id, "worker-a", BEFORE.into(), NOW.into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(held_claim.work.owns("worker-a", 1));
+    assert!(expired_claim.work.owns("worker-a", 1));
 
     assert_eq!(
         store.due_agent_work(NOW, 0).await,
@@ -229,7 +234,7 @@ async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
         .unwrap();
     assert!(takeover.work.owns("worker-b", 2));
     assert_eq!(takeover.work.next_fence, 3);
-    assert_eq!(takeover.revision, expired.revision + 1);
+    assert_eq!(takeover.revision, expired_claim.revision + 1);
     assert_eq!(
         store.due_agent_work(NOW, 5).await.unwrap(),
         vec![first.id, last.id]
