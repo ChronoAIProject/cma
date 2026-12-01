@@ -4,8 +4,11 @@ pub(in crate::sandbox::store::memory) fn current_hierarchy(
     state: &State,
     claim: &AgentStartupClaim,
 ) -> bool {
-    state.agents.get(&claim.agent.id) == Some(&claim.agent)
-        && claim.sandbox_fence.is_none()
+    state.agents.get(&claim.agent.id).is_some_and(|current| {
+        let mut current = current.clone();
+        current.hydrate_operation_lease(Some(claim.lease.clone()));
+        current == claim.agent
+    }) && claim.sandbox_fence.is_none()
         && claim.workspace_fence.is_none()
         && hierarchy(state, &claim.agent, WorktreeStatus::Creating).is_some_and(
             |(sandbox, workspace, worktree)| {

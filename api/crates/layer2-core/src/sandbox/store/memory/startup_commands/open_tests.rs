@@ -20,6 +20,9 @@ async fn startup_custody_refuses_a_live_lease_at_the_hard_deadline() {
     let deadline = super::super::agent_lifecycle::startup::millis(SystemTime::now());
     claim.lease.deadline_at_ms = deadline;
     claim.lease.lease_until_ms = deadline + 60_000;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
 
     assert!(store.startup_custody(&claim, None).await.unwrap().is_none());
