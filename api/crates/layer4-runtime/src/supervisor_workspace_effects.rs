@@ -230,6 +230,10 @@ impl Supervisor {
     /// Start one worker for this durable home. A weak reference lets runtime
     /// shutdown close the task after any in-flight isolated sweep has joined.
     pub(crate) fn start_workspace_sweeper(self: &Arc<Self>) {
+        #[cfg(all(test, target_os = "linux"))]
+        if Self::workspace_sweep_paused_for_test(&self.config.home) {
+            return;
+        }
         let weak = Arc::downgrade(self);
         let config = self.config.clone();
         tokio::spawn(async move {
@@ -363,31 +367,6 @@ fn unconfirmed() -> RuntimeError {
 
 fn inventory_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_child_inventory_unavailable", error.to_string())
-}
-
-#[cfg(all(test, target_os = "linux"))]
-type WorkspaceDiscardHook = Box<dyn FnOnce() + Send>;
-
-#[cfg(all(test, target_os = "linux"))]
-static WORKSPACE_DISCARD_HOOKS: std::sync::Mutex<
-    BTreeMap<std::path::PathBuf, WorkspaceDiscardHook>,
-> = std::sync::Mutex::new(BTreeMap::new());
-
-#[cfg(test)]
-impl Supervisor {
-    #[cfg(target_os = "linux")]
-    pub(crate) fn set_workspace_discard_hook(path: &Path, hook: impl FnOnce() + Send + 'static) {
-        let mut pending = WORKSPACE_DISCARD_HOOKS.lock().unwrap();
-        assert!(pending.insert(path.to_owned(), Box::new(hook)).is_none());
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn run_workspace_discard_hook(path: &Path) {
-        let hook = WORKSPACE_DISCARD_HOOKS.lock().unwrap().remove(path);
-        if let Some(action) = hook {
-            action();
-        }
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

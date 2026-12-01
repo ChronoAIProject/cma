@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 #[cfg(target_os = "linux")]
@@ -134,7 +134,7 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
 #[tokio::test]
 async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
     for window in ["pending", "held", "wrong-held", "moved", "swept"] {
-        let (mut fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
+        let (mut fixture, _paused_sweeper) = recovery_with_paused_sweep().await;
 
         let mut request = stage_request();
         request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
@@ -329,23 +329,12 @@ async fn assert_retryable_cleanup(fixture: &RecoveryFixture, request: &serde_jso
 }
 
 #[cfg(target_os = "linux")]
-async fn recovery_with_paused_sweep() -> (RecoveryFixture, fs::File) {
+async fn recovery_with_paused_sweep() -> (RecoveryFixture, impl Drop) {
     let mut fixture = RecoveryFixture::unstarted();
-    crate::persistent_home::initialize(&fixture.config).unwrap();
-    let sweeper_lock = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(
-            fixture
-                .config
-                .state_root
-                .join("workspace-trash-sweeper.lock"),
-        )
-        .unwrap();
-    sweeper_lock.try_lock().unwrap();
+    let paused = Supervisor::pause_workspace_sweep_for_test(&fixture.config.home);
     fixture.restart().await;
     fixture.bootstrap().await;
-    (fixture, sweeper_lock)
+    (fixture, paused)
 }
 
 #[cfg(target_os = "linux")]
@@ -366,7 +355,7 @@ async fn workspace_discard_over_http_requires_exact_staged_checkout() {
         MatchingIdentity,
         ReplacedAfterVerification,
     ] {
-        let (fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
+        let (fixture, _paused_sweeper) = recovery_with_paused_sweep().await;
         let config = &fixture.config;
         let mut request = stage_request();
         request.setup.commands = vec!["printf retained > retained-file; exit 7".into()];

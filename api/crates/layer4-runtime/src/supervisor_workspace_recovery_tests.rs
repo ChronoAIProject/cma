@@ -5,13 +5,65 @@ use crate::workspace_source::{
 };
 use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+#[cfg(target_os = "linux")]
+use crate::supervisor::Supervisor;
+
+#[cfg(target_os = "linux")]
+static PAUSED_SWEEPERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+#[cfg(target_os = "linux")]
+struct PausedSweeper(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for PausedSweeper {
+    fn drop(&mut self) {
+        PAUSED_SWEEPERS.lock().unwrap().remove(&self.0);
+    }
+}
+#[cfg(target_os = "linux")]
+type WorkspaceDiscardHook = Box<dyn FnOnce() + Send>;
+
+#[cfg(target_os = "linux")]
+static WORKSPACE_DISCARD_HOOKS: Mutex<BTreeMap<PathBuf, WorkspaceDiscardHook>> =
+    Mutex::new(BTreeMap::new());
+
+#[cfg(target_os = "linux")]
+impl Supervisor {
+    pub(crate) fn pause_workspace_sweep_for_test(path: &Path) -> impl Drop {
+        let home = path.to_owned();
+        assert!(PAUSED_SWEEPERS.lock().unwrap().insert(home.clone()));
+        PausedSweeper(home)
+    }
+
+    pub(crate) fn workspace_sweep_paused_for_test(path: &Path) -> bool {
+        PAUSED_SWEEPERS.lock().unwrap().contains(path)
+    }
+
+    pub(crate) fn set_workspace_discard_hook(path: &Path, hook: impl FnOnce() + Send + 'static) {
+        let mut pending = WORKSPACE_DISCARD_HOOKS.lock().unwrap();
+        assert!(pending.insert(path.to_owned(), Box::new(hook)).is_none());
+    }
+
+    pub(crate) fn run_workspace_discard_hook(path: &Path) {
+        let hook = WORKSPACE_DISCARD_HOOKS.lock().unwrap().remove(path);
+        if let Some(action) = hook {
+            action();
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
     use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
 
-    use crate::supervisor::Supervisor;
     use layer3_adapter::wire::v4::{
         RemoveWorkspacePayload, RemoveWorkspaceResponse, REMOVE_WORKSPACE_PATH,
     };
