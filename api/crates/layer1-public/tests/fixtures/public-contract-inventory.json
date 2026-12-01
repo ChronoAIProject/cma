@@ -4448,6 +4448,14 @@
         "store_failed"
       ]
     },
+    "GET /api/v1/account/quota": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/account_quota.rs# Read personal quota for the verified account only.",
+      "required_problems": [
+        "not_authenticated",
+        "account_quota_requires_owner_session"
+      ]
+    },
     "POST /api/v1/admin/admission/pending-homes/reconcile": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin/pending_homes.rs# ConfigurePlatform and the ceilings write gate protect preview and audited correction; observed counter CAS rejects stale apply commands.",

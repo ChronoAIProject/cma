@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod account_deletion_cases;
+mod account_quota_cases;
 mod admission_control_cases;
 mod agent_access_cases;
 mod agent_cases;
@@ -216,6 +217,9 @@ async fn scenario(name: &str) -> Scenario {
         return scenario;
     }
     if let Some(scenario) = account_deletion_cases::scenario(name) {
+        return scenario;
+    }
+    if let Some(scenario) = account_quota_cases::scenario(name) {
         return scenario;
     }
     if let Some(scenario) = legal_consent_cases::scenario(name) {

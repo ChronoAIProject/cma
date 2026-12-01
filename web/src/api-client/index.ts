@@ -65,6 +65,7 @@ export type * from './agents/lifecycle.js';
 export type * from './agents/reply-preview.js';
 export type * from './agents/original-request.js';
 export type * from './agents/desktop.js';
+export type { AccountQuota } from './account-quota.js';
 export type * from './agents/models.js';
 export type * from './agents/skills.js';
 export type * from './agents/access-requests.js';
