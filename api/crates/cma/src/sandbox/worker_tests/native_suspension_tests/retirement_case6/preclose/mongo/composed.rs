@@ -2,9 +2,10 @@ use super::SealedFixture;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
 use crate::sandbox::worker::SandboxWorker;
-use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::open_manager;
+use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::{
+    open_manager, sealed_retirement_worker,
+};
 use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
-use crate::sandbox::worker_tests::Harness;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use layer2_core::sandbox::{AgentLogKind, AgentStatus, Sandbox, SandboxStatus};
@@ -139,12 +140,6 @@ pub(crate) async fn restart_retirement_fixture(
     _finality_proved: bool,
 ) -> Arc<SandboxWorker> {
     sealed_retirement_worker(store).await
-}
-
-pub(crate) async fn sealed_retirement_worker(store: Arc<MongoSandboxStore>) -> Arc<SandboxWorker> {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness.worker.install_sealed_retirements(store).unwrap();
-    harness.worker
 }
 
 pub(crate) async fn restart_retirement_capture_fixture(

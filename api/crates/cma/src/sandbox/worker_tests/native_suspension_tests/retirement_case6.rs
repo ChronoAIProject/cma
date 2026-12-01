@@ -18,6 +18,14 @@ pub(super) use preclose::mongo::{
 };
 pub(super) use support::{open_manager, seed_accepted_mint};
 
+pub(crate) async fn sealed_retirement_worker(
+    store: Arc<crate::store::MongoSandboxStore>,
+) -> Arc<SandboxWorker> {
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.worker.install_sealed_retirements(store).unwrap();
+    harness.worker
+}
+
 pub(crate) async fn exercise_native_retirement_finality() {
     preclose::mongo::composed::exercise_successor_settlement().await;
     faults::exercise_refused_finality().await;
