@@ -108,14 +108,11 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "c".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(
-            if status == WorkspaceStatus::Preparing {
-                WorkspaceWorkStep::Prepare
-            } else {
-                WorkspaceWorkStep::None
-            },
-            NOW.into(),
-        ),
+        work: if status == WorkspaceStatus::Preparing {
+            WorkspaceWorkState::pending(NOW.into())
+        } else {
+            WorkspaceWorkState::settled(NOW.into())
+        },
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: (status == WorkspaceStatus::Ready).then(|| NOW.into()),
