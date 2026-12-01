@@ -1,6 +1,7 @@
 //! Assert attribution at production caller boundaries, including rejected publications.
 use super::*;
 use crate::store::agent_log_telemetry::{isolated_test, snapshot, ScanCaller};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 
 #[tokio::test]
@@ -25,17 +26,12 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
             .commit_agent_work(advance(&fenced, AgentWorkStep::CloseProcess, MINUTE))
             .await
             .unwrap();
-        // Use the performed step, not the proposed next step.
+        let caller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
+        let after_fence = snapshot(caller, true);
+        assert_eq!(after_fence[0], 1);
         assert_eq!(
             snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::FenceInteraction),
-                true
-            )[0],
-            1
-        );
-        assert_eq!(
-            snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess),
+                ScanCaller::WorkerPublication(MajorOpKind::RestartAgent),
                 true
             )[0],
             0
@@ -67,19 +63,12 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
             store.commit_agent_work(ordinary).await,
             Err(SandboxStoreError::AgentLogCapacityExceeded)
         );
-        assert_eq!(
-            &snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess),
-                true
-            )[..2],
-            &[1, 10_001]
-        );
+        let after_close = snapshot(caller, true);
+        assert_eq!(after_close[0] - after_fence[0], 1);
+        assert_eq!(after_close[1] - after_fence[1], 10_001);
         store.commit_agent_work(retry.clone()).await.unwrap();
         assert_eq!(
-            &snapshot(
-                ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                true
-            )[..2],
+            &snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[..2],
             &[1, 10_001]
         );
         let receipt = crate::store::agent_worker_transaction::PublicationReceipt {
@@ -256,7 +245,7 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         assert!(store.commit_agent_work(retry).await.is_err());
         assert_eq!(
             snapshot(
-                ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
+                ScanCaller::CapacitySettlement(MajorOpKind::StopAgent),
                 false
             )[0],
             1
