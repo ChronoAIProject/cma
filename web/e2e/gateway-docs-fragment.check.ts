@@ -6,6 +6,40 @@ for (const [width, height] of [
   [1600, 1000],
 ] as const) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL keyboard arrival waits for Gateway docs at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalStartup();
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await fixture.route(page, baseURL!);
+      let release!: () => void;
+      const chunk = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/assets/EventGatewayDocs-*.js', async (route) => {
+        await chunk;
+        await route.continue();
+      });
+      await page.goto('/docs');
+      const main = page.getByRole('main');
+      try {
+        await main.getByRole('link', { name: /^Event Gateway Protocol/ }).press('Enter');
+        await expect(page).toHaveURL(/\/docs\/event-gateway$/);
+        await expect(main.getByRole('status')).toHaveText('Loading documentation');
+        release();
+        await expect(
+          main.getByRole('heading', { level: 1, name: 'Event Gateway Protocol' }),
+        ).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(main.getByRole('link', { name: 'Download document' })).toBeFocused();
+        expect(fixture.errors).toEqual([]);
+      } finally {
+        release();
+      }
+    });
+
     test(`LOCAL Gateway docs restore section links at ${width}px in ${theme}`, async ({
       page,
       baseURL,

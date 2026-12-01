@@ -122,26 +122,50 @@ export function RouteBoundary({
       return true;
     };
     if (tryAnchor()) return;
-    if (
+    const tryHeading = () =>
+      focusRouteDestination(
+        Array.from(root.querySelectorAll<HTMLElement>('h1, [role="heading"][aria-level="1"]')).find(
+          isFocusAvailable,
+        ),
+      );
+    const arriving =
       previous !== path &&
       (previous !== undefined ||
         route.kind === 'not_found' ||
         active !== root.ownerDocument.body) &&
-      (active === root || !root.contains(active))
-    ) {
-      const heading = Array.from(
-        root.querySelectorAll<HTMLElement>('h1, [role="heading"][aria-level="1"]'),
-      ).find(isFocusAvailable);
-      if (!focusRouteDestination(heading)) focusRouteDestination(root);
-    }
-    if (!id) return;
-    const focusAfterArrival = root.ownerDocument.activeElement;
+      (active === root ||
+        !root.contains(active) ||
+        (active instanceof HTMLElement && !isFocusAvailable(active)));
+    const awaitingHeading = arriving && !tryHeading();
+    if (awaitingHeading) focusRouteDestination(root);
+    if (!id && !awaitingHeading) return;
+
+    const document = root.ownerDocument;
+    const focusAfterArrival = document.activeElement;
+    // A suspended route can reveal its heading without rerendering this boundary.
+    // Yield the pending arrival as soon as a user or dialog claims focus elsewhere.
+    const stillAtArrival = () =>
+      document.activeElement === focusAfterArrival ||
+      (awaitingHeading && document.activeElement === document.body);
     const observer = new MutationObserver(() => {
-      if (root.ownerDocument.activeElement !== focusAfterArrival || tryAnchor())
-        observer.disconnect();
+      if (!stillAtArrival() || !canRecoverFocusWithin(root) || (id ? tryAnchor() : tryHeading()))
+        stopWaiting();
     });
-    observer.observe(root, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    const onFocus = () => {
+      if (!stillAtArrival()) stopWaiting();
+    };
+    function stopWaiting() {
+      observer.disconnect();
+      document.removeEventListener('focusin', onFocus);
+    }
+    document.addEventListener('focusin', onFocus);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'inert', 'style'],
+    });
+    return stopWaiting;
   }, [path, route.kind, foreground, fragment, main]);
 
   return (

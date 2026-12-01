@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RouteBoundary, type RouteView } from './RouteBoundary';
 import { useAppRouter } from './routes';
+import { Modal } from '../ui/Modal';
 
 afterEach(() => window.history.replaceState(null, '', '/'));
 
@@ -67,6 +68,41 @@ it('waits for a deep-link anchor in the current main and ignores an outside matc
   );
   expect(screen.getByRole('heading', { name: 'Current section' })).toHaveFocus();
 });
+
+it.each(['main', 'document body', 'control', 'modal'] as const)(
+  'settles a delayed route when focus is at the %s',
+  async (focus) => {
+    const show = (loading: boolean, next = true, modal = false) => (
+      <>
+        <button>Other control</button>
+        <RouteBoundary
+          route={{ kind: 'docs', view: next ? 'event_gateway_protocol' : undefined }}
+          landmark={landmark}
+          view={
+            loading
+              ? { kind: 'loading', message: 'Loading documentation' }
+              : ready(next ? 'Event Gateway Protocol' : 'Docs')
+          }
+        />
+        <Modal open={modal} title="Other dialog" onClose={vi.fn()} />
+      </>
+    );
+    const { rerender } = render(show(false, false));
+    screen.getByRole('button', { name: 'Keep focus here' }).focus();
+    rerender(show(true));
+    const control = screen.getByRole('button', { name: 'Other control' });
+    const main = screen.getByRole('main');
+    expect(main).toHaveFocus();
+    if (focus === 'control') control.focus();
+    if (focus === 'document body') main.blur();
+    if (focus === 'modal') rerender(show(true, true, true));
+    await act(async () => rerender(show(false, true, focus === 'modal')));
+    const heading = screen.getByRole('heading', { name: 'Event Gateway Protocol' });
+    if (focus === 'control') expect(control).toHaveFocus();
+    else if (focus === 'modal') expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    else expect(heading).toHaveFocus();
+  },
+);
 
 it('exposes an error recovery action and keeps hidden titles from replacing the active title', () => {
   const retry = vi.fn();
