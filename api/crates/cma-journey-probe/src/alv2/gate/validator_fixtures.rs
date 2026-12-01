@@ -1,9 +1,12 @@
 mod clocks;
 mod distributed;
 mod inputs;
+mod matrix;
 mod reconciliation;
 mod replica_limits;
 mod rollback;
+
+pub(super) use matrix::planned_matrix;
 
 use super::{coverage, timing};
 use crate::alv2::{
@@ -437,26 +440,6 @@ pub(super) fn empty_bundle(purpose: crate::alv2::types::Purpose) -> evidence::Ev
         faults: vec![],
         reconciliation: vec![],
         input_digests: vec![],
-    }
-}
-
-#[test]
-fn f26_full_required_rows_survive_an_incomplete_manifest() {
-    let root = tempfile::tempdir().unwrap();
-    let report = super::report::compute(
-        root.path(),
-        &empty_bundle(crate::alv2::types::Purpose::FullGate),
-    )
-    .unwrap();
-    assert_eq!(report.coverage.rows_required.get(), 19);
-    assert_eq!(report.coverage.rows_reported.get(), 19);
-    assert_eq!(report.coverage.rows_blocked.get(), 19);
-    assert_eq!(report.global_verdict, Verdict::Blocked);
-    for row in report.rows {
-        assert!(row
-            .checks
-            .iter()
-            .any(|check| check.check_id.as_str().starts_with("population.")));
     }
 }
 

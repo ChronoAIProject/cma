@@ -45,6 +45,7 @@ pub(super) enum Issue {
     UnregisteredCase,
     InvalidPopulation,
     MissingPopulation,
+    MissingRealism,
     InsufficientCases,
     MissingFaultKind,
 }
@@ -58,6 +59,7 @@ impl Issue {
             Self::UnregisteredCase => "planned case was not registered",
             Self::InvalidPopulation => "unexpected qualification population",
             Self::MissingPopulation => "missing planned population",
+            Self::MissingRealism => "missing planned realism case",
             Self::InsufficientCases => "insufficient planned cases",
             Self::MissingFaultKind => "planned fixture or fault coverage differs",
         }
@@ -71,6 +73,7 @@ impl Issue {
             | Self::InvalidPopulation => Verdict::Fail,
             Self::MissingRegistration
             | Self::MissingPopulation
+            | Self::MissingRealism
             | Self::InsufficientCases
             | Self::MissingFaultKind => Verdict::Blocked,
         }
@@ -84,6 +87,7 @@ impl Issue {
             Self::InvalidPopulation => "invalid_population",
             Self::MissingRegistration => "missing_case_registration",
             Self::MissingPopulation => "missing_planned_population",
+            Self::MissingRealism => "missing_planned_realism",
             Self::InsufficientCases => "insufficient_planned_cases",
             Self::MissingFaultKind => "missing_planned_fault",
         }
@@ -199,7 +203,7 @@ pub(super) fn validate(
             .map(|(_, count)| *count)
             .sum();
         if realism < catalog::MIN_REALISM_CASES {
-            return Err(Issue::MissingPopulation);
+            return Err(Issue::MissingRealism);
         }
     }
     Ok(())
