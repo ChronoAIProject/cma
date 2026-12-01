@@ -711,27 +711,21 @@ async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() {
     use layer2_core::ids::AgentCommandId;
-    use layer2_core::profiles::{content_digest, AgentProfileRef};
+    use layer2_core::profiles::content_digest;
+    use layer2_core::resource_access::ResourceActor;
     use layer2_core::sandbox::agent_io::AgentCommandStore;
     use mongodb::bson::{doc, DateTime, Document};
 
     const PROMPT: &str = "Inspect the prepared workspace";
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let mut fixture = scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let mut fixture = scoped_startup::Fixture::new(client.clone()).await;
     super::first_message_cases::enable_startup_budget(&fixture.database).await;
     let h = &fixture.harness;
-    let mut workspace = h.workspace.clone();
-    let profile = agent_profile(Vec::new());
-    workspace.profile.content.agent_profiles =
-        vec![AgentProfileRef::new(profile.id.clone(), profile.revision)];
-    workspace.profile.digest = content_digest(&workspace.profile.content).unwrap();
-    let previous_revision = workspace.revision;
-    workspace.revision += 1;
-    h.store
-        .save_workspace(previous_revision, workspace.clone())
-        .await
-        .unwrap();
+    let workspace = &h.workspace;
+    let mut profile = agent_profile(Vec::new());
+    profile.digest = content_digest(&profile.content).unwrap();
     let origin = AgentOrigin::Trigger {
         trigger_id: "trg_late_prompt_fixture".into(),
         launch_id: "lch_late_prompt_fixture".into(),
@@ -761,6 +755,14 @@ async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() 
         .clone();
     assert_eq!(agent.status, AgentStatus::Starting);
     assert!(fixture.command(&agent).await.is_none());
+    let launch = super::startup_cases::retained_launch_for_first_prompt(
+        client,
+        fixture.database.name(),
+        h,
+        &agent,
+        PROMPT,
+    )
+    .await;
     let original_lease = fixture.admitted_lease(&agent.id).await;
     let key = original_lease
         .effect_keys(agent.id.as_str())
@@ -781,18 +783,28 @@ async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() 
         assert_eq!(settled_open.worktrees.len(), 1);
         assert_eq!(settled_open.homes.len(), 1);
         let mut admission = original_admission;
-        admission.agent_id = AgentId::generate();
-        admission.worktree_id = WorktreeId::generate();
-        admission.origin = AgentOrigin::WorkspaceProfile { index: 0 };
-        admission.creation_key = format!("workspace-profile:{}:0", workspace.id);
+        admission.origin = AgentOrigin::Trigger {
+            trigger_id: launch.trigger_id.to_string(),
+            launch_id: launch.id.to_string(),
+        };
+        admission.creation_key = format!("trigger:{}", content_digest(&admission.origin).unwrap());
+        admission.created_by = Some(ResourceActor::Trigger {
+            subject: agent.owner.clone(),
+            launch_id: launch.id,
+        });
         admission.event_at = rfc3339_at(SystemTime::now());
         admission.first_message = Some(
             FirstMessageRecord::new(&admission.creation_key, PROMPT, &admission.event_at).unwrap(),
         );
-        let reused = h.store.admit_agent(admission).await.unwrap();
+        let reused = h
+            .store
+            .admit_agent_reusing_profile(admission)
+            .await
+            .unwrap();
         assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
         assert_eq!(reused.creation().agent.id, agent.id);
         assert_eq!(reused.creation().agent.worktree_id, agent.worktree_id);
+        assert_eq!(reused.creation().worktree.id, agent.worktree_id);
         let pending = fixture.command(&agent).await.unwrap();
         assert_eq!(pending.get_str("status").unwrap(), "pending_startup");
         assert!(fixture.wake.is_empty());
@@ -911,6 +923,15 @@ async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() 
             .get_i64("startup_release_fence")
             .unwrap(),
         released.get_i64("startup_release_fence").unwrap()
+    );
+    assert_eq!(
+        fixture
+            .database
+            .collection::<Document>("agent_commands")
+            .count_documents(doc! {"agent_id": agent.id.as_str()})
+            .await
+            .unwrap(),
+        1
     );
     fixture.database.drop().await.unwrap();
 }
