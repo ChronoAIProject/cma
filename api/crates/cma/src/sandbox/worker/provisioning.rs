@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::time::SystemTime;
 
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -11,10 +12,13 @@ use tracing::Instrument;
 
 use super::support::{
     adapter_failure, credential_failure, credential_rotation_at, credential_valid_for_delivery,
-    dependency_failure, install_failure, material_matches, operation_id, runtime, WorkerFailure,
+    dependency_failure, material_matches, operation_id, runtime, WorkerFailure,
 };
 use super::SandboxWorker;
 use crate::sandbox::runtime_mapping::sandbox_spec;
+
+#[path = "../native_create.rs"]
+mod native_create;
 
 impl SandboxWorker {
     pub(super) fn provision(
@@ -92,7 +96,10 @@ impl SandboxWorker {
                     .await
             }
         };
-        let mut request = RuntimeProvisionRequest::new(generation, spec);
+        let mut request = RuntimeProvisionRequest::new(generation, spec)
+            .with_native_allocation_key(DeterministicKeyTree::runtime_allocation_name(
+                sandbox.id.as_str(),
+            ));
         request.released = released;
         request.funded_until = funded_until;
         layer2_core::sandbox::store::WorkAuthority::current()?;
@@ -132,50 +139,6 @@ impl SandboxWorker {
             }
             Err(error) => {
                 self.handle_provision_failure(sandbox, adapter_failure(error), now, started)
-                    .await
-            }
-        }
-    }
-
-    pub(super) async fn install(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let Some(runtime) = runtime(&sandbox) else {
-            return self.fail_corrupt_claim(sandbox, now).await;
-        };
-        if sandbox.work.execution.is_none() {
-            let expected = sandbox.revision;
-            sandbox.work.execution = Some(self.config.execution);
-            sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            self.dependencies
-                .store
-                .save_sandbox(expected, sandbox.clone())
-                .await?;
-        }
-        let request = super::initial_runtime::installation_request(&sandbox)
-            .expect("execution policy was persisted");
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        match self
-            .dependencies
-            .adapter
-            .run_install(&runtime, &request)
-            .await
-        {
-            Ok(_) => {
-                self.advance(
-                    sandbox,
-                    SandboxWorkStep::MintInitialCredential,
-                    now,
-                    SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunInstall,
-                    },
-                )
-                .await
-            }
-            Err(error) => {
-                self.handle_failure(sandbox, install_failure(error), now)
                     .await
             }
         }

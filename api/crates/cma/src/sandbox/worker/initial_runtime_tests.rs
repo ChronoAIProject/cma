@@ -1,4 +1,7 @@
+use super::super::fenced_timeout::QuiescenceTarget;
 use super::*;
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::SandboxStatus;
 use std::sync::Arc;
 
@@ -54,6 +57,112 @@ impl SandboxCredentialController for NoopCreds {
     async fn revoke(&self, _: &Sandbox, _: &str) -> Result<(), CredentialError> {
         unreachable!()
     }
+}
+
+#[test]
+fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
+    let mut sandbox = lifecycle_sandbox(None, None);
+    sandbox.work.execution = Some(layer2_core::sandbox::ProvisioningExecution::default());
+    sandbox.profile.content.software_install_commands = vec!["fixture-setup".into()];
+    sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        runtime_id: "fixture-runtime".into(),
+        boot_id: Some("a".repeat(32)),
+        provision_generation: Some(3),
+        runtime_version: "fixture-image".into(),
+        bound_at: sandbox.created_at.clone(),
+    });
+    let mut home = layer2_core::sandbox::SandboxHome::reserve(
+        &sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "fixture-template".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-allocation".into(),
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    let mut ctx = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "op_1".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-original".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 3,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str()),
+            claim: None,
+            controller: None,
+        },
+    };
+    let workspace = WorkspacePlan {
+        workspace_id: "ws_binding_reserved".into(),
+        name: "workspace".into(),
+        source: layer3_adapter::WorkspaceSource::Init,
+        clone_depth: sandbox.work.execution.unwrap().clone_depth,
+        repository_connection_id: None,
+    };
+    let credential = CredentialPlan {
+        value: RuntimeCredential::new("fixture-material"),
+        custody_generation: Some(1),
+        github_route: None,
+    };
+    let first =
+        cold_bootstrap_request(&sandbox, &ctx, credential.clone(), workspace.clone()).unwrap();
+    ctx.lease = ctx
+        .lease
+        .take_over("fixture-successor".into(), 6_000)
+        .unwrap();
+    ctx.owner_epoch += 1;
+    let second =
+        cold_bootstrap_request(&sandbox, &ctx, credential.clone(), workspace.clone()).unwrap();
+    assert_eq!(first.authority_fence, 1);
+    assert_eq!(second.authority_fence, 2);
+    assert_eq!(first.request, second.request);
+    assert_eq!(first.provenance, second.provenance);
+    assert_eq!(second.request.default_workspace, workspace);
+    assert_eq!(second.request.install.commands, ["fixture-setup"]);
+    let provenance = second.provenance.unwrap();
+    assert_eq!(provenance.originating_fence, 1);
+    assert_eq!(provenance.runtime.generation, 3);
+    assert_eq!(provenance.runtime.boot_id, "a".repeat(32));
+
+    let mut wrong_scope = ctx.clone();
+    wrong_scope.sandbox_id = SandboxId("sbx_other".into());
+    assert!(cold_bootstrap_request(
+        &sandbox,
+        &wrong_scope,
+        credential.clone(),
+        workspace.clone()
+    )
+    .is_err());
+    wrong_scope.sandbox_id = sandbox.id.clone();
+    wrong_scope.runtime_generation += 1;
+    assert!(cold_bootstrap_request(
+        &sandbox,
+        &wrong_scope,
+        credential.clone(),
+        workspace.clone()
+    )
+    .is_err());
+    sandbox.runtime.as_mut().unwrap().boot_id = None;
+    assert!(cold_bootstrap_request(&sandbox, &ctx, credential, workspace).is_err());
 }
 
 struct NoopWorkspaces;

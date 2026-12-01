@@ -2,6 +2,12 @@
 use super::*;
 use mongodb::bson::Bson;
 
+async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
+    let store = MongoSandboxStore::open(client, name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    store
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn one_settled_retirement_slot_is_reused_once_across_managers() {
@@ -27,8 +33,8 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
     };
 
     let (client, name) = database("owner_retirement_slot").await;
-    let left = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let right = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let left = routed_store(&client, &name).await;
+    let right = routed_store(&client, &name).await;
     let release_expected = !matches!(debt, RetirementDebt::Outstanding);
     for i in 0..2 {
         let id = format!("sbx_outgoing_{i}");
@@ -138,7 +144,7 @@ async fn retirement_reuses_scalar_slot_release_before_external_settlement() {
     use layer2_core::sandbox::SandboxStatus;
 
     let (client, name) = database("owner_unsettled_retirement_slot").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = routed_store(&client, &name).await;
     let id = "sbx_outgoing_unsettled";
     let SandboxAdmissionResult::Created(mut parent) = store
         .admit_sandbox(admission(id, "launch-outgoing", 1))
@@ -227,8 +233,8 @@ async fn two_clients_enforce_three_sandboxes_per_owner_without_splitting_capacit
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let left = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let right = MongoSandboxStore::open(&peer, &name).await.unwrap();
+    let left = routed_store(&client, &name).await;
+    let right = routed_store(&peer, &name).await;
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(12));
     let results = futures_util::future::join_all((0..12).map(|index| {
         let store = if index % 2 == 0 {
@@ -282,13 +288,32 @@ async fn two_clients_enforce_three_sandboxes_per_owner_without_splitting_capacit
         vec![(layer2_core::sandbox::SandboxStatus::Provisioning, 3)]
     );
     // A new manager sees retained admission receipts even at full capacity.
-    let restarted = MongoSandboxStore::open(&peer, &name).await.unwrap();
+    let restarted = routed_store(&peer, &name).await;
+    let debts = peer
+        .database(&name)
+        .collection::<mongodb::bson::Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
     for (request, value) in accepted {
+        let lease = value.operation_lease().expect("confirmed create lease");
+        assert_eq!(
+            lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::ProvisionSandbox
+        );
+        assert_eq!(lease.op_fence, 1);
+        assert_eq!(lease.deadline_at_ms - lease.lease_until_ms, 115_000);
+        assert_eq!(lease.owner_member, "fixture-member");
+        let tree = lease.effect_keys(value.id.as_str());
+        let key = tree.compensation_debt_key(layer2_core::CompensationDebtKind::CredentialRevoke);
+        let guard = debts.find_one(doc! {"_id": key}).await.unwrap().unwrap();
+        assert_eq!(guard.get_str("owner_id").unwrap(), value.owner.as_str());
+        assert_eq!(guard.get_str("sandbox_id").unwrap(), value.id.as_str());
+        assert_eq!(guard.get_str("status").unwrap(), "guard_pending");
+        assert_eq!(guard.get_i64("op_fence").unwrap(), 1);
         assert_eq!(
             restarted.admit_sandbox(request).await.unwrap(),
             SandboxAdmissionResult::Existing(value)
         );
     }
+    assert_eq!(debts.count_documents(doc! {}).await.unwrap(), 3);
     assert!(matches!(
         restarted
             .admit_sandbox(admission("sbx_fourth", "launch-fourth", 3))
@@ -321,7 +346,7 @@ async fn two_clients_enforce_three_sandboxes_per_owner_without_splitting_capacit
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn capacity_snapshot_counts_retiring_excludes_retired_and_refuses_corrupt_facts() {
     let (client, name) = database("owner_capacity").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = routed_store(&client, &name).await;
     for (index, status) in [
         "active", "paused", "failed", "rotating", "retiring", "retired",
     ]
@@ -374,4 +399,74 @@ async fn capacity_snapshot_counts_retiring_excludes_retired_and_refuses_corrupt_
         ));
     }
     client.database(&name).drop().await.unwrap();
+}
+
+#[cfg(test)]
+mod create_authority_tests {
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::store::sandbox_transactions::atomic_create::{
+        cold_allocation_dispatch, create_slot_release,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::SandboxId;
+    use mongodb::bson::doc;
+
+    fn cold_create() -> OperationContext {
+        let sandbox_id = SandboxId("sbx_fixture_create".into());
+        OperationContext {
+            lease: ActiveOpLease::successor(
+                None,
+                "fixture-create".into(),
+                MajorOpKind::ProvisionSandbox,
+                "fixture-member".into(),
+                0,
+            )
+            .unwrap(),
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: format!("sbx-{sandbox_id}"),
+                claim: None,
+                controller: None,
+            },
+            sandbox_id,
+            resource: OperationResource::Sandbox,
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 0,
+        }
+    }
+
+    #[test]
+    fn create_dispatch_and_slot_release_keep_the_original_fence() {
+        let original = cold_create();
+        let dispatch = cold_allocation_dispatch(&original).unwrap();
+        assert_eq!(
+            dispatch,
+            doc! {
+                "op_id": "fixture-create",
+                "origin_fence": 1_i64,
+                "allocation_id": "sbx-sbx_fixture_create",
+                "runtime_generation": 1_i64,
+            }
+        );
+        let mut successor = original.clone();
+        successor.lease = original
+            .lease
+            .take_over("fixture-successor".into(), 6_000)
+            .unwrap();
+        assert_eq!(cold_allocation_dispatch(&successor).unwrap(), dispatch);
+        assert!(create_slot_release(&successor).is_err());
+        successor.lease.phase = OpExecPhase::FencingRollback;
+        let release = create_slot_release(&successor).ok().unwrap();
+        assert_eq!(
+            release,
+            doc! {
+                "owner_slot_released": true,
+                "owner_slot_release_origin": {"op_id": "fixture-create", "op_fence": 1_i64},
+            }
+        );
+        successor.sandbox_id = SandboxId("sbx_other".into());
+        assert!(cold_allocation_dispatch(&successor).is_err());
+    }
 }
