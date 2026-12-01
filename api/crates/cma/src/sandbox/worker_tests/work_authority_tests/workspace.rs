@@ -3,7 +3,9 @@ use std::sync::Mutex;
 use super::*;
 use crate::sandbox::workspace_worker::{WorkspaceWorker, WorkspaceWorkerDependencies};
 use layer2_core::sandbox::store::{SandboxEventStore, WorkspaceStore, WorkspaceWorkerStore};
-use layer2_core::sandbox::{CreateWorkspace, SandboxEventKind, WorkspaceService, WorkspaceStatus};
+use layer2_core::sandbox::{
+    CreateWorkspace, SandboxEventKind, Workspace, WorkspaceService, WorkspaceStatus,
+};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
@@ -14,6 +16,34 @@ use layer3_adapter::RuntimeObservation;
 enum PausePoint {
     BeforeDispatch,
     BeforeReply,
+}
+
+struct PreparedWorkspace {
+    workspace: Workspace,
+    parent: Sandbox,
+    homes: Arc<home_tests::Homes>,
+    now: SystemTime,
+}
+
+impl PreparedWorkspace {
+    fn assert_runtime(&self, request: &InitializeWorkspaceRequest) {
+        let binding = self.parent.runtime.as_ref().unwrap();
+        let home_identity = self
+            .parent
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap();
+        let runtime = &request.provenance.as_ref().unwrap().runtime;
+        assert_eq!(runtime.sandbox_id, self.parent.id.as_str());
+        assert_eq!(runtime.generation, binding.provision_generation.unwrap());
+        assert_eq!(runtime.boot_id, binding.boot_id.as_deref().unwrap());
+        assert_eq!(runtime.home_identity, home_identity);
+    }
 }
 
 #[derive(Default)]
@@ -82,79 +112,48 @@ impl HostedBackend for PreparationProbe {
 #[tokio::test(start_paused = true)]
 async fn composed_workspace_renews_while_preparation_response_is_pending() {
     let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let parent = h.create().await;
-    let now = start_time(&parent);
-    h.drive_active(&parent.id, now).await;
-    let profiles = Arc::new(InMemoryProfileStore::default());
-    let profile = seed_workspace_profile(&profiles, 0).await;
-    let service = WorkspaceService::new(h.store.clone(), profiles);
-    let mut workspace = service
-        .create(
-            &caller("owner", [Capability::UseOwnSandboxes]),
-            &parent.id,
-            CreateWorkspace {
-                profile,
-                confirmed_digest: None,
-            },
-        )
-        .await
-        .unwrap();
-    let revision = workspace.revision;
-    workspace.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
-    workspace.revision += 1;
-    h.store
-        .save_workspace(revision, workspace.clone())
-        .await
-        .unwrap();
+    let fixture = prepare_workspace(&h).await;
+    let workspace = &fixture.workspace;
+    let now = fixture.now;
     let probe = Arc::new(PreparationProbe {
         backend: h.backend.clone(),
         pause: Some(PausePoint::BeforeReply),
         ..PreparationProbe::default()
     });
-    let worker = WorkspaceWorker::new(
-        WorkspaceWorkerDependencies {
-            store: h.store.clone(),
-            adapter: Arc::new(CodexAdapter::new(
-                probe.clone(),
-                CodexSandboxSpec::default(),
-            )),
-        },
-        WorkspaceWorkerConfig::new("renewed-child", "test")
-            .with_execution(Default::default())
-            .with_replicas(true),
-    );
+    let worker = workspace_worker(&h, "renewed-child", probe.clone(), fixture.homes.clone());
     let id = workspace.id.clone();
     let running = tokio::spawn(async move { worker.run_one(&id, now).await });
     tokio::time::timeout(Duration::from_secs(5), probe.entered.notified())
         .await
         .expect("workspace initializer did not reach the reply boundary");
-    let initial = h
-        .store
-        .get_workspace(&workspace.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .work
-        .lease
-        .unwrap();
+    let claimed = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    let (initial_operation, origin_fence) = h.store.workspace_operation(&claimed).await.unwrap();
+    let initial = claimed.work.lease.as_ref().unwrap();
     for _ in 0..7 {
         tokio::time::advance(Duration::from_secs(3)).await;
         tokio::task::yield_now().await;
     }
-    let extended = h
-        .store
-        .get_workspace(&workspace.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .work
-        .lease
-        .unwrap();
+    let renewed = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    let (extended_operation, extended_origin) =
+        h.store.workspace_operation(&renewed).await.unwrap();
+    let extended = renewed.work.lease.as_ref().unwrap();
     assert_eq!(
         (&extended.holder, extended.fence),
         (&initial.holder, initial.fence)
     );
     assert!(extended.expires_at > rfc3339_at(now + Duration::from_secs(21)));
+    assert_eq!(extended_operation.op_id, initial_operation.op_id);
+    assert_eq!(extended_operation.op_fence, initial_operation.op_fence);
+    assert_eq!(
+        extended_operation.owner_member,
+        initial_operation.owner_member
+    );
+    assert_eq!(
+        extended_operation.deadline_at_ms,
+        initial_operation.deadline_at_ms
+    );
+    assert_eq!(extended_origin, origin_fence);
+    assert!(extended_operation.lease_until_ms > initial_operation.lease_until_ms);
     assert!(h
         .store
         .claim_workspace_work(
@@ -177,36 +176,35 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
         requests[0].request.workspace.workspace_id,
         workspace.id.as_str()
     );
+    assert_eq!(requests[0].authority_fence, initial_operation.op_fence);
+    assert_eq!(
+        requests[0].provenance.as_ref().unwrap().originating_fence,
+        origin_fence
+    );
+    fixture.assert_runtime(&requests[0]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_once() {
     let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (workspace, now) = prepare_workspace(&h).await;
+    let fixture = prepare_workspace(&h).await;
+    let workspace = &fixture.workspace;
+    let now = fixture.now;
     let probe = Arc::new(PreparationProbe {
         backend: h.backend.clone(),
         pause: Some(PausePoint::BeforeDispatch),
         ..PreparationProbe::default()
     });
-    let owner = workspace_worker(
-        &h,
-        "owner-a",
-        Arc::new(CodexAdapter::new(
-            probe.clone(),
-            CodexSandboxSpec::default(),
-        )),
-    );
+    let owner = workspace_worker(&h, "owner-a", probe.clone(), fixture.homes.clone());
     let successor = workspace_worker(
         &h,
         "owner-b",
-        Arc::new(CodexAdapter::new(
-            Arc::new(PreparationProbe {
-                backend: h.backend.clone(),
-                requests: probe.requests.clone(),
-                ..PreparationProbe::default()
-            }),
-            CodexSandboxSpec::default(),
-        )),
+        Arc::new(PreparationProbe {
+            backend: h.backend.clone(),
+            requests: probe.requests.clone(),
+            ..PreparationProbe::default()
+        }),
+        fixture.homes.clone(),
     );
     let id = workspace.id.clone();
     let owner_task = tokio::spawn(async move { owner.run_one(&id, now).await });
@@ -214,6 +212,8 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         .await
         .expect("workspace initializer did not reach the dispatch boundary");
     let (handle, original) = probe.blocked_dispatch.lock().unwrap().take().unwrap();
+    fixture.assert_runtime(&original);
+    let first_claim = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
     let fault_at = tokio::time::Instant::now();
     owner_task.abort();
     assert!(owner_task.await.unwrap_err().is_cancelled());
@@ -237,6 +237,10 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         .run_one(&workspace.id, now + Duration::from_secs(WORK_LEASE_SECONDS))
         .await
         .unwrap());
+    assert_eq!(
+        h.store.workspace_operation(&first_claim).await,
+        Err(SandboxStoreError::Conflict)
+    );
     let successor_fence = {
         let requests = probe.requests.lock().unwrap();
         let [initialized] = requests.as_slice() else {
@@ -272,10 +276,20 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
     );
 }
 
-async fn prepare_workspace(h: &Harness) -> (layer2_core::sandbox::Workspace, SystemTime) {
-    let parent = h.create().await;
-    let now = start_time(&parent);
-    h.drive_active(&parent.id, now).await;
+async fn prepare_workspace(h: &Harness) -> PreparedWorkspace {
+    let admitted = h.create().await;
+    let now = start_time(&admitted);
+    let homes = home_tests::Homes::new(h);
+    let worker = home_tests::worker(h, homes.clone(), "workspace-parent");
+    let mut parent = admitted;
+    for _ in 0..10 {
+        if parent.status == SandboxStatus::Active {
+            break;
+        }
+        assert!(worker.run_one(&parent.id, now).await.unwrap());
+        parent = h.stored(&parent.id).await;
+    }
+    assert_eq!(parent.status, SandboxStatus::Active);
     let profiles = Arc::new(InMemoryProfileStore::default());
     let profile = seed_workspace_profile(&profiles, 0).await;
     let service = WorkspaceService::new(h.store.clone(), profiles);
@@ -297,18 +311,25 @@ async fn prepare_workspace(h: &Harness) -> (layer2_core::sandbox::Workspace, Sys
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
-    (workspace, now)
+    PreparedWorkspace {
+        workspace,
+        parent,
+        homes,
+        now: SystemTime::now().max(now),
+    }
 }
 
 fn workspace_worker(
     h: &Harness,
     holder: &str,
-    adapter: Arc<dyn SandboxAdapter>,
+    probe: Arc<PreparationProbe>,
+    homes: Arc<home_tests::Homes>,
 ) -> Arc<WorkspaceWorker> {
+    let adapter = CodexAdapter::new(probe, CodexSandboxSpec::default()).with_home_volumes(homes);
     WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: h.store.clone(),
-            adapter,
+            adapter: Arc::new(adapter),
         },
         WorkspaceWorkerConfig::new(holder, "test")
             .with_execution(Default::default())
