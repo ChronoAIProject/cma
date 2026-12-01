@@ -164,12 +164,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     assert_eq!(replayed, AgentStartupPublication::Replayed);
     let published_state = store.lock().clone();
     assert!(published_state.agent_startup[&agent.id].lease.is_none());
-    store
-        .lock()
-        .agent_startup
-        .get_mut(&agent.id)
-        .unwrap()
-        .open_request_sha256 = None;
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().open = None;
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &at)

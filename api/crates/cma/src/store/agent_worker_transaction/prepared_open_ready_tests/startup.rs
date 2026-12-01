@@ -145,12 +145,13 @@ pub(super) async fn startup_ready_proof(
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
+    assert_ne!(claim.workspace.name, claim.workspace.id.as_str());
     let payload = OpenAgentCompletePayload {
         rt_op_id: effect_key.to_string(),
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claim.workspace.id.to_string(),
+                workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             },
             base: claim.workspace.resolved_commit.clone().unwrap(),
@@ -278,6 +279,8 @@ pub(super) async fn assert_startup_ready_refusals(
     for update in [
         doc! {"$unset": {"startup_open_provenance": ""}},
         doc! {"$set": {"startup_open_provenance.runtime.boot_id": "b".repeat(32)}},
+        doc! {"$set": {"startup_open_provenance.workspace_id": "wrong-workspace"}},
+        doc! {"$set": {"startup_open_payload.resources.worktree.workspace": claim.workspace.id.as_str()}},
     ] {
         store
             .agents
@@ -285,8 +288,16 @@ pub(super) async fn assert_startup_ready_refusals(
             .await
             .unwrap();
         let malformed = startup_pause_rows(store, claim).await;
+        let mut exact_digest = proof.clone();
+        let row = malformed.0[4].as_ref().unwrap();
+        let payload: layer3_adapter::wire::v4::OpenAgentCompletePayload =
+            mongodb::bson::deserialize_from_bson(row["startup_open_payload"].clone()).unwrap();
+        exact_digest.open_request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
         assert_eq!(
-            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            store
+                .publish_startup_ready(claim, &exact_digest, at)
+                .await
+                .unwrap(),
             Superseded
         );
         assert_eq!(startup_pause_rows(store, claim).await, malformed);
@@ -304,7 +315,6 @@ pub(super) async fn assert_startup_ready_refusals(
     assert!(renewed.lease_until_ms >= claim.lease.lease_until_ms);
     assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
 }
-
 pub(super) async fn assert_malformed_startup_release(
     store: &MongoSandboxStore,
     claim: &layer2_core::sandbox::store::AgentStartupClaim,

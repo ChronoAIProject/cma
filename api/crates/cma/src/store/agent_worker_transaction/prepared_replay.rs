@@ -218,7 +218,7 @@ async fn apply_startup(
     if row.get("startup_open_provenance") != Some(&provenance_bson)
         || payload.rt_op_id != proof.effect_key
         || payload.resources.agent_id.as_str() != claim.agent.id.as_str()
-        || payload.resources.worktree.workspace != claim.workspace.id.as_str()
+        || payload.resources.worktree.workspace != claim.workspace.name
         || payload.resources.worktree.name != claim.worktree.name
         || payload.resources.base != proof.worktree_base_commit
         || layer2_core::profiles::content_digest(&payload).map_err(invalid)?
