@@ -39,12 +39,14 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        now: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError>;
 
     async fn execute_claimed(
         &self,
         worker: &SandboxWorker,
         claim: &OperationContext,
+        now: SystemTime,
     ) -> Result<Outcome, SandboxStoreError>;
 }
 
@@ -103,6 +105,7 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        _: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
             return Ok(None);
@@ -175,6 +178,7 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         &self,
         worker: &SandboxWorker,
         claim: &OperationContext,
+        _: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
         worker
             .execute_admitted(&self.store, claim, &self.effects)
@@ -199,6 +203,7 @@ impl SandboxWorker {
         &self,
         id: &SandboxId,
         routing: &DispatchRouting,
+        now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
         let work = self
             .scoped_operations
@@ -221,7 +226,7 @@ impl SandboxWorker {
         let Some(_slot) = self.scoped_inflight.reserve(id) else {
             return Ok(false);
         };
-        let Some(claim) = work.claim_in(routing, &scope, &candidate).await? else {
+        let Some(claim) = work.claim_in(routing, &scope, &candidate, now).await? else {
             return Ok(false);
         };
         if claim.sandbox_id != *id || claim.lease.owner_member != scope.member_instance_id {
@@ -234,7 +239,7 @@ impl SandboxWorker {
         }
         super::diagnostics::executing();
         Ok(!matches!(
-            work.execute_claimed(self, &claim).await?,
+            work.execute_claimed(self, &claim, now).await?,
             Outcome::StaleFence | Outcome::Superseded
         ))
     }
@@ -358,7 +363,10 @@ impl SandboxWorker {
                 else {
                     return first_error.map_or(Ok(completed), Err);
                 };
-                let claim = match work.claim_in(routing, &current_scope, &candidate).await {
+                let claim = match work
+                    .claim_in(routing, &current_scope, &candidate, now)
+                    .await
+                {
                     Ok(Some(claim)) => claim,
                     Ok(None) => continue,
                     Err(error) => {
@@ -377,7 +385,7 @@ impl SandboxWorker {
                 if !placement_accepts(routing, &candidate) {
                     return first_error.map_or(Ok(completed), Err);
                 }
-                match work.execute_claimed(self, &claim).await {
+                match work.execute_claimed(self, &claim, now).await {
                     Ok(Outcome::Superseded | Outcome::StaleFence) => {}
                     Ok(_) => completed += 1,
                     Err(error) => {
