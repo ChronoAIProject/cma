@@ -213,8 +213,6 @@ async fn proven_and_ambiguous_first_prompt_refusals_remain_distinct() {
 pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() {
     use super::first_message_contention_tests::scoped_startup;
     use layer2_core::ids::AgentCommandId;
-    use layer2_core::profiles::content_digest;
-    use layer2_core::resource_access::ResourceActor;
     use mongodb::bson::{doc, DateTime, Document};
     use mongodb::Client;
 
@@ -225,36 +223,8 @@ pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_aft
     let mut fixture = scoped_startup::Fixture::new(client.clone()).await;
     enable_startup_budget(&fixture.database).await;
     let h = &fixture.harness;
-    let workspace = &h.workspace;
-    let mut profile = agent_profile(Vec::new());
-    profile.digest = content_digest(&profile.content).unwrap();
-    let origin = AgentOrigin::Trigger {
-        trigger_id: "trg_late_prompt_fixture".into(),
-        launch_id: "lch_late_prompt_fixture".into(),
-    };
-    let original_admission = AgentAdmission {
-        binding: None,
-        created_by: None,
-        owner: workspace.owner.clone(),
-        workspace_id: workspace.id.clone(),
-        agent_id: AgentId::generate(),
-        worktree_id: WorktreeId::generate(),
-        profile,
-        capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-        title: None,
-        first_message: None,
-        creation_key: format!("trigger-profile:{}", content_digest(&origin).unwrap()),
-        origin,
-        event_at: rfc3339_at(SystemTime::now()),
-    };
-    let agent = h
-        .store
-        .admit_agent(original_admission.clone())
-        .await
-        .unwrap()
-        .creation()
-        .agent
-        .clone();
+    let (agent, original_admission) =
+        super::create_completion_tests::admit_prompt_free_trigger(h).await;
     assert_eq!(agent.status, AgentStatus::Starting);
     assert!(fixture.command(&agent).await.is_none());
     let launch = super::startup_cases::retained_launch_for_first_prompt(
@@ -284,25 +254,14 @@ pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_aft
         assert_eq!(settled_open.agents.len(), 1);
         assert_eq!(settled_open.worktrees.len(), 1);
         assert_eq!(settled_open.homes.len(), 1);
-        let mut admission = original_admission;
-        admission.origin = AgentOrigin::Trigger {
-            trigger_id: launch.trigger_id.to_string(),
-            launch_id: launch.id.to_string(),
-        };
-        admission.creation_key = format!("trigger:{}", content_digest(&admission.origin).unwrap());
-        admission.created_by = Some(ResourceActor::Trigger {
-            subject: agent.owner.clone(),
-            launch_id: launch.id,
-        });
-        admission.event_at = rfc3339_at(SystemTime::now());
-        admission.first_message = Some(
-            FirstMessageRecord::new(&admission.creation_key, PROMPT, &admission.event_at).unwrap(),
-        );
-        let reused = h
-            .store
-            .admit_agent_reusing_profile(admission)
-            .await
-            .unwrap();
+        let reused = super::create_completion_tests::admit_trigger_first_prompt(
+            h,
+            original_admission,
+            &agent,
+            launch,
+            PROMPT,
+        )
+        .await;
         assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
         assert_eq!(reused.creation().agent.id, agent.id);
         assert_eq!(reused.creation().agent.worktree_id, agent.worktree_id);

@@ -492,3 +492,8 @@ pub(super) async fn first_prompt_commits_with_ready() {
         fixture.database.drop().await.unwrap();
     }
 }
+
+mod retained_prompt;
+pub(super) use retained_prompt::{
+    admit_prompt_free_trigger, admit_trigger_first_prompt, first_prompt_during_ready_reattachment,
+};

@@ -158,6 +158,14 @@ pub(in crate::sandbox) mod scoped_startup {
         }
 
         pub async fn with_segment_adoption(client: Client, enabled: bool) -> Self {
+            Self::with_parent_wake(client, enabled, false).await
+        }
+
+        pub(in crate::sandbox::agent_worker_tests) async fn with_parent_wake(
+            client: Client,
+            segment_adoption: bool,
+            parent_wake: bool,
+        ) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -182,7 +190,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     .enable_agent_ownership(MEMBER.into())
                     .await
                     .unwrap()
-                    .with_segment_adoption_enabled(enabled),
+                    .with_segment_adoption_enabled(segment_adoption),
             );
             let skills: Arc<dyn AgentSkillResolver> = Arc::new(EmptyAgentSkillResolver);
             let mut harness =
@@ -192,6 +200,12 @@ pub(in crate::sandbox) mod scoped_startup {
             harness.backend.record_receiver_observations();
             harness.now = SystemTime::now();
             let (notify, wake) = tokio::sync::broadcast::channel(8);
+            let mut config = AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
+                .with_ownership(Some(coordinator.clone()))
+                .with_command_wake(notify);
+            if parent_wake {
+                config = config.with_parent_readiness(store.agent_parent_ready.clone());
+            }
             harness.worker = AgentWorker::new(
                 AgentWorkerDependencies {
                     store: store.clone(),
@@ -201,9 +215,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     updates: harness.updates.clone(),
                     operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
                 },
-                AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
-                    .with_ownership(Some(coordinator.clone()))
-                    .with_command_wake(notify),
+                config,
             );
             harness
                 .worker
@@ -416,4 +428,11 @@ async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() {
     super::first_message_cases::late_first_prompt_survives_held_open_and_dispatches_once_after_retry().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn first_prompt_attached_during_ready_reattachment_preserves_one_native_identity_and_prompt()
+{
+    super::create_completion_tests::first_prompt_during_ready_reattachment().await;
 }
