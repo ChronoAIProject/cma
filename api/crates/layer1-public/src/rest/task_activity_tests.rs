@@ -45,8 +45,8 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
             .append_agent_log(
                 &agent.id,
                 today.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
+                AgentLogKind::RuntimeMetadataChanged {
+                    metadata: Default::default(),
                 },
             )
             .await
@@ -181,8 +181,9 @@ fn task_activity_memory_allowlist_head_and_gap_contract() {
         assert_eq!(from_log(&agent, &entries).as_deref(), Some(yesterday));
     }
     for (index, kind) in [
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
+        AgentLogKind::ConversationOpened {
+            conversation_id: "activity-conversation".into(),
+            runtime_generation: 1,
         },
         AgentLogKind::Usage {
             input_tokens: 1,
