@@ -31,6 +31,9 @@ pub(crate) use record::{group_key, SourceRecord};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use layer3_adapter::runtime_ledger_retirement::{
+    ledger_retired_agent_key, ledger_retired_worktree_key,
+};
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
@@ -38,6 +41,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::ledger_storage::Storage;
 use crate::mutation_journal::Operation;
+use crate::mutation_ledger::{Mutation, MutationScope};
 
 pub(crate) struct Archive {
     storage: Storage,
@@ -213,6 +217,36 @@ impl Archive {
             }
             Ok(())
         }).await
+    }
+
+    pub(crate) async fn mutation_is_retired(&self, mutation: &Mutation) -> Result<bool> {
+        let (agent, worktree) = match &mutation.scope {
+            MutationScope::AgentSlot { slot, .. } => (
+                Some(ledger_retired_agent_key(slot)),
+                mutation
+                    .historical_workspace
+                    .as_deref()
+                    .zip(mutation.historical_worktree.as_deref())
+                    .map(|(workspace, worktree)| ledger_retired_worktree_key(workspace, worktree)),
+            ),
+            MutationScope::Workspace { .. } | MutationScope::Sandbox => (None, None),
+        };
+        // The retained operation index uses scope zero for home effects and the
+        // runtime generation for historical process effects.
+        let generation = self.config.generation.to_be_bytes();
+        let operation = mutation.rt_op_id.clone();
+        self.storage
+            .call(move |db| {
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM retired_groups WHERE group_key IN (?1, ?2))
+                         OR EXISTS(SELECT 1 FROM retired_operations
+                                   WHERE scope IN (zeroblob(8), ?3) AND operation_id=?4)",
+                    params![agent, worktree, generation.as_slice(), operation],
+                    |row| row.get(0),
+                )
+                .map_err(|_| storage_error())
+            })
+            .await
     }
 
     /// Copy one group a record at a time within one archive transaction. The
