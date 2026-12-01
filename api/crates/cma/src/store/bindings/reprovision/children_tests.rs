@@ -1,8 +1,8 @@
 use super::*;
 use crate::store::agents::agent_document;
 use layer2_core::sandbox::{
-    AgentOperationFailure, AgentOperationIntent, AgentOperationRecord, AgentStatus,
-    AgentStopReason, QueuedAgentMessage, binding::BindingCredentialCustody,
+    binding::BindingCredentialCustody, AgentOperationFailure, AgentOperationIntent,
+    AgentOperationRecord, AgentStatus, AgentStopReason, QueuedAgentMessage,
 };
 use serde_json::json;
 
