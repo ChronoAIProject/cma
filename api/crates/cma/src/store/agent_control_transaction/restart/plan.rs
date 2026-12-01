@@ -232,7 +232,7 @@ pub(super) fn plan(
         || current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
-        || sandbox.operation_lease().is_some()
+        || sandbox.in_flight_operation().is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
         || !matches_retained_runtime(sandbox, &source.stop.runtime)
         || current.worktree.revision != source.worktree_revision

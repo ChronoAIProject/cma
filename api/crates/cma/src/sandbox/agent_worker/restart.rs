@@ -77,7 +77,7 @@ impl AgentWorker {
 
     async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
         context.sandbox.status == SandboxStatus::Active
-            && context.sandbox.operation_lease().is_none()
+            && context.sandbox.in_flight_operation().is_none()
             && context.workspace.status == WorkspaceStatus::Ready
             && context.worktree.status == WorktreeStatus::Ready
             && self

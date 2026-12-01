@@ -288,7 +288,7 @@ impl MongoSandboxStore {
             agent_control_lineage::matches_retained_runtime, agents::agent_replacement_fields,
         };
         use cma_am_mongo_primitives::guarded::{
-            check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+            check_fence, lifecycle_admission_filter, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
@@ -397,7 +397,7 @@ impl MongoSandboxStore {
         carry_integrity_for_revision(&current.row, agent, &stopped, &mut fields)?;
         let settled = doc! {
             "operation_id": &lease.op_id,
-            "op_fence": fence,
+            "op_fence": authority,
             "observation_generation": signed(stopped.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
         };
         fields.insert("agent_settled_operation", &settled);
@@ -408,24 +408,33 @@ impl MongoSandboxStore {
             "completed_at": at,
         };
         fields.insert("agent_restart_rollback_finality", &witness);
-        let result = transition_with_fence_where(&self.agents, &mut tx, agent.id.as_str(),
-            lease.op_fence, "restarting", doc! {
+        fields.insert("op_lease.op_fence", authority);
+        fields.insert(
+            "op_lease.admitted_fence",
+            signed(original, "original Restart fence").map_err(SandboxStoreError::Corrupt)?,
+        );
+        let filter = lifecycle_admission_filter(
+            agent.id.as_str(),
+            Some(lease.op_fence),
+            "restarting",
+            doc! {
                 "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
                 "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                 RESTART_ROLLBACK_RESERVATION: reservation.clone(),
                 "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
             },
-            doc! {"$set": fields, "$unset": {
+        ).map_err(guard_failure)?;
+        let result = self.agents.update_one(filter, doc! {"$set": fields, "$unset": {
                 (super::restart::ACTIVE_RESTART_FIELD): "",
                 (super::restart_dispatch::DISPATCH_FIELD): "",
                 (super::restart::plan::PINNED_RESTART_DISPATCH): "",
                 RESTART_ROLLBACK_RESERVATION: "", (super::restart::plan::ACTIVE_RESTART_STREAM): "",
                 (super::restart::plan::ACTIVE_RESTART_RELAY_PREDECESSOR): "",
             }},
-        ).await.map_err(guard_failure)?;
-        if result != TransitionOutcome::Applied {
+        ).session(&mut tx).await.map_err(rollback_db_error)?;
+        if result.matched_count != 1 {
             tx.abort_guarded().await.map_err(rollback_db_error)?;
-            return Ok(result);
+            return Ok(TransitionOutcome::Superseded);
         }
         use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
         append_in_transaction(
@@ -449,6 +458,7 @@ impl MongoSandboxStore {
             CommitOutcome::Unknown(_) => {
                 let found = self.agents.find_one(doc! {
                     "_id": agent.id.as_str(), "status": "stopped",
+                    "op_lease.op_fence": authority,
                     "agent_settled_operation": settled, "agent_restart_rollback_finality": witness,
                 }).read_concern(ReadConcern::majority()).await.map_err(rollback_db_error)?;
                 if found.is_some() {

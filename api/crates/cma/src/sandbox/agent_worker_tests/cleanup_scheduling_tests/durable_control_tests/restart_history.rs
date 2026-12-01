@@ -5,11 +5,13 @@ pub(super) async fn exercise(segmented: bool) {
     use crate::sandbox::agent_process_proof::RestartObservation;
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::store::skill_result_test_support::{assert_format, enable_segments};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::{
         AgentLogPublicationIdentity, AgentLogStore as _, AgentStopRequest, SandboxEventStore as _,
     };
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, SandboxEventKind};
     use layer2_core::{Authorization, Caller, Capability};
+    use mongodb::bson::{serialize_to_document, Document};
 
     let fixture = ScopedDeleteFixture::new().await;
     let harness = &fixture.harness;
@@ -46,6 +48,43 @@ pub(super) async fn exercise(segmented: bool) {
         ready
     };
     assert_format(&harness.store, &agent.id, segmented).await;
+    let parent = doc! {"_id": agent.sandbox_id.as_str()};
+    let sandboxes = fixture.database.collection::<Document>("sandboxes");
+    let active = harness
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let home = active
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let home_identity = home.identity().unwrap();
+    let provision = ActiveOpLease::successor(
+        None,
+        "fixture-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        sandboxes
+            .update_one(
+                parent.clone(),
+                doc! {"$set": {
+                    "op_lease": serialize_to_document(&provision).unwrap(),
+                }}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1,
+    );
     harness
         .store
         .schedule_agent_stop(AgentStopRequest {
@@ -85,6 +124,68 @@ pub(super) async fn exercise(segmented: bool) {
         subject: agent.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
+    let pause = ActiveOpLease::successor(
+        Some(&provision),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    assert_eq!(
+        sandboxes
+            .update_one(
+                parent.clone(),
+                doc! {"$set": {
+                    "status": "pausing", "record.status": "pausing",
+                    "op_lease": serialize_to_document(&pause).unwrap(),
+                    "record.lifecycle.home_recovery": {
+                        "home_identity": home_identity,
+                        "source_generation": i64::try_from(active.lifecycle.runtime_generation_high_water).unwrap(),
+                    },
+                }}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1,
+    );
+    assert!(harness
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .in_flight_operation()
+        .is_some());
+    assert!(service
+        .restart(&caller, &agent.id, "parent-pausing")
+        .await
+        .is_err());
+    assert_eq!(harness.stored(&agent.id).await, stopped);
+    assert_eq!(
+        sandboxes
+            .update_one(
+                parent,
+                doc! {"$set": {
+                    "status": "active", "record.status": "active",
+                    "op_lease": serialize_to_document(&provision).unwrap(),
+                }, "$unset": {"record.lifecycle.home_recovery": ""}}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1,
+    );
+    let settled_parent = harness
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled_parent.operation_lease(), Some(&provision));
+    assert!(settled_parent.in_flight_operation().is_none());
+
     let accepted = service
         .restart(&caller, &agent.id, "ready-event")
         .await
