@@ -972,6 +972,10 @@ async fn seed_launch(store: &MongoSandboxStore, sandbox: &Sandbox) {
         .unwrap();
     crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
         .await
+        .map_err(|error| match error {
+            crate::store::sandbox_events::TransactionEventError::Domain(error) => error.to_string(),
+            crate::store::sandbox_events::TransactionEventError::Driver(error) => error.to_string(),
+        })
         .unwrap();
     session.commit_transaction().await.unwrap();
 }
