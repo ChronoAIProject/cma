@@ -152,50 +152,19 @@ fn validate_mutation(
     mutation: &AgentWorkMutation,
     retired_process_absent: bool,
 ) -> Result<(), SandboxStoreError> {
-    validate_common(current, current_worktree, actual_last_seq, mutation)?;
-    if current.work.step == AgentWorkStep::FenceInteraction
-        && mutation.agent.work.step == AgentWorkStep::PublishStopped
+    if let Some(result) =
+        super::agent_log_capacity::validate_failure(current, current_worktree, mutation)
     {
-        validate_position(current, current_worktree, retired_process_absent)?;
-        validate_histories(current, &mutation.agent, &mutation.appended_at)?;
-        let mut expected = current.clone();
-        expected
-            .complete_confirmed_initial_open_close(
-                &mutation.holder,
-                mutation.fence,
-                mutation.appended_at.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        if mutation.agent != expected
-            || mutation.worktree.is_some()
-            || mutation.sandbox_event.is_some()
-            || !matches!(
-                mutation.agent_logs.as_slice(),
-                [
-                    crate::sandbox::AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::FenceInteraction
-                    },
-                    crate::sandbox::AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::CloseProcess
-                    },
-                ]
-            )
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        return Ok(());
+        validate_publication_shape(current, current_worktree, actual_last_seq, mutation)?;
+        return result;
     }
+    validate_common(current, current_worktree, actual_last_seq, mutation)?;
     if current.work.step == AgentWorkStep::RestartConversation
         && mutation.agent.status == AgentStatus::Ready
     {
         return super::agent_restart_ready::validate(current, current_worktree, mutation);
     }
 
-    if let Some(result) =
-        super::agent_log_capacity::validate_failure(current, current_worktree, mutation)
-    {
-        return result;
-    }
     if current.work.step == AgentWorkStep::InstallSkill {
         return crate::sandbox::agent_live_skills::validate_install_work(
             current,
@@ -227,6 +196,19 @@ pub(super) fn validate_common(
     actual_last_seq: u64,
     mutation: &AgentWorkMutation,
 ) -> Result<(), SandboxStoreError> {
+    validate_publication_shape(current, worktree, actual_last_seq, mutation)?;
+    if !current.work.owns(&mutation.holder, mutation.fence) || !current.work.step.is_pending() {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+fn validate_publication_shape(
+    current: &Agent,
+    worktree: &Worktree,
+    actual_last_seq: u64,
+    mutation: &AgentWorkMutation,
+) -> Result<(), SandboxStoreError> {
     let next = &mutation.agent;
     let appended = stamp(&mutation.appended_at)?;
     let next_revision = mutation
@@ -247,8 +229,6 @@ pub(super) fn validate_common(
         || next.revision != next_revision
         || mutation.holder.trim().is_empty()
         || mutation.fence == 0
-        || !current.work.owns(&mutation.holder, mutation.fence)
-        || current.work.step == AgentWorkStep::None
         || next.conversation.last_seq != next_last_seq
         || next.validate_conversation().is_err()
         || next.updated_at != mutation.appended_at
