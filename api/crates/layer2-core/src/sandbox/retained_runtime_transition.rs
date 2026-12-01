@@ -3,9 +3,10 @@
 use layer3_adapter::RetainedStartupPolicyPredecessor;
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
-    runtime_update_agents_are_idle, Agent, Sandbox, SandboxLifecycleOperation, SandboxModelError,
-    SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
+    runtime_update_agents_are_idle, Agent, Sandbox, SandboxModelError, SandboxRotationIdentity,
+    SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,15 +55,12 @@ impl RetainedRuntimeTransition {
         {
             return Err(invalid());
         }
-        // Detached receipts can survive failure and retirement. They cannot
-        // authorize another rotation or be interpreted as fresh admission.
         if update.completed_at.is_none()
-            && sandbox.status == SandboxStatus::Rotating
-            && (!matches!(
-                &sandbox.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation { authority, .. })
-                    if authority.operation_id == self.operation_id
-            ) || self.successor_generation != sandbox.lifecycle.runtime_generation_high_water)
+            && sandbox.status == SandboxStatus::Reviving
+            && (sandbox.in_flight_operation().is_none_or(|lease| {
+                lease.op_id != self.operation_id || lease.op_kind != MajorOpKind::ReviveSandbox
+            }) || sandbox.pending_followup_update() != Some(self.request.target_image.as_str())
+                || self.successor_generation != sandbox.lifecycle.runtime_generation_high_water)
         {
             return Err(invalid());
         }
@@ -72,45 +70,53 @@ impl RetainedRuntimeTransition {
 
 impl Sandbox {
     pub fn admitted_retained_runtime_transition(&self) -> Option<&RetainedRuntimeTransition> {
-        let authority = self.lifecycle.operation.as_ref()?.authority();
+        let lease = self.in_flight_operation()?;
+        if !matches!(
+            lease.op_kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        ) {
+            return None;
+        }
         let update = self
             .runtime_update_request()
             .filter(|request| request.completed_at.is_none())?;
         update
             .retained_transition
             .as_deref()
-            .filter(|transition| transition.operation_id == authority.operation_id)
+            .filter(|transition| match lease.op_kind {
+                MajorOpKind::ReviveSandbox => transition.operation_id == lease.op_id,
+                MajorOpKind::UpdateSandboxImage => {
+                    self.admitted_runtime_update_target()
+                        == Some(transition.request.target_image.as_str())
+                }
+                _ => false,
+            })
     }
 
-    /// Release a transition before the provisioning phase receives a reservation.
-    /// The generation floor and original suspended storage authority survive.
+    /// Release a transition only under the writer that proved no replacement
+    /// was dispatched. Keep the settled lease, generation floor and home.
     pub fn abort_unstarted_retained_runtime_transition(
         &mut self,
-        operation_id: &str,
+        lease: &ActiveOpLease,
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self
-            .admitted_retained_runtime_transition()
-            .is_none_or(|transition| transition.operation_id != operation_id)
-            || !matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: super::SandboxImageRotationPhase::CheckpointVerification
-                        | super::SandboxImageRotationPhase::RuntimeProvisioning,
-                    ..
-                })
-            )
+        if self.in_flight_operation() != Some(lease)
+            || lease.phase != OpExecPhase::Executing
+            || self
+                .admitted_retained_runtime_transition()
+                .is_none_or(|transition| transition.operation_id != lease.op_id)
             || self.lifecycle.runtime_provision.is_some()
             || self.lifecycle.suspended_runtime.is_none()
-            || self.work.lease.is_some()
+            || self.runtime.is_some()
             || crate::seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid());
         }
         let mut next = self.clone();
         let mut recovery = next.lifecycle.home_recovery.take().ok_or_else(invalid)?;
-        let notice = recovery.resume_pause.take().and_then(|pause| pause.notice);
+        let notice = next.lifecycle.paused_notice.clone();
+        recovery.resume_pause = None;
         next.lifecycle.cancel_operation();
         next.lifecycle.home_recovery = Some(recovery);
         next.lifecycle.paused_notice = notice;
@@ -119,14 +125,10 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(invalid)?
             .request = None;
-        next.transition(SandboxStatus::Paused, at.clone(), None)?;
-        next.work = super::SandboxWorkState {
-            authority_protocol: next.work.authority_protocol,
-            execution: next.work.execution.take(),
-            prepared_installation_digest: next.work.prepared_installation_digest.take(),
-            next_fence: next.work.next_fence,
-            ..super::SandboxWorkState::settled(at)
-        };
+        next.lifecycle.rollback_image = None;
+        next.hydrate_pending_followup_update(None)?;
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Paused, at, None)?;
         next.validate()?;
         *self = next;
         Ok(())
@@ -139,6 +141,7 @@ impl Sandbox {
         request: RetainedRuntimeTransitionRequest,
         agents: &[Agent],
         at: String,
+        lease: ActiveOpLease,
     ) -> Result<RetainedRuntimeTransition, SandboxModelError> {
         self.validate()?;
         let binding = self
@@ -161,7 +164,7 @@ impl Sandbox {
             || self.status != SandboxStatus::Paused
             || self.revive_eligibility().is_err()
             || !self.supports_retained_runtime_update()
-            || self.lifecycle.operation.is_some()
+            || self.in_flight_operation().is_some()
             || self.lifecycle.unpublished_recovery.is_some()
             || self
                 .runtime_update_request()
@@ -191,28 +194,25 @@ impl Sandbox {
             return Err(invalid());
         }
 
-        let identity = SandboxRotationIdentity::capture(self, agents)?;
-        let mut next = self.clone();
-        next.begin_image_rotation(request.target_image.clone(), identity, at.clone())?;
-        let operation = next
-            .lifecycle
-            .operation
-            .as_ref()
-            .ok_or_else(invalid)?
-            .authority();
-        let minimum = next_replacement_runtime_generation(operation.generation, agents)?;
-        let successor_generation = self
-            .lifecycle
-            .runtime_generation_high_water
-            .checked_add(1)
-            .ok_or_else(invalid)?
-            .max(minimum);
+        self.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
+        SandboxRotationIdentity::capture(self, agents)?;
+        let successor_generation = next_replacement_runtime_generation(
+            self.lifecycle.runtime_generation_high_water,
+            agents,
+        )?;
         let transition = RetainedRuntimeTransition {
             request,
             successor_generation,
-            operation_id: operation.operation_id.clone(),
+            operation_id: lease.op_id.clone(),
         };
+        let mut next = self.clone();
+        next.begin_revive(
+            super::SandboxReviveCause::ExplicitRequest,
+            at.clone(),
+            lease,
+        )?;
         let target_version = transition.request.target_image.clone();
+        next.hydrate_pending_followup_update(Some(target_version.clone()))?;
         let state =
             next.lifecycle
                 .runtime_update
@@ -262,7 +262,7 @@ fn invalid() -> SandboxModelError {
 mod tests {
     use super::*;
     use crate::sandbox::lifecycle_test_support::NOW;
-    use crate::sandbox::runtime_update_lifecycle_tests::{pause, step};
+    use crate::sandbox::runtime_update_lifecycle_tests::{pause, successor};
     use crate::sandbox::runtime_update_test_support::native;
 
     fn candidate() -> (Sandbox, RetainedRuntimeTransitionRequest) {
@@ -309,11 +309,18 @@ mod tests {
     fn retained_transition_reserves_same_image_policy_change_once() {
         let (mut sandbox, request) = candidate();
         let original = sandbox.clone();
+        let lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
         let admitted = sandbox
-            .begin_retained_runtime_transition(request.clone(), &[], NOW.into())
+            .begin_retained_runtime_transition(request.clone(), &[], NOW.into(), lease.clone())
             .unwrap();
         assert_eq!(admitted.request, request);
-        assert_eq!(sandbox.status, SandboxStatus::Rotating);
+        assert_eq!(sandbox.status, SandboxStatus::Reviving);
+        assert_eq!(sandbox.in_flight_operation(), Some(&lease));
+        assert_eq!(
+            sandbox.pending_followup_update(),
+            Some(request.target_image.as_str())
+        );
+        assert!(sandbox.admitted_runtime_update_target().is_none());
         assert_eq!(
             sandbox.lifecycle.runtime_generation_high_water,
             admitted.successor_generation
@@ -331,33 +338,19 @@ mod tests {
             .request_runtime_update(request.target_image, false, NOW.into())
             .is_err());
 
-        let source = sandbox.retained_home_recovery().unwrap().clone();
-        step(&mut sandbox, |sandbox, fence| {
-            sandbox.complete_lifecycle_home_verification(
-                &source,
-                "runtime-update-test",
-                fence,
-                NOW.into(),
-            )
-        });
-        step(&mut sandbox, |sandbox, fence| {
-            assert!(sandbox
-                .reserve_lifecycle_runtime_generation(
-                    admitted.successor_generation + 1,
-                    "runtime-update-test",
-                    fence,
-                    NOW.into(),
-                )
-                .is_err());
-            let generation = sandbox.reserve_lifecycle_runtime_generation(
-                admitted.successor_generation,
-                "runtime-update-test",
-                fence,
-                NOW.into(),
-            )?;
-            assert_eq!(generation, admitted.successor_generation);
-            Ok(())
-        });
+        let source = sandbox.retained_home_recovery().unwrap();
+        assert_eq!(
+            source.source_generation,
+            admitted.request.predecessor.generation
+        );
+        assert_eq!(
+            source.home_identity,
+            admitted.request.predecessor.home_identity
+        );
+        let changed_generation = admitted.successor_generation + 1;
+        let mut invalid = sandbox.clone();
+        invalid.lifecycle.runtime_generation_high_water = changed_generation;
+        assert!(invalid.validate().is_err());
         assert_eq!(
             sandbox.admitted_retained_runtime_transition(),
             Some(&admitted)
@@ -368,16 +361,22 @@ mod tests {
     fn retained_transition_abort_preserves_its_generation_floor_and_original_home() {
         let (mut sandbox, request) = candidate();
         let original = sandbox.clone();
+        let lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
         let admitted = sandbox
-            .begin_retained_runtime_transition(request.clone(), &[], NOW.into())
+            .begin_retained_runtime_transition(request.clone(), &[], NOW.into(), lease.clone())
             .unwrap();
-        assert!(sandbox.begin_retirement(NOW.into()).is_err());
+        let retire = successor(&sandbox, MajorOpKind::RetireSandbox);
+        assert!(sandbox.begin_retirement(NOW.into(), retire).is_err());
+        let mut foreign = lease.clone();
+        foreign.op_id = "another-operation".into();
         assert!(sandbox
-            .abort_unstarted_retained_runtime_transition("another-operation", NOW.into(),)
+            .abort_unstarted_retained_runtime_transition(&foreign, NOW.into())
             .is_err());
         sandbox
-            .abort_unstarted_retained_runtime_transition(&admitted.operation_id, NOW.into())
+            .abort_unstarted_retained_runtime_transition(&lease, NOW.into())
             .unwrap();
+        assert!(sandbox.pending_followup_update().is_none());
+        assert_eq!(sandbox.operation_lease(), Some(&lease));
         assert_eq!(sandbox.status, SandboxStatus::Paused);
         assert_eq!(
             sandbox.lifecycle.suspended_runtime,
@@ -390,8 +389,9 @@ mod tests {
         );
         let mut retry = request;
         retry.expected_revision = sandbox.revision;
+        let retry_lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
         let admitted_again = sandbox
-            .begin_retained_runtime_transition(retry, &[], NOW.into())
+            .begin_retained_runtime_transition(retry, &[], NOW.into(), retry_lease)
             .unwrap();
         assert!(admitted_again.successor_generation > admitted.successor_generation);
     }
@@ -418,8 +418,9 @@ mod tests {
                 "no_change" => request.journal_recovery = false,
                 _ => unreachable!(),
             }
+            let lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
             assert!(
-                next.begin_retained_runtime_transition(request, &[], NOW.into())
+                next.begin_retained_runtime_transition(request, &[], NOW.into(), lease)
                     .is_err(),
                 "{change}"
             );
