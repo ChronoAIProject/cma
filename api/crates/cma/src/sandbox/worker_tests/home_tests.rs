@@ -171,10 +171,18 @@ pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAd
 }
 
 pub(super) fn worker(harness: &Harness, homes: Arc<Homes>, holder: &str) -> Arc<SandboxWorker> {
-    worker_with_adapter(harness, adapter(harness, homes), holder, runtime_image())
+    worker_with_adapter(harness, adapter(harness, homes), holder)
 }
 
-pub(super) fn worker_with_adapter(
+fn worker_with_adapter(
+    harness: &Harness,
+    adapter: Arc<dyn SandboxAdapter>,
+    holder: &str,
+) -> Arc<SandboxWorker> {
+    worker_with_image(harness, adapter, holder, runtime_image())
+}
+
+pub(super) fn worker_with_image(
     harness: &Harness,
     adapter: Arc<dyn SandboxAdapter>,
     holder: &str,
