@@ -14,10 +14,6 @@ fn live() -> Sandbox {
     value.runtime.as_mut().unwrap().provision_generation = Some(1);
     value.lifecycle.runtime_generation_high_water = 1;
     value.credential.reaches = services(&["baseline", "repository"]);
-    value.work = SandboxWorkState::new(
-        SandboxWorkStep::WaitForCredentialRotation,
-        "2026-09-06T00:00:00Z".into(),
-    );
     value.validate().unwrap();
     value
 }
@@ -36,7 +32,6 @@ async fn exact_live_scope_removes_creation_and_added_services_without_changing_r
     let mut paused = before.clone();
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     paused.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     paused.revision += 1;
     store
@@ -229,14 +224,8 @@ fn live_revision_refuses_unsettled_or_foreign_authority_atomically() {
             3 => desired = services(&["invalid scope"]),
             4 => value.status = SandboxStatus::Paused,
             5 => value.runtime = None,
-            6 => value.work.step = SandboxWorkStep::MintRotatedCredential,
-            7 => {
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: "other".into(),
-                    fence: 1,
-                    expires_at: "2026-09-06T00:00:00Z".into(),
-                })
-            }
+            6 => value.status = SandboxStatus::Pausing,
+            7 => value.status = SandboxStatus::Rotating,
             8 => value.credential.pending = value.credential.current.clone(),
             9 => value.credential.revoke_debt.push(SandboxRevokeDebt {
                 provider_key_id: "old".into(),
