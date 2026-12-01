@@ -20,6 +20,8 @@ use mongodb::bson::{doc, serialize_to_document, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
+#[cfg(test)]
+mod fixture_pin;
 mod persistence;
 
 /// Store-owned publication of an Agent startup failure proved by the receiver.
