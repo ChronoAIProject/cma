@@ -70,14 +70,20 @@ async fn ready_child_waits_for_parent_active_without_futile_store_retries() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
     parent.lifecycle.checkpoints.latest = Some(lifecycle_test_support::checkpoint(1, NOW));
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        "skill-parent-revival".into(),
+        MajorOpKind::ReviveSandbox,
+        "worker".into(),
+        now_ms,
+    )
+    .unwrap();
     parent
-        .begin_revive(SandboxReviveCause::ExplicitRequest, LATER.into())
+        .transition(SandboxStatus::Reviving, LATER.into(), None)
         .unwrap();
-    let Some(SandboxLifecycleOperation::Revive { phase, .. }) = &mut parent.lifecycle.operation
-    else {
-        panic!("expected revival");
-    };
-    *phase = SandboxRevivePhase::PublishActive;
+    parent.hydrate_operation_lease(Some(lease));
     store.save_sandbox(revision, parent).await.unwrap();
     let ready = test_agent(AgentStatus::Ready, None);
     store.create_agent(ready.clone()).await.unwrap();

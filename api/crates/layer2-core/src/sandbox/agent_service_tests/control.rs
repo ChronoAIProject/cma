@@ -97,10 +97,8 @@ async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_over
         Err(AgentServiceError::StopReasonConflict)
     );
     assert_eq!(
-        service.delete(&owner, &agent.id).await,
-        Err(AgentServiceError::StatusConflict {
-            status: AgentStatus::Starting
-        })
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(scheduled.clone())
     );
 
     let mut stopped = scheduled.clone();
@@ -209,7 +207,7 @@ async fn agent_control_service_delete_requires_terminal_status_and_compatible_wo
         .await
         .unwrap();
     let deleting = service.delete(&owner, &failed.id).await.unwrap();
-    assert_eq!(deleting.status, AgentStatus::Failed);
+    assert_eq!(deleting.status, AgentStatus::Deleting);
     assert_eq!(
         deleting.operation_lease().unwrap().op_kind,
         crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
@@ -227,7 +225,7 @@ async fn agent_control_service_delete_requires_terminal_status_and_compatible_wo
     assert_eq!(
         service.delete(&caller("owner", true), &conflicted.id).await,
         Err(AgentServiceError::WorkConflict {
-            step: AgentWorkStep::AddWorktree
+            op_kind: crate::sandbox::lifecycle::MajorOpKind::StartAgent
         })
     );
 }
@@ -243,7 +241,7 @@ fn agent_control_service_error_codes_and_store_errors_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                step: AgentWorkStep::RemoveHome,
+                op_kind: crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
             },
             "agent_work_conflict",
         ),

@@ -582,7 +582,7 @@ fn service_error_codes_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                step: AgentWorkStep::PublishStopped,
+                op_kind: crate::sandbox::lifecycle::MajorOpKind::StopAgent,
             },
             "agent_work_conflict",
         ),

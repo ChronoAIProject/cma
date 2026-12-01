@@ -292,7 +292,7 @@ fn missing_duplicate_or_changed_open_receipt_is_not_replayed() {
         f.classify(),
         CapacityRecoveryDisposition::OpenReceiptRequired
     );
-    let mut f = Fixture::new();
+    let f = Fixture::new();
     let receipt = serde_json::to_string(f.agent.work.original_open.as_ref().unwrap()).unwrap();
     let work = serde_json::to_string(&f.agent.work).unwrap();
     let duplicate = format!(r#"{{"original_open":{receipt},{}"#, &work[1..]);
