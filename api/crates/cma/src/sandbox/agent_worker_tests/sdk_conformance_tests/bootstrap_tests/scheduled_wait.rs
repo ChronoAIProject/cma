@@ -62,19 +62,8 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
         discover_startup(h, &agent, due).await.as_slice(),
         std::slice::from_ref(&agent.id)
     );
-    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
-    let scope = startup_scope(&shard_id);
-    let candidate = ScopedCandidate {
-        id: agent.id.clone(),
-        sandbox_id: agent.sandbox_id.clone(),
-        shard_id,
-        placement_revision: scope.placement_revision,
-    };
-    let claim = h
-        .store
-        .claim_in(&scope, &candidate, due, None)
+    let claim = claim_as(h, &agent, due, "fixture-startup-worker")
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(claim.lease.op_id, original.op_id);
     assert_eq!(
@@ -123,4 +112,66 @@ async fn bootstrap_stopped_or_unclaimed_workspace_wait_does_not_request_rediscov
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     assert!(stopped.has_no_runtime_effects());
     assert_eq!(h.backend.requests().await.len(), before);
+}
+
+async fn claim_as(
+    h: &Harness,
+    agent: &Agent,
+    now: SystemTime,
+    member_instance_id: &str,
+) -> Option<layer2_core::sandbox::store::AgentStartupClaim> {
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id,
+        ..startup_scope(&shard_id)
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    h.store
+        .claim_in(&scope, &candidate, now, None)
+        .await
+        .unwrap()
+}
+
+pub(super) async fn exercise_readiness_preserves_startup_custody() {
+    for leased in [false, true] {
+        let fixture = BootstrapHarness::new().await;
+        let h = &fixture.harness;
+        let agent = fixture.admit(None).await;
+        let now = SystemTime::now();
+        let owner_claim = if leased {
+            fixture.ready().await;
+            let claim = claim_as(h, &agent, now, "other-worker").await.unwrap();
+            assert_eq!(claim.lease.owner_member, "other-worker");
+            Some(claim)
+        } else {
+            let mut future = agent.clone();
+            future.work.ready_at = rfc3339_at(now + Duration::from_secs(60));
+            future.revision += 1;
+            h.store.save_agent(agent.revision, future).await.unwrap();
+            None
+        };
+        let before = h.stored(&agent.id).await;
+        let lease = h.store.startup_lease_for_test(&agent.id).unwrap();
+        let requests = h.backend.requests().await.len();
+        fixture.ready().await;
+        assert!(
+            claim_as(h, &agent, now + Duration::from_secs(1), "bootstrap-worker")
+                .await
+                .is_none()
+        );
+        assert_eq!(h.store.startup_lease_for_test(&agent.id), Some(lease));
+        assert_eq!(h.stored(&agent.id).await, before);
+        assert_eq!(h.backend.requests().await.len(), requests);
+        if let Some(claim) = owner_claim {
+            assert_eq!(
+                h.store.startup_custody(&claim, None).await.unwrap(),
+                Some(claim.lease)
+            );
+        }
+    }
 }

@@ -316,38 +316,7 @@ async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_bus
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_readiness_does_not_override_future_work_or_another_workers_lease() {
-    for leased in [false, true] {
-        let fixture = BootstrapHarness::new().await;
-        let h = &fixture.harness;
-        let agent = fixture.admit(None).await;
-        if leased {
-            h.store
-                .claim_agent_work(
-                    &agent.id,
-                    "other-worker",
-                    rfc3339_at(h.now),
-                    rfc3339_at(h.now + Duration::from_secs(60)),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-        } else {
-            let mut future = agent.clone();
-            future.work.ready_at = rfc3339_at(h.now + Duration::from_secs(60));
-            future.revision += 1;
-            h.store.save_agent(agent.revision, future).await.unwrap();
-        }
-        let before = h.stored(&agent.id).await;
-        let requests = h.backend.requests().await.len();
-        fixture.ready().await;
-        assert!(!h
-            .worker
-            .run_scheduled(&agent.id, h.now + Duration::from_secs(1))
-            .await
-            .unwrap());
-        assert_eq!(h.stored(&agent.id).await, before);
-        assert_eq!(h.backend.requests().await.len(), requests);
-    }
+    scheduled_wait::exercise_readiness_preserves_startup_custody().await;
 }
 
 async fn queue(
