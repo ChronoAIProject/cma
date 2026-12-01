@@ -132,6 +132,50 @@ test("Usage shards include the Activity and inventory sort accessibility matrice
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
+  assert.match(matches, /'binding-holds\.check\.ts'/);
+});
+
+test("Migrated async refresh contracts are registered in their Usage browser suite", () => {
+  const web = new URL("../../web/", import.meta.url);
+  const inventory = JSON.parse(
+    readFileSync(new URL("scripts/ui-contract-inventory.json", web), "utf8"),
+  );
+  const registered = inventory.filter(
+    ({ primitive, status }) => primitive === "useAsyncAction" && status === "migrated",
+  );
+  assert(registered.some(({ issue }) => issue === 4930));
+  assert(registered.some(({ issue }) => issue === 5174));
+  const suite = readFileSync(new URL("e2e/usage.config.ts", web), "utf8");
+  const matches = suite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
+  for (const { source, browserSpec, scenario } of registered) {
+    assert(readFileSync(new URL(source, web), "utf8").includes("<ActionButton"));
+    assert(matches.includes(`'${browserSpec}'`));
+    const spec = readFileSync(new URL(`e2e/${browserSpec}`, web), "utf8");
+    assert(spec.includes(scenario));
+  }
+});
+
+test("ESLint rejects a local button and a missing action handle on a migrated refresh", async () => {
+  const { ESLint } = require("eslint");
+  const cwd = new URL("../../web/", import.meta.url);
+  const filePath = "src/operator/BindingHolds.tsx";
+  const eslint = new ESLint({ cwd: decodeURIComponent(cwd.pathname) });
+  const source = readFileSync(new URL(filePath, cwd), "utf8");
+  const [valid] = await eslint.lintText(source, { filePath });
+  assert.equal(valid.errorCount, 0);
+  for (const [changed, messageId] of [
+    [source.replaceAll("ActionButton", "Button"), "bypass"],
+    [source.replace("action={refreshAction}", ""), "missing"],
+  ]) {
+    const [result] = await eslint.lintText(changed, { filePath });
+    assert(
+      result.messages.some(
+        (message) =>
+          message.ruleId === "cma/require-action-handle" &&
+          message.messageId === messageId,
+      ),
+    );
+  }
 });
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {

@@ -2,6 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
+import requireActionHandle, { actionEntries } from './scripts/eslint/require-action-handle.mjs';
 
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
@@ -33,5 +34,10 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
     },
+  },
+  {
+    files: actionEntries.map(({ source }) => source),
+    plugins: { cma: { rules: { 'require-action-handle': requireActionHandle } } },
+    rules: { 'cma/require-action-handle': 'error' },
   },
 );

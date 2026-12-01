@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import {
   ApiError,
   type ActivityAction,
@@ -6,6 +6,7 @@ import {
   type ActivitySummary,
 } from '@cma/client';
 import { Table, TableCell } from '../ui/Table';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { ActivityCoverageNote } from './ActivityCoverageNote';
 import { singaporeTime, type ActivityFilters } from './activityFilters';
 import { ActivityResultCell } from './activityResult';
@@ -134,6 +135,14 @@ export function ActivityRecords({
     [client, filters, onAccessDenied],
   );
   const records = useRecords(load, { retainOnError: false, describeFailure: activityReadFailure });
+  const loadingReason = useId();
+  const refreshAction = useAsyncAction({
+    execute: records.refresh,
+    availability: records.loading ? { allowed: false, reasonId: loadingReason } : { allowed: true },
+    pendingLabel: 'Refreshing records',
+    unknownMessage: 'The Activity refresh did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected Activity refresh failure.'),
+  });
   const refresh = useRef<HTMLButtonElement>(null);
   const focusedRowControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -167,6 +176,7 @@ export function ActivityRecords({
       )}
       <RecordControls
         {...records}
+        refresh={refreshAction}
         refreshRef={refresh}
         position={
           records.page && !records.loading ? (
@@ -180,6 +190,11 @@ export function ActivityRecords({
           ) : undefined
         }
       />
+      {records.loading && !refreshAction.busy && (
+        <span id={loadingReason} hidden>
+          Loading records
+        </span>
+      )}
       <FailureNotice failure={records.error} />
       <div
         onFocusCapture={(event) => {

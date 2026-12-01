@@ -1,0 +1,22 @@
+[
+  {
+    "issue": 4930,
+    "surface": "Operations binding observations",
+    "source": "src/operator/BindingHolds.tsx",
+    "entry": "BindingHolds",
+    "primitive": "useAsyncAction",
+    "browserSpec": "binding-holds.check.ts",
+    "scenario": "LOCAL binding refresh admits one activation and preserves the next Tab stop",
+    "status": "migrated"
+  },
+  {
+    "issue": 5174,
+    "surface": "Operations Activity",
+    "source": "src/operator/records.tsx",
+    "entry": "RecordControls",
+    "primitive": "useAsyncAction",
+    "browserSpec": "operations-activity-refresh.check.ts",
+    "scenario": "Operations Activity keeps keyboard focus through a failed refresh and retry",
+    "status": "migrated"
+  }
+]
