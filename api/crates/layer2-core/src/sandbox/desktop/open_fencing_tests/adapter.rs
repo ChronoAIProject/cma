@@ -1,11 +1,7 @@
 use super::*;
 use layer3_adapter::{
-    AdapterCapabilities, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest,
-    AgentOpenRequest, AgentSlot, CheckpointReceipt, CheckpointRequest, ConversationChannel,
-    ConversationSnapshot, ConversationUpdate, CredentialFrame, InstallReceipt, InstallRequest,
-    ResourceReading, RestoreRequest, Result as AdapterResult, SandboxAdapter, SandboxSpec,
-    SetupReceipt, WorkspaceReceipt, WorkspaceRemoveRequest, WorkspaceRequest,
-    WorkspaceSetupRequest, WorktreeReceipt, WorktreeRef, WorktreeRequest,
+    AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
+    ResourceReading, Result as AdapterResult, SandboxAdapter, SandboxSpec,
 };
 use tokio::sync::mpsc;
 
@@ -80,78 +76,6 @@ impl SandboxAdapter for MockDesktopAdapter {
     async fn provision(&self, _: &SandboxSpec) -> AdapterResult<RuntimeHandle> {
         unreachable!()
     }
-    async fn run_install(
-        &self,
-        _: &RuntimeHandle,
-        _: &InstallRequest,
-    ) -> AdapterResult<InstallReceipt> {
-        unreachable!()
-    }
-    async fn deliver_credential(&self, _: &RuntimeHandle, _: CredentialFrame) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn prepare_workspace(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceRequest,
-    ) -> AdapterResult<WorkspaceReceipt> {
-        unreachable!()
-    }
-    async fn run_workspace_setup(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceSetupRequest,
-    ) -> AdapterResult<SetupReceipt> {
-        unreachable!()
-    }
-    async fn remove_workspace(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceRemoveRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn add_worktree(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &WorktreeRequest,
-    ) -> AdapterResult<WorktreeReceipt> {
-        unreachable!()
-    }
-    async fn remove_worktree(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &WorktreeRef,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn materialize_agent_home(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentHomeRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn remove_agent_home(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentHomeRemoveRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentOpenRequest,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> AdapterResult<ConversationChannel> {
-        unreachable!()
-    }
     async fn reconnect_agent(
         &self,
         _: &RuntimeHandle,
@@ -160,31 +84,6 @@ impl SandboxAdapter for MockDesktopAdapter {
         _: &str,
         _: mpsc::Sender<ConversationUpdate>,
     ) -> AdapterResult<ConversationChannel> {
-        unreachable!()
-    }
-    async fn close_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentCloseRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn capture_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: &AgentSlot,
-    ) -> AdapterResult<ConversationSnapshot> {
-        unreachable!()
-    }
-    async fn checkpoint(
-        &self,
-        _: &RuntimeHandle,
-        _: &CheckpointRequest,
-    ) -> AdapterResult<CheckpointReceipt> {
-        unreachable!()
-    }
-    async fn restore(&self, _: &RuntimeHandle, _: &RestoreRequest) -> AdapterResult<()> {
         unreachable!()
     }
     async fn resources(&self, _: &RuntimeHandle) -> AdapterResult<ResourceReading> {
