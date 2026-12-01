@@ -2,6 +2,113 @@ use super::*;
 use crate::mutation_ledger::{lifecycle_tests::lifecycle, tests::Fixture};
 use sha2::{Digest, Sha256};
 
+#[tokio::test]
+async fn workspace_slot_absence_requires_the_latest_exact_purge_after_reopen() {
+    use crate::mutation_ledger::{
+        ring_tests::mutation, Descendants, Mutation, MutationLifetime, MutationOutcome,
+        MutationScope,
+    };
+    use layer3_adapter::{
+        wire::v4::{MutationRefusal, PurgeAgentSlotReceipt},
+        AgentSlot,
+    };
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    let child = |workspace: &str, slot: &str| MutationScope::AgentSlot {
+        workspace: workspace.into(),
+        slot: slot.into(),
+    };
+    for (workspace, slot, succeeded) in [
+        ("workspace", "purged", true),
+        ("workspace", "reopened", true),
+        ("workspace", "failed", false),
+        ("other-workspace", "foreign", true),
+    ] {
+        let purge = Mutation {
+            lifetime: MutationLifetime::Home,
+            ..mutation(child(workspace, slot), 1, "purge_agent_slot")
+        };
+        let receipt = PurgeAgentSlotReceipt {
+            rt_op_id: purge.rt_op_id.clone(),
+            slot: AgentSlot::new(slot),
+        };
+        let permit = ledger.admit_mutation(1, purge).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        let outcome = if succeeded {
+            MutationOutcome::Completed {
+                receipt: serde_json::to_value(receipt).unwrap(),
+            }
+        } else {
+            MutationOutcome::Failed {
+                code: "failed".into(),
+                detail: "fixture".into(),
+            }
+        };
+        ledger
+            .finish_mutation(&permit, outcome)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let successor = mutation(child("workspace", "reopened"), 2, "open_agent_complete");
+    ledger.admit_mutation(2, successor).await.unwrap().unwrap();
+    let removal = Mutation {
+        lifetime: MutationLifetime::Home,
+        descendants: Descendants::Invalidate,
+        ..mutation(
+            MutationScope::Workspace {
+                workspace: "workspace".into(),
+            },
+            3,
+            "remove_workspace",
+        )
+    };
+    let initial = ledger
+        .admit_mutation(3, removal.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ledger
+        .workspace_slot_absent(&initial, "workspace", "purged")
+        .await
+        .is_err());
+    ledger.begin_mutation(&initial).await.unwrap().unwrap();
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    let permit = ledger.admit_mutation(4, removal).await.unwrap().unwrap();
+    assert_eq!(
+        ledger
+            .workspace_slot_absent(&initial, "workspace", "purged")
+            .await
+            .unwrap(),
+        Err(MutationRefusal::StaleFence { current_fence: 4 })
+    );
+    let before = ledger.snapshot().await.unwrap();
+    assert!(ledger
+        .workspace_slot_absent(&permit, "workspace", "purged")
+        .await
+        .unwrap()
+        .unwrap());
+    for slot in ["reopened", "failed", "foreign", "missing"] {
+        assert!(
+            !ledger
+                .workspace_slot_absent(&permit, "workspace", slot)
+                .await
+                .unwrap()
+                .unwrap(),
+            "{slot}"
+        );
+    }
+    assert!(ledger
+        .workspace_slot_absent(&permit, "other-workspace", "foreign")
+        .await
+        .is_err());
+    assert_eq!(ledger.snapshot().await.unwrap(), before);
+    ledger.close().await.unwrap();
+}
+
 async fn capture(ledger: &Ledger) -> (Context, Vec<SourceRow>) {
     let mut context = None;
     let mut cursor = None;

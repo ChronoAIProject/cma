@@ -6,7 +6,8 @@ use layer3_adapter::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{
-    fence, invalid, storage_error, Ledger, MutationLifetime, MutationOutcome, MutationScope,
+    fence, invalid, storage_error, Descendants, Ledger, MutationLifetime, MutationOutcome,
+    MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
 
@@ -31,13 +32,6 @@ pub(crate) struct Mutation {
     pub(crate) historical_worktree: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Descendants {
-    Preserve,
-    Invalidate,
-    ActivateOnSuccess,
-}
-
 /// A permit is scoped to the accepted fence, store incarnation, runtime generation,
 /// original request and parent barriers. A newer authority must obtain its own.
 #[derive(Clone, Debug)]
@@ -58,6 +52,20 @@ impl MutationPermit {
 
     pub(crate) fn scope(&self) -> &MutationScope {
         &self.mutation.scope
+    }
+
+    pub(super) fn workspace_removal_barrier(&self, workspace_id: &str) -> Result<i64> {
+        match &self.mutation.scope {
+            MutationScope::Workspace { workspace }
+                if workspace == workspace_id
+                    && self.mutation.action == "remove_workspace"
+                    && self.mutation.descendants == Descendants::Invalidate
+                    && matches!(self.mutation.lifetime, MutationLifetime::Home) =>
+            {
+                Ok(self.parents[0])
+            }
+            _ => Err(invalid()),
+        }
     }
 
     fn observe(
@@ -96,16 +104,6 @@ struct StoredIdentity {
     boot_id: Option<String>,
     rank: i64,
     descendants: i64,
-}
-
-impl Descendants {
-    fn value(self) -> i64 {
-        match self {
-            Self::Preserve => 0,
-            Self::Invalidate => 1,
-            Self::ActivateOnSuccess => 2,
-        }
-    }
 }
 
 impl Ledger {
@@ -206,7 +204,7 @@ impl Ledger {
         }
     }
 
-    async fn with_mutation<T: Send + 'static>(
+    pub(super) async fn with_mutation<T: Send + 'static>(
         &self,
         permit: &MutationPermit,
         work: impl FnOnce(&Connection, &MutationPermit) -> Result<T> + Send + 'static,
@@ -422,7 +420,7 @@ fn generation_changed() -> RuntimeError {
     )
 }
 
-fn read_outcome(
+pub(super) fn read_outcome(
     db: &Connection,
     permit: &MutationPermit,
 ) -> Result<(i64, Option<MutationOutcome>)> {
