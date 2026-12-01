@@ -231,10 +231,11 @@ fn abandoned_worktree_removal_requires_an_unfinished_agent_worktree() {
 
 #[tokio::test]
 async fn workspace_renewal_rejects_expired_and_replaced_claims_without_mutation() {
-    const FIRST_EXPIRY: &str = "2026-09-05T00:00:15Z";
-    const RENEWED_AT: &str = "2026-09-05T00:00:05Z";
-    const RENEWED_EXPIRY: &str = "2026-09-05T00:00:20Z";
-    const NEXT_EXPIRY: &str = "2026-09-05T00:00:35Z";
+    const FIRST_REQUESTED_EXPIRY: &str = "2026-09-05T00:00:15Z";
+    const RENEWED_AT: &str = "2026-09-05T00:00:03Z";
+    const REQUESTED_RENEWAL_EXPIRY: &str = "2026-09-05T00:00:18Z";
+    const RENEWED_EXPIRY: &str = "2026-09-05T00:00:08Z";
+    const NEXT_EXPIRY: &str = "2026-09-05T00:00:23Z";
 
     let store = InMemorySandboxStore::default();
     let parent = sandbox_in(S::Active);
@@ -250,22 +251,27 @@ async fn workspace_renewal_rejects_expired_and_replaced_claims_without_mutation(
 
     assert_eq!(
         store
-            .renew_workspace_authority(&unclaimed, NOW, FIRST_EXPIRY)
+            .renew_workspace_authority(&unclaimed, NOW, FIRST_REQUESTED_EXPIRY)
             .await,
         Err(SandboxStoreError::Conflict)
     );
     let first = store
-        .claim_workspace_work(&unclaimed.id, "first", NOW.into(), FIRST_EXPIRY.into())
+        .claim_workspace_work(
+            &unclaimed.id,
+            "first",
+            NOW.into(),
+            FIRST_REQUESTED_EXPIRY.into(),
+        )
         .await
         .unwrap()
         .unwrap();
     let renewal = store
-        .renew_workspace_authority(&first, RENEWED_AT, RENEWED_EXPIRY)
+        .renew_workspace_authority(&first, RENEWED_AT, REQUESTED_RENEWAL_EXPIRY)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(renewal.expires_at, RENEWED_EXPIRY);
-    assert_eq!(renewal.valid_for, std::time::Duration::from_secs(15));
+    assert_eq!(renewal.valid_for, std::time::Duration::from_secs(5));
 
     let mut expected = first.clone();
     expected.work.lease.as_mut().unwrap().expires_at = RENEWED_EXPIRY.into();
@@ -307,6 +313,8 @@ async fn workspace_renewal_rejects_expired_and_replaced_claims_without_mutation(
     );
     let mut old_fence = successor.clone();
     old_fence.work.lease.as_mut().unwrap().fence = first.work.lease.as_ref().unwrap().fence;
+    let mut wrong_holder = successor.clone();
+    wrong_holder.work.lease.as_mut().unwrap().holder = "first".into();
     let mut wrong_step = successor.clone();
     wrong_step.work.step = WorkspaceWorkStep::Remove;
     let mut wrong_owner = successor.clone();
@@ -315,7 +323,14 @@ async fn workspace_renewal_rejects_expired_and_replaced_claims_without_mutation(
     wrong_parent.sandbox_id = SandboxId("sbx_other".into());
     let mut missing = successor.clone();
     missing.id = crate::WorkspaceId("wks_missing".into());
-    for observed in [old_fence, wrong_step, wrong_owner, wrong_parent, missing] {
+    for observed in [
+        old_fence,
+        wrong_holder,
+        wrong_step,
+        wrong_owner,
+        wrong_parent,
+        missing,
+    ] {
         assert_eq!(
             store
                 .renew_workspace_authority(&observed, RENEWED_EXPIRY, NEXT_EXPIRY)
