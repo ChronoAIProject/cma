@@ -65,7 +65,7 @@ async fn agent_control_service_authorizes_before_lookup_and_hides_missing_or_for
 }
 
 #[tokio::test]
-async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_overwrite_reason() {
+async fn agent_control_service_stop_replays_and_does_not_overwrite_reason() {
     let (service, store, agent) = create_starting_agent().await;
     let owner = caller("owner", true);
     let scheduled = service
@@ -118,9 +118,13 @@ async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_over
         service
             .stop(&owner, &agent.id, AgentStopReason::Owner)
             .await,
-        Err(AgentServiceError::StatusConflict {
-            status: AgentStatus::Stopped
-        })
+        Ok(stopped.clone())
+    );
+    assert_eq!(
+        service
+            .stop(&owner, &agent.id, AgentStopReason::Operator)
+            .await,
+        Err(AgentServiceError::StopReasonConflict)
     );
 
     let deleting = service.delete(&owner, &stopped.id).await.unwrap();
@@ -181,16 +185,29 @@ async fn agent_control_service_fences_interaction_before_a_stop_response() {
 }
 
 #[tokio::test]
-async fn agent_control_service_delete_requires_terminal_status_and_compatible_work() {
+async fn agent_control_service_delete_refuses_a_ready_agent_until_stopped() {
     let (service, store, starting) = create_starting_agent().await;
     let owner = caller("owner", true);
+    let mut ready = starting.clone();
+    ready.conversation.conversation_id = Some("ready-conversation".into());
+    ready.conversation.runtime_generation = Some(1);
+    ready.work.settle(NOW.into());
+    ready
+        .transition(AgentStatus::Ready, NOW.into(), None)
+        .unwrap();
+    store
+        .save_agent(starting.revision, ready.clone())
+        .await
+        .unwrap();
     assert_eq!(
-        service.delete(&owner, &starting.id).await,
+        service.delete(&owner, &ready.id).await,
         Err(AgentServiceError::StatusConflict {
-            status: AgentStatus::Starting
+            status: AgentStatus::Ready
         })
     );
+    assert_eq!(store.get_agent(&ready.id).await.unwrap(), Some(ready));
 
+    let (service, store, starting) = create_starting_agent().await;
     let mut failed = starting.clone();
     failed
         .fail(
