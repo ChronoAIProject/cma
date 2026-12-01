@@ -1,5 +1,6 @@
 use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::AgentEffect;
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
 
@@ -308,8 +309,30 @@ async fn native_prepared_agent_pair_publication_refuses_parent_pause_after_inten
     let pending = intent(&agent, &parent, &workspace, &tree);
     store.commit_agent_work(pending.clone()).await.unwrap();
     let revision = parent.revision;
-    parent.begin_pause(NOW.into(), None).unwrap();
-    store.save_sandbox(revision, parent).await.unwrap();
+    let pause = ActiveOpLease::successor(
+        parent.operation_lease(),
+        format!("fixture-pause:{}", parent.id),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    parent.begin_pause(NOW.into(), None, pause.clone()).unwrap();
+    let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+    fields.insert(
+        "op_lease",
+        crate::store::sandbox_mongo::record_bson(&pause).unwrap(),
+    );
+    let updated = store
+        .sandboxes
+        .update_one(
+            mongodb::bson::doc! { "_id": parent.id.as_str(), "revision": i64::try_from(revision).unwrap() },
+            mongodb::bson::doc! { "$set": fields },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
     assert!(matches!(
         store.commit_agent_work(completion(&pending.agent)).await,
         Err(SandboxStoreError::Conflict)

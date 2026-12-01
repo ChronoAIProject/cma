@@ -63,6 +63,7 @@ impl MongoSandboxStore {
     ) -> Result<Sandbox, ApplyError> {
         let (cause, eligible_at) = match request.cause {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
+            RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
                 let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
                 if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
@@ -117,7 +118,7 @@ impl MongoSandboxStore {
         );
         fields.insert("op_revive_credential_renewal", Bson::Null);
         next.hydrate_operation_lease(Some(lease.clone()));
-        self.stage_retained_operation(session, expected, &next, lease, fields)
+        self.stage_retained_operation(session, expected, row, &next, lease, fields)
             .await?;
         Ok(next)
     }
@@ -131,10 +132,6 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         request: RetainedPause<'_>,
     ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
-        use crate::store::agent_log_segments::read_format;
-        use crate::store::agents::read_agent;
-        use layer2_core::sandbox::AgentLogEntry;
-
         let parent = scope
             .find_one(
                 &self.sandboxes,
@@ -152,6 +149,24 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        let (session, pausing) = self
+            .stage_pause_cohort(scope, expected, &parent, request, &lease)
+            .await?;
+        Ok((session, pausing, lease))
+    }
+
+    pub(super) async fn stage_pause_cohort<'session>(
+        &self,
+        mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        expected: &Sandbox,
+        parent: &Document,
+        request: RetainedPause<'_>,
+        lease: &ActiveOpLease,
+    ) -> Result<(&'session mut ClientSession, Sandbox), ApplyError> {
+        use crate::store::agent_log_segments::read_format;
+        use crate::store::agents::read_agent;
+        use layer2_core::sandbox::AgentLogEntry;
+
         let rows = self.retained_agents_in_scope(
             &mut scope,
             doc! {
@@ -164,16 +179,17 @@ impl MongoSandboxStore {
             .map(read_agent)
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
-        if !matches!(request.cause, RetainedPauseCause::Manual)
-            && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
-                !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
-                    || agent.conversation.active_turn.is_some()
-                    || !agent.work.is_settled()
-                    || has_active_agent_operation(row)
-                    || agent.requested_stop_reason.is_some()
-                    || !agent.conversation.queued_messages.is_empty()
-            })
-        {
+        if matches!(
+            request.cause,
+            RetainedPauseCause::Inactivity { .. } | RetainedPauseCause::SpendStop
+        ) && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
+            !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
+                || agent.conversation.active_turn.is_some()
+                || !agent.work.is_settled()
+                || has_active_agent_operation(row)
+                || agent.requested_stop_reason.is_some()
+                || !agent.conversation.queued_messages.is_empty()
+        }) {
             return Err(conflict());
         }
         let mut changes = Vec::with_capacity(rows.len());
@@ -198,7 +214,7 @@ impl MongoSandboxStore {
             if segmented {
                 self.publish_retained_agent_in_scope(
                     &mut scope,
-                    &lease,
+                    lease,
                     previous,
                     &change,
                     request.at,
@@ -212,11 +228,11 @@ impl MongoSandboxStore {
         let at = request.at;
         let session = scope.release();
         let pausing = self
-            .stage_retained_pause_parent(session, expected, &parent, request, &lease)
+            .stage_retained_pause_parent(session, expected, parent, request, lease)
             .await?;
         for (row, previous, change, segmented) in changes {
             let child_fence = self
-                .fence_paused_agent(session, row, previous, &change, &lease, at, segmented)
+                .fence_paused_agent(session, row, previous, &change, lease, at, segmented)
                 .await?;
             if let Some((index, kind)) = change
                 .logs
@@ -234,12 +250,12 @@ impl MongoSandboxStore {
                     appended_at: at.to_owned(),
                     kind: kind.clone(),
                 };
-                self.settle_pause_turn(session, &lease, previous, child_fence, &cutoff)
+                self.settle_pause_turn(session, lease, previous, child_fence, &cutoff)
                     .await
                     .map_err(command_apply_error)?;
             }
         }
-        Ok((session, pausing, lease))
+        Ok((session, pausing))
     }
 
     /// Park the exact idle cohort after the caller stages guarded Op 8 admission.
@@ -337,6 +353,28 @@ impl MongoSandboxStore {
         let row = self
             .read_retained_admission(session, expected, AdmissionRequest::Revive)
             .await?;
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::ReviveSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
+        let next = self
+            .stage_same_image_revive(session, expected, &row, request, &lease)
+            .await?;
+        Ok((next, lease))
+    }
+
+    pub(super) async fn stage_same_image_revive(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        row: &Document,
+        request: SameImageRevive<'_>,
+        lease: &ActiveOpLease,
+    ) -> Result<Sandbox, ApplyError> {
         let image = expected
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())
@@ -366,7 +404,7 @@ impl MongoSandboxStore {
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
             .map_err(|_| conflict())?;
-        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
+        let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
         fields.insert(
             "runtime_generation",
             signed(generation, "runtime generation").map_err(corrupt)?,
@@ -375,25 +413,17 @@ impl MongoSandboxStore {
         if let Some(target) = next.pending_followup_update() {
             fields.insert("pending_followup_update", target);
         }
-        let lease = self
-            .retained_successor(
-                &row,
-                MajorOpKind::ReviveSandbox,
-                request.operation_id,
-                request.owner_member,
-            )
-            .await?;
         let renewal = ReviveCredentialRenewal::capture(&next, lease.deadline_at_ms)?;
         fields.insert(
             "op_revive_credential_renewal",
             bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
         );
         next.hydrate_operation_lease(Some(lease.clone()));
-        self.stage_retained_operation(session, expected, &next, &lease, fields)
+        self.stage_retained_operation(session, expected, row, &next, lease, fields)
             .await?;
-        self.fence_retained_agents_without_a_lease(session, &next, &lease)
+        self.fence_retained_agents_without_a_lease(session, &next, lease)
             .await?;
-        Ok((next, lease))
+        Ok(next)
     }
 }
 
