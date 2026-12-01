@@ -152,6 +152,13 @@ async fn held_storage_generation_survives_a_conflicting_inventory_alias() {
     aliased.receipt.storage_generation = owned.receipt.storage_generation.clone();
     assert_ne!(aliased.request.sandbox_id, held.id.as_str());
     assert_ne!(aliased.request.volume_id, owned.request.volume_id);
+    let resources =
+        crate::sandbox::reconciliation::binding_holds::BindingResources::from_global_authority(
+            [&held],
+            &[],
+        );
+    assert!(resources.protects_home(&aliased));
+    assert!(!resources.protects_home(&local.rows[1]));
     reconciler.reconcile_home(&aliased).await.unwrap();
     assert!(local.removed.lock().unwrap().is_empty());
 
@@ -188,7 +195,7 @@ async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() 
         fence: 8,
     };
     let authority = ConfirmedLeader(Mutex::new(Some(original.clone())));
-    let mut inventory = HomeInventory::new(original);
+    let mut inventory = HomeInventory::new(original, Default::default());
     for _ in 0..2 {
         assert_eq!(
             inventory.advance(&reconciler, &authority).await.unwrap(),
@@ -206,7 +213,7 @@ async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() 
     assert!(native.calls.lock().unwrap().is_empty());
     assert!(local.removed.lock().unwrap().is_empty());
 
-    let mut inventory = HomeInventory::new(successor);
+    let mut inventory = HomeInventory::new(successor, Default::default());
     for _ in 0..20 {
         if inventory.advance(&reconciler, &authority).await.unwrap() == HomeInventoryStep::Complete
         {

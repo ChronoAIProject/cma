@@ -104,6 +104,7 @@ fn claim(aliases: &mut Aliases, claim: &NativePoolClaim) -> Result<(), &'static 
 #[cfg(test)]
 pub(super) mod mongo_fixture {
     use crate::sandbox::reconciliation::{
+        binding_holds::BindingResources,
         homes::{
             inventory_fixture::{policy, Homes, InventoryFailure},
             HomeInventory, HomeInventoryStep, OrphanLease, OrphanLeaseCheck,
@@ -205,7 +206,7 @@ pub(super) mod mongo_fixture {
             Arc::new(SandboxPolicy::default()),
             "fixture".into(),
         );
-        let mut inventory = HomeInventory::new(leader.clone());
+        let mut inventory = HomeInventory::new(leader.clone(), BindingResources::default());
 
         match case {
             HomeCase::MultiRoute => {
@@ -251,6 +252,11 @@ pub(super) mod mongo_fixture {
                     .begin(&sandbox, &[])
                     .unwrap()
                     .raced();
+                let stored = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+                inventory = HomeInventory::new(
+                    leader.clone(),
+                    BindingResources::from_global_authority([&stored], &[]),
+                );
                 finish(&mut inventory, &reconciler, &authority).await;
                 assert_eq!(
                     *local.removed.lock().unwrap(),
@@ -261,10 +267,13 @@ pub(super) mod mongo_fixture {
                 assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
             }
             HomeCase::LeaderChange => {
-                let mut nonleader = HomeInventory::new(OrphanLease {
-                    member_instance_id: "second-manager".into(),
-                    ..leader.clone()
-                });
+                let mut nonleader = HomeInventory::new(
+                    OrphanLease {
+                        member_instance_id: "second-manager".into(),
+                        ..leader.clone()
+                    },
+                    BindingResources::default(),
+                );
                 assert_eq!(
                     nonleader.advance(&reconciler, &authority).await.unwrap(),
                     HomeInventoryStep::AuthorityLost
@@ -287,7 +296,12 @@ pub(super) mod mongo_fixture {
                     HomeInventoryStep::AuthorityLost
                 );
                 assert!(local.removed.lock().unwrap().is_empty());
-                finish(&mut HomeInventory::new(successor), &reconciler, &authority).await;
+                finish(
+                    &mut HomeInventory::new(successor, BindingResources::default()),
+                    &reconciler,
+                    &authority,
+                )
+                .await;
                 assert_eq!(*local.calls.lock().unwrap(), [0, 0, 1]);
                 assert_eq!(local.removed.lock().unwrap().len(), 2);
                 assert_eq!(native.removed.lock().unwrap().len(), 1);

@@ -8,7 +8,7 @@ use layer3_adapter::{
 };
 use std::collections::VecDeque;
 
-use super::{corrupt, provider_error, SandboxReconciler};
+use super::{binding_holds::BindingResources, corrupt, provider_error, SandboxReconciler};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OrphanLease {
@@ -25,6 +25,7 @@ pub(super) trait OrphanLeaseCheck: Send + Sync {
 
 pub(super) struct HomeInventory {
     lease: OrphanLease,
+    custody: BindingResources,
     phase: HomeInventoryPhase,
     claims: VecDeque<NativePoolClaim>,
     homes: VecDeque<HomeVolumeAttachment>,
@@ -46,9 +47,10 @@ pub(super) enum HomeInventoryStep {
 }
 
 impl HomeInventory {
-    pub(super) fn new(lease: OrphanLease) -> Self {
+    pub(super) fn new(lease: OrphanLease, custody: BindingResources) -> Self {
         Self {
             lease,
+            custody,
             phase: HomeInventoryPhase::ListClaims(None),
             claims: VecDeque::new(),
             homes: VecDeque::new(),
@@ -77,11 +79,12 @@ impl HomeInventory {
                     if cursor.is_none() {
                         *cursor = pools.claim_inventory_cursor();
                     }
-                    let claims = match cursor {
-                        Some(cursor) => cursor.advance().await.map_err(provider_error)?,
-                        None => Some(pools.inventory_claims().await.map_err(provider_error)?),
-                    };
-                    let Some(claims) = claims else {
+                    let cursor = cursor.as_mut().ok_or_else(|| {
+                        SandboxStoreError::Unavailable(
+                            "resumable claim inventory is unavailable".into(),
+                        )
+                    })?;
+                    let Some(claims) = cursor.advance().await.map_err(provider_error)? else {
                         return Ok(HomeInventoryStep::Yielded);
                     };
                     self.claims = claims.into();
@@ -93,11 +96,12 @@ impl HomeInventory {
                     if cursor.is_none() {
                         *cursor = homes.inventory_cursor();
                     }
-                    let homes = match cursor {
-                        Some(cursor) => cursor.advance().await.map_err(provider_error)?,
-                        None => Some(homes.inventory().await.map_err(provider_error)?),
-                    };
-                    let Some(homes) = homes else {
+                    let cursor = cursor.as_mut().ok_or_else(|| {
+                        SandboxStoreError::Unavailable(
+                            "resumable home inventory is unavailable".into(),
+                        )
+                    })?;
+                    let Some(homes) = cursor.advance().await.map_err(provider_error)? else {
                         return Ok(HomeInventoryStep::Yielded);
                     };
                     self.homes = homes.into();
@@ -106,14 +110,18 @@ impl HomeInventory {
             }
             HomeInventoryPhase::Reclaim => {
                 if let Some(claim) = self.claims.front() {
-                    reconciler
-                        .reclaim_claim(claim, (&self.lease, authority))
-                        .await?;
+                    if !self.custody.protects_claim(claim) {
+                        reconciler
+                            .reclaim_claim(claim, (&self.lease, authority))
+                            .await?;
+                    }
                     self.claims.pop_front();
                 } else if let Some(home) = self.homes.front() {
-                    reconciler
-                        .reclaim_home(home, (&self.lease, authority))
-                        .await?;
+                    if !self.custody.protects_home(home) {
+                        reconciler
+                            .reclaim_home(home, (&self.lease, authority))
+                            .await?;
+                    }
                     self.homes.pop_front();
                 } else {
                     self.phase = HomeInventoryPhase::Complete;

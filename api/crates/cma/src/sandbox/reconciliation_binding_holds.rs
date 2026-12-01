@@ -22,12 +22,17 @@ struct Hold {
     attempts: u32,
     ready_at: Instant,
     reason: &'static str,
+    resources: BindingResources,
+    diagnostic: Option<Diagnostic>,
+}
+
+#[derive(Default)]
+pub(super) struct BindingResources {
     ids: BTreeSet<String>,
     handles: BTreeSet<String>,
     volumes: BTreeSet<String>,
     storage_generations: BTreeSet<String>,
     claims: BTreeSet<String>,
-    diagnostic: Option<Diagnostic>,
 }
 
 struct Diagnostic {
@@ -40,8 +45,25 @@ struct Diagnostic {
 #[path = "reconciliation_binding_observation.rs"]
 pub(super) mod observation;
 
-impl Hold {
+impl BindingResources {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
+        self.include_sandbox(sandbox);
+        self.include_runtime_aliases(inventory);
+    }
+
+    pub(super) fn from_global_authority<'a>(
+        sandboxes: impl IntoIterator<Item = &'a Sandbox>,
+        inventory: &[RuntimeObservation],
+    ) -> Self {
+        let mut resources = Self::default();
+        for sandbox in sandboxes {
+            resources.include_sandbox(sandbox);
+        }
+        resources.include_runtime_aliases(inventory);
+        resources
+    }
+
+    fn include_sandbox(&mut self, sandbox: &Sandbox) {
         self.ids.insert(sandbox.id.to_string());
         for binding in sandbox
             .runtime
@@ -50,7 +72,13 @@ impl Hold {
         {
             self.handles.insert(binding.runtime_id.clone());
         }
-        if let Some(home) = &sandbox.lifecycle.home {
+        for home in sandbox.lifecycle.home.iter().chain(
+            sandbox
+                .lifecycle
+                .superseded_homes
+                .iter()
+                .map(|entry| &entry.home),
+        ) {
             self.ids.insert(home.request.sandbox_id.clone());
             self.volumes.insert(home.request.volume_id.clone());
             if let Some(receipt) = &home.receipt {
@@ -68,6 +96,9 @@ impl Hold {
                 self.claims.insert(claim.uid.clone());
             }
         }
+    }
+
+    fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
         for runtime in inventory {
@@ -75,6 +106,29 @@ impl Hold {
                 self.ids.insert(runtime.sandbox_id.clone());
             }
         }
+    }
+
+    pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
+        self.ids.contains(&runtime.sandbox_id) || self.handles.contains(runtime.handle.as_str())
+    }
+
+    pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
+        self.ids.contains(&home.request.sandbox_id)
+            || self.volumes.contains(&home.request.volume_id)
+            || self
+                .storage_generations
+                .contains(&home.receipt.storage_generation)
+            || home
+                .receipt
+                .native_authority
+                .as_ref()
+                .is_some_and(|origin| self.claims.contains(&origin.claim.uid))
+    }
+
+    pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
+        self.ids.contains(&claim.request.home.sandbox_id)
+            || self.volumes.contains(&claim.request.home.volume_id)
+            || self.claims.contains(&claim.uid)
     }
 }
 
@@ -107,11 +161,7 @@ impl BindingHolds {
             attempts: 0,
             ready_at: Instant::now(),
             reason: "cancelled",
-            ids: BTreeSet::new(),
-            handles: BTreeSet::new(),
-            volumes: BTreeSet::new(),
-            storage_generations: BTreeSet::new(),
-            claims: BTreeSet::new(),
+            resources: BindingResources::default(),
             diagnostic: self
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
@@ -125,7 +175,7 @@ impl BindingHolds {
                     adapter_unavailable: false,
                 }),
         });
-        hold.protect(sandbox, inventory);
+        hold.resources.protect(sandbox, inventory);
         if Instant::now() < hold.ready_at {
             return None;
         }
@@ -151,7 +201,7 @@ impl BindingHolds {
 
     pub(super) fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         if let Some(hold) = self.holds.lock().unwrap().get_mut(&sandbox.id) {
-            hold.protect(sandbox, inventory);
+            hold.resources.protect(sandbox, inventory);
         }
     }
 
@@ -160,7 +210,7 @@ impl BindingHolds {
             .lock()
             .unwrap()
             .values()
-            .any(|hold| hold.ids.contains(id))
+            .any(|hold| hold.resources.ids.contains(id))
     }
 
     pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
@@ -168,38 +218,33 @@ impl BindingHolds {
         let mut ids = HashSet::with_capacity(holds.len());
         for (id, hold) in holds.iter() {
             ids.insert(id.to_string());
-            ids.extend(hold.ids.iter().cloned());
+            ids.extend(hold.resources.ids.iter().cloned());
         }
         ids
     }
 
     pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
-        self.holds.lock().unwrap().values().any(|hold| {
-            hold.ids.contains(&runtime.sandbox_id) || hold.handles.contains(runtime.handle.as_str())
-        })
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_runtime(runtime))
     }
 
     pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
-        self.holds.lock().unwrap().values().any(|hold| {
-            hold.ids.contains(&home.request.sandbox_id)
-                || hold.volumes.contains(&home.request.volume_id)
-                || hold
-                    .storage_generations
-                    .contains(&home.receipt.storage_generation)
-                || home
-                    .receipt
-                    .native_authority
-                    .as_ref()
-                    .is_some_and(|origin| hold.claims.contains(&origin.claim.uid))
-        })
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_home(home))
     }
 
     pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
-        self.holds.lock().unwrap().values().any(|hold| {
-            hold.ids.contains(&claim.request.home.sandbox_id)
-                || hold.volumes.contains(&claim.request.home.volume_id)
-                || hold.claims.contains(&claim.uid)
-        })
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_claim(claim))
     }
 
     pub(super) fn failed(&self, id: &SandboxId, reason: &'static str) {
@@ -259,6 +304,7 @@ impl BindingAttempt<'_> {
             .unwrap()
             .get_mut(&self.id)
             .unwrap()
+            .resources
             .protect(sandbox, inventory);
     }
     pub(super) fn complete(mut self) {

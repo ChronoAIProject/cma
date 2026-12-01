@@ -169,6 +169,7 @@ mod startup_fixture {
     // directly. Startup itself runs through lifecycle worker supervision.
     use super::super::startup::{batch, targets};
     use super::super::{provider_error, SandboxReconciler};
+    use super::Authority;
     use crate::startup_timing::{observe, Phase};
     use layer2_core::sandbox::SandboxStoreError;
     use std::time::SystemTime;
@@ -237,7 +238,7 @@ mod startup_fixture {
             if stopping() {
                 return Ok(());
             }
-            let authority = observe("durable_authority", self.authority(), |rows| {
+            let authority = observe("durable_authority", self.fixture_authority(), |rows| {
                 Some(rows.len())
             })
             .await?;
@@ -310,6 +311,24 @@ mod startup_fixture {
             .await
             .map(|_| ())
         }
+        async fn fixture_authority(
+            &self,
+        ) -> Result<
+            std::collections::BTreeMap<layer2_core::SandboxId, layer2_core::sandbox::Sandbox>,
+            SandboxStoreError,
+        > {
+            let mut authority = Authority::default();
+            loop {
+                let page = self
+                    .store
+                    .sandbox_runtime_authority(&authority.request)
+                    .await?;
+                if authority.accept(page)? {
+                    return Ok(authority.items);
+                }
+            }
+        }
+
         async fn finish_fixture_homes(
             &self,
             stopping: &impl Fn() -> bool,
