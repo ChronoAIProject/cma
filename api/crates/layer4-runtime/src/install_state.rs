@@ -1,5 +1,3 @@
-use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,12 +7,12 @@ use crate::command::{validate_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
+use crate::install_state_validation::{read_record, read_state_file, stage_record};
 use crate::paths::path_is_directory;
 
 pub(crate) const RECORD_VERSION: u8 = 2;
 const STATE_DIRECTORY: &str = "runtime-state";
 const STATE_FILE: &str = "install-v2.json";
-const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_STATE_ENTRIES: usize = 32;
 const TEMP_PREFIX: &str = ".install-";
 const TEMP_SUFFIX: &str = ".tmp";
@@ -202,7 +200,7 @@ pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
 }
 
 pub(crate) fn load(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
-    let Some(files) = scan(config)? else {
+    let Some(files) = scan(config, true)? else {
         return Ok(None);
     };
     for file in &files {
@@ -213,7 +211,7 @@ pub(crate) fn load(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
 
 /// Inspect published installation authority without recovering journals or running work.
 pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
-    let Some(files) = scan(config)? else {
+    let Some(files) = scan(config, false)? else {
         return Ok(None);
     };
     let mut canonical = None;
@@ -237,20 +235,14 @@ pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> R
         return Err(invalid("initial installation state is not admissible"));
     }
     let directory = ensure_state_directory(config)?;
-    let path = directory.join(STATE_FILE);
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(error) => return Err(state_io("create installation intent", error)),
+    let writing = stage_record(config, record)?;
+    let published = match crate::fs_durability::hard_link(&writing, &directory.join(STATE_FILE)) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(state_io("publish installation intent", error)),
     };
-    if let Err(error) = write_record(&mut file, record) {
-        drop(file);
-        remove_temporary(&path)?;
-        return Err(error);
-    }
-    crate::fs_durability::sync_directory(&directory)
-        .map_err(|error| state_io("sync installation state directory", error))?;
-    Ok(true)
+    remove_temporary(&writing)?;
+    Ok(published)
 }
 
 pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
@@ -262,33 +254,24 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
     let operation = record
         .install_request()
         .ok_or_else(|| invalid("historical installation authority cannot be replaced"))?;
-    let key = Sha256::digest(operation.operation_id.as_bytes());
-    let temporary = directory.join(format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}"));
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-    {
-        Ok(mut file) => {
-            if let Err(error) = write_record(&mut file, record) {
-                drop(file);
-                remove_temporary(&temporary)?;
-                return Err(error);
-            }
-        }
+    let temporary = replacement_path(&directory, operation);
+    let writing = stage_record(config, record)?;
+    match crate::fs_durability::hard_link(&writing, &temporary) {
+        Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             if &read_record(&temporary)? != record {
                 return Err(invalid(
                     "staged installation outcome names a different receipt",
                 ));
             }
-            crate::fs_durability::sync_file(&temporary)
+            crate::fs_durability::sync_parent(&temporary)
                 .map_err(|error| state_io("sync staged installation outcome", error))?;
         }
-        Err(error) => return Err(state_io("create installation state replacement", error)),
+        Err(error) => return Err(state_io("prepare installation state replacement", error)),
     }
     crate::fs_durability::rename(&temporary, &directory.join(STATE_FILE))
-        .map_err(|error| state_io("publish installation state", error))
+        .map_err(|error| state_io("publish installation state", error))?;
+    remove_temporary(&writing)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,7 +286,7 @@ struct StateFile {
     record: InstallRecord,
 }
 
-fn scan(config: &RuntimeConfig) -> Result<Option<Vec<StateFile>>> {
+fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<Vec<StateFile>>> {
     let directory = state_directory(config);
     match std::fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -314,8 +297,8 @@ fn scan(config: &RuntimeConfig) -> Result<Option<Vec<StateFile>>> {
     let mut files = Vec::new();
     let entries = std::fs::read_dir(&directory)
         .map_err(|error| state_io("list installation state directory", error))?;
-    for entry in entries {
-        if files.len() == MAX_STATE_ENTRIES {
+    for (count, entry) in entries.enumerate() {
+        if count == MAX_STATE_ENTRIES {
             return Err(invalid("installation state directory has too many entries"));
         }
         let entry = entry.map_err(|error| state_io("read installation state entry", error))?;
@@ -332,11 +315,30 @@ fn scan(config: &RuntimeConfig) -> Result<Option<Vec<StateFile>>> {
             continue;
         }
         let kind = classify(&name)?;
-        files.push(StateFile {
-            path: entry.path(),
-            kind,
-            record: read_record(&entry.path())?,
-        });
+        let path = entry.path();
+        let bytes = read_state_file(&path)?;
+        let record = match serde_json::from_slice(&bytes) {
+            Ok(record) => record,
+            Err(error)
+                if recover_legacy_partial && kind == FileKind::Temporary && error.is_eof() =>
+            {
+                let canonical = read_record(&directory.join(STATE_FILE))?;
+                crate::install_state_validation::validate_record(config, &canonical)?;
+                match canonical {
+                    InstallRecord::Started { request, .. }
+                        if path == replacement_path(&directory, &request) =>
+                    {
+                        // The former writer could interrupt this named write.
+                        // The Started record still prevents replay.
+                        remove_temporary(&path)?;
+                        continue;
+                    }
+                    _ => return Err(invalid(error.to_string())),
+                }
+            }
+            Err(error) => return Err(invalid(error.to_string())),
+        };
+        files.push(StateFile { path, kind, record });
     }
     Ok(Some(files))
 }
@@ -398,44 +400,6 @@ fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<Ins
     Ok(Some(canonical.record))
 }
 
-fn read_record(path: &Path) -> Result<InstallRecord> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|error| state_io("open installation state", error))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| state_io("inspect installation state handle", error))?;
-    if !metadata.is_file() || metadata.len() > MAX_STATE_BYTES {
-        return Err(invalid("installation state is not a bounded regular file"));
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    (&mut file)
-        .take(MAX_STATE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| state_io("read installation state", error))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
-        return Err(invalid("installation state exceeds its size bound"));
-    }
-    serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))
-}
-
-fn write_record(file: &mut File, record: &InstallRecord) -> Result<()> {
-    let bytes = serde_json::to_vec(record).map_err(|error| invalid(error.to_string()))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
-        return Err(invalid("installation state exceeds its size bound"));
-    }
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|error| state_io("write installation state", error))
-}
-
 fn ensure_state_directory(config: &RuntimeConfig) -> Result<PathBuf> {
     crate::fs_durability::create_dir_all(&config.checkpoint_root)
         .map_err(|error| state_io("create installation state root", error))?;
@@ -481,11 +445,16 @@ fn state_path(config: &RuntimeConfig) -> PathBuf {
     state_directory(config).join(STATE_FILE)
 }
 
+fn replacement_path(directory: &Path, request: &InstallIntent) -> PathBuf {
+    let key = Sha256::digest(request.operation_id.as_bytes());
+    directory.join(format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}"))
+}
+
 fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
-fn state_io(operation: &'static str, error: std::io::Error) -> RuntimeError {
+pub(crate) fn state_io(operation: &'static str, error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("install_state_unavailable", format!("{operation}: {error}"))
 }
 

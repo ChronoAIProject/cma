@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -132,24 +132,27 @@ fn staged_path(root: &Path, bytes: &[u8]) -> PathBuf {
 }
 
 fn stage_exact(path: &Path, bytes: &[u8]) -> Result<()> {
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => file
-            .write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(unavailable),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let file =
-                open_record(path)?.ok_or_else(|| invalid("staged home binding disappeared"))?;
-            if read_bytes(&file)? != bytes {
-                return Err(invalid(
-                    "staged home binding does not match its intended bytes",
-                ));
-            }
-            // The earlier writer could have exited just before its sync.
-            file.sync_all().map_err(unavailable)
-        }
-        Err(error) => Err(unavailable(error)),
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    let mut file = options.open(path).map_err(unavailable)?;
+    file.lock().map_err(unavailable)?;
+    let staged = read_bytes(&file)?;
+    if !bytes.starts_with(&staged) {
+        return Err(invalid(
+            "staged home binding does not match its intended bytes",
+        ));
+    }
+    // The filename pins the complete bytes. A matching prefix is an
+    // interrupted write and can be completed before publishing authority.
+    file.seek(SeekFrom::End(0)).map_err(unavailable)?;
+    file.write_all(&bytes[staged.len()..])
+        .and_then(|_| file.sync_all())
+        .map_err(unavailable)
 }
 
 fn temporary_files(config: &RuntimeConfig) -> Result<Vec<PathBuf>> {
@@ -225,9 +228,18 @@ mod tests {
         assert!(read(&config).unwrap().is_none());
         assert_eq!(std::fs::read(&temporary).unwrap(), b"{truncated");
 
-        std::fs::write(&temporary, bytes).unwrap();
+        std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
         publish(&config, &binding, true).unwrap();
-        assert_eq!(read(&config).unwrap(), Some(binding));
+        assert_eq!(read(&config).unwrap(), Some(binding.clone()));
+        assert!(!temporary.exists());
+
+        config.generation += 1;
+        let mut successor = binding;
+        successor.runtime_generation = config.generation;
+        let bytes = serde_json::to_vec(&successor).unwrap();
+        let temporary = staged_path(&directory(&config), &bytes);
+        std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
+        assert_eq!(super::super::initialize(&config).unwrap(), Some(successor));
         assert!(!temporary.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }

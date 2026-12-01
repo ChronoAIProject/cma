@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
-        validate_bootstrap_receipt, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
+        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
         RUNTIME_BOOTSTRAP_VERSION,
     },
     wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
@@ -221,19 +221,18 @@ impl Fixture {
                 workspace_id: None,
             },
         );
+        let env = &assignment.environment;
         let response = client
             .post(format!("http://{}{BOOTSTRAP_RUNTIME_PATH}", self.address))
-            .header(
-                "x-cma-runtime-token",
-                &assignment.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
-            )
+            .header("x-cma-runtime-token", &env["CHRONO_RUNTIME_CONTROL_TOKEN"])
             .json(&request)
             .send()
             .await
             .unwrap();
         assert!(response.status().is_success());
         let receipt = response.json().await.unwrap();
-        validate_bootstrap_receipt(&request, &receipt).unwrap();
+        let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
+        validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt
     }
 }
