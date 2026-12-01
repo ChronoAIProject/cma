@@ -1,6 +1,8 @@
 //! Assembled control-plane services and worker handles.
 use super::*;
 use axum::Router;
+
+use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
 mod openapi;
 
 pub(crate) enum StartupComposition {
@@ -14,7 +16,13 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        let stores = stores::connect(config).await?;
+        let incarnation = uuid::Uuid::new_v4();
+        let worker_holder = if config.agent_manager_replicas.is_some() {
+            incarnation.to_string()
+        } else {
+            format!("{}:{incarnation}", config.deployment_id)
+        };
+        let stores = stores::connect(config, &worker_holder).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -28,6 +36,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                worker_holder,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )
@@ -44,6 +53,8 @@ pub(crate) struct ControlPlaneComposition {
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
     pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
     pub(super) shard_membership: Option<agent_manager::ShardMembership>,
+    pub(super) creation_dispatcher: Option<Arc<crate::agent_lifecycle::InlineAgentLifecycle>>,
+    pub(super) outbox: Option<OutboxDependencies>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -72,16 +83,25 @@ impl ControlPlaneComposition {
         if let Some(membership) = self.shard_membership.take() {
             membership.register(shutdown);
         }
+        if let Some(dispatcher) = self.creation_dispatcher.take() {
+            dispatcher.resume_pending();
+        }
+        Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
     }
 
-    /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
-    #[cfg(test)]
-    pub(crate) fn register_outbox_worker(
+    /// Consume the prepared worker once so a repeated start cannot register it again.
+    pub(super) fn register_outbox_worker(
+        outbox: &mut Option<OutboxDependencies>,
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
-        spawn: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()>,
+        spawn: impl FnOnce(
+            OutboxDependencies,
+            tokio::sync::watch::Receiver<bool>,
+        ) -> tokio::task::JoinHandle<()>,
     ) {
-        let handle = spawn(shutdown.subscribe());
-        shutdown.push("outbox", handle);
+        if let Some(dependencies) = outbox.take() {
+            let handle = spawn(dependencies, shutdown.subscribe());
+            shutdown.push("outbox", handle);
+        }
     }
 }
 

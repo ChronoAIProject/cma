@@ -3,16 +3,23 @@ use super::*;
 pub(super) async fn assert_pause_fences_startup() {
     use super::prepared_open_ready::{parent_fence, verify_startup_source, StartupSource};
     use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
-    use crate::store::sandbox_mongo::start_transaction;
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_transactions::ApplyError;
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{
-        AgentStartupPublication, AgentWorkDiscovery, SandboxLifecycleCommand,
-        SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
-        SandboxLifecycleCommandStore, StartupWorkFilter, WorktreeStore,
+        AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter, WorktreeStore,
     };
 
     let (client, name, store, admission, command_id) = c3b_startup_fixture("pause_startup").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let mut active = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let revision = active.revision;
+    active.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    active.revision += 1;
+    store.save_sandbox(revision, active).await.unwrap();
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "fixture-manager",
@@ -41,34 +48,37 @@ pub(super) async fn assert_pause_fences_startup() {
     assert!(matches!(verified, StartupSource::Fresh(_)));
     session.abort_transaction().await.unwrap();
 
-    let SandboxLifecycleCommandResult::Accepted(pause) = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            claim.sandbox.id.clone(),
-            claim.sandbox.owner.clone(),
-            at.clone(),
-            None,
-        ))
+    let transaction_scope = TransactionScope::start(&mut session).await.unwrap();
+    let (session, pausing, lease) = match store
+        .stage_retained_pause_with_agents(
+            transaction_scope,
+            &claim.sandbox,
+            RetainedPause {
+                operation_id: "fixture-pause-startup",
+                owner_member: scope.member_instance_id,
+                owner_epoch: 1,
+                at: &at,
+                cause: RetainedPauseCause::Manual,
+                notice: None,
+            },
+        )
         .await
-        .unwrap()
-    else {
-        panic!("owner pause admission was refused");
+    {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("owner pause admission: {error}"),
+        Err(ApplyError::Driver(error)) => panic!("owner pause admission: {error}"),
     };
-    assert_eq!(
-        pause.disposition,
-        SandboxLifecycleCommandDisposition::Scheduled
-    );
-    assert_eq!(
-        pause.sandbox.status,
-        layer2_core::sandbox::SandboxStatus::Pausing
-    );
     assert!(matches!(
-        pause.sandbox.lifecycle.operation,
-        Some(layer2_core::sandbox::SandboxLifecycleOperation::Pause { .. })
+        commit_transaction(session).await,
+        CommitOutcome::Committed
     ));
+    assert_eq!(pausing.status, layer2_core::sandbox::SandboxStatus::Pausing);
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(pausing.in_flight_operation(), Some(&lease));
     assert!(claim.sandbox.lifecycle.home.is_some());
-    assert_eq!(pause.sandbox.lifecycle.home, claim.sandbox.lifecycle.home);
+    assert_eq!(pausing.lifecycle.home, claim.sandbox.lifecycle.home);
     let paused = store.get_sandbox(&claim.sandbox.id).await.unwrap().unwrap();
-    assert_eq!(paused, pause.sandbox);
+    assert_eq!(paused, pausing);
     let before = startup_pause_rows(&store, &claim).await;
 
     assert_eq!(
@@ -145,12 +155,13 @@ pub(super) async fn startup_ready_proof(
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
+    assert_ne!(claim.workspace.name, claim.workspace.id.as_str());
     let payload = OpenAgentCompletePayload {
         rt_op_id: effect_key.to_string(),
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claim.workspace.id.to_string(),
+                workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             },
             base: claim.workspace.resolved_commit.clone().unwrap(),
@@ -164,9 +175,18 @@ pub(super) async fn startup_ready_proof(
             env: Default::default(),
         },
     };
-    store.agents.update_one(doc! {"_id": claim.agent.id.as_str()},
-        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}})
-        .await.unwrap();
+    let provenance = super::super::startup_open::startup_open_provenance(claim).unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": claim.agent.id.as_str()},
+            doc! {"$set": {
+                "startup_open_payload": record_bson(&payload).unwrap(),
+                "startup_open_provenance": record_bson(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     layer2_core::sandbox::store::AgentStartupReady {
         agent_id: claim.agent.id.clone(),
         effect_key: effect_key.to_string(),

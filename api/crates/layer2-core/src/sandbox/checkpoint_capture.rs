@@ -2,9 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::operation_keys::DeterministicKeyTree;
+
 use super::{
-    RuntimeBinding, Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef,
-    SandboxLifecycleAuthority, SandboxModelError, SandboxStatus, SandboxWorkLease,
+    RuntimeBinding, Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError,
+    SandboxStatus, SandboxWorkLease,
 };
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
@@ -19,7 +21,9 @@ pub enum SandboxCheckpointCapturePhase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxCheckpointCapture {
-    pub authority: SandboxLifecycleAuthority,
+    /// Stable writer-release identity across renewal, retry and takeover.
+    pub capture_id: String,
+    pub started_at: String,
     pub runtime: RuntimeBinding,
     pub checkpoint_epoch: u64,
     pub phase: SandboxCheckpointCapturePhase,
@@ -117,7 +121,7 @@ impl Sandbox {
         self.status == SandboxStatus::Active && self.lifecycle.checkpoint_capture.is_none()
     }
 
-    /// Generic writes may only preserve debt or transfer an existing teardown hold.
+    /// Generic writes preserve the independently acquired checkpoint authority.
     pub fn validate_checkpoint_capture_successor(
         &self,
         next: &Sandbox,
@@ -125,82 +129,19 @@ impl Sandbox {
         if self.lifecycle.background_checkpoint != next.lifecycle.background_checkpoint
             || self.lifecycle.checkpoint_epoch_high_water
                 != next.lifecycle.checkpoint_epoch_high_water
+            || self.lifecycle.checkpoint_capture != next.lifecycle.checkpoint_capture
+            || self.lifecycle.checkpoint_capture_completed_at
+                != next.lifecycle.checkpoint_capture_completed_at
         {
             return Err(invalid_capture());
         }
-        if self.lifecycle.checkpoint_capture == next.lifecycle.checkpoint_capture
-            && self.lifecycle.checkpoint_capture_completed_at
-                == next.lifecycle.checkpoint_capture_completed_at
-        {
-            return Ok(());
-        }
-        let mut expected = self.clone();
-        if next.status == SandboxStatus::Retiring
-            && expected.begin_retirement(next.updated_at.clone()).is_ok()
-            && expected == *next
-        {
-            return Ok(());
-        }
-        Err(invalid_capture())
-    }
-
-    pub(super) fn preserve_lifecycle_checkpoint_debt(
-        &mut self,
-        at: String,
-    ) -> Result<(), SandboxModelError> {
-        use super::{
-            SandboxImageRotationPhase as Rotation, SandboxLifecycleOperation as Operation,
-            SandboxPausePhase as Pause,
-        };
-        // A retained-home lifecycle never acquired a checkpoint writer hold.
-        // Keep existing historical debt, but do not invent debt when retirement
-        // preempts a native pause whose provider acknowledgement was lost.
-        if self.lifecycle.checkpoint_capture.is_some() || self.retained_home_recovery().is_some() {
-            return Ok(());
-        }
-        let operation = match self.lifecycle.operation.as_ref() {
-            Some(
-                operation @ Operation::Pause {
-                    phase:
-                        Pause::CaptureAndPublishCheckpoint
-                        | Pause::PauseAgents
-                        | Pause::TeardownRuntime
-                        | Pause::ResumeWriters,
-                    ..
-                },
-            )
-            | Some(
-                operation @ Operation::ImageRotation {
-                    phase:
-                        Rotation::CaptureAndPublishCheckpoint
-                        | Rotation::PauseAgents
-                        | Rotation::TeardownRuntime,
-                    ..
-                },
-            ) => operation,
-            _ => return Ok(()),
-        };
-        let Some(runtime) = self.runtime.clone() else {
-            return Ok(());
-        };
-        let epoch = operation
-            .checkpoint_epoch()
-            .map(Ok)
-            .unwrap_or_else(|| self.next_checkpoint_epoch())?;
-        self.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-            authority: operation.authority().clone(),
-            runtime,
-            checkpoint_epoch: epoch,
-            phase: SandboxCheckpointCapturePhase::ResumeWriters,
-            work: CheckpointCaptureWork::new(at),
-        });
         Ok(())
     }
+
     pub fn begin_checkpoint_capture(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         if !self.checkpoint_capture_cooldown_elapsed(&at)
             || self.status != SandboxStatus::Active
-            || self.lifecycle.operation.is_some()
             || self.lifecycle.checkpoint_capture.is_some()
             || self.lifecycle.background_checkpoint.is_some()
             || self.work.lease.is_some()
@@ -216,11 +157,15 @@ impl Sandbox {
         }
         let checkpoint_epoch = self.next_checkpoint_epoch()?;
         let mut next = self.clone();
-        let authority = next
-            .lifecycle
-            .allocate_authority(&next.id, at.clone(), true)?;
+        let admission_fence = self.revision.checked_add(1).ok_or_else(invalid_capture)?;
+        let capture_id =
+            DeterministicKeyTree::new(self.id.as_str(), "checkpoint_capture", admission_fence)
+                .supervisor_operation_key("release_writers")
+                .as_str()
+                .to_owned();
         next.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-            authority,
+            capture_id,
+            started_at: at.clone(),
             runtime,
             checkpoint_epoch,
             phase: SandboxCheckpointCapturePhase::Capture,
@@ -271,7 +216,7 @@ impl Sandbox {
         at: String,
         lease_expires_at: String,
     ) -> Result<(), SandboxModelError> {
-        let capture = self.require_checkpoint_capture_claim(holder, fence)?;
+        let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
         let lease = capture.work.lease.as_ref().ok_or_else(invalid_capture)?;
         if self.status != SandboxStatus::Active
             || capture.phase != SandboxCheckpointCapturePhase::Capture
@@ -303,7 +248,7 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<SandboxCheckpointPublication, SandboxModelError> {
-        let capture = self.require_checkpoint_capture_claim(holder, fence)?;
+        let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
         if self.status != SandboxStatus::Active
             || capture.phase != SandboxCheckpointCapturePhase::Capture
             || checkpoint.epoch != capture.checkpoint_epoch
@@ -327,7 +272,7 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.require_checkpoint_capture_claim(holder, fence)?;
+        self.require_checkpoint_capture_claim(holder, fence, &at)?;
         let mut next = self.clone();
         next.resume_checkpoint_capture(holder, fence, at.clone())?;
         self.publish_capture_change(next, at)
@@ -339,11 +284,11 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        let capture = self.require_checkpoint_capture_claim(holder, fence)?;
+        let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
         let completed = crate::seconds_from_rfc3339(&at).ok_or_else(invalid_capture)?;
         if capture.phase != SandboxCheckpointCapturePhase::ResumeWriters
             || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|latest| completed < latest)
-            || crate::seconds_from_rfc3339(&capture.authority.requested_at)
+            || crate::seconds_from_rfc3339(&capture.started_at)
                 .is_none_or(|requested| completed < requested)
             || self
                 .lifecycle
@@ -367,7 +312,7 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.require_checkpoint_capture_claim(holder, fence)?;
+        self.require_checkpoint_capture_claim(holder, fence, &at)?;
         if crate::seconds_from_rfc3339(&ready_at).is_none() {
             return Err(invalid_capture());
         }
@@ -385,21 +330,14 @@ impl Sandbox {
         let Some(capture) = self.lifecycle.checkpoint_capture.as_ref() else {
             return Ok(());
         };
-        let authority = &capture.authority;
-        let operation_id = format!(
-            "sandbox-lifecycle-v1:{}:{}",
-            self.id.as_str(),
-            authority.generation
-        );
-        let token = authority.expected_writer_resume_token();
-        if authority.operation_id != operation_id
-            || authority.generation == 0
-            || authority.generation >= self.lifecycle.next_authority
-            || authority.writer_resume_token.as_deref() != Some(token.as_str())
-            || crate::seconds_from_rfc3339(&authority.requested_at).is_none()
+        if capture.capture_id.len() != 64
+            || !capture
+                .capture_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || crate::seconds_from_rfc3339(&capture.started_at).is_none()
             || capture.checkpoint_epoch == 0
             || self.runtime.as_ref() != Some(&capture.runtime)
-            || self.lifecycle.operation.is_some()
             || !matches!(
                 self.status,
                 SandboxStatus::Active | SandboxStatus::Retiring | SandboxStatus::Failed
@@ -422,13 +360,22 @@ impl Sandbox {
         &self,
         holder: &str,
         fence: u64,
+        at: &str,
     ) -> Result<&SandboxCheckpointCapture, SandboxModelError> {
         self.validate()?;
-        self.lifecycle
+        let now = crate::seconds_from_rfc3339(at).ok_or_else(invalid_capture)?;
+        let capture = self
+            .lifecycle
             .checkpoint_capture
             .as_ref()
-            .filter(|capture| capture.work.owns(holder, fence))
-            .ok_or_else(invalid_capture)
+            .ok_or_else(invalid_capture)?;
+        let lease = capture.work.lease.as_ref().ok_or_else(invalid_capture)?;
+        if !capture.work.owns(holder, fence)
+            || crate::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| now >= expires)
+        {
+            return Err(invalid_capture());
+        }
+        Ok(capture)
     }
 
     fn resume_checkpoint_capture(

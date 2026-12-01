@@ -4,10 +4,8 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver};
 
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryOutcome, AgentWorkerStore, WorkspaceStore, MAX_PAGE_SIZE,
-};
-use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceStore, MAX_PAGE_SIZE};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 
 fn retained_runtime_image() -> String {
@@ -169,7 +167,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .any(|receipt| receipt.step == AgentWorkStep::OpenConversation));
+            .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
     } else {
         harness
             .store
@@ -215,13 +213,12 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         .await
         .unwrap();
         adapter.teardown(&handle).await.unwrap();
-        Box::pin(worker.run_one(&active.id, recovery_at))
+        assert!(!Box::pin(worker.run_one(&active.id, recovery_at))
             .await
-            .unwrap();
+            .unwrap());
         let waiting = harness.stored(&active.id).await;
-        assert_eq!(waiting.status, SandboxStatus::Reviving);
+        assert_eq!(waiting, reopened);
         assert!(waiting.failure.is_none());
-        assert_eq!(waiting.runtime, reopened.runtime);
         reconciler.initialize(SystemTime::now()).await.unwrap();
         drive_to_reopened(&harness, &worker, &active.id, settle_at).await;
     }
@@ -241,7 +238,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     );
     if pending_skill {
         let reopened = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(reopened.work.step, AgentWorkStep::InstallSkill);
+        assert!(reopened.work.pending_skill().is_some());
         assert_eq!(
             reopened.work.live_skills[0].status,
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
@@ -261,26 +258,23 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         assert!(discovery.next.is_none());
         assert_eq!(candidate.id.agent_id, agent.id);
         assert!(candidate.id.recovery_eligible);
+        let durable = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(candidate.id.revision, durable.revision);
         assert_eq!(
-            harness
-                .store
-                .schedule_agent_connection_recovery_in(
-                    &scope,
-                    candidate,
-                    candidate.id.restart_request(rfc3339_at(settle_at)),
-                )
-                .await
-                .unwrap(),
-            AgentConnectionRecoveryOutcome::Scheduled
+            candidate.id.conversation_id,
+            durable.conversation.conversation_id.clone().unwrap()
+        );
+        assert_eq!(
+            Some(candidate.id.runtime_generation),
+            durable.conversation.runtime_generation
         );
     }
     assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
         .await
         .unwrap());
     let reconnected = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(
-        reconnected.work.step,
-        AgentWorkStep::None,
+    assert!(
+        reconnected.work.is_settled(),
         "{:?}",
         harness.store.agent_log(&agent.id, 0, 100).await.unwrap()
     );
@@ -300,7 +294,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .filter(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            .filter(|receipt| receipt.effect == AgentEffect::OpenConversation)
             .count(),
         1
     );
@@ -309,7 +303,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
             .unwrap()
             .completed_at,
         rfc3339_at(if interrupt_revival {
@@ -354,15 +348,19 @@ async fn drive_to_reopened(
 ) {
     for _ in 0..8 {
         let current = harness.stored(id).await;
-        if matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::QueuedMessageDelivery,
-                ..
-            })
-        ) {
+        if current.status == SandboxStatus::Active {
+            let lease = current
+                .operation_lease()
+                .expect("published Revive retains its operation identity");
+            assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+            assert!(current.in_flight_operation().is_none());
             return;
         }
+        let lease = current
+            .in_flight_operation()
+            .expect("Revive must have numbered custody");
+        assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
         assert!(
             Box::pin(worker.run_one(id, now)).await.unwrap(),
             "{current:?}"

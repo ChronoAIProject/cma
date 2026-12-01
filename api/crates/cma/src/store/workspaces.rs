@@ -135,7 +135,7 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
         "origin_operation_id": operation_origin(&workspace.origin),
         "status": record_bson(&workspace.status).map_err(SandboxStoreError::Corrupt)?,
         "removed_at": reservation_release(workspace),
-        "work_pending": workspace.work.step.is_pending(),
+        "work_pending": workspace.has_pending_operation(),
         "work_ready_at": &workspace.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
         "next_worktree_number": signed(
@@ -180,7 +180,7 @@ pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxSt
             != &operation_origin(&workspace.origin)
         || document.get("status") != Some(&status)
         || document.get("removed_at") != Some(&reservation_release(&workspace))
-        || document.get_bool("work_pending").ok() != Some(workspace.work.step.is_pending())
+        || document.get_bool("work_pending").ok() != Some(workspace.has_pending_operation())
         || !string_field_matches(document, "work_ready_at", &workspace.work.ready_at)
         || document.get("work_lease_expires_at")
             != Some(&nullable(

@@ -24,12 +24,10 @@ import {
 
 export const sandboxStatus = enumeration(
   'provisioning',
-  'installing',
   'active',
   'pausing',
   'paused',
   'reviving',
-  'credential_rotating',
   'rotating',
   'failed',
   'retiring',
@@ -46,9 +44,12 @@ export const agentStatus = enumeration(
   'working',
   'waiting_approval',
   'paused',
+  'stopping',
   'stopped',
-  'deleted',
+  'restarting',
+  'deleting',
   'failed',
+  'deleted',
 );
 export type AgentStatus = Output<typeof agentStatus>;
 export const failure = object({ class: text, detail: text, remediation: optional(text) });

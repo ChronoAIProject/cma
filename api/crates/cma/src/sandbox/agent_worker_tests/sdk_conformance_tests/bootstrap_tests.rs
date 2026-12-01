@@ -78,7 +78,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         workspace.status = WorkspaceStatus::Preparing;
         workspace.resolved_commit = None;
         workspace.ready_at = None;
-        workspace.work = WorkspaceWorkState::pending(rfc3339_at(original.now));
+        workspace.work = WorkspaceWorkState::new(rfc3339_at(original.now));
         store.create_workspace(workspace.clone()).await.unwrap();
         let registry = Arc::new(LiveAgentRegistry::default());
         let operations = AgentOperationService::new(store.clone(), registry.clone());

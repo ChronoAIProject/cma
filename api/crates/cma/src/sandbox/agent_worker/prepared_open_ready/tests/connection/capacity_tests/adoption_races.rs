@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::adoption_probe::{self, Boundary};
-use layer2_core::sandbox::store::{AgentLogPublicationIdentity, WorktreeStore};
+use layer2_core::sandbox::store::{AgentLogPublicationIdentity, SandboxStore, WorktreeStore};
 use std::time::Duration;
 
 const WITNESS: &str = "pending_worker_log_adoption_v1";
@@ -327,81 +327,97 @@ async fn owner_cleanup_supersedes_staged_adoption() {
 }
 
 async fn publish_confirmed_stop(store: &MongoSandboxStore, cleanup: &Agent) -> Agent {
-    use layer2_core::sandbox::AgentStopReason;
-    for (position, next_position) in [
-        ("fence_interaction", "close_process"),
-        ("close_process", "publish_stopped"),
-        ("publish_stopped", "none"),
-    ] {
-        let now = SystemTime::now();
-        let stamp = rfc3339_at(now);
-        let claim = store
-            .claim_agent_work(
-                &cleanup.id,
-                "open-worker",
-                stamp.clone(),
-                rfc3339_at(now + Duration::from_secs(120)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(claim.work.step.operation_name(), position);
-        let lease = claim.work.lease.as_ref().unwrap();
-        let mut next = claim.clone();
-        next.work
-            .advance(
-                &lease.holder,
-                lease.fence,
-                retained_position(next_position),
-                stamp.clone(),
-            )
-            .unwrap();
-        let mut logs = Vec::new();
-        let mut event = None;
-        if position == "close_process" {
-            next.work
-                .receipts
-                .push(layer2_core::sandbox::AgentWorkReceipt {
-                    step: claim.work.step,
-                    operation_id: format!("agent:{}:close:v1", claim.id),
-                    request_sha256: "b".repeat(64),
-                    completed_at: stamp.clone(),
-                });
-        }
-        if position == "publish_stopped" {
-            next.transition(
-                AgentStatus::Stopped,
-                stamp.clone(),
-                Some(AgentStopReason::Owner),
-            )
-            .unwrap();
-            logs.push(AgentLogKind::Stopped {
-                reason: "owner".into(),
-            });
-            next.conversation.last_seq += 1;
-            event = Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: cleanup.id.clone(),
-                from: claim.status,
-                to: AgentStatus::Stopped,
-            });
-        } else {
-            next.revision += 1;
-            next.updated_at.clone_from(&stamp);
-        }
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
+    use layer3_adapter::wire::v4::{
+        MutationProvenance, RuntimeIdentity, StopAgentPayload, StopAgentReceipt,
+    };
+    use layer3_adapter::wire::{FencedReceipt, FencedRequest};
+    use layer3_adapter::AgentSlot;
+
+    let current = store.get_agent(&cleanup.id).await.unwrap().unwrap();
+    let lease = current
+        .operation_lease()
+        .expect("numbered Stop Agent custody");
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let sandbox = store
+        .get_sandbox(&current.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = store
+        .get_workspace(&current.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = store
+        .get_worktree(&current.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let retained_home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let rt_op_id = lease
+        .effect_keys(current.id.as_str())
+        .supervisor_operation_key("stop_agent");
+    let slot = AgentSlot::new(current.id.as_str());
+    let request = FencedRequest::new_v4(
+        lease.op_fence,
+        StopAgentPayload {
+            rt_op_id: rt_op_id.to_string(),
+            slot: slot.clone(),
+        },
+        MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: sandbox.id.to_string(),
+                generation: binding.provision_generation.unwrap(),
+                home_identity: retained_home.identity().unwrap(),
+                boot_id: binding.boot_id.clone().unwrap(),
+            },
+            workspace_id: Some(workspace.id.to_string()),
+        },
+    );
+    let ack = DurableAgentControlReceipt::stop(
+        &request,
+        FencedReceipt::new(
+            lease.op_fence,
+            StopAgentReceipt {
+                rt_op_id: rt_op_id.to_string(),
+                slot,
+                live_processes: 0,
+            },
+        ),
+    )
+    .unwrap();
+    let parents = AgentWorkPublicationParents {
+        sandbox_revision: sandbox.revision,
+        workspace_revision: workspace.revision,
+        worktree_revision: worktree.revision,
+        lineage: AgentWorkPublicationLineage::Authorized,
+    };
+    assert_eq!(
         store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: claim.revision,
-                holder: lease.holder.clone(),
-                fence: lease.fence,
-                appended_at: stamp,
-                worktree: None,
-                sandbox_event: event,
-                agent: next,
-                agent_logs: logs,
-            })
+            .settle_scoped_owner_stop(
+                &current,
+                lease,
+                &ack,
+                &parents,
+                rfc3339_at(SystemTime::now()),
+            )
             .await
-            .unwrap();
-    }
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
     store.get_agent(&cleanup.id).await.unwrap().unwrap()
 }
 

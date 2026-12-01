@@ -15,7 +15,7 @@ use std::time::Duration;
 
 fn parent() -> Sandbox {
     let mut sandbox = active_sandbox("sbx_background_checkpoint");
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let mut home = SandboxHome::reserve(
         &sandbox.id,
         HomeVolumePolicy {
@@ -46,9 +46,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
         appended_at: NOW.into(),
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: vec![],
     }
 }
 

@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxStatus, SandboxWorkState,
 };
 use mongodb::bson::doc;
 use mongodb::Client;
@@ -86,7 +86,7 @@ pub(crate) fn sandbox(id: &str, launch_id: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::Required,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

@@ -115,7 +115,7 @@ pub(super) async fn verify(client: &Client, database: &str) {
 
     // Advance the real child and verify replay metadata survives normal writes.
     recovered.status = SandboxStatus::Active;
-    recovered.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    recovered.work = SandboxWorkState::settled(NOW.into());
     recovered.credential.sign_in = SandboxSignInState::Complete;
     recovered.revision += 1;
     reopened.save_sandbox(1, recovered.clone()).await.unwrap();
@@ -161,7 +161,7 @@ async fn verify_agent(
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

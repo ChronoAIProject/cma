@@ -242,11 +242,11 @@ pub(in crate::sandbox::reconciliation::sweep) fn active(
 ) -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{
         RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
-        SandboxWorkStep,
     };
     let mut value = fixtures::sandbox(index);
     let at = value.created_at.clone();
     value.status = SandboxStatus::Active;
+    value.hydrate_operation_lease(None);
     value.profile.always_on = always_on.then_some(true);
     value.runtime = Some(RuntimeBinding {
         boot_id: None,
@@ -266,7 +266,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn active(
         expires_at: "2026-10-05T00:00:00Z".into(),
         grant_fingerprint: "a".repeat(64),
     });
-    value.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, at);
+    value.work = SandboxWorkState::settled(at);
     value
 }
 

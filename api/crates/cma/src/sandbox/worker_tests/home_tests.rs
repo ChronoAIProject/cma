@@ -327,7 +327,12 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
     }
     let binding = stored.runtime.as_ref().unwrap();
     assert!(binding.boot_id.is_some());
-    assert_eq!(stored.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
+    assert_eq!(
+        stored.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::ProvisionSandbox
+    );
+    assert!(!stored.credential.delivered);
     assert!(harness.actions.snapshot().is_empty());
     let handle = RuntimeHandle::new(&binding.runtime_id);
     let adopter = adapter(&harness, homes.clone());
@@ -353,7 +358,12 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
     worker.run_one(&created.id, now).await.unwrap();
     let waiting = harness.stored(&created.id).await;
     assert_eq!(waiting.runtime, stored.runtime);
-    assert_eq!(waiting.work.step, SandboxWorkStep::RunInstall);
+    assert_eq!(waiting.status, SandboxStatus::Provisioning);
+    assert_eq!(
+        waiting.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::ProvisionSandbox
+    );
+    assert!(!waiting.credential.delivered);
     assert!(harness.actions.snapshot().is_empty());
     assert!(
         !harness

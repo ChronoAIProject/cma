@@ -250,7 +250,8 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         .await
         .unwrap();
     let kind = CompensationDebtKind::CredentialRevoke;
-    let key = cma_service_migrations::lifecycle_v2::debt_key(parent.id.as_str(), kind.as_str(), 1);
+    let key =
+        cma_service_migrations::atomic_lifecycle::debt_key(parent.id.as_str(), kind.as_str(), 1);
     let migrated = doc! {
         "_id": &key, "debt_key": &key, "sandbox_id": parent.id.as_str(),
         "owner_id": parent.owner.as_str(), "kind": kind.as_str(), "op_fence": 1_i64,
@@ -612,7 +613,6 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
         use crate::store::sandbox_operator_mongo_integration_tests::sandbox;
         use layer2_core::sandbox::store::SandboxStore;
-        use layer2_core::sandbox::SandboxWorkStep;
 
         let mut sandbox = sandbox(
             sandbox_id,
@@ -634,9 +634,7 @@ impl MongoSandboxStore {
             .image
             .uri
             .clone();
-        sandbox
-            .work
-            .schedule(SandboxWorkStep::None, sandbox.updated_at.clone());
+        sandbox.work.settle(sandbox.updated_at.clone());
         let member = ReviewedRetirementMember {
             batch_sha256: "a".repeat(64),
             member_sha256: "b".repeat(64),

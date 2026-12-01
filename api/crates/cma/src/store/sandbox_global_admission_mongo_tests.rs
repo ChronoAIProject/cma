@@ -89,7 +89,7 @@ async fn global_capacity_counts_legacy_and_paused_rows_until_retirement() {
     let mut prior = owned(0).sandbox;
     prior.origin = SandboxOrigin::Manual;
     prior.status = SandboxStatus::Paused;
-    prior.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    prior.work = SandboxWorkState::settled(NOW.into());
     prior.lifecycle.checkpoints.latest = Some(
         layer2_core::sandbox::SandboxCheckpointRef::seal(
             &layer3_adapter::CheckpointReceipt {
@@ -125,7 +125,7 @@ async fn global_capacity_counts_legacy_and_paused_rows_until_retirement() {
     prior.status = SandboxStatus::Retired;
     prior.retired_at = Some(LATER.into());
     prior.purge_after = Some(LATER.into());
-    prior.work = SandboxWorkState::new(SandboxWorkStep::Purge, LATER.into());
+    prior.work = SandboxWorkState::settled(LATER.into());
     prior.updated_at = LATER.into();
     prior.revision += 1;
     store.save_sandbox(1, prior).await.unwrap();

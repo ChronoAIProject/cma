@@ -1,20 +1,21 @@
 //! Real transaction roots must retain known-aborted WorkAuthority driver errors.
-use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_transient, CommitOutcome, MongoSandboxStore,
+};
 use crate::store::sandbox_mongo_integration_tests::{
     sandbox_lifecycle_tests::{
-        checkpoint_for_agents_at, checkpoint_mutation_at, claimed_pause_fixture_at,
+        active_pause_fixture, assert_parked_cohort, ready_offline_publication, stage_pause_in_scope,
     },
     work_lease_deadline,
 };
+use crate::store::sandbox_transactions::ApplyError;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, ClaimedWork, SandboxEventStore, SandboxLifecycleAgentMutation,
-    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
-    SandboxMutationGuard, SandboxStore, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
+    AgentLogStore, AgentStore, ClaimedWork, SandboxEventStore, SandboxLifecycleExecutionStore,
+    SandboxLifecycleMutation, SandboxStore, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
 };
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};
 use mongodb::{
     bson::{doc, Document},
     Client,
@@ -37,11 +38,11 @@ const MINUTE: &str = "2026-09-05T00:01:00Z";
 async fn publish(
     f: &Fixture,
     claimed: &Sandbox,
-    mutation: SandboxLifecycleMutation,
+    parent: &Sandbox,
     scoped: bool,
     failures: i32,
     unknown_commit: bool,
-) -> Result<(), SandboxStoreError> {
+) -> Result<(Sandbox, ActiveOpLease), SandboxStoreError> {
     WorkAuthority::new(
         ClaimedWork::Sandbox(Box::new(claimed.clone())),
         Instant::now(),
@@ -58,7 +59,7 @@ async fn publish(
                 unknown_commit,
             )
             .await;
-            let work = f.store.commit_sandbox_lifecycle(mutation);
+            let work = publish_pause_with_authority(f, parent);
             if scoped {
                 crate::store::work_publication::scope(&f.store, work).await
             } else {
@@ -72,6 +73,54 @@ async fn publish(
         },
     )
     .await
+}
+
+async fn publish_pause_with_authority(
+    f: &Fixture,
+    parent: &Sandbox,
+) -> Result<(Sandbox, ActiveOpLease), SandboxStoreError> {
+    use crate::store::work_publication::FenceError;
+
+    for _ in 0..5 {
+        let mut session = f.store.client.start_session().await.unwrap();
+        let mut scope = TransactionScope::start(&mut session).await.unwrap();
+        if let Err(error) = scope.fence_ordinary_work(&f.store).await {
+            session.abort_transaction().await.unwrap();
+            match error {
+                FenceError::Driver(error) if is_transient(&error) => continue,
+                other => return Err(other.into_domain()),
+            }
+        }
+        return commit_staged_pause(f, scope, parent).await;
+    }
+    Err(SandboxStoreError::Conflict)
+}
+
+async fn commit_staged_pause(
+    f: &Fixture,
+    scope: TransactionScope<'_>,
+    parent: &Sandbox,
+) -> Result<(Sandbox, ActiveOpLease), SandboxStoreError> {
+    let (session, next, lease) =
+        stage_pause_in_scope(&f.store, scope, parent, "work-fence-pause", &now())
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
+            })?;
+    match commit_transaction(session).await {
+        CommitOutcome::Committed => Ok((next, lease)),
+        CommitOutcome::Unknown(error) => {
+            if f.independent.get_sandbox(&next.id).await? == Some(next.clone()) {
+                Ok((next, lease))
+            } else {
+                Err(SandboxStoreError::Unavailable(error.to_string()))
+            }
+        }
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+            Err(SandboxStoreError::Unavailable(error.to_string()))
+        }
+    }
 }
 
 fn assert_fresh_transactions(commands: &[Document], count: usize) {
@@ -104,147 +153,112 @@ async fn known_abort_at_work_authority_fence_retries_fresh_and_publishes_childre
     scoped: bool,
 ) {
     let f = Fixture::new().await;
-    let (claimed, agents, mutation) = f.phase().await;
-    let result = publish(&f, &claimed, mutation.clone(), scoped, 1, false).await;
+    let claimed = f.claimed_authority().await;
+    let (parent, agents) = active_pause_fixture(&f.independent, "work_fence").await;
+    let result = publish(&f, &claimed, &parent, scoped, 1, false).await;
     f.clear().await;
     let starts = f.starts();
-    let observed = f.observations(&claimed, &agents).await;
-    f.drop_database().await;
-    result.expect("known-aborted WorkAuthority fence must retry the lifecycle transaction");
+    let (next, lease) =
+        result.expect("known-aborted WorkAuthority fence must retry the lifecycle transaction");
     assert_fresh_transactions(&starts, 2);
-    assert_eq!(observed.0, Some(mutation.sandbox));
+    assert_eq!(next.in_flight_operation(), Some(&lease));
     assert_eq!(
-        observed.1,
-        mutation
-            .agents
-            .into_iter()
-            .map(|change| change.agent)
-            .collect::<Vec<_>>()
+        f.independent.get_sandbox(&parent.id).await.unwrap(),
+        Some(next)
     );
-    assert_eq!(observed.2, vec![1, 1]);
-    assert_eq!(observed.3, 5);
+    assert_parked_cohort(&f.independent, &agents, &lease).await;
+    assert_eq!(f.observations(&parent, &agents).await.3, 1);
+    f.drop_database().await;
 }
 
 async fn repeated_work_authority_abort_is_bounded_and_leaves_no_partial_publication_case(
     scoped: bool,
 ) {
     let f = Fixture::new().await;
-    let (claimed, agents, mutation) = f.phase().await;
-    let before = f.observations(&claimed, &agents).await;
+    let claimed = f.claimed_authority().await;
+    let (parent, agents) = active_pause_fixture(&f.independent, "repeated_abort").await;
+    let before = f.observations(&parent, &agents).await;
     let start = Instant::now();
-    let result = publish(&f, &claimed, mutation, scoped, 5, false).await;
-    let elapsed = start.elapsed();
+    let result = publish(&f, &claimed, &parent, scoped, 5, false).await;
     f.clear().await;
     let starts = f.starts();
-    let after = f.observations(&claimed, &agents).await;
+    let after = f.observations(&parent, &agents).await;
     f.drop_database().await;
     assert_eq!(result, Err(SandboxStoreError::Conflict));
     assert_fresh_transactions(&starts, 5);
-    assert!(elapsed < Duration::from_secs(10));
-    // Renewal may update the lease expiry, but no phase or child publication advances.
-    assert_eq!(
-        after.0.as_ref().unwrap().revision,
-        before.0.as_ref().unwrap().revision
-    );
-    assert_eq!(
-        after.0.as_ref().unwrap().lifecycle,
-        before.0.as_ref().unwrap().lifecycle
-    );
-    assert_eq!((after.1, after.2, after.3), (before.1, before.2, before.3));
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(after, before);
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn work_authority_unknown_commit_reconciles_exact_phase_without_replaying_it() {
     let f = Fixture::new().await;
-    let (claimed, agents, mutation) = f.phase().await;
-    let result = publish(&f, &claimed, mutation.clone(), true, 5, true).await;
+    let claimed = f.claimed_authority().await;
+    let (parent, agents) = active_pause_fixture(&f.independent, "unknown_commit").await;
+    let result = publish(&f, &claimed, &parent, true, 5, true).await;
     f.clear().await;
     let starts = f.starts();
-    let observed = f.observations(&claimed, &agents).await;
-    f.drop_database().await;
-    result.expect("unknown commit must use the existing exact receipt reconciliation");
-    // Receipt reads may open later snapshot transactions; only one writes the claim.
+    let (next, lease) = result.expect("unknown commit must retain the existing operation receipt");
+    assert_fresh_transactions(&starts, 1);
     assert_eq!(
-        starts
-            .iter()
-            .filter(|command| command.get_str("update").ok() == Some("sandboxes"))
-            .count(),
-        1
+        f.independent.get_sandbox(&parent.id).await.unwrap(),
+        Some(next)
     );
-    assert_eq!(observed.0, Some(mutation.sandbox));
-    assert_eq!(observed.2, vec![1, 1]);
-    assert_eq!(observed.3, 5);
+    assert_parked_cohort(&f.independent, &agents, &lease).await;
+    assert_eq!(f.observations(&parent, &agents).await.3, 1);
+    f.drop_database().await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn superseded_work_authority_is_refused_without_retrying_or_publishing_children() {
     let f = Fixture::new().await;
-    let (claimed, agents, mutation) = f.phase().await;
-    let before = f.observations(&claimed, &agents).await;
+    let claimed = f.claimed_authority().await;
+    let (parent, agents) = active_pause_fixture(&f.independent, "superseded").await;
+    let before = f.observations(&parent, &agents).await;
     let result = WorkAuthority::new(
         ClaimedWork::Sandbox(Box::new(claimed.clone())),
         Instant::now(),
     )
     .run(
         async {
-            f.independent
-                .sandboxes
-                .update_one(
-                    doc! {"_id":claimed.id.as_str()},
-                    doc! {
-                        "$set":{"record.work.lease.expires_at":MINUTE,"work_lease_expires_at":MINUTE},
-                    },
-                )
-                .await
-                .unwrap();
-            // A competing worker has its own task-local authority. Reusing this
-            // task would correctly constrain its claim to the old worker fence.
+            f.independent.sandboxes.update_one(
+                doc! {"_id":claimed.id.as_str()},
+                doc! {"$set":{"record.work.lease.expires_at":MINUTE,"work_lease_expires_at":MINUTE}},
+            ).await.unwrap();
             let successor = f.independent.clone();
             let id = claimed.id.clone();
             tokio::spawn(async move {
-                successor
-                    .claim_sandbox_work(&id, "successor", now(), work_lease_deadline())
-                    .await
-            })
-            .await
-            .expect("successor worker must join")
-            .expect("successor claim must not inherit the old authority")
-            .expect("expired claim must be taken over by another worker");
-            f.store.commit_sandbox_lifecycle(mutation).await
+                successor.claim_sandbox_work(&id, "successor", now(), work_lease_deadline()).await
+            }).await.expect("successor worker must join")
+                .expect("successor claim must not inherit the old authority")
+                .expect("expired claim must be taken over by another worker");
+            f.reset_trace();
+            publish_pause_with_authority(&f, &parent).await
         },
         || async {
-            f.independent
-                .renew_sandbox_authority(&claimed, &now(), &work_lease_deadline())
-                .await
+            f.independent.renew_sandbox_authority(&claimed, &now(), &work_lease_deadline()).await
         },
-    )
-    .await;
-    let observed = f.observations(&claimed, &agents).await;
-    f.drop_database().await;
+    ).await;
     assert_eq!(result, Err(SandboxStoreError::Conflict));
-    assert_eq!(
-        observed
-            .0
-            .as_ref()
-            .unwrap()
-            .work
-            .lease
-            .as_ref()
-            .unwrap()
-            .holder,
-        "successor"
-    );
-    assert_eq!(
-        (observed.1, observed.2, observed.3),
-        (before.1, before.2, before.3)
-    );
+    assert_fresh_transactions(&f.starts(), 1);
+    let successor = f
+        .independent
+        .get_sandbox(&claimed.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor.work.lease.as_ref().unwrap().holder, "successor");
+    assert_eq!(f.observations(&parent, &agents).await, before);
+    f.drop_database().await;
 }
 
 async fn checkpoint_publication_retries_only_aborted_authority_fence_case(scoped: bool) {
     let f = Fixture::new().await;
-    let (claimed, agents, mutation) = f.claimed_checkpoint("checkpoint_fence").await;
+    let claimed = f.claimed_authority().await;
+    let (parent, agents) = active_pause_fixture(&f.independent, "checkpoint_fence").await;
+    let (_, mutation) = ready_offline_publication(&f.independent, &parent, &agents, &now()).await;
     let result = WorkAuthority::new(
         ClaimedWork::Sandbox(Box::new(claimed.clone())),
         Instant::now(),
@@ -268,11 +282,11 @@ async fn checkpoint_publication_retries_only_aborted_authority_fence_case(scoped
     .await;
     f.clear().await;
     let starts = f.starts();
-    let observed = f.observations(&claimed, &agents).await;
+    let observed = f.observations(&parent, &agents).await;
     let checkpoints = f
         .independent
         .checkpoints
-        .count_documents(doc! {"sandbox_id":claimed.id.as_str()})
+        .count_documents(doc! {"sandbox_id":parent.id.as_str()})
         .await
         .unwrap();
     f.drop_database().await;
@@ -280,8 +294,14 @@ async fn checkpoint_publication_retries_only_aborted_authority_fence_case(scoped
     assert_fresh_transactions(&starts, 2);
     assert_eq!(observed.0, Some(mutation.sandbox));
     assert_eq!(observed.1, agents);
-    assert_eq!(observed.2, vec![0, 0]);
-    assert_eq!(observed.3, 2);
+    assert_eq!(
+        observed.2,
+        agents
+            .iter()
+            .map(|agent| agent.conversation.last_seq as usize)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(observed.3, 1);
     assert_eq!(checkpoints, 1);
 }
 

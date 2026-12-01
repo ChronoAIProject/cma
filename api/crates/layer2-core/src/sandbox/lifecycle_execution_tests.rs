@@ -1,332 +1,363 @@
-use super::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox, NOW};
+use super::lifecycle_tests::lease;
+use super::runtime_update_test_support::native;
 use super::store::{
     validate_lifecycle_mutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
     SandboxMutationGuard,
 };
 use super::*;
-use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
-const HOLDER: &str = "lifecycle-worker";
-const LEASE_END: &str = "2026-09-05T01:00:00Z";
-const LATER: &str = "2026-09-05T00:31:00Z";
+const LATER: &str = "2026-09-05T00:30:02Z";
+const RETRY_AT: &str = "2026-09-05T00:30:03Z";
 
 #[test]
 fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority() {
     let mut value = sandbox();
-    let mut home = SandboxHome::reserve(
-        &value.id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "storage".into(),
-            capacity_gib: 64,
-            template_name: "empty".into(),
-            template_generation: "seed-v1".into(),
-        },
-    )
-    .unwrap();
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "sandbox-home".into(),
-        storage_generation: "storage-generation".into(),
-    })
-    .unwrap();
-    value.lifecycle.home = Some(Box::new(home));
-    value.lifecycle.runtime_generation_high_water = 1;
-    value.runtime.as_mut().unwrap().provision_generation = Some(1);
-    value.validate().unwrap();
-
-    value.begin_pause(NOW.into(), None).unwrap();
-    assert!(value.retained_home_recovery().is_some());
-    claim(&mut value);
-    value
-        .complete_lifecycle_persistent_pause(HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_phase(&value, SandboxPausePhase::PauseAgents);
+    let notice = "Sandbox paused.";
+    seed_pause(&mut value, Some(notice.into()));
+    let admitted = active_lease(&value, MajorOpKind::PauseSandbox);
+    let original = value.runtime.clone().unwrap();
+    let home = value.retained_home_recovery().cloned().unwrap();
+    assert_eq!(
+        home.source_generation,
+        original.provision_generation.unwrap()
+    );
+    assert!(value.lifecycle.checkpoint_capture.is_none());
     assert!(value.lifecycle.checkpoints.latest.is_none());
 
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_agent_pause(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_runtime_teardown(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(&mut value, |value, fence| {
-        value.publish_lifecycle_paused(HOLDER, fence, LATER.into())
-    });
+    let revision = value.revision;
+    value
+        .complete_lifecycle_runtime_suspension(
+            &admitted.owner_member,
+            admitted.op_fence,
+            LATER.into(),
+        )
+        .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Paused);
     assert!(value.runtime.is_none());
+    assert_eq!(
+        value.lifecycle.suspended_runtime.as_deref(),
+        Some(&original)
+    );
+    assert_eq!(value.retained_home_recovery(), Some(&home));
+    assert_eq!(value.lifecycle.paused_notice.as_deref(), Some(notice));
+    assert!(value.lifecycle.checkpoint_capture.is_none());
     assert!(value.lifecycle.checkpoints.latest.is_none());
-    assert!(value.retained_home_recovery().is_some());
-    value.validate().unwrap();
+    assert_published(&value, revision, &admitted);
 }
 
 #[test]
-fn pause_transitions_publish_one_revision_and_release_each_claim() {
-    let mut value = sandbox();
-    value
-        .begin_pause(NOW.into(), Some("Sandbox paused.".into()))
+fn pause_publication_rejects_displaced_custody_and_settles_once() {
+    let mut value = native();
+    let history = checkpoint(1, NOW);
+    value.lifecycle.checkpoints.latest = Some(history.clone());
+    seed_pause(&mut value, None);
+    let old_claim = active_lease(&value, MajorOpKind::PauseSandbox);
+    let current_claim = old_claim
+        .take_over(
+            "replacement-member".into(),
+            old_claim.lease_until_ms - 5_000,
+        )
         .unwrap();
-    claim(&mut value);
-    assert_eq!(value.next_lifecycle_checkpoint_epoch().unwrap(), 1);
+    value.hydrate_operation_lease(Some(current_claim.clone()));
+    let current = value.clone();
 
-    let captured = checkpoint(1, NOW);
-    let revision = value.revision;
-    value
-        .publish_lifecycle_checkpoint(captured.clone(), HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_phase(&value, SandboxPausePhase::PauseAgents);
-    assert_published(&value, revision);
-    assert_eq!(value.lifecycle.checkpoints.latest, Some(captured));
+    assert!(value
+        .complete_lifecycle_runtime_suspension(
+            &old_claim.owner_member,
+            old_claim.op_fence,
+            LATER.into()
+        )
+        .is_err());
+    assert_eq!(value, current);
+    assert_eq!(
+        current_claim.effect_keys(value.id.as_str()),
+        old_claim.effect_keys(value.id.as_str())
+    );
+    assert_eq!(current_claim.deadline_at_ms, old_claim.deadline_at_ms);
 
-    claim(&mut value);
-    let revision = value.revision;
     value
-        .complete_lifecycle_agent_pause(HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_phase(&value, SandboxPausePhase::TeardownRuntime);
-    assert_published(&value, revision);
-
-    claim(&mut value);
-    let revision = value.revision;
-    value
-        .complete_lifecycle_runtime_teardown(HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_phase(&value, SandboxPausePhase::PublishPaused);
-    assert!(value.runtime.is_none());
-    assert_published(&value, revision);
-
-    claim(&mut value);
-    let revision = value.revision;
-    value
-        .publish_lifecycle_paused(HOLDER, fence(&value), LATER.into())
+        .complete_lifecycle_runtime_suspension(
+            &current_claim.owner_member,
+            current_claim.op_fence,
+            LATER.into(),
+        )
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Paused);
-    assert!(value.lifecycle.operation.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::None);
-    assert_published(&value, revision);
+    assert_eq!(value.runtime, None);
+    assert_eq!(
+        value.lifecycle.suspended_runtime.as_deref(),
+        current.runtime.as_ref()
+    );
+    assert_eq!(value.lifecycle.checkpoints.latest, Some(history));
+    assert_published(&value, current.revision, &current_claim);
+
+    let settled = value.clone();
+    assert!(value
+        .complete_lifecycle_runtime_suspension(
+            &current_claim.owner_member,
+            current_claim.op_fence,
+            LATER.into()
+        )
+        .is_err());
+    assert_eq!(value, settled);
 }
 
 #[test]
-fn revive_runs_only_the_restore_phases_and_clears_the_pause_notice() {
+fn revive_verifies_home_and_publishes_only_the_reserved_same_image_successor() {
     let mut value = paused();
     value.lifecycle.paused_notice = Some("Sandbox paused.".into());
-    value
-        .begin_revive(SandboxReviveCause::AgentMessage, NOW.into())
+    seed_revive(&mut value, SandboxReviveCause::AgentMessage);
+    let admitted = active_lease(&value, MajorOpKind::ReviveSandbox);
+    let home = value.retained_home_recovery().cloned().unwrap();
+    let source = value.lifecycle.suspended_runtime.clone().unwrap();
+    let before = value.clone();
+    let mut foreign_home = home.clone();
+    foreign_home.home_identity = "different-home".into();
+    assert!(value.verify_revive_home(&foreign_home, &admitted).is_err());
+    let mut foreign_lease = admitted.clone();
+    foreign_lease.op_fence += 1;
+    assert!(value.verify_revive_home(&home, &foreign_lease).is_err());
+    value.verify_revive_home(&home, &admitted).unwrap();
+    assert_eq!(value, before);
+    assert!(value.runtime.is_none());
+
+    let revision = value.revision;
+    let generation = value
+        .reserve_lifecycle_runtime_generation(
+            2,
+            &admitted.owner_member,
+            admitted.op_fence,
+            LATER.into(),
+        )
         .unwrap();
+    assert_eq!(generation, 2);
+    assert_eq!(
+        value.lifecycle.runtime_provision,
+        Some(SandboxRuntimeProvisionReservation {
+            operation_id: admitted.op_id.clone(),
+            generation,
+        })
+    );
+    assert_eq!(value.status, SandboxStatus::Reviving);
+    assert_eq!(value.in_flight_operation(), Some(&admitted));
+    assert!(value.runtime.is_none());
+    assert_eq!(value.revision, revision + 1);
 
-    claim(&mut value);
-    let pinned = value.lifecycle.checkpoints.latest.clone().unwrap();
+    let successor = successor_runtime(&source, &source.runtime_version);
+    let before = value.clone();
+    assert!(value
+        .publish_same_image_revival(&foreign_lease, successor.clone(), LATER.into())
+        .is_err());
+    assert_eq!(value, before);
+    let mut wrong_boot = successor.clone();
+    wrong_boot.boot_id = source.boot_id.clone();
+    let mut wrong_image = successor.clone();
+    wrong_image.runtime_version = "image-wrong".into();
+    let mut wrong_generation = successor.clone();
+    wrong_generation.provision_generation = Some(generation + 1);
+    for wrong in [wrong_boot, wrong_image, wrong_generation] {
+        assert!(value
+            .publish_same_image_revival(&admitted, wrong, LATER.into())
+            .is_err());
+        assert_eq!(value, before);
+    }
+
     value
-        .complete_lifecycle_checkpoint_verification(&pinned, HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_revive_phase(&value, SandboxRevivePhase::RuntimeProvisioning);
-
-    claim_and_complete(&mut value, |value, fence| {
-        value
-            .reserve_lifecycle_runtime_generation(2, HOLDER, fence, LATER.into())
-            .map(|_| ())
-    });
-    claim(&mut value);
-    value
-        .bind_lifecycle_runtime(runtime("image-v1"), HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_revive_phase(&value, SandboxRevivePhase::CredentialDelivery);
-
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_credential_delivery(HOLDER, fence, LATER.into())
-    });
-    assert_revive_phase(&value, SandboxRevivePhase::HomeRestore);
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_home_restore(HOLDER, fence, LATER.into())
-    });
-    assert_revive_phase(&value, SandboxRevivePhase::ConversationReopen);
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_conversation_reopen(HOLDER, fence, LATER.into())
-    });
-    assert_revive_phase(&value, SandboxRevivePhase::QueuedMessageDelivery);
-
-    claim_and_complete(&mut value, |value, fence| {
-        value.publish_lifecycle_queue_progress(HOLDER, fence, LATER.into())
-    });
-    assert_revive_phase(&value, SandboxRevivePhase::QueuedMessageDelivery);
-    claim_and_complete(&mut value, |value, fence| {
-        value.complete_lifecycle_queued_message_delivery(HOLDER, fence, LATER.into())
-    });
-    assert_revive_phase(&value, SandboxRevivePhase::PublishActive);
-
-    claim(&mut value);
-    value
-        .publish_lifecycle_active(LEASE_END.into(), HOLDER, fence(&value), LATER.into())
+        .publish_same_image_revival(&admitted, successor.clone(), LATER.into())
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Active);
-    assert!(value.lifecycle.operation.is_none());
+    assert_eq!(value.runtime.as_ref(), Some(&successor));
+    assert_eq!(value.lifecycle.home, before.lifecycle.home);
+    assert_eq!(value.lifecycle.checkpoints, before.lifecycle.checkpoints);
+    assert!(value.lifecycle.suspended_runtime.is_none());
+    assert!(value.lifecycle.runtime_provision.is_none());
     assert!(value.lifecycle.paused_notice.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::WaitForCredentialRotation);
-    assert!(value.runtime.is_some());
-    value.validate().unwrap();
+    assert_published(&value, before.revision, &admitted);
+
+    let settled = value.clone();
+    assert!(value
+        .publish_same_image_revival(&admitted, successor, LATER.into())
+        .is_err());
+    assert_eq!(value, settled);
 }
 
 #[test]
-fn image_rotation_requires_the_target_runtime_and_accounts_once_at_publication() {
-    let mut value = sandbox();
-    let agents = [agent("agt_a", "conversation-a", 4)];
-    let identity = SandboxRotationIdentity::capture(&value, &agents).unwrap();
-    value
-        .begin_image_rotation("image-v2".into(), identity, NOW.into())
-        .unwrap();
-    advance_rotation_to_provisioning(&mut value);
-
-    claim_and_complete(&mut value, |value, fence| {
-        value
-            .reserve_lifecycle_runtime_generation(2, HOLDER, fence, LATER.into())
-            .map(|_| ())
-    });
-    claim(&mut value);
-    let original = value.clone();
+fn manual_image_update_credits_only_the_explicit_target_once() {
+    let mut value = native();
+    let original = value.runtime.clone().unwrap();
+    let history = value.lifecycle.rotation.clone();
+    let target = "image-v2";
     assert!(value
-        .bind_lifecycle_runtime(runtime("image-wrong"), HOLDER, fence(&value), LATER.into())
-        .is_err());
-    assert_eq!(value, original);
+        .request_runtime_update(target.into(), false, NOW.into())
+        .unwrap());
+    let admitted = lease(
+        value.operation_lease(),
+        "manual-update",
+        MajorOpKind::UpdateSandboxImage,
+        NOW,
+    );
     value
-        .bind_lifecycle_runtime(runtime("image-v2"), HOLDER, fence(&value), LATER.into())
+        .begin_image_rotation(target.into(), NOW.into(), admitted.clone())
         .unwrap();
+    assert_eq!(
+        active_lease(&value, MajorOpKind::UpdateSandboxImage),
+        admitted
+    );
+    assert_eq!(value.admitted_runtime_update_target(), Some(target));
+    assert_eq!(
+        value.lifecycle.rollback_image.as_deref(),
+        Some(original.runtime_version.as_str())
+    );
+    assert!(!value.runtime_update_request().unwrap().automatic);
 
-    advance_rotation_to_publish(&mut value);
-    claim(&mut value);
-    value
-        .publish_lifecycle_active(LEASE_END.into(), HOLDER, fence(&value), LATER.into())
-        .unwrap();
-    assert_eq!(value.status, SandboxStatus::Active);
-    assert_eq!(value.lifecycle.rotation.rotations, 1);
-    assert_eq!(value.lifecycle.rotation.rotated_at.as_deref(), Some(NOW));
+    let before = value.clone();
+    assert!(value.complete_runtime_update_publication(LATER).is_err());
+    assert_eq!(value, before);
+
+    let successor = successor_runtime(&original, target);
+    value.lifecycle.runtime_generation_high_water = successor.provision_generation.unwrap();
+    value.runtime = Some(successor.clone());
+    value.complete_runtime_update_publication(LATER).unwrap();
+    let request = value.runtime_update_request().unwrap();
+    assert_eq!(request.target_version, target);
+    assert_eq!(request.completed_at.as_deref(), Some(LATER));
+    assert_eq!(value.runtime, Some(successor));
+    assert_eq!(value.lifecycle.home, before.lifecycle.home);
+    assert_eq!(value.lifecycle.rotation, history);
+    let published = value.clone();
+    value.complete_runtime_update_publication(RETRY_AT).unwrap();
+    assert_eq!(value, published);
 }
 
 #[test]
-fn wrong_phase_stale_fence_and_revision_overflow_are_atomic() {
-    let mut value = sandbox();
-    value.begin_pause(NOW.into(), None).unwrap();
-    claim(&mut value);
-    let original = value.clone();
-
-    assert!(value
-        .complete_lifecycle_agent_pause(HOLDER, fence(&value), LATER.into())
+fn wrong_operation_stale_fence_and_revision_overflow_are_atomic() {
+    let mut wrong_kind = paused();
+    seed_revive(&mut wrong_kind, SandboxReviveCause::ExplicitRequest);
+    let revive = active_lease(&wrong_kind, MajorOpKind::ReviveSandbox);
+    let original = wrong_kind.clone();
+    assert!(wrong_kind
+        .complete_lifecycle_runtime_suspension(&revive.owner_member, revive.op_fence, LATER.into())
         .is_err());
-    assert_eq!(value, original);
+    assert_eq!(wrong_kind, original);
+
+    let mut value = native();
+    seed_pause(&mut value, None);
+    let admitted = active_lease(&value, MajorOpKind::PauseSandbox);
+    let original = value.clone();
     assert!(value
-        .publish_lifecycle_checkpoint(checkpoint(1, NOW), HOLDER, fence(&value) + 1, LATER.into())
+        .complete_lifecycle_runtime_suspension(
+            &admitted.owner_member,
+            admitted.op_fence + 1,
+            LATER.into()
+        )
         .is_err());
     assert_eq!(value, original);
 
     value.revision = u64::MAX;
     let exhausted = value.clone();
     assert!(value
-        .publish_lifecycle_checkpoint(checkpoint(1, NOW), HOLDER, fence(&value), LATER.into())
+        .complete_lifecycle_runtime_suspension(
+            &admitted.owner_member,
+            admitted.op_fence,
+            LATER.into()
+        )
         .is_err());
     assert_eq!(value, exhausted);
 }
 
 #[test]
-fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
-    let mut value = sandbox();
-    value.begin_pause(NOW.into(), None).unwrap();
-    claim(&mut value);
-    let operation = value.lifecycle.operation.clone();
-    let revision = value.revision;
+fn lifecycle_retry_keeps_exact_numbered_custody_and_increments_attempts() {
+    let mut value = native();
+    seed_pause(&mut value, None);
+    let admitted = active_lease(&value, MajorOpKind::PauseSandbox);
     let before = value.clone();
 
     value
-        .retry_lifecycle(LEASE_END.into(), HOLDER, fence(&value), LATER.into())
+        .retry_lifecycle(
+            RETRY_AT.into(),
+            &admitted.owner_member,
+            admitted.op_fence,
+            LATER.into(),
+        )
         .unwrap();
 
-    assert_eq!(value.lifecycle.operation, operation);
-    assert_eq!(value.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert_eq!(value.in_flight_operation(), Some(&admitted));
+    assert_eq!(value.status, SandboxStatus::Pausing);
     assert_eq!(value.work.attempts, 1);
-    assert_eq!(value.work.ready_at, LEASE_END);
-    assert_published(&value, revision);
-    let failure = TypedFailure {
-        class: "retryable_transient".into(),
-        detail: "temporary failure".into(),
-    };
+    assert_eq!(value.work.ready_at, RETRY_AT);
+    assert_eq!(value.revision, before.revision + 1);
+    assert_eq!(value.updated_at, LATER);
+    assert!(value.work.lease.is_none());
+    value.validate().unwrap();
+
     let mut mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&before),
         sandbox: value,
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure: failure.clone(),
-        }],
+        events: Vec::new(),
     };
     validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
-    mutation.events = vec![SandboxEventKind::Failed { failure }];
+    mutation.events = vec![SandboxEventKind::Failed {
+        failure: TypedFailure {
+            class: "retryable_transient".into(),
+            detail: "temporary failure".into(),
+        },
+    }];
     assert!(validate_lifecycle_mutation(&before, &[], &mutation).is_err());
 }
 
 #[test]
-fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
+fn failed_revive_fences_publication_and_retains_both_checkpoints() {
     let mut value = paused();
+    value.lifecycle.checkpoints.latest = Some(checkpoint(7, NOW));
     value.lifecycle.checkpoints.previous = Some(checkpoint(6, "2026-09-05T00:20:00Z"));
+    seed_revive(&mut value, SandboxReviveCause::ExplicitRequest);
+    let admitted = active_lease(&value, MajorOpKind::ReviveSandbox);
     value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
-        .unwrap();
-    claim(&mut value);
-    let expected_history = value.lifecycle.checkpoints.clone();
-    let before = value.clone();
-
-    let failure = value
-        .fail_lifecycle(
-            "checkpoint verification failed".into(),
-            HOLDER,
-            fence(&value),
+        .reserve_lifecycle_runtime_generation(
+            2,
+            &admitted.owner_member,
+            admitted.op_fence,
             LATER.into(),
         )
         .unwrap();
-    assert_eq!(failure.class, "restore_failed");
-    assert_eq!(value.failure, Some(failure.clone()));
-    assert_eq!(value.status, SandboxStatus::Failed);
-    assert_eq!(value.lifecycle.checkpoints, expected_history);
-    assert!(value.lifecycle.operation.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::None);
-    let terminal = SandboxEventKind::Failed {
-        failure: failure.clone(),
-    };
-    let mut mutation = SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(&before),
-        sandbox: value,
-        agents: vec![],
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: LATER.into(),
-        events: vec![terminal.clone()],
-    };
-    validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
-    for events in [
-        vec![],
-        vec![terminal.clone(), terminal],
-        vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure,
-        }],
-        vec![SandboxEventKind::Failed {
-            failure: TypedFailure {
-                class: "wrong".into(),
-                detail: "wrong failure".into(),
-            },
-        }],
-    ] {
-        mutation.events = events;
-        assert!(validate_lifecycle_mutation(&before, &[], &mutation).is_err());
+    let source = value.lifecycle.suspended_runtime.clone().unwrap();
+    let successor = successor_runtime(&source, &source.runtime_version);
+    let mut rollback = admitted
+        .take_over("rollback-member".into(), admitted.lease_until_ms)
+        .unwrap();
+    rollback.phase = OpExecPhase::FencingRollback;
+    value.hydrate_operation_lease(Some(rollback.clone()));
+    let before = value.clone();
+
+    for unauthorized in [&admitted, &rollback] {
+        assert!(value
+            .publish_same_image_revival(unauthorized, successor.clone(), LATER.into())
+            .is_err());
+        assert_eq!(value, before);
     }
+    assert_eq!(value.status, SandboxStatus::Reviving);
+    assert!(value.failure.is_none());
+    assert!(value.runtime.is_none());
+    assert_eq!(value.lifecycle.suspended_runtime, Some(source));
+    assert_eq!(value.lifecycle.checkpoints, before.lifecycle.checkpoints);
+    assert_eq!(value.in_flight_operation(), Some(&rollback));
+    assert_eq!(
+        rollback.effect_keys(value.id.as_str()),
+        admitted.effect_keys(value.id.as_str())
+    );
+    value.validate().unwrap();
 }
 
 #[test]
 fn opportunistic_checkpoint_preserves_active_work_and_rejects_epoch_gaps() {
     let mut value = sandbox();
-    value.work =
-        SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, LEASE_END.into());
+    value.work = SandboxWorkState::settled(RETRY_AT.into());
     let original = value.clone();
 
     assert!(value
@@ -341,93 +372,82 @@ fn opportunistic_checkpoint_preserves_active_work_and_rejects_epoch_gaps() {
     assert_eq!(value.revision, original.revision + 1);
 }
 
+pub(super) fn seed_pause(value: &mut Sandbox, notice: Option<String>) {
+    if value.lifecycle.home.is_none() {
+        value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    }
+    let runtime = value.runtime.as_mut().unwrap();
+    let generation = *runtime.provision_generation.get_or_insert(1);
+    value.lifecycle.runtime_generation_high_water = value
+        .lifecycle
+        .runtime_generation_high_water
+        .max(generation);
+    let admitted = lease(
+        value.operation_lease(),
+        "pause-sandbox",
+        MajorOpKind::PauseSandbox,
+        NOW,
+    );
+    value.begin_pause(NOW.into(), notice, admitted).unwrap();
+}
+
+pub(super) fn seed_revive(value: &mut Sandbox, cause: SandboxReviveCause) {
+    if value.lifecycle.home.is_none() {
+        value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    }
+    if value.lifecycle.suspended_runtime.is_none() {
+        let mut source = value
+            .runtime
+            .take()
+            .unwrap_or_else(|| sandbox().runtime.unwrap());
+        let generation = *source.provision_generation.get_or_insert(1);
+        value.lifecycle.runtime_generation_high_water = value
+            .lifecycle
+            .runtime_generation_high_water
+            .max(generation);
+        value.lifecycle.suspended_runtime = Some(Box::new(source));
+        value.status = SandboxStatus::Paused;
+        value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
+    }
+    let admitted = lease(
+        value.operation_lease(),
+        "revive-sandbox",
+        MajorOpKind::ReviveSandbox,
+        NOW,
+    );
+    value.begin_revive(cause, NOW.into(), admitted).unwrap();
+}
+
 fn paused() -> Sandbox {
-    let mut value = sandbox();
+    let mut value = native();
     value.status = SandboxStatus::Paused;
-    value.runtime = None;
-    value.lifecycle.checkpoints.latest = Some(checkpoint(7, NOW));
+    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value
 }
 
-fn runtime(version: &str) -> RuntimeBinding {
+fn successor_runtime(original: &RuntimeBinding, version: &str) -> RuntimeBinding {
     RuntimeBinding {
-        boot_id: None,
-        runtime_id: "runtime-replacement".into(),
+        boot_id: Some("c".repeat(32)),
+        runtime_id: original.runtime_id.clone(),
         runtime_version: version.into(),
-        provision_generation: Some(2),
+        provision_generation: Some(original.provision_generation.unwrap() + 1),
         bound_at: LATER.into(),
     }
 }
 
-fn claim(value: &mut Sandbox) {
-    value
-        .work
-        .claim(HOLDER.into(), LATER, LEASE_END.into())
-        .unwrap();
+fn active_lease(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
+    let lease = value.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, kind);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    lease.clone()
 }
 
-fn fence(value: &Sandbox) -> u64 {
-    value.work.lease.as_ref().unwrap().fence
-}
-
-fn claim_and_complete(
-    value: &mut Sandbox,
-    complete: impl FnOnce(&mut Sandbox, u64) -> Result<(), SandboxModelError>,
-) {
-    claim(value);
-    let fence = fence(value);
-    complete(value, fence).unwrap();
-}
-
-fn assert_published(value: &Sandbox, previous_revision: u64) {
+fn assert_published(value: &Sandbox, previous_revision: u64, settled_lease: &ActiveOpLease) {
     assert_eq!(value.revision, previous_revision + 1);
-    assert!(value.work.lease.is_none());
     assert_eq!(value.updated_at, LATER);
+    assert!(value.work.lease.is_none());
+    assert!(value.in_flight_operation().is_none());
+    assert_eq!(value.operation_lease(), Some(settled_lease));
     value.validate().unwrap();
-}
-
-fn assert_phase(value: &Sandbox, expected: SandboxPausePhase) {
-    assert!(matches!(
-        value.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause { phase, .. }) if phase == expected
-    ));
-}
-
-fn assert_revive_phase(value: &Sandbox, expected: SandboxRevivePhase) {
-    assert!(matches!(
-        value.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive { phase, .. }) if phase == expected
-    ));
-}
-
-fn advance_rotation_to_provisioning(value: &mut Sandbox) {
-    claim(value);
-    value
-        .publish_lifecycle_checkpoint(checkpoint(1, NOW), HOLDER, fence(value), LATER.into())
-        .unwrap();
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_agent_pause(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_runtime_teardown(HOLDER, fence, LATER.into())
-    });
-    let checkpoint = value.lifecycle.checkpoints.latest.clone().unwrap();
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_checkpoint_verification(&checkpoint, HOLDER, fence, LATER.into())
-    });
-}
-
-fn advance_rotation_to_publish(value: &mut Sandbox) {
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_credential_delivery(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_home_restore(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_conversation_reopen(HOLDER, fence, LATER.into())
-    });
-    claim_and_complete(value, |value, fence| {
-        value.complete_lifecycle_queued_message_delivery(HOLDER, fence, LATER.into())
-    });
 }

@@ -1,4 +1,4 @@
-use super::AgentWorkStep;
+use super::AgentEffect;
 
 #[path = "owner_agent_stop.rs"]
 mod owner_agent_stop;
@@ -407,7 +407,7 @@ impl Agent {
             .work
             .receipts
             .iter()
-            .filter(|receipt| receipt.effect == super::AgentEffect::OpenConversation)
+            .filter(|receipt| receipt.effect == AgentEffect::OpenConversation)
             .map(|receipt| receipt.operation_id.as_str())
             .chain(
                 self.work
@@ -427,10 +427,6 @@ impl Agent {
             .incarnation(self.id.as_str(), operation)
             .map(Some)
             .ok_or_else(invalid)
-    }
-
-    pub fn operation_id(&self, step: super::AgentWorkStep) -> String {
-        format!("agent:{}:{}:v1", self.id, step.operation_name())
     }
 
     fn validate_lineage(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {

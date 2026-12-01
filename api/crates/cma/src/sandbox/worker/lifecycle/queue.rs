@@ -4,7 +4,7 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, QueuedMessageState, Sandbox, SandboxEventKind, SandboxWorkStep};
+use layer2_core::sandbox::{Agent, QueuedMessageState, Sandbox};
 
 use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
@@ -43,9 +43,7 @@ impl SandboxWorker {
                 mutations,
                 SandboxLifecycleAgentScope::RestoreParticipants,
                 stamp,
-                vec![SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                }],
+                Vec::new(),
             )
             .await;
         match completion {

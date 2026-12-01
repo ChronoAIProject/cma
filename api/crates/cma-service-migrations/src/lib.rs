@@ -9,9 +9,9 @@ use mongodb::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod atomic_lifecycle;
 mod effects;
 mod ledger;
-pub mod lifecycle_v2;
 mod reconcile;
 mod schema;
 mod startup;

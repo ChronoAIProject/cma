@@ -29,7 +29,7 @@ pub(in crate::sandbox) fn complete_step(
                     | AdapterError::NativeClaimNotReady(_)
             ) && matches!(
                 original.state,
-                WarmSandboxState::Preparing | WarmSandboxState::Installing
+                WarmSandboxState::Preparing | WarmSandboxState::Bootstrapping
             );
             // Runtime error details can contain output. Log only safe identity and disposition.
             tracing::warn!(sandbox_id = %original.id, retry, "native preparation effect deferred");

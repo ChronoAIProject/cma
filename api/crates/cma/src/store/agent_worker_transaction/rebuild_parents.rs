@@ -182,6 +182,7 @@ fn invalid_startup_custody(error: impl std::fmt::Display) -> GuardedWriteError {
 pub(super) async fn fence(
     store: &MongoSandboxStore,
     agent: &Agent,
+    tree: &Worktree,
     mutation: &AgentWorkMutation,
     parents: &AgentWorkPublicationParents,
     scope: &mut TransactionScope<'_>,
@@ -192,11 +193,8 @@ pub(super) async fn fence(
         AgentWorkPublicationLineage::Rejected { workspace_foreign } => {
             if agent.status != AgentStatus::Starting
                 || mutation.agent.status != AgentStatus::Failed
-                || agent
-                    .work
-                    .cleanup_debt
-                    .iter()
-                    .any(|debt| debt.step == agent.work.step)
+                || !numbered_publication(agent, mutation, MajorOpKind::StartAgent)
+                || !agent.work.cleanup_debt.is_empty()
                 || !matches!(
                     mutation.agent_logs.as_slice(),
                     [AgentLogKind::InitialPreparationFailed { failure, .. }]
@@ -213,12 +211,13 @@ pub(super) async fn fence(
             }
         }
     };
-    let refresh_workspace_wait = agent.work.step == AgentWorkStep::WaitForWorkspace
+    let refresh_workspace_wait = parents.lineage == AgentWorkPublicationLineage::Authorized
+        && tree.base_commit.is_empty()
         && agent.has_no_runtime_effects()
-        && parents.lineage == AgentWorkPublicationLineage::Authorized
-        && (mutation.agent.work.step == AgentWorkStep::AddWorktree
-            || persistence::is_effect_free_workspace_wait_requeue(mutation));
-    let refresh_restart_ready = agent.work.step == AgentWorkStep::RestartConversation
+        && (binds_workspace(agent, tree, mutation)
+            || persistence::is_effect_free_workspace_wait_requeue(agent, mutation));
+    let refresh_restart_ready = agent.status == AgentStatus::Restarting
+        && numbered_publication(agent, mutation, MajorOpKind::RestartAgent)
         && mutation.agent.status == AgentStatus::Ready
         && parents.lineage == AgentWorkPublicationLineage::Authorized;
     for (collection, id, revision, owner, refresh) in [
@@ -253,9 +252,7 @@ pub(super) async fn fence(
             "channel_reuse_cleanup_execution": { "$exists": false },
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
         };
-        let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
-            && mutation.agent.work.step == AgentWorkStep::PublishStopped
-        {
+        let mut filter = if publishes_stop(agent, mutation) {
             crate::store::work_schema::for_collection(collection, filter)
         } else {
             filter

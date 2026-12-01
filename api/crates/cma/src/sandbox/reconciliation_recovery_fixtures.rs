@@ -7,12 +7,12 @@ use layer3_adapter::{
 pub(super) fn candidate(index: usize) -> Sandbox {
     let mut row = sandbox(index);
     row.status = SandboxStatus::Failed;
+    row.hydrate_operation_lease(None);
     row.failure = Some(TypedFailure {
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    row.work
-        .schedule(SandboxWorkStep::None, row.updated_at.clone());
+    row.work.settle(row.updated_at.clone());
     row.lifecycle.home = Some(Box::new(home(&row.id)));
     row.lifecycle.runtime_generation_high_water = 2;
     row.runtime = Some(RuntimeBinding {

@@ -3,7 +3,9 @@ use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::profiles::private_sandbox_profile_id;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Sandbox, SandboxOrigin, SandboxStatus, SandboxWorkStep,
+    lifecycle::{MajorOpKind, OpExecPhase},
+    store::SandboxStoreError,
+    Sandbox, SandboxOrigin, SandboxStatus,
 };
 use layer2_core::StoreError;
 use layer3_adapter::ReleasedRuntime;
@@ -42,6 +44,17 @@ fn lifecycle_release_mismatch() -> SandboxStoreError {
     SandboxStoreError::Corrupt("lifecycle release admission differs from its Sandbox".into())
 }
 
+fn initial_provisioning(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Provisioning
+        && sandbox.runtime.is_none()
+        && sandbox.operation_lease().is_some_and(|lease| {
+            matches!(
+                lease.op_kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            ) && lease.phase == OpExecPhase::Executing
+        })
+}
+
 fn resolve_pinned_release(
     operation: &LifecycleRecord,
     image: &str,
@@ -74,9 +87,7 @@ fn resolve_unpinned_agent_release(
 ) -> Result<ReleaseDecision, SandboxStoreError> {
     // Only initial provisioning honors the repository-qualified creation
     // digest; later managed revivals and updates follow the current lane.
-    if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-        || sandbox.lifecycle.operation.is_some()
+    if !initial_provisioning(sandbox)
         || sandbox.lifecycle.custom_runtime.is_some()
         || sandbox.lifecycle.runtime_image_origin.is_some()
     {
@@ -198,10 +209,7 @@ pub(in crate::store) async fn admitted_release(
         return Ok(None);
     }
     if pinned_image.is_none()
-        && (sandbox.status != SandboxStatus::Provisioning
-            || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-            || sandbox.lifecycle.operation.is_some()
-            || sandbox.lifecycle.custom_runtime.is_some())
+        && (!initial_provisioning(sandbox) || sandbox.lifecycle.custom_runtime.is_some())
     {
         return Ok(None);
     }

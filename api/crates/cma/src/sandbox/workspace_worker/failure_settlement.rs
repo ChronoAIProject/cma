@@ -1,7 +1,6 @@
 //! Publish failed Workspace preparation under the original work fence.
 use super::*;
 use layer2_core::sandbox::store::{RepositoryPreparationRuntime, SandboxTransaction};
-use layer2_core::sandbox::WorkspaceWorkStep;
 
 impl WorkspaceWorker {
     pub(super) async fn handle_failure(
@@ -24,7 +23,7 @@ impl WorkspaceWorker {
             .runtime
             .as_ref()
             .filter(|binding| {
-                workspace.work.step == WorkspaceWorkStep::Prepare
+                workspace.is_initial_preparation()
                     && matches!(
                         workspace.source,
                         WorkspaceSource::RepositorySnapshot { .. }
@@ -80,25 +79,17 @@ impl WorkspaceWorker {
                 .save_workspace(expected, workspace)
                 .await;
         }
-        let recovering_prepare = workspace.work.step == WorkspaceWorkStep::RecoverPrepare;
-        workspace
-            .work
-            .advance(
-                &self.config.holder,
-                fence,
-                WorkspaceWorkStep::None,
-                stamp.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        workspace.work.reset_schedule(stamp.clone());
         let typed = failure.typed();
-        if recovering_prepare {
-            let attempt = workspace
-                .work
-                .prepare_recovery
-                .as_mut()
-                .and_then(|recovery| recovery.attempts.last_mut())
-                .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-            attempt.failed = Some(typed.clone());
+        if workspace.status == WorkspaceStatus::Preparing {
+            if let Some(recovery) = workspace.work.prepare_recovery.as_mut() {
+                let attempt = recovery
+                    .attempts
+                    .last_mut()
+                    .filter(|attempt| attempt.failed.is_none() && attempt.completion.is_none())
+                    .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
+                attempt.failed = Some(typed.clone());
+            }
         }
         workspace
             .transition(WorkspaceStatus::Failed, stamp.clone(), Some(typed.clone()))

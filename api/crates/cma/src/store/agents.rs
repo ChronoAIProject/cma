@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
+mod operation;
 pub(super) mod save;
 
 pub(super) const LIVE_STATUSES: &[&str] =
@@ -199,7 +200,7 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
         "status": record_bson(&agent.status).map_err(SandboxStoreError::Corrupt)?,
         "runtime_generation": runtime_generation,
         "updated_at": agent_updated_at(agent),
-        "work_pending": agent.work.step.is_pending(),
+        "work_pending": operation::work_pending(agent),
         "work_ready_at": &agent.work.ready_at,
         "work_lease_holder": lease
             .map(|lease| Bson::String(lease.holder.clone()))
@@ -248,6 +249,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
+    operation::hydrate(document, &mut agent)?;
     if let Some(timeout) = &agent.conversation.turn_timeout {
         timeout
             .validate()
@@ -301,7 +303,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
             .get("runtime_generation")
             .is_some_and(|stored| stored != &runtime_generation)
         || !string_field_matches(document, "updated_at", agent_updated_at(&agent))
-        || document.get_bool("work_pending").ok() != Some(agent.work.step.is_pending())
+        || document.get_bool("work_pending").ok() != Some(operation::work_pending(&agent))
         || !string_field_matches(document, "work_ready_at", &agent.work.ready_at)
         || document.get("work_lease_holder") != Some(&lease_holder)
         || document.get("work_lease_fence") != Some(&lease_fence)

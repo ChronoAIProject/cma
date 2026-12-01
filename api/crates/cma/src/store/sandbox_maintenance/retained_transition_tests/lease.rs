@@ -164,15 +164,13 @@ async fn mutation(
         Phase::Publish => next.publish_lifecycle_active(at.into(), holder, fence, at.into()),
     }
     .unwrap();
-    let event = if next.status != claimed.status {
-        SandboxEventKind::StatusChanged {
+    let events = if next.status != claimed.status {
+        vec![SandboxEventKind::StatusChanged {
             from: claimed.status,
             to: next.status,
-        }
+        }]
     } else {
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }
+        Vec::new()
     };
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&claimed),
@@ -183,6 +181,6 @@ async fn mutation(
             _ => SandboxLifecycleAgentScope::Touched,
         },
         appended_at: now,
-        events: vec![event],
+        events,
     }
 }

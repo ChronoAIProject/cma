@@ -220,7 +220,7 @@ test('an unresolved title must defer a real purge attempt, then allow removal wi
   assert.equal(advanced, false);
 });
 
-test('purge uses tagged Mongo work steps and cannot expire a replacement lease', async () => {
+test('purge uses sealed retirement custody and cannot expire a replacement lease', async () => {
   const script = await readFile(new URL('../owner/retirement_purge.js', import.meta.url), 'utf8');
   const {createHash} = createRequire(import.meta.url)('crypto');
   const agentId = 'fixture-agent', sandboxId = 'fixture-sandbox', operationId = 'fixture-operation';
@@ -228,8 +228,12 @@ test('purge uses tagged Mongo work steps and cannot expire a replacement lease',
   const refusedLeaseSha256 = createHash('sha256').update('5:old-worker').digest('hex');
   const child = {_id: agentId, status: 'deleted', owner, record: {origin: {operation_id: operationId}}};
   const future = new Date(Date.now() + 60000).toISOString();
+  const retireId = 'fixture-retirement';
   const sandbox = {status: 'retired', purge_after: future, work_ready_at: future,
-    record: {runtime: null, work: {step: {kind: 'wait_for_purge'}}}};
+    owner_slot_released: true,
+    op_lease: {op_kind: 'retire_sandbox', op_id: retireId, admitted_fence: 3, op_fence: 4},
+    retirement_seal: {receipt: {sandbox_id: sandboxId, owner, op_id: retireId, op_fence: 3}},
+    record: {runtime: null, work: {}}};
   const title = {title_effect_custody: {intent: {acquired_ms: 1000, expires_ms: 46000}}};
   const writes = [];
   const receipt = {findOne: async () => ({_id: 'fixture-receipt'})};
@@ -248,10 +252,16 @@ test('purge uses tagged Mongo work steps and cannot expire a replacement lease',
     scope: {agentId, sandboxId, operationId, titleDigest, admissions: [{agentId, operationId}], ...fields},
     d, EJSON: JSON, require: createRequire(import.meta.url), NumberLong: Number, print: () => {},
   });
+  const acceptedReceipt = sandbox.retirement_seal.receipt;
+  sandbox.retirement_seal.receipt = {...acceptedReceipt, op_fence: 4};
+  await assert.rejects(run({arm: true}), /retirement_purge_terminal_lineage_required/);
+  assert.equal(writes.length, 0);
+  sandbox.retirement_seal.receipt = acceptedReceipt;
   await run({arm: true});
-  assert.equal(writes[1][1]['record.work.step.kind'], 'wait_for_purge');
+  assert.equal(writes[1][1].op_lease, sandbox.op_lease);
+  assert.equal(writes[1][1]['retirement_seal.receipt'], sandbox.retirement_seal.receipt);
+  assert.equal(writes[1][1]['record.work.lease'], null);
 
-  sandbox.record.work.step.kind = 'purge';
   sandbox.purge_after = new Date(Date.now() - 1000).toISOString();
   sandbox.work_lease_expires_at = future;
   sandbox.record.work.lease = {holder: 'successor', fence: 6, expires_at: future};
@@ -262,7 +272,8 @@ test('purge uses tagged Mongo work steps and cannot expire a replacement lease',
 
   sandbox.record.work.lease = {holder: 'old-worker', fence: 5, expires_at: future};
   await run(advance);
-  assert.equal(writes[1][1]['record.work.step.kind'], 'purge');
+  assert.equal(writes[1][1].op_lease, sandbox.op_lease);
+  assert.equal(writes[1][1]['retirement_seal.receipt'], sandbox.retirement_seal.receipt);
   assert.equal(writes[1][1]['record.work.lease.holder'], 'old-worker');
   assert.equal(writes[1][1]['record.work.lease.fence'], 5);
 });
@@ -272,8 +283,12 @@ test('an equal-count unlisted child cannot authorize or pass a purge observation
   const owner = 'native-am-fixture-owner';
   const agentId = 'fixture-agent', sandboxId = 'fixture-sandbox', operationId = 'fixture-operation';
   const future = new Date(Date.now() + 60000).toISOString();
+  const retireId = 'fixture-retirement';
   const sandbox = {status: 'retired', purge_after: future, work_ready_at: future,
-    record: {runtime: null, work: {step: {kind: 'wait_for_purge'}}}};
+    owner_slot_released: true,
+    op_lease: {op_kind: 'retire_sandbox', op_id: retireId, admitted_fence: 3, op_fence: 4},
+    retirement_seal: {receipt: {sandbox_id: sandboxId, owner, op_id: retireId, op_fence: 3}},
+    record: {runtime: null, work: {}}};
   const rows = [{_id: agentId, owner, status: 'deleted', record: {origin: {operation_id: operationId}}},
     {_id: 'unlisted', owner, status: 'deleted'}];
   let writes = 0;

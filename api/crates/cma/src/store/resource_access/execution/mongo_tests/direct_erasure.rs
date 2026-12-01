@@ -385,10 +385,8 @@ async fn retire(fixture: &Fixture, sandbox_id: &str) {
     sandbox.runtime = None;
     sandbox.credential.current = None;
     sandbox.credential.delivered = false;
-    sandbox.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        sandbox.retired_at.clone().unwrap(),
-    );
+    sandbox.work =
+        layer2_core::sandbox::SandboxWorkState::settled(sandbox.retired_at.clone().unwrap());
     fixture
         .sandbox
         .sandboxes

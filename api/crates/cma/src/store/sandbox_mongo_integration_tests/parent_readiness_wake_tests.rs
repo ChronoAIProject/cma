@@ -46,7 +46,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             next.resolved_commit = Some(commit.clone());
             next.status = WorkspaceStatus::Ready;
             next.ready_at = Some(MINUTE.into());
-            next.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, MINUTE.into());
+            next.work = WorkspaceWorkState::new(MINUTE.into());
             next.revision += 1;
             SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,
@@ -62,7 +62,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
             next.credential = sandbox(parent.id.as_str()).credential;
-            next.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
+            next.work = SandboxWorkState::settled(MINUTE.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
             SandboxTransaction::SaveSandboxAndAppend {
@@ -132,7 +132,8 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             assert_eq!(active.status, SandboxStatus::Active);
             assert!(active.credential.delivered);
             assert_eq!(active.updated_at, MINUTE);
-            assert!(!active.work.step.is_pending());
+            assert!(active.in_flight_operation().is_none());
+            assert_eq!(active.work, SandboxWorkState::settled(MINUTE.into()));
         }
         // A stale retry must not emit another readiness hint.
         assert!(store.commit(transaction).await.is_err());

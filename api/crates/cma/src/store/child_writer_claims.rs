@@ -170,9 +170,12 @@ pub(super) async fn persist_observed(
     let detail = if store.workspace_authority_retry
         && diagnostics.exhausted_on_parent_write_conflicts()
         && matches!(&claim, ChildWriterClaim::Agent(agent)
-            if agent.status == layer2_core::sandbox::AgentStatus::Starting
-                && agent.work.step == layer2_core::sandbox::AgentWorkStep::WaitForWorkspace)
-    {
+        if agent.status == layer2_core::sandbox::AgentStatus::Starting
+            && agent.has_no_runtime_effects()
+            && agent.operation_lease().is_some_and(|lease| {
+                lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
+                    && lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+            })) {
         ClaimDetail::WorkspaceWaitParentFenceExhausted {
             revision: expected_revision,
         }

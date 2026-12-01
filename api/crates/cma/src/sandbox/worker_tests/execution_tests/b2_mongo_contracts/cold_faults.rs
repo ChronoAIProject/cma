@@ -280,7 +280,8 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     let phases = store.sandbox_phases("provisioning");
     let now_ms = || mongodb::bson::DateTime::now().timestamp_millis();
     let guard = FencedTimeoutGuard::new(&phases, &now_ms);
-    let debts = database.collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let debts =
+        database.collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     for crash in 1..=3 {
         let attempt_worker = worker(&context.lease.owner_member);
         let outcome = guard

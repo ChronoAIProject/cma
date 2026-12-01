@@ -112,7 +112,11 @@ async fn visible_inventory_filters_retired_records_before_counts_and_lookahead()
     let mut last = sandbox("sbx_03");
     last.name = "last".into();
     last.status = SandboxStatus::Retiring;
-    last.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
+    last.hydrate_operation_lease(Some(super::common_fixtures::operation_lease(
+        last.id.as_str(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        NOW,
+    )));
     store.create_sandbox(first.clone()).await.unwrap();
     store.create_sandbox(last.clone()).await.unwrap();
     let page = store

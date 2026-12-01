@@ -137,7 +137,7 @@ pub(super) async fn reuse_profile_agent(
             retained.desktop = input.desktop;
         }
         if agent.status == layer2_core::sandbox::AgentStatus::Ready {
-            agent.work.step = layer2_core::sandbox::AgentWorkStep::None;
+            agent.work.settle(admission.event_at.clone());
         }
         if !path.attaches() {
             agent.conversation.first_message = None;
