@@ -20,7 +20,7 @@ async fn fail_command(admin: &Client, times: i32, data: Document) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
-async fn installing_publication_recovers_under_both_worker_modes() {
+async fn runtime_binding_publication_recovers_under_both_worker_modes() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     for replicas in [false, true] {
@@ -198,7 +198,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 assert_eq!(first, Some(Ok(true)));
             }
             let row = store.get_sandbox(&id).await.unwrap().unwrap();
-            assert_eq!(row.status, SandboxStatus::Installing);
+            assert_eq!(row.status, SandboxStatus::Provisioning);
             assert_eq!(row.work.step, SandboxWorkStep::RunInstall);
             assert!(row.work.lease.is_none());
             assert_eq!(row.runtime.unwrap().runtime_id, runtime.handle.0);
@@ -213,9 +213,8 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                     .iter()
                     .filter(|event| matches!(
                         &event.kind,
-                        SandboxEventKind::StatusChanged {
-                            from: SandboxStatus::Provisioning,
-                            to: SandboxStatus::Installing
+                        SandboxEventKind::WorkStepCompleted {
+                            step: SandboxWorkStep::ProvisionRuntime
                         }
                     ))
                     .count(),
