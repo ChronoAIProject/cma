@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::SandboxStatus;
-use super::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus as StoredSandboxStatus,
-};
+use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,7 +19,7 @@ pub enum AgentTaskStatus {
 
 impl AgentTaskStatus {
     pub fn in_sandbox(self, sandbox: &super::Sandbox) -> Self {
-        self.for_sandbox_status(project_sandbox_status(sandbox.status))
+        self.for_sandbox_status(sandbox.status)
     }
 
     fn for_sandbox_status(self, status: SandboxStatus) -> Self {
@@ -168,35 +165,15 @@ impl AgentTaskStatus {
     }
 }
 
-// Until the aggregate is promoted, normalize its stored status at the read
-// boundary so the projection only needs the canonical states.
-fn project_sandbox_status(status: StoredSandboxStatus) -> SandboxStatus {
-    match status {
-        StoredSandboxStatus::Provisioning | StoredSandboxStatus::Installing => {
-            SandboxStatus::Provisioning
-        }
-        StoredSandboxStatus::Active | StoredSandboxStatus::CredentialRotating => {
-            SandboxStatus::Active
-        }
-        StoredSandboxStatus::Pausing => SandboxStatus::Pausing,
-        StoredSandboxStatus::Paused => SandboxStatus::Paused,
-        StoredSandboxStatus::Reviving => SandboxStatus::Reviving,
-        StoredSandboxStatus::Rotating => SandboxStatus::Rotating,
-        StoredSandboxStatus::Retiring => SandboxStatus::Retiring,
-        StoredSandboxStatus::Failed => SandboxStatus::Failed,
-        StoredSandboxStatus::Retired => SandboxStatus::Retired,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{AgentTaskStatus, SandboxStatus, StoredSandboxStatus};
+    use super::{AgentTaskStatus, SandboxStatus};
     use crate::sandbox::lifecycle_test_support::sandbox;
 
     #[test]
     fn service_credential_refresh_preserves_task_progress() {
         let mut value = sandbox();
-        assert_eq!(value.status, StoredSandboxStatus::Active);
+        assert_eq!(value.status, SandboxStatus::Active);
         let mut pending = value.credential.current.clone().unwrap();
         pending.generation = value.credential.next_generation().unwrap();
         pending.provider_key_id = "pending-key".into();

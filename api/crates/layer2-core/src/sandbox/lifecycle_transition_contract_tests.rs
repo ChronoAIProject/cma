@@ -16,22 +16,11 @@ use WorktreeStatus as T;
 const SANDBOX_EDGES: &[(S, &[S])] = &[
     (
         S::Provisioning,
-        &[S::Installing, S::Reviving, S::Failed, S::Retiring],
-    ),
-    (
-        S::Installing,
         &[S::Active, S::Reviving, S::Failed, S::Retiring],
     ),
     (
         S::Active,
-        &[
-            S::Pausing,
-            S::Reviving,
-            S::CredentialRotating,
-            S::Rotating,
-            S::Failed,
-            S::Retiring,
-        ],
+        &[S::Pausing, S::Reviving, S::Rotating, S::Failed, S::Retiring],
     ),
     (
         S::Pausing,
@@ -43,11 +32,7 @@ const SANDBOX_EDGES: &[(S, &[S])] = &[
     ),
     (
         S::Reviving,
-        &[S::Pausing, S::Active, S::Failed, S::Retiring],
-    ),
-    (
-        S::CredentialRotating,
-        &[S::Reviving, S::Active, S::Failed, S::Retiring],
+        &[S::Pausing, S::Paused, S::Active, S::Failed, S::Retiring],
     ),
     (
         S::Rotating,

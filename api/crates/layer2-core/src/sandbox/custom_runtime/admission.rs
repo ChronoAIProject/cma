@@ -1,12 +1,10 @@
 #![cfg(any(test, feature = "test-support"))]
 
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
-use crate::sandbox::lifecycle::{
-    admit, AdmissionDecision, AdmissionRequest, AdmissionState, SandboxStatus,
-};
+use crate::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 use crate::sandbox::{
     Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxStatus as StoredSandboxStatus, SandboxWorkStep,
+    SandboxStatus, SandboxWorkStep,
 };
 use crate::seconds_from_rfc3339;
 
@@ -61,18 +59,16 @@ impl Sandbox {
                 return Err(invalid());
             }
         }
-        let status = match self.status {
-            StoredSandboxStatus::Active => SandboxStatus::Active,
-            StoredSandboxStatus::Paused => SandboxStatus::Paused,
-            _ => return Err(invalid()),
-        };
+        if !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused) {
+            return Err(invalid());
+        }
         let in_flight_update_target = self
             .runtime_update_request()
             .filter(|update| update.completed_at.is_none())
             .map(|update| update.target_version.as_str());
         let admission = admit(
             AdmissionState {
-                sandbox: status,
+                sandbox: self.status,
                 in_flight_update_target,
                 has_working_agent: false,
             },
