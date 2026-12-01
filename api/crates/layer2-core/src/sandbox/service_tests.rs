@@ -1778,9 +1778,10 @@ async fn lease_takeover_fences_a_stale_worker_commit() {
                     expected_revision: stale_revision,
                     sandbox: Box::new(first),
                     event_at: LATER.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::ProvisionRuntime,
-                    },
+                    event: SandboxEventKind::Historical(serde_json::json!({
+                        "type": "work_step_completed",
+                        "step": "provision_runtime",
+                    })),
                 }
             )
             .await
