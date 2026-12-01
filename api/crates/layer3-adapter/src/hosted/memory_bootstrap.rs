@@ -159,19 +159,13 @@ pub(super) fn restore_and_reopen(
     for target in tombstones {
         match target {
             Tombstone::Workspace(name) => {
-                runtime.worktrees.retain(|(workspace, _), resource| {
-                    if workspace != name {
-                        return true;
-                    }
-                    runtime.worktree_incarnations.remove(&resource.agent_id);
-                    false
-                });
+                runtime
+                    .worktrees
+                    .retain(|(workspace, _), _| workspace != name);
                 workspace::retire(runtime, name);
             }
             Tombstone::Worktree(workspace, name) => {
-                if let Some(resource) = runtime.worktrees.remove(&(workspace.into(), name.into())) {
-                    runtime.worktree_incarnations.remove(&resource.agent_id);
-                }
+                runtime.worktrees.remove(&(workspace.into(), name.into()));
             }
             Tombstone::Agent(slot) => {
                 runtime.homes.remove(&crate::AgentSlot::new(slot));
@@ -184,14 +178,16 @@ pub(super) fn restore_and_reopen(
         agents: request
             .agents
             .iter()
-            .map(|agent| match process::reopen(runtime, agent) {
-                Ok(reopened) => AgentReopenOutcome::Reopened(reopened),
-                Err(error) => AgentReopenOutcome::AgentFault(AgentFault {
-                    agent_id: agent.agent_id.clone(),
-                    code: "agent_reopen_failed".into(),
-                    detail: error.to_string(),
-                }),
-            })
+            .map(
+                |agent| match process::reopen(runtime, &request.rt_op_id, agent) {
+                    Ok(reopened) => AgentReopenOutcome::Reopened(reopened),
+                    Err(error) => AgentReopenOutcome::AgentFault(AgentFault {
+                        agent_id: agent.agent_id.clone(),
+                        code: "agent_reopen_failed".into(),
+                        detail: error.to_string(),
+                    }),
+                },
+            )
             .collect(),
     })
 }
@@ -238,12 +234,11 @@ fn tombstone<'a>(
             else {
                 return Ok(None);
             };
-            let current = runtime
-                .worktree_incarnations
-                .get(&resource.agent_id)
-                .ok_or_else(|| {
-                    AdapterError::Rejected("worktree incarnation is unconfirmed".into())
-                })?;
+            let current =
+                super::super::agent_resources::worktree_branch_operation(name, &resource.branch)
+                    .ok_or_else(|| {
+                        AdapterError::Rejected("worktree incarnation is unconfirmed".into())
+                    })?;
             Ok((current == incarnation).then_some(Tombstone::Worktree(workspace, name)))
         }
         Some([".cma", "agents", slot, "home"]) if *slot == incarnation => Ok(runtime

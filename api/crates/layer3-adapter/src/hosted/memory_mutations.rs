@@ -67,6 +67,7 @@ impl InMemoryHostedBackend {
 pub(super) fn plan_resources(
     runtime: &MemoryRuntime,
     plan: &AgentResourcePlan,
+    worktree_operation: &str,
 ) -> crate::Result<PreparedAgentResources> {
     let key = (plan.worktree.workspace.clone(), plan.worktree.name.clone());
     if runtime.homes.contains_key(&plan.agent_id)
@@ -80,12 +81,13 @@ pub(super) fn plan_resources(
             "agent slot or worktree is unavailable".into(),
         ));
     }
-    expected_resources(runtime, plan)
+    expected_resources(runtime, plan, worktree_operation)
 }
 
 pub(super) fn expected_resources(
     runtime: &MemoryRuntime,
     plan: &AgentResourcePlan,
+    worktree_operation: &str,
 ) -> crate::Result<PreparedAgentResources> {
     if !safe_identity(plan.agent_id.as_str())
         || !safe_identity(&plan.worktree.workspace)
@@ -118,7 +120,7 @@ pub(super) fn expected_resources(
             plan.worktree.workspace,
             plan.worktree.name
         ),
-        branch: format!("cma/{}", plan.worktree.name),
+        branch: format!("cma/{}-{worktree_operation}", plan.worktree.name),
         base_commit,
         home: process::expected_home(runtime, &plan.agent_id),
     })
@@ -157,10 +159,6 @@ pub(super) fn publish_resources(
     };
     home.request_sha256 = home.payload_sha256();
     runtime.homes.insert(plan.agent_id.clone(), home);
-    runtime
-        .worktree_incarnations
-        .entry(plan.agent_id.clone())
-        .or_insert_with(|| rt_op_id.to_owned());
     runtime.worktrees.insert(
         (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
         resources.clone(),

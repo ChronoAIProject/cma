@@ -327,6 +327,8 @@ async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
         .await
         .unwrap();
     let (seeded, resources) = open(&adapter, &handle, &receiver, "prepared").await;
+    let seeded_stream =
+        backend.runtimes.lock().await[&handle].agents[&seeded.agent_id].output_stream_id;
     let mut request = envelope(
         &receiver,
         Some("workspace-id"),
@@ -346,6 +348,8 @@ async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
     assert_eq!(adopted.receipt.conversation_id, seeded.conversation_id);
     assert_eq!(adopted.receipt.resources.worktree_path, seeded.cwd);
     assert_eq!(adopted.receipt.resources.home, seeded.home);
+    assert!(!adopted.receipt.output_stream_id.is_nil());
+    assert_eq!(adopted.receipt.output_stream_id, seeded_stream);
     request.authority_fence += 1;
     let replay = adapter
         .prepare_agent_resources(&handle, &request)
