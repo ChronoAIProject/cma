@@ -1122,10 +1122,12 @@ mod lifecycle_mongo {
                 worker.run_scheduled_outcome_in(candidate, now, &attempt, &routing).await.unwrap(),
                 ScheduleOutcome::Completed
             );
-            assert_eq!(harness.stored(&admitted.id).await.status, AgentStatus::Deleted);
+            let deleted = harness.stored(&admitted.id).await;
+            assert_eq!(deleted.status, AgentStatus::Deleted);
 
             release.send(()).expect("the Open reply must still be held");
             assert_eq!(opening.await.unwrap(), ScheduleOutcome::Idle);
+            assert_eq!(harness.stored(&admitted.id).await, deleted);
         })
         .await
         .expect("Delete must settle before the delayed Open reply is delivered");
