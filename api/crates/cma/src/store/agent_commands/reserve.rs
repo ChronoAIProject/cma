@@ -16,11 +16,10 @@ use super::super::agents::read_agent;
 use super::super::sandbox_mongo::{
     require_version, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
-use super::super::sandboxes::read_sandbox;
 use super::{records, ApplyError};
-use fences::{require_admission_fence, require_sandbox_fence};
+use fences::{read_reservation_parent, require_admission_fence};
 
-mod fences;
+pub(super) mod fences;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -159,8 +158,7 @@ async fn apply_reservation(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
-    require_sandbox_fence(&parent_row, sandbox_fence)?;
-    let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
+    let parent = read_reservation_parent(&parent_row, sandbox_fence)?;
     validate_command_reservation(request, &agent, &parent)?;
     if matches!(request.envelope.command, AgentCommand::Message { .. })
         && admit(

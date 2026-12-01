@@ -427,6 +427,12 @@ mod mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn captured_sandbox_fence_accepts_settled_parent_counters() {
+        super::reserve::fences::exercise_retained_sandbox_fences().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c4_paused_turns_share_revive_and_settle_on_timeout() {
         retry_tests::exercise_revive_release(true).await;
     }
