@@ -2,7 +2,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
-use crate::sandbox::{Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxStatus};
+use crate::sandbox::{
+    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxStatus,
+};
 
 /// A Paused admission still checks every current child, command and session.
 /// Running admission additionally carries qualified, complete quiet evidence.
