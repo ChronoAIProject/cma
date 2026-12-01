@@ -1,7 +1,7 @@
 //! Atomic Mongo publication for one fenced agent work step.
 
 use crate::store::agent_log_telemetry::ScanCaller;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry, validate_agent_cleanup_capacity_log_with_retry,
     validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox, AgentWorkMutation,
@@ -162,15 +162,41 @@ async fn apply_publication_observed(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let mut current = read_agent(&current_row).map_err(ApplyError::Domain)?;
-    if let Some(lease) = current_row
+    if let Some(value) = current_row
         .get("op_lease")
         .filter(|lease| **lease != Bson::Null)
     {
-        current.hydrate_operation_lease(Some(
-            mongodb::bson::deserialize_from_bson(lease.clone()).map_err(|error| {
-                ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-            })?,
-        ));
+        let lease = value.as_document().ok_or_else(|| {
+            ApplyError::Domain(SandboxStoreError::Corrupt(
+                "invalid Agent operation lease".into(),
+            ))
+        })?;
+        let fence = lease
+            .get_i64("op_fence")
+            .or_else(|_| lease.get_i32("op_fence").map(i64::from))
+            .ok()
+            .and_then(|fence| u64::try_from(fence).ok())
+            .filter(|fence| *fence > 0)
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        current.hydrate_operation_fence(fence);
+        if lease.len() != 1 {
+            let lease = mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone())
+                .map_err(|error| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                })?;
+            let settled = current_row.get_document("agent_settled_operation").ok();
+            let settled = settled.is_some_and(|settled| {
+                settled.get_str("operation_id").ok() == Some(lease.op_id.as_str())
+                    && settled
+                        .get_i64("op_fence")
+                        .ok()
+                        .and_then(|fence| u64::try_from(fence).ok())
+                        == Some(lease.op_fence)
+            });
+            if !settled {
+                current.hydrate_operation_lease(Some(lease));
+            }
+        }
     }
     let current_worktree = scope
         .find_one(

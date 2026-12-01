@@ -371,7 +371,7 @@ pub(super) fn fence_retired_sandbox<'a>(
         if publishes_stop(current, mutation)
             && !no_runtime_proof
             && layer2_core::sandbox::store::missing_runtime_stop_is_eligible(current, &sandbox)
-            && (!store.missing_runtime_stop_enabled || current.operation_lease().is_none())
+            && !store.missing_runtime_stop_enabled
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
