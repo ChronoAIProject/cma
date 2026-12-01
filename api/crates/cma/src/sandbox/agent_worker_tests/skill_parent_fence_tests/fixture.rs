@@ -107,7 +107,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     let admitted = h.admit("lv2-publication-probe", vec![]).await;
     for _ in 0..250 {
         let current = h.stored(&admitted.id).await;
-        if current.status == AgentStatus::Ready && current.work.step == AgentWorkStep::None {
+        if current.status == AgentStatus::Ready && current.work.is_settled() {
             break;
         }
         h.worker
@@ -118,7 +118,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     }
     let ready = h.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     if segmented {
         crate::store::skill_result_test_support::enable_segments(&h.store, &ready).await;
     }

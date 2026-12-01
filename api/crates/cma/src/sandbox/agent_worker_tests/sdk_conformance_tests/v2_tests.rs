@@ -145,7 +145,11 @@ impl AgentCommandAuthorizer for Authority {
         &self,
         command: &AgentCommandEnvelope,
     ) -> Result<Caller, CommandAuthorizationError> {
-        if command.authorization.authority_id != "official-sdk-fixture"
+        let startup = command.authorization.authority_id
+            == format!("agent-startup:{}", command.correlation_id)
+            && command.source.reference == command.correlation_id
+            && command.actor == human_context(&self.0).actor;
+        if (command.authorization.authority_id != "official-sdk-fixture" && !startup)
             || command.owner
                 != (AgentOwner::Person {
                     subject: self.0.clone(),
