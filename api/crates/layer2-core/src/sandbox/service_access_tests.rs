@@ -132,7 +132,7 @@ fn invalid_or_unsettled_service_access_requests_are_atomic_refusals() {
             6 => at = "not-a-date".into(),
             7 => at = "2026-09-04T00:00:00Z".into(),
             8 => value.status = SandboxStatus::Active,
-            9 => value.work.step = SandboxWorkStep::RunLifecycleOperation,
+            9 => value.status = SandboxStatus::Reviving,
             10 => value.credential.pending = value.credential.current.clone(),
             11 => value.revision = u64::MAX,
             _ => value.credential.key_generation = u64::MAX,
