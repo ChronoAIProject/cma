@@ -313,6 +313,7 @@ pub(super) async fn verify_session(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     handle: &RuntimeHandle,
+    authority: super::PreparationAuthority<'_>,
 ) -> layer3_adapter::Result<()> {
     let agent = &record.workspaces[0].agents[0];
     let conversation = agent
@@ -325,12 +326,23 @@ pub(super) async fn verify_session(
         &agent.id,
         "/home/cma/workspace/.worktrees/wt-1",
     );
-    let request = AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, None);
+    let operation = open_operation(
+        record.id.as_str(),
+        authority.operation_id,
+        authority.originating_fence,
+    );
+    let request = AgentOpenRequest::new(operation, options, None);
     let (sender, mut receiver) = tokio::sync::mpsc::channel(256);
     let mut drain = tokio::task::JoinSet::new();
     drain.spawn(async move { while receiver.recv().await.is_some() {} });
     let opened = adapter
-        .reconnect_agent(handle, 1, &request, conversation, sender)
+        .reconnect_agent(
+            handle,
+            authority.write_fence,
+            &request,
+            conversation,
+            sender,
+        )
         .await;
     drain.shutdown().await;
     if opened?.conversation_id.as_deref() != Some(conversation) {

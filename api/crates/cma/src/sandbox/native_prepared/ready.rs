@@ -114,8 +114,6 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::DesktopStarting => "desktop_starting",
         AdapterError::DesktopFailed => "desktop_failed",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
-        AdapterError::InitializeWorkspaceDiscarded(_) => "initialize_workspace_discarded",
-        AdapterError::StaleFence { .. } => "stale_fence",
         AdapterError::Rejected(_) => "rejected",
         AdapterError::InitializeWorkspaceDiscarded(_) => "initialize_workspace_discarded",
         AdapterError::AdmittedSandboxSpecDrift => "admitted_sandbox_spec_drift",
