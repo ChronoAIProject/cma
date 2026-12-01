@@ -48,22 +48,23 @@ async fn historical_fixture() -> Resume {
     pool.config_sha256 = model::recorded_digest(config, &pool.spec).unwrap();
     pool.name = model::pool_name(&pool.config_sha256);
     pool.template_name = template.name_any();
+    let pool_label = pool.config_sha256[..52].to_owned();
     let mut spec = model::sandbox_spec(&template, pool);
     spec["operatingMode"] = json!("Running");
     let spec_digest = crate::provider_request_digest(&spec).unwrap();
     spec["operatingMode"] = json!("Suspended");
     let origin_json = serde_json::to_string(origin).unwrap();
-    let mut annotations = model::claim(config, &origin.claim.request)
-        .unwrap()
-        .metadata
-        .annotations
-        .unwrap();
+    let claim = model::claim(config, &origin.claim.request).unwrap();
+    let mut annotations = claim.metadata.annotations.unwrap();
     annotations.insert(NATIVE_HOME_ANNOTATION.into(), origin_json.clone());
     fixture.previous = request(&fixture.home, 1);
     {
         let mut state = fixture.fixture.state.lock().unwrap();
-        state.rows.get_mut(&fixture.claim_path).unwrap()["metadata"]["annotations"] =
-            json!(annotations);
+        let claim_row = state.rows.get_mut(&fixture.claim_path).unwrap();
+        claim_row["metadata"]["annotations"] = json!(annotations);
+        claim_row["spec"] = claim.data["spec"].clone();
+        state.rows.get_mut(VOLUME).unwrap()["metadata"]["labels"]["cma/pool-config"] =
+            json!(pool_label);
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["spec"] = spec;
         member["metadata"]["annotations"][NATIVE_HOME_ANNOTATION] = json!(origin_json);
@@ -105,7 +106,10 @@ async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays()
             annotations["cma/native-runtime-request-sha256"] = json!(digest);
             annotations["cma/spec-sha256"] = json!("tampered");
         }
-        assert!(predecessor(&fixture).await.is_err());
+        assert!(
+            matches!(predecessor(&fixture).await, Err(crate::AdapterError::Rejected(message))
+            if message == "Sandbox identity conflicts with its creation request")
+        );
         fixture.no_writes();
         {
             let mut state = fixture.fixture.state.lock().unwrap();
@@ -138,6 +142,15 @@ async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays()
         assert!(dispatch(&fixture, &admission).await.is_err());
         {
             let mut state = fixture.fixture.state.lock().unwrap();
+            let patch = format!("PATCH {MEMBER}");
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|(call, _)| call == &patch)
+                    .count(),
+                1
+            );
             let member = state.rows.get_mut(MEMBER).unwrap();
             let annotations = &member["metadata"]["annotations"];
             assert_eq!(
