@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import Markdown from 'react-markdown';
@@ -218,6 +218,21 @@ export function EventGatewayDocs({
   onNavigate,
 }: { readonly onNavigate?: (route: AppRoute) => void } = {}) {
   useDocumentTitle('Event Gateway Protocol');
+  const article = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The browser can look for the fragment before the lazy Markdown mounts.
+    const fragment = window.location.hash.slice(1);
+    if (!fragment) return;
+    let id: string;
+    try {
+      id = decodeURIComponent(fragment);
+    } catch (error) {
+      if (error instanceof URIError) return;
+      throw error;
+    }
+    const target = document.getElementById(id);
+    if (target && article.current?.contains(target)) target.scrollIntoView?.({ block: 'start' });
+  }, []);
   return (
     <div className="gateway-docs">
       <div className="gateway-docs__header">
@@ -265,7 +280,7 @@ export function EventGatewayDocs({
             </div>
           ))}
         </nav>
-        <article>
+        <article ref={article}>
           {DOCUMENT_CONTENTS.map((document) => (
             <DocumentSection key={document.id} document={document} />
           ))}

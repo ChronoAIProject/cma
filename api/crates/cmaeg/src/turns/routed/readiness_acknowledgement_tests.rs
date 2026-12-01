@@ -1,6 +1,9 @@
 use super::*;
 use crate::delivery::intents::ReplySource;
 
+#[path = "readiness_acknowledgement_busy_tests.rs"]
+mod busy;
+
 const ACK_WINDOW_MS: u32 = 1500;
 
 fn cold_provider(http: &HttpServer) {
@@ -200,6 +203,7 @@ async fn cold_channel_without_acknowledgement_opt_in_keeps_retrying() {
     let http = HttpServer::start().await;
     cold_provider(&http);
     let (runner, mut sends, work) = executor(&setup, &http);
+    let runner = runner.with_preparation_acknowledgement(true);
     assert!(matches!(runner.execute(&work).await, Disposition::Retry(_)));
     assert!(sends.try_recv().is_err());
 }
@@ -210,6 +214,7 @@ async fn ready_channel_sends_only_its_answer() {
     let http = HttpServer::start().await;
     http.memory.lock().unwrap().config.replay_frames = Some(frames());
     let (runner, mut sends, work) = executor(&setup, &http);
+    let runner = runner.with_preparation_acknowledgement(true);
     let (result, ()) = tokio::join!(runner.execute(&work), async {
         let reply = tokio::time::timeout(
             Duration::from_millis(u64::from(ACK_WINDOW_MS)),
@@ -227,4 +232,215 @@ async fn ready_channel_sends_only_its_answer() {
     });
     assert!(matches!(result, Disposition::Settled));
     assert!(sends.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn slow_conversation_preparation_acknowledges_before_first_provider_post() {
+    let setup = Setup::with_request(supported(), request(400, true)).await;
+    let http = HttpServer::start().await;
+    {
+        let mut memory = http.memory.lock().unwrap();
+        memory.config.conversation_delay = Duration::from_secs(3);
+        memory.config.replay_frames = Some(frames());
+        memory.config.mirror_replay_metadata = true;
+    }
+    let (runner, mut sends, work) = preparation_executor(&setup, &http);
+    let (result, ()) = tokio::join!(runner.execute(&work), async {
+        let reply = tokio::time::timeout(Duration::from_millis(1200), command(&mut sends))
+            .await
+            .expect("progress acknowledgement before the first provider POST");
+        assert_eq!(reply.source, ReplySource::Acknowledgement);
+        assert_eq!(
+            reply.event,
+            model::delivery_event(&setup.plan, setup.target())
+        );
+        let requests = http.seen();
+        assert!(requests.iter().any(|request| request.method == "PUT"));
+        assert!(requests.iter().all(|request| request.method != "POST"));
+        let _permit = reply.gate.attempt().await.unwrap();
+        assert!(reply.gate.commit());
+        reply
+            .receipt
+            .send(receipt_for(DeliveryOutcome::Confirmed {
+                platform_message_id: Some("progress".into()),
+            }))
+            .unwrap();
+
+        let answer = tokio::time::timeout(Duration::from_secs(6), command(&mut sends))
+            .await
+            .expect("the prepared message receives its final answer");
+        assert_eq!(answer.source, ReplySource::Stream);
+        assert_eq!(
+            answer.event,
+            model::delivery_event(&setup.plan, setup.target())
+        );
+        assert_eq!(answer.message.text.as_deref(), Some("hello world"));
+        answer
+            .receipt
+            .send(receipt_for(DeliveryOutcome::Confirmed {
+                platform_message_id: Some("answer".into()),
+            }))
+            .unwrap();
+    });
+    assert!(matches!(result, Disposition::Settled));
+    assert!(sends.try_recv().is_err());
+    assert_eq!(
+        http.seen()
+            .iter()
+            .filter(|request| request.method == "POST")
+            .count(),
+        1
+    );
+}
+
+fn preparation_executor(
+    setup: &Setup,
+    http: &HttpServer,
+) -> (
+    RoutedTargetExecutor,
+    mpsc::Receiver<DeliveryCommand>,
+    WorkItem,
+) {
+    let providers = http.client(true, Duration::from_secs(10));
+    let builder = Arc::new(ProductionFrozenTurnBuilder::new(
+        providers.clone(),
+        Arc::new(fixture::keys()),
+    ));
+    let port = Arc::new(HttpExecutionPort::new(
+        providers,
+        builder,
+        setup.server.store(),
+        setup.journal().clone(),
+        setup.current.clone(),
+    ));
+    let (delivery, sends) = lane(setup);
+    let runner = RoutedTargetExecutor::new(
+        port,
+        delivery,
+        TurnTracker::new(Readiness::initialized()),
+        &DeliveryConfig::default(),
+    )
+    .with_preparation_acknowledgement(true);
+    let work = WorkItem {
+        identity: setup.plan.identity.clone(),
+        target_id: setup.target().id.clone(),
+    };
+    (runner, sends, work)
+}
+
+#[tokio::test]
+async fn acknowledgement_that_never_reached_transport_can_recover_after_restart() {
+    let setup = Setup::with_request(supported(), request(1500, true)).await;
+    let http = HttpServer::start().await;
+    cold_provider(&http);
+    let (first, mut sends, work) = executor(&setup, &http);
+    let first = first.with_preparation_acknowledgement(true);
+    let mut execution = Box::pin(first.execute(&work));
+    let reply = tokio::select! {
+        reply = command(&mut sends) => reply,
+        _ = &mut execution => panic!("execution settled before queuing the acknowledgement"),
+    };
+    assert_eq!(reply.source, ReplySource::Acknowledgement);
+    assert!(!reply.gate.commit());
+    // Interrupt both workers before the delivery worker can start a send.
+    drop(execution);
+    assert!(reply.gate.attempt().await.is_err());
+    drop(reply);
+    drop(first);
+    assert_eq!(stored(&setup).await.phase, Phase::Prepared);
+    setup.server.memory.clock.fetch_add(31, Ordering::SeqCst);
+
+    let (restarted, mut sends, work) = executor(&setup, &http);
+    let restarted = restarted.with_preparation_acknowledgement(true);
+    let (result, ()) = tokio::join!(restarted.execute(&work), async {
+        let reply = tokio::time::timeout(Duration::from_secs(2), command(&mut sends))
+            .await
+            .expect("restart recovers an acknowledgement that could not be sent");
+        assert_eq!(reply.source, ReplySource::Acknowledgement);
+        assert_eq!(
+            reply.event,
+            model::delivery_event(&setup.plan, setup.target())
+        );
+        let _permit = reply.gate.attempt().await.unwrap();
+        assert!(reply.gate.commit());
+        reply
+            .receipt
+            .send(receipt_for(DeliveryOutcome::Unknown {
+                reason: "transport_interrupted".into(),
+            }))
+            .unwrap();
+    });
+    assert!(matches!(result, Disposition::Retry(_)));
+    assert!(matches!(
+        restarted.execute(&work).await,
+        Disposition::Retry(_)
+    ));
+    assert!(sends.try_recv().is_err());
+
+    {
+        let mut memory = http.memory.lock().unwrap();
+        memory.config.post_status = 200;
+        memory.config.replay_frames = Some(frames());
+    }
+    let (result, ()) = tokio::join!(restarted.execute(&work), async {
+        let reply = command(&mut sends).await;
+        assert_eq!(reply.source, ReplySource::Stream);
+        assert_eq!(
+            reply.event,
+            model::delivery_event(&setup.plan, setup.target())
+        );
+        assert_eq!(reply.message.text.as_deref(), Some("hello world"));
+        reply
+            .receipt
+            .send(receipt_for(DeliveryOutcome::Confirmed {
+                platform_message_id: Some("answer".into()),
+            }))
+            .unwrap();
+    });
+    assert!(matches!(result, Disposition::Settled));
+    let posts: Vec<_> = http
+        .seen()
+        .into_iter()
+        .filter(|request| request.method == "POST")
+        .collect();
+    assert_eq!(posts.len(), 4);
+    assert!(posts[0].idempotency.is_some());
+    assert!(posts
+        .iter()
+        .all(|post| post.body == posts[0].body && post.idempotency == posts[0].idempotency));
+    assert!(sends.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn acknowledgement_can_be_retried_when_the_delivery_queue_refuses_it() {
+    let setup = Setup::with_request(supported(), request(1500, true)).await;
+    let http = HttpServer::start().await;
+    cold_provider(&http);
+    let (first, sends, work) = executor(&setup, &http);
+    drop(sends);
+    assert!(matches!(
+        first
+            .with_preparation_acknowledgement(true)
+            .execute(&work)
+            .await,
+        Disposition::Retry(_)
+    ));
+
+    let (restarted, mut sends, work) = executor(&setup, &http);
+    let restarted = restarted.with_preparation_acknowledgement(true);
+    let (result, ()) = tokio::join!(restarted.execute(&work), async {
+        let reply = tokio::time::timeout(Duration::from_secs(2), command(&mut sends))
+            .await
+            .expect("queue refusal leaves the original acknowledgement eligible");
+        assert_eq!(reply.source, ReplySource::Acknowledgement);
+        let _permit = reply.gate.attempt().await.unwrap();
+        assert!(reply.gate.commit());
+        reply
+            .receipt
+            .send(receipt_for(DeliveryOutcome::Confirmed {
+                platform_message_id: Some("progress".into()),
+            }))
+            .unwrap();
+    });
+    assert!(matches!(result, Disposition::Retry(_)));
 }
