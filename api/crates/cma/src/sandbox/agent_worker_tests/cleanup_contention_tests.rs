@@ -3,7 +3,7 @@ use super::cleanup_scheduling_tests::{admit_delete, ScopedDeleteFixture};
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{AgentStopRequest, AgentWorkMutation, SandboxStoreError};
+use layer2_core::sandbox::store::{AgentWorkMutation, SandboxStoreError};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};

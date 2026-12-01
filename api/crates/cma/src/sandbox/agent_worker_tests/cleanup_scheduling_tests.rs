@@ -205,7 +205,7 @@ impl ScopedDeleteFixture {
     }
 }
 
-pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
+pub(super) async fn admit_stopped(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
     let harness = &fixture.harness;
     let admitted = harness.admit(key, Vec::new()).await;
     let candidate = fixture.candidate(&admitted.id).await;
@@ -231,7 +231,14 @@ pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Ag
     assert!(!runtime.agents.contains_key(&slot));
     assert!(runtime.homes.contains_key(&slot));
     assert_eq!(runtime.worktrees.len(), 1);
-    let result = harness
+    stopped
+}
+
+pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
+    let stopped = admit_stopped(fixture, key).await;
+    let stop = fixture.lease(&stopped.id).await;
+    let result = fixture
+        .harness
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
@@ -240,8 +247,8 @@ pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Ag
         .await
         .unwrap()
         .into_agent();
-    assert_eq!(result.id, admitted.id);
-    let lease = fixture.lease(&admitted.id).await;
+    assert_eq!(result.id, stopped.id);
+    let lease = fixture.lease(&result.id).await;
     assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
     assert_eq!(lease.phase, OpExecPhase::Executing);
     assert!(lease.op_fence > stop.op_fence);
