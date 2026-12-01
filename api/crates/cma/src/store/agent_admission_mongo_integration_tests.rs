@@ -33,7 +33,7 @@ use super::super::sandbox_mongo::{start_transaction, MongoSandboxStore};
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 
-pub(in crate::store) use creation_revival::c3b_startup_fixture;
+pub(in crate::store) use creation_revival::{c3b_idle_startup_fixture, c3b_startup_fixture};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -294,6 +294,7 @@ async fn fixture(
         .expect("test Mongo connects");
     let database = format!("cma_811_agent_admission_{suffix}_{}", std::process::id());
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let sandbox = sandbox(suffix);
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let workspace = workspace(&sandbox, suffix);

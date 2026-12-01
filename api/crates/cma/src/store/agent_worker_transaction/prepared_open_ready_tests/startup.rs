@@ -15,11 +15,6 @@ pub(super) async fn assert_pause_fences_startup() {
 
     let (client, name, store, admission, command_id) = c3b_startup_fixture("pause_startup").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
-    let mut active = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
-    active.revision += 1;
-    store.save_sandbox(revision, active).await.unwrap();
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "fixture-manager",
@@ -344,11 +339,73 @@ pub(super) async fn assert_startup_ready_refusals(
         .await
         .unwrap()
         .is_none());
+    let live = store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live.deadline_at_ms, 1);
+    let mut wrong_owner = elapsed.clone();
+    wrong_owner.lease.owner_member = "other-member".into();
+    assert!(store
+        .startup_recovery_custody(&wrong_owner)
+        .await
+        .unwrap()
+        .is_none());
+    let mut stale = elapsed.clone();
+    stale.lease.op_fence += 1;
+    assert!(store
+        .startup_recovery_custody(&stale)
+        .await
+        .unwrap()
+        .is_none());
+    let rollback = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    elapsed.lease.phase = rollback;
+    assert!(store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.phase": record_bson(&rollback).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_custody(&elapsed, None)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .startup_recovery_custody(&elapsed)
+            .await
+            .unwrap()
+            .unwrap()
+            .phase,
+        rollback
+    );
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.lease_until_ms": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .is_none());
     store
         .agents
         .update_one(
             key,
-            doc! {"$set": {"op_lease.deadline_at_ms": renewed_again.deadline_at_ms}},
+            doc! {"$set": {"op_lease": record_bson(&renewed_again).unwrap()}},
         )
         .await
         .unwrap();

@@ -59,9 +59,19 @@ fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
                 {"$cond": [
                     {"$eq": [{"$type": "$op_lease"}, "object"]},
                     {"$and": [
-                        {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1]},
                         {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
                         {"$gt": ["$op_lease.op_fence", 0]},
+                        {"$or": [
+                            {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1]},
+                            {"$and": [
+                                {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+                                {"$ne": ["$op_lease.op_id", ""]},
+                                {"$eq": [{"$type": "$agent_settled_operation"}, "object"]},
+                                {"$eq": ["$agent_settled_operation.operation_id", "$op_lease.op_id"]},
+                                {"$in": [{"$type": "$agent_settled_operation.op_fence"}, ["int", "long"]]},
+                                {"$eq": ["$agent_settled_operation.op_fence", "$op_lease.op_fence"]},
+                            ]},
+                        ]},
                     ]},
                     false,
                 ]},

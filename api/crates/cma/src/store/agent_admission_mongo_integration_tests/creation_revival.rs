@@ -12,6 +12,8 @@ async fn pause(store: &MongoSandboxStore, mut sandbox: Sandbox) -> Sandbox {
     sandbox.work = SandboxWorkState::settled(NOW.into());
     let home = native_home(&sandbox.id);
     let home_identity = home.attachment().unwrap().identity().unwrap();
+    sandbox.runtime = None;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(native_binding(&home)));
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
     sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
@@ -22,6 +24,27 @@ async fn pause(store: &MongoSandboxStore, mut sandbox: Sandbox) -> Sandbox {
     sandbox.revision += 1;
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     sandbox
+}
+
+fn native_binding(
+    home: &layer2_core::sandbox::SandboxHome,
+) -> layer2_core::sandbox::RuntimeBinding {
+    layer2_core::sandbox::RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "agent-sandbox:member:sandbox-uid".into(),
+        runtime_version: home
+            .native_pool
+            .as_ref()
+            .unwrap()
+            .request
+            .pool
+            .spec
+            .image
+            .uri
+            .clone(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    }
 }
 
 fn assert_retained_revive(paused: &Sandbox, reviving: &Sandbox) {
@@ -74,6 +97,9 @@ async fn paused_agent_admission_replays_one_revival_after_store_reopen() {
     );
     assert_eq!(results[0].creation(), results[1].creation());
     let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
+    reopened
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let reviving = reopened.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert_retained_revive(&paused, &reviving);
     assert_eq!(
@@ -169,6 +195,9 @@ async fn paused_workspace_name_conflict_does_not_revive_and_create_is_durable() 
     request.workspace.path = "/home/cma/new-project".into();
     store.admit_workspace(request.clone()).await.unwrap();
     let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
+    reopened
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     assert_eq!(
         reopened.get_workspace(&request.workspace.id).await.unwrap(),
         Some(request.workspace)
@@ -416,77 +445,6 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
     client.database(&database).drop().await.unwrap();
 }
 
-pub(in crate::store) async fn c3b_startup_fixture(
-    suffix: &str,
-) -> (
-    Client,
-    String,
-    MongoSandboxStore,
-    AgentAdmission,
-    layer2_core::ids::AgentCommandId,
-) {
-    use layer2_core::budget::{BudgetPolicy, BudgetSettings, PlatformBudgetPolicy};
-    let (client, database, store, mut sandbox, _, mut admission) = super::fixture(suffix).await;
-    let previous = sandbox.revision;
-    sandbox.revision += 1;
-    sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
-        boot_id: None,
-        runtime_id: "fixture-runtime".into(),
-        runtime_version: "fixture".into(),
-        provision_generation: Some(1),
-        bound_at: NOW.into(),
-    });
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    super::super::commit::attach_startup_fixture_home(&mut sandbox);
-    store.save_sandbox(previous, sandbox).await.unwrap();
-    let budget = BudgetSettings {
-        enabled: true,
-        platform: Some(PlatformBudgetPolicy {
-            period_cap: 1_000_000,
-            period_start: "2026-01-01T00:00:00Z".into(),
-            period_end: "2100-01-01T00:00:00Z".into(),
-            warning_percent: 80,
-            stop_percent: 100,
-            protected_reserve: 0,
-            lag_allowance: 0,
-            cloud: None,
-        }),
-        default_policy: Some(BudgetPolicy {
-            owner_day_limit: 1000,
-            turn_limit: 50,
-            max_calls_per_turn: 4,
-            day_timezone: "UTC".into(),
-            input_token_units: 1,
-            output_token_units: 1,
-            max_unobserved_units: 2,
-            usage_timeout_seconds: 30,
-        }),
-        ..BudgetSettings::default()
-    };
-    assert_eq!(store.budget_settings.update_one(doc! {"_id": "platform"}, doc! {
-        "$set": {"settings.model_budget": mongodb::bson::serialize_to_bson(&budget).unwrap()},
-    }).await.unwrap().matched_count, 1);
-    admission.event_at = layer2_core::now_rfc3339();
-    use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
-    admission.capabilities =
-        layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
-    admission.first_message = Some(
-        layer2_core::sandbox::FirstMessageRecord::new(
-            admission.creation_key.clone(),
-            "Test first command",
-            admission.event_at.clone(),
-        )
-        .unwrap(),
-    );
-    let created = store.admit_agent(admission.clone()).await.unwrap();
-    assert!(matches!(created, AgentAdmissionResult::Created(_)));
-    let row = store
-        .agent_commands
-        .find_one(doc! {"agent_id": admission.agent_id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get_str("status").ok(), Some("pending_startup"));
-    let command_id = layer2_core::ids::AgentCommandId(row.get_str("_id").unwrap().to_owned());
-    (client, database, store, admission, command_id)
-}
+#[path = "creation_revival/startup_fixture.rs"]
+mod startup_fixture;
+pub(in crate::store) use startup_fixture::{c3b_idle_startup_fixture, c3b_startup_fixture};
