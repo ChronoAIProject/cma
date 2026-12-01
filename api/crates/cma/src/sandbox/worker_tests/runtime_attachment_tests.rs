@@ -302,6 +302,44 @@ pub(super) mod fenced_rollback {
         worker
     }
 
+    pub(crate) async fn exercise_scoped_sandbox_discovery_after_lost_wake() {
+        use crate::sandbox::scheduler::SandboxScheduler;
+        use crate::sandbox::worker_tests::harness::fenced_mongo::LeaseTiming;
+        use tokio::sync::watch;
+
+        let admitted = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ElapsedBudget).await;
+        let independent = reopen(&admitted).await;
+        let (_, routing) = routing(&independent);
+        let worker = installed_worker(&independent, ProviderState::Quiescent).await;
+        let (shutdown, receiver) = watch::channel(false);
+        let scheduler = SandboxScheduler::new(worker, routing).spawn(receiver);
+
+        let key = doc! { "_id": admitted.ctx.resource_id() };
+        let swept = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let row = admitted.rows.find_one(key.clone()).await.unwrap().unwrap();
+                if row.get_str("status").ok() == Some("paused") {
+                    break row;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+        let row = swept.expect("a periodic sweep must discover the admitted operation");
+        assert_eq!(
+            row.get_str("op_committed_phase").unwrap(),
+            "fencing_rollback"
+        );
+        assert_eq!(
+            admitted.read_lease().await.op_fence,
+            admitted.ctx.lease.op_fence
+        );
+        assert!(row.contains_key("op_terminal_result"));
+        admitted.drop_database().await;
+    }
+
     pub(in crate::sandbox::worker_tests) async fn assert_restarts_through_scoped_worker(
         fixture: &Fixture,
     ) {

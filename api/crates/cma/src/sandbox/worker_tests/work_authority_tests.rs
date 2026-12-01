@@ -1429,6 +1429,7 @@ mod b1_mongo_contracts {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
         fenced_rollback::assert_restarts_through_scoped_worker(&fixture).await;
         crate::sandbox::worker::base_failures::assert_typed_create_failures().await;
+        crate::sandbox::worker::exercise_scoped_sandbox_discovery_after_lost_wake().await;
         fixture.drop_database().await;
     }
 

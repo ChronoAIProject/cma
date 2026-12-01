@@ -350,3 +350,5 @@ impl SandboxWorker {
 pub(in crate::sandbox) mod base_failures;
 #[cfg(test)]
 mod diagnostics;
+#[cfg(test)]
+pub(crate) use super::worker_tests::exercise_scoped_sandbox_discovery_after_lost_wake;
