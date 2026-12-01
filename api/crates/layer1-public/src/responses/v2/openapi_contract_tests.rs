@@ -11,7 +11,7 @@ use tower::ServiceExt;
 const CREATE: &str = "/api/v2/responses";
 const CREATE_ALIAS: &str = "/api/v2/agents/{agent_id}/responses";
 const RETRIEVE: &str = "/api/v2/responses/{response_id}";
-const REPLAY: &str = "/api/v2/responses/{response_id}/events";
+pub(super) const REPLAY: &str = "/api/v2/responses/{response_id}/events";
 const ITEMS: &str = "/api/v2/conversations/{conversation_id}/items";
 
 #[tokio::test]
@@ -231,7 +231,7 @@ async fn published_response_errors_match_the_http_contract() {
     }
 }
 
-async fn check_error(
+pub(super) async fn check_error(
     documents: &[&Value],
     path: &str,
     method: &str,
