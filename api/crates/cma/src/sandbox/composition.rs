@@ -12,7 +12,7 @@ use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
     agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
-    credential::SandboxCredentialController,
+    credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
@@ -25,7 +25,7 @@ use super::{
     },
     LiveAgentRegistry,
 };
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 mod spawn;
 
@@ -36,6 +36,8 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub pending_homes: Arc<crate::store::pending_launch_homes::PendingLaunchHomes>,
     pub adapter: Arc<dyn SandboxAdapter>,
     pub credentials: Arc<dyn SandboxCredentialController>,
+    pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
+    pub credential_store: Arc<MongoSandboxCredentialStore>,
     pub registry: Arc<LiveAgentRegistry>,
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
@@ -309,6 +311,11 @@ impl SandboxLifecycleComposition {
         sandbox_worker
             .install_sealed_retirements(dependencies.store.clone())
             .map_err(|error| error.to_string())?;
+        if let Some(credentials) = dependencies.managed_credentials {
+            sandbox_worker
+                .install_managed_credential_maintenance(credentials, dependencies.credential_store)
+                .map_err(|error| error.to_string())?;
+        }
 
         Ok(Self {
             inline_lifecycle: None,
