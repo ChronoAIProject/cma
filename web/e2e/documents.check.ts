@@ -78,7 +78,7 @@ for (const width of [1600, 390]) {
       expect(fixture.markdown).toContain('mermaid');
       expect(fixture.markdown).toContain('[font family="serif"]');
       await page.getByRole('button', { name: 'Comments', exact: true }).click();
-      const comments = page.getByRole('complementary', { name: 'Document comments' });
+      const comments = page.getByRole('region', { name: 'Document comments' });
       await comments.getByRole('textbox', { name: 'Add a comment' }).fill('Looks ready to review.');
       await comments.getByRole('button', { name: 'Comment', exact: true }).click();
       await expect(comments.getByText('Looks ready to review.')).toBeVisible();
