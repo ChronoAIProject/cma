@@ -1,3 +1,4 @@
+mod agent_authority;
 mod clocks;
 mod distributed;
 mod inputs;
@@ -11,12 +12,27 @@ pub(super) use matrix::planned_matrix;
 
 use super::{coverage, timing};
 use crate::alv2::{
-    evidence::{self, tests as fixture},
+    evidence::{self, source::ClockCalibration, tests as fixture},
     types::{
         CaseClass, Event, Execution, Manifest, Measure, MeasureUnit, PlanCase, Row, Sample, Sha,
         Source, Stats, Verdict,
     },
 };
+use std::{fs, path::Path};
+
+fn materialize_clocks(root: &Path, manifest: &mut Manifest, sources: &[(&str, Source)]) {
+    fs::create_dir_all(root.join("artifacts")).unwrap();
+    for &(name, source) in sources {
+        let mut clock = fixture::clock(name, source);
+        let locator = clock.calibration_ref.locator.clone().unwrap();
+        let calibration = ClockCalibration::for_clock(manifest, &clock, locator);
+        let bytes = serde_json::to_vec(&calibration).unwrap();
+        fs::write(root.join(&clock.calibration_ref.path), &bytes).unwrap();
+        clock.calibration_ref.sha256 = evidence::digest(&bytes);
+        manifest.clocks.retain(|existing| existing.source != source);
+        manifest.clocks.push(clock);
+    }
+}
 
 fn assess(row: Row, variant: &str, class: CaseClass, values: &[(&str, &[u128])]) -> Vec<Stats> {
     assess_observation(row, variant, class, values, |_, _| true)

@@ -1,11 +1,10 @@
-use super::{fixture, planned_matrix};
+use super::{fixture, materialize_clocks, planned_matrix};
 use crate::alv2::{
-    evidence::{digest, source::ClockCalibration},
+    evidence::digest,
     gate::{case_report, coverage},
     sandbox::{pause_inventory_fixture, PauseInventoryMutation},
     types::{CaseClass, Row, Source, Verdict},
 };
-use std::fs;
 
 #[test]
 fn f49_pause_keeps_the_original_bound_home_and_excludes_the_unrelated_spare() {
@@ -32,26 +31,20 @@ fn assert_pause_inventory(
 ) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    fs::create_dir(root.join("artifacts")).unwrap();
     let mut bundle = planned_matrix(&coverage::registered_cases(), Some(Row::Row816));
     let manifest = &mut bundle.manifest;
-    for (name, source) in [
-        ("runner", Source::Runner),
-        ("mongo", Source::MongoMajority),
-        ("runtime", Source::Runtime),
-        ("operator", Source::K8sOperator),
-        ("nyxid", Source::NyxidAudit),
-        ("gateway", Source::CmaegAudit),
-    ] {
-        let mut clock = fixture::clock(name, source);
-        let locator = clock.calibration_ref.locator.clone().unwrap();
-        let calibration = ClockCalibration::for_clock(manifest, &clock, locator);
-        let bytes = serde_json::to_vec(&calibration).unwrap();
-        fs::write(root.join(&clock.calibration_ref.path), &bytes).unwrap();
-        clock.calibration_ref.sha256 = digest(&bytes);
-        manifest.clocks.retain(|existing| existing.source != source);
-        manifest.clocks.push(clock);
-    }
+    materialize_clocks(
+        root,
+        manifest,
+        &[
+            ("runner", Source::Runner),
+            ("mongo", Source::MongoMajority),
+            ("runtime", Source::Runtime),
+            ("operator", Source::K8sOperator),
+            ("nyxid", Source::NyxidAudit),
+            ("gateway", Source::CmaegAudit),
+        ],
+    );
     let manifest_sha256 = digest(&serde_json::to_vec(manifest).unwrap());
     let case = manifest
         .cases
