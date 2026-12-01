@@ -179,6 +179,43 @@ impl ScopedDeleteFixture {
             .unwrap()
     }
 
+    pub(super) async fn assert_deleted_replay_and_history(
+        &self,
+        request: AgentDeleteRequest,
+        current: &Agent,
+        deleted: &Agent,
+    ) {
+        assert_eq!(
+            self.harness
+                .store
+                .schedule_agent_delete(request)
+                .await
+                .unwrap()
+                .agent(),
+            deleted
+        );
+        let history = self
+            .harness
+            .store
+            .agent_log(&current.id, current.conversation.last_seq, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                .count(),
+            1
+        );
+        let terminal = history.last().unwrap();
+        assert_eq!(terminal.kind, AgentLogKind::Deleted);
+        assert_eq!(terminal.seq, deleted.conversation.last_seq);
+        assert_eq!(
+            Some(terminal.appended_at.as_str()),
+            deleted.deleted_at.as_deref()
+        );
+    }
+
     pub(super) async fn candidate(&self, id: &AgentId) -> ScopedCandidate<AgentId> {
         let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
         self.worker
