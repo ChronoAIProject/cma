@@ -463,9 +463,16 @@ pub(super) async fn cold_sweep_and_retirement_authority() {
         );
     }
     let mut expired = saved;
+    let predecessor_generation = expired.get_i64("generation").unwrap();
     expired.extend(doc! {"lease_until": past, "due_at": past});
-    rows.replace_one(sweep_key, expired).await.unwrap();
+    rows.replace_one(sweep_key.clone(), expired).await.unwrap();
     let successor = store.claim_sweep_for("fixture-b").await.unwrap().unwrap();
+    let claimed = rows.find_one(sweep_key).await.unwrap().unwrap();
+    assert_eq!(
+        claimed.get_i64("generation").unwrap(),
+        predecessor_generation + 1
+    );
+    assert_eq!(claimed.get_str("lease_owner").unwrap(), "fixture-b");
     assert!(store.current(&successor).await.unwrap());
     assert!(!store.current(&lease).await.unwrap());
     assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
