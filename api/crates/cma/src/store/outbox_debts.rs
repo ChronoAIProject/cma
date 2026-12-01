@@ -1,5 +1,8 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
+// The checkpoint mounts the store before its production producers and worker.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
@@ -243,7 +246,9 @@ pub(crate) enum AttemptResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttemptError {
     Unavailable,
+    #[allow(dead_code, reason = "Reserved for the credential and outbox workers")]
     ReauthorizationRequired,
+    #[allow(dead_code, reason = "Reserved for the credential and outbox workers")]
     AuthorityMismatch,
     ProofUnavailable,
     InvalidPayload,
@@ -327,6 +332,7 @@ pub(crate) struct OutboxDebtStore {
 }
 
 impl MongoSandboxStore {
+    #[allow(dead_code, reason = "Retirement and erasure wiring follows the mount")]
     pub(crate) fn outbox_debts(&self) -> OutboxDebtStore {
         let database = self.client.database(&self.sandboxes.namespace().db);
         OutboxDebtStore::new(&database)
