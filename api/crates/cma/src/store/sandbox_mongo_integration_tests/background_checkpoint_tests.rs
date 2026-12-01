@@ -16,8 +16,13 @@ use std::time::Duration;
 fn parent() -> Sandbox {
     let mut sandbox = active_sandbox("sbx_background_checkpoint");
     sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.lifecycle.home = Some(Box::new(retained_home(&sandbox.id, "home-uid")));
+    sandbox
+}
+
+fn retained_home(id: &SandboxId, storage_generation: &str) -> SandboxHome {
     let mut home = SandboxHome::reserve(
-        &sandbox.id,
+        id,
         HomeVolumePolicy {
             mode: Default::default(),
             storage_class: "cma-home-v1".into(),
@@ -32,11 +37,10 @@ fn parent() -> Sandbox {
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "home-pvc".into(),
-        storage_generation: "home-uid".into(),
+        storage_generation: storage_generation.into(),
     })
     .unwrap();
-    sandbox.lifecycle.home = Some(Box::new(home));
-    sandbox
+    home
 }
 
 fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
@@ -52,7 +56,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
     }
 }
 
-async fn begin(store: &MongoSandboxStore, current: &Sandbox, agent: &Agent) -> Sandbox {
+fn propose_export(current: &Sandbox, agent: &Agent) -> Sandbox {
     let epoch = current.next_checkpoint_epoch().unwrap();
     let plan = SandboxBackgroundCheckpointPlan {
         snapshot: HomeSnapshotRequest {
@@ -76,11 +80,78 @@ async fn begin(store: &MongoSandboxStore, current: &Sandbox, agent: &Agent) -> S
     };
     let mut next = current.clone();
     next.begin_background_checkpoint(plan, NOW.into()).unwrap();
+    next
+}
+
+async fn begin(store: &MongoSandboxStore, current: &Sandbox, agent: &Agent) -> Sandbox {
+    let next = propose_export(current, agent);
     store
         .commit_sandbox_lifecycle(mutation(current, next.clone()))
         .await
         .unwrap();
     next
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn offline_export_refuses_a_replaced_home_with_the_same_runtime_generation() {
+    let (client, name) = database("background_replaced_home").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let original = parent();
+    store.create_sandbox(original.clone()).await.unwrap();
+    let agent = ready_agent(&original, "agt_background_replaced_home");
+    insert_agent(&store, &agent, NOW).await;
+    let stale = mutation(&original, propose_export(&original, &agent));
+    let events = store.sandbox_events(&original.id, 0, 20).await.unwrap();
+    let mut replaced = original.clone();
+    replaced.lifecycle.home = Some(Box::new(retained_home(
+        &original.id,
+        "replacement-home-uid",
+    )));
+    let result = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": original.id.as_str()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&replaced).unwrap()},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+
+    assert_eq!(
+        store.commit_sandbox_lifecycle(stale).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        peer.get_sandbox(&original.id).await.unwrap(),
+        Some(replaced.clone())
+    );
+    assert_eq!(
+        peer.sandbox_events(&original.id, 0, 20).await.unwrap(),
+        events
+    );
+    assert_eq!(
+        peer.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+
+    let confirmed = begin(&peer, &replaced, &agent).await;
+    assert_eq!(
+        store.get_sandbox(&original.id).await.unwrap(),
+        Some(confirmed.clone())
+    );
+    assert_eq!(
+        confirmed
+            .lifecycle
+            .background_checkpoint
+            .unwrap()
+            .plan
+            .snapshot
+            .home,
+        replaced.lifecycle.home.unwrap().attachment().unwrap()
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 async fn claim(store: &MongoSandboxStore, current: &mut Sandbox) -> u64 {
