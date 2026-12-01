@@ -141,6 +141,9 @@ impl SandboxWorker {
         now: SystemTime,
         retry_delay: Duration,
     ) -> Result<(), SandboxStoreError> {
+        if failure.typed().class == "stale_fence" {
+            return Err(SandboxStoreError::Conflict);
+        }
         let stamp = rfc3339_at(now);
         let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
         let mut next = sandbox.clone();

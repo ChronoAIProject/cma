@@ -976,6 +976,7 @@ impl SandboxWorker {
 
 fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
     match error {
+        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
         AdapterError::Unavailable(_)
         | AdapterError::InputAuthorityUnavailable(_)
         | AdapterError::NativeClaimNotReady(_) => {
