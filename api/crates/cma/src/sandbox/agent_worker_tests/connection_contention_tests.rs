@@ -4,7 +4,9 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::live_agents::LiveAgentRegistryError;
 use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::{agent_io::AgentCommandStore, AgentOperationDelivery};
 use mongodb::bson::doc;
 use tokio::sync::{watch, Notify};
 
@@ -243,10 +245,33 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
     }));
     let authority = fixture.authority(&recovered).await;
     let target = Harness::target(&recovered);
+    let displaced = harness.registry.published_attachment(&target).unwrap();
     harness.registry.detach_owner(&authority.token);
     assert!(harness.registry.resolve(&target).is_none());
     assert_eq!(fixture.reconcile_connections().await, 1);
-    assert!(harness.registry.resolve(&target).is_some());
+    let rebound = harness.registry.published_attachment(&target).unwrap();
+    let witness = harness
+        .store
+        .read_runtime_attachment(&authority.token, None)
+        .await
+        .unwrap()
+        .expect("the durable receiver attachment for the current owner");
+    let identity = rebound.identity();
+    assert_eq!(identity.agent_id, recovered.id);
+    assert_eq!(identity.authority_fence, witness.attachment.authority_fence);
+    assert_eq!(
+        identity.runtime_generation,
+        witness.attachment.conversation_generation
+    );
+    assert_eq!(identity.conversation_id, witness.attachment.conversation_id);
+    assert!(harness
+        .registry
+        .owned_target_is_recording(&target, &authority.token));
+    assert_ne!(identity.nonce, displaced.identity().nonce);
+    assert_eq!(
+        harness.registry.publish_and_activate(&displaced),
+        Err(LiveAgentRegistryError::NotAttached)
+    );
     for holder in ["original-command-worker", "replacement-command-worker"] {
         let worker =
             super::sdk_conformance_tests::command_worker_for_startup(harness, holder).await;
@@ -267,9 +292,32 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
     );
     assert!(matches!(accepted.content.as_slice(),
         [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run exactly once"));
+    let command = harness.store.get_command(&id).await.unwrap().unwrap();
+    let dispatch = command.work.dispatch.as_ref().expect("a durable dispatch");
+    let running = harness.stored(&agent.id).await;
+    let operation = running.conversation.operation.as_ref().unwrap();
+    assert_eq!(command.receipt.envelope.command_id, id);
+    assert_eq!(dispatch.claim.command_id, id);
+    assert_eq!(dispatch.claim.agent_id, agent.id);
+    assert_eq!(dispatch.claim.holder, "original-command-worker");
+    assert_eq!(dispatch.claim.fence, 1);
+    assert_eq!(dispatch.operation_sequence, operation.sequence);
     assert_eq!(
-        fixture.command(&agent).await.unwrap().get("_id"),
-        original_command.get("_id")
+        Some(dispatch.turn_sequence),
+        running.conversation.active_turn
+    );
+    assert_eq!(dispatch.runtime_generation, identity.runtime_generation);
+    assert_eq!(
+        accepted.prompt_id,
+        layer3_adapter::PromptIdentity::new(
+            &conversation,
+            dispatch.runtime_generation,
+            dispatch.turn_sequence
+        )
+    );
+    assert_eq!(
+        command.work.observation.as_ref().unwrap().delivery,
+        AgentOperationDelivery::WriteConfirmed
     );
     assert_eq!(
         harness
