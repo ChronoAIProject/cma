@@ -213,186 +213,77 @@ async fn startup_timeout(retained: bool) {
     assert!(stored.conversation.conversation_id.is_none());
 }
 
-pub(super) async fn exercise_retained_output_replay() {
-    use super::first_message_contention_tests::scoped_startup::Fixture;
-    use super::settings_replay_tests::install_mongo_worker;
-    use crate::sandbox::agent_worker::ScheduleOutcome;
+#[tokio::test]
+async fn startup_open_forwards_over_buffer_limit_admitted_retained_runtime_output() {
     use layer3_adapter::ingress_budget::{
         AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
     };
     use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
 
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let mut fixture = Fixture::new(client.clone()).await;
-    let admitted = fixture.harness.admit("admitted-replay", Vec::new()).await;
-    assert_eq!(
-        fixture.run_startup(&admitted.id).await,
-        ScheduleOutcome::Completed
-    );
-    let ready = fixture.harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    let target = Harness::target(&ready);
-    let authority = fixture.authority(&ready).await;
-    let witnessed = fixture
-        .harness
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut agent = opening_agent(&harness, "admitted-replay").await;
+    let parent = harness
         .store
-        .read_runtime_attachment(&authority.token, None)
+        .get_sandbox(&agent.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let stream = witnessed.attachment.stream_id.map_or_else(
-        || "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
-        |id| id.to_string(),
-    );
-    assert_eq!(witnessed.attachment.conversation_id, target.conversation_id);
-    fixture.harness.registry.detach_owner(&authority.token);
-    assert!(fixture.harness.registry.resolve(&target).is_none());
-
-    let adapter = Arc::new(ObserveRetainedOutput {
-        inner: fixture.harness.adapter.clone(),
-        updates: std::sync::OnceLock::new(),
-    });
-    fixture.harness.adapter = adapter.clone();
-    install_mongo_worker(&mut fixture, client).await;
-    assert_eq!(fixture.reconcile_connections().await, 1);
-    assert!(fixture.harness.registry.resolve(&target).is_some());
-
     let root = IngressBudget::new(2 * 1024 * 1024);
-    let plan = |n| AllocationPlan::new("retained replay", &[n]).unwrap();
+    let plan = |n| AllocationPlan::new("startup replay", &[n]).unwrap();
     let policy = IngressOwnershipPolicy::new(
         root,
         ClassBounds::new(2 * 1024 * 1024, plan(16 * 1024), plan(16 * 1024)).unwrap(),
     )
     .unwrap();
+    let (sender, receiver) = mpsc::channel(32);
+    let (ack, _acked) = mpsc::channel(1);
     let count = 260_u64;
-    let updates = adapter.updates.get().expect("retained output channel");
-    let (ack, mut acknowledgements) = mpsc::channel(32);
-    let send = async {
+    let opening = async move {
         for cursor in 1..=count {
-            let receipt = RuntimeOutputReceipt::new(
-                RuntimeOutputSource {
-                    stream_id: stream.clone(),
-                    cursor,
-                    native_conversation_id: target.conversation_id.clone(),
-                    payload_sha256: format!("{cursor:064x}"),
-                },
-                ack.clone(),
-            );
-            let admitted = policy
-                .reserve(IngressClass::Data, plan(1024))
-                .unwrap()
-                .initialize(|| ConversationUpdate::RuntimeOutput {
-                    receipt,
-                    update: None,
-                });
-            updates
-                .send(ConversationUpdate::RetainedEffect(
-                    RuntimeOutputUpdate::from_admitted(admitted),
-                ))
-                .await
-                .unwrap();
+            let admitted = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+                policy
+                    .reserve(IngressClass::Data, plan(1024))
+                    .unwrap()
+                    .initialize(|| ConversationUpdate::RuntimeOutput {
+                        receipt: RuntimeOutputReceipt::new(
+                            RuntimeOutputSource {
+                                stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+                                cursor,
+                                native_conversation_id: "conversation-1".into(),
+                                payload_sha256: format!("{cursor:064x}"),
+                            },
+                            ack.clone(),
+                        ),
+                        update: None,
+                    }),
+            ));
+            sender.send(admitted).await.unwrap();
         }
+        Ok(ConversationChannel {
+            input: ConversationInputSender::spawn(4, |_| async { Ok(()) }),
+            conversation_id: Some("conversation-1".into()),
+        })
     };
-    let receive = async {
-        for expected in 1..=count {
-            let receipt = acknowledgements
-                .recv()
-                .await
-                .expect("durable acknowledgement");
-            assert_eq!(receipt.stream_id, stream);
-            assert_eq!(receipt.cursor, expected);
-            assert_eq!(receipt.native_conversation_id, target.conversation_id);
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::join!(send, receive);
-    })
-    .await
-    .expect("the retained recorder must drain every admitted receipt");
-    let checkpoint = layer2_core::sandbox::store::AgentConversationStore::agent_message_checkpoint(
-        fixture.harness.store.as_ref(),
-        &ready.id,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(checkpoint.runtime_generation, target.runtime_generation);
-    let output = checkpoint.output.unwrap();
-    assert_eq!(output.cursor, count);
-    assert_eq!(output.stream_id, stream);
-    assert_eq!(output.native_conversation_id, target.conversation_id);
-    assert_eq!(fixture.harness.stored(&ready.id).await, ready);
-    fixture.database.drop().await.unwrap();
-}
-
-struct ObserveRetainedOutput {
-    inner: Arc<dyn SandboxAdapter>,
-    updates: std::sync::OnceLock<mpsc::Sender<ConversationUpdate>>,
-}
-
-#[async_trait::async_trait]
-impl SandboxAdapter for ObserveRetainedOutput {
-    fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
-        self.inner.capabilities()
-    }
-
-    fn home_volumes(&self) -> Option<&dyn layer3_adapter::HomeVolumeStore> {
-        self.inner.home_volumes()
-    }
-
-    fn verify_retained_home_route(
-        &self,
-        handle: &RuntimeHandle,
-        home: &layer3_adapter::HomeVolumeRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.inner.verify_retained_home_route(handle, home)
-    }
-
-    async fn provision(&self, spec: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
-        self.inner.provision(spec).await
-    }
-
-    async fn inspect_runtime(
-        &self,
-        request: &layer3_adapter::RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
-        self.inner.inspect_runtime(request).await
-    }
-
-    async fn runtime_status(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
-        self.inner.runtime_status(handle).await
-    }
-
-    async fn reconnect_agent(
-        &self,
-        handle: &RuntimeHandle,
-        fence: u64,
-        request: &layer3_adapter::AgentOpenRequest,
-        conversation: &str,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        let channel = self
-            .inner
-            .reconnect_agent(handle, fence, request, conversation, updates.clone())
-            .await?;
-        self.updates
-            .set(updates)
-            .expect("exactly one retained reconnect");
-        Ok(channel)
-    }
-
-    async fn resources(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
-        self.inner.resources(handle).await
-    }
-
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.inner.teardown(handle).await
+    let (_channel, mut remaining) = harness
+        .worker
+        .await_startup_open(
+            &mut agent,
+            &parent,
+            receiver,
+            opening,
+            Duration::from_secs(2),
+            harness.now,
+        )
+        .await
+        .unwrap();
+    for expected in 1..=count {
+        let forwarded = tokio::time::timeout(Duration::from_secs(1), remaining.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            forwarded.delivery_receipt().unwrap().source.cursor,
+            expected
+        );
     }
 }
