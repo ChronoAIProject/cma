@@ -350,12 +350,15 @@ impl SandboxWorker {
             .await
             .map_err(|_| wait())?
             .ok_or(PhaseBError::Fatal)?;
-        self.suspend_admitted_sandbox(store, &sandbox, ctx)
+        let receipt = self
+            .suspend_admitted_sandbox(store, &sandbox, ctx)
             .await
-            .map_err(|error| match error {
-                AdapterError::Unavailable(_) | AdapterError::InputAuthorityUnavailable(_) => wait(),
-                _ => PhaseBError::Fatal,
-            })
+            .map_err(retained_phase_b_error)?;
+        self.funding
+            .settle(&sandbox, std::time::SystemTime::now())
+            .await
+            .map_err(|_| wait())?;
+        Ok(receipt)
     }
 
     async fn suspend_admitted_sandbox(
