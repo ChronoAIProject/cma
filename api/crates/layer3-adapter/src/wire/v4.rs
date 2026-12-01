@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fmt};
 use serde::{Deserialize, Serialize};
 
 use super::{FencedReceipt, FencedRequest};
+use crate::stale_turn::StaleTurnTarget;
 use crate::{
     AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt,
     ConversationId, GithubCredentialRoute, HomeFile, HomeSymlink, RuntimeCredential,
@@ -324,14 +325,23 @@ pub enum AgentReopenOutcome {
 pub type RestoreAndReopenBatchRequest = FencedRequest<RestoreAndReopenBatchPayload>;
 pub type RestoreAndReopenBatchResponse = FencedReceipt<RestoreAndReopenBatchReceipt>;
 
+/// Identifies the retired directory within its original retained home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedDirectoryTombstone {
+    pub home_identity: String,
+    pub incarnation_id: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreAndReopenBatchPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
-    /// Recorded directory paths for the supervisor to validate and remove
+    /// Retired directories for the supervisor to validate and remove
     /// before any agent is reopened.
-    pub pending_dir_tombstones: Vec<String>,
+    pub pending_dir_tombstones: Vec<RetainedDirectoryTombstone>,
     pub agents: Vec<ReopenAgent>,
 }
 
@@ -399,6 +409,14 @@ pub struct StopAgentReceipt {
     pub rt_op_id: String,
     pub slot: AgentSlot,
     pub live_processes: u32,
+}
+
+/// Submits a stop for an already accepted prompt using its admitted operation key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleTurnStopRequest {
+    pub rt_op_id: String,
+    pub target: StaleTurnTarget,
 }
 
 pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;

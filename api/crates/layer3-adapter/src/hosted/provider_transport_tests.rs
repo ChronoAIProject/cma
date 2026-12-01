@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -12,13 +11,11 @@ use crate::hosted::{
     CheckpointArchiveDownload, CheckpointArchiveReceipt, CheckpointArchiveUpload,
     HostedControlTransport,
 };
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use crate::{AgentLaunch, AgentSlot, ResourceReading};
+use crate::wire::{FencedReceipt, FencedRequest, ResponseFrame};
+use crate::{AgentSlot, ResourceReading};
 
 #[path = "provider_transport_agent_sandbox_tests.rs"]
 mod agent_sandbox;
-#[path = "provider_transport_checkpoint_tests.rs"]
-mod checkpoint;
 #[path = "provider_transport_history_tests.rs"]
 mod history;
 #[path = "provider_ownership_tests.rs"]
