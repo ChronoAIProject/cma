@@ -1,115 +1,108 @@
+use super::direct_retry_tests::{make_retry_due, pending_stop};
 use super::*;
-use layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
+use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
+use crate::sandbox::agent_worker_tests::{
+    sdk_conformance_tests::command_worker_for_startup,
+    startup_failure_tests::pending_startup_command,
+};
+use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
+use layer2_core::sandbox::store::AgentWorkerStore as _;
+use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_working_reconnect_preserves_dispatched_input_and_active_turn() {
-    use layer2_core::sandbox::store::{
-        AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
-    };
-    let (client, database, harness) = fixture().await;
-    let agent = harness
-        .admit_with_first_message("capacity-working", vec![], Some("already dispatched input"))
-        .await;
-    for _ in 0..6 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
-    let full = fill_history(&client, &database, &harness, &agent.id).await;
-    assert_eq!(full.work.step, AgentWorkStep::None);
-    assert!(full.conversation.active_turn.is_some());
-    assert_eq!(full.conversation.first_message.as_ref().unwrap().attempt, 1);
-    assert_eq!(
-        harness
-            .store
-            .schedule_agent_connection_recovery(
-                AgentConnectionRecoveryCandidate::from_agent(&full)
-                    .unwrap()
-                    .restart_request(rfc3339_at(SystemTime::now())),
-            )
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Scheduled,
-    );
-    harness.run(&agent.id, SystemTime::now()).await;
-    let failed = harness.stored(&agent.id).await;
-    assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        AGENT_LOG_CAPACITY_FAILURE
-    );
-    assert_eq!(
-        failed.conversation.first_message,
-        full.conversation.first_message
-    );
-    assert_eq!(
-        failed.conversation.active_turn,
-        full.conversation.active_turn
-    );
-    assert_eq!(
-        failed.conversation.queued_messages,
-        full.conversation.queued_messages
-    );
-    assert_eq!(failed.work.receipts, full.work.receipts);
-    assert_eq!(failed.work.cleanup_debt, full.work.cleanup_debt);
-    assert!(failed.work.lease.is_none());
-    assert_eq!(failed.work.step, AgentWorkStep::None);
-    assert_eq!(failed.conversation.last_seq, 10_001);
-    assert!(!harness
-        .worker
-        .run_one(&agent.id, SystemTime::now() + Duration::from_secs(1_100))
+    let (scope, receiver) = hold::scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let scope = &fixture.scope;
+    let h = &scope.harness;
+    let (agent, command) = pending_startup_command(scope, "capacity-working").await;
+    let candidate = scope.candidate(&agent.id).await;
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let authority = scope
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
         .await
-        .unwrap());
-    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
-    assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(failed));
-    client.database(&database).drop().await.unwrap();
+        .unwrap()
+        .unwrap();
+    let worker = command_worker_for_startup(h, "capacity-working-command").await;
+    authority
+        .run(worker.run_scheduled(&command))
+        .await
+        .unwrap()
+        .unwrap();
+    let current = h.stored(&agent.id).await;
+    assert_eq!(current.status, AgentStatus::Working);
+    assert!(current.conversation.active_turn.is_some());
+    assert_eq!(
+        current.conversation.first_message.as_ref().unwrap().attempt,
+        1
+    );
+    let full = crate::store::fill_agent_capacity_fixture(&h.store, current, false).await;
+    let fence = fixture.settled_fence(&agent.id).await;
+    let target = Harness::<MongoSandboxStore>::target(&full);
+    let attachment = h.registry.published_attachment(&target).unwrap();
+    h.registry.connection_ended(attachment.identity()).await;
+    assert!(h.registry.resolve(&target).is_none());
+    let requests = receiver.mutations().len();
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(h.registry.resolve(&target).is_some());
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(receiver.mutations().len(), requests);
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
+    assert_eq!(h.stored(&agent.id).await, full);
+    assert_eq!(fixture.settled_fence(&agent.id).await, fence);
+    let reopened = reopen(scope.database.name()).await;
+    assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(full));
+    scope.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_startup_settles_without_discarding_effect_intent_or_sending_input() {
-    for (steps, expected_step) in [
-        (2, AgentWorkStep::OpenConversation),
-        (3, AgentWorkStep::PublishReady),
-        (5, AgentWorkStep::DispatchFirstMessage),
-    ] {
-        let (client, database, harness) = fixture().await;
-        let agent = harness
-            .admit_with_first_message("capacity-startup", vec![], Some("retained first input"))
-            .await;
-        for _ in 0..steps {
-            harness.run(&agent.id, SystemTime::now()).await;
-        }
-        let full = fill_history(&client, &database, &harness, &agent.id).await;
-        assert_eq!(full.work.step, expected_step);
-        harness.run(&agent.id, SystemTime::now()).await;
-        let failed = harness.stored(&agent.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
+    for bytes in [false, true] {
+        let (scope, receiver) = hold::scoped_receiver().await;
+        let h = &scope.harness;
+        let (agent, command) = pending_startup_command(&scope, "capacity-startup").await;
+        let admitted = scope.lease(&agent.id).await;
+        let original_command = h.store.get_command(&command).await.unwrap().unwrap();
+        let full = crate::store::fill_agent_capacity_fixture(&h.store, agent, bytes).await;
+        let candidate = scope.candidate(&full.id).await;
+
+        // The receiver establishes the native Open and the full log refuses
+        // Ready publication. Neither receipt loss nor capacity may send input.
+        h.backend.record_receiver_observations();
+        assert!(scope.try_run(&candidate).await.is_err());
+        assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+        let pending = h.stored(&full.id).await;
+        assert_eq!(pending.status, AgentStatus::Starting);
+        assert_eq!(pending.conversation, full.conversation);
         assert_eq!(
-            failed.failure.as_ref().unwrap().class,
-            AGENT_LOG_CAPACITY_FAILURE
+            pending.conversation.first_message.as_ref().unwrap().attempt,
+            0
         );
-        assert_eq!(failed.work.step, AgentWorkStep::None);
-        assert!(failed.work.lease.is_none());
-        assert_eq!(failed.work.receipts, full.work.receipts);
-        for debt in &full.work.cleanup_debt {
-            assert!(failed.work.cleanup_debt.contains(debt));
-        }
-        if expected_step == AgentWorkStep::OpenConversation {
-            // Opening the native process committed its intent before the log
-            // rejected completion. Retain that debt for explicit cleanup.
-            assert!(failed
-                .work
-                .cleanup_debt
-                .iter()
-                .any(|debt| debt.step == expected_step));
-        }
-        let first = failed.conversation.first_message.as_ref().unwrap();
-        assert_eq!(first.state, FirstMessageDelivery::Failed);
-        assert_eq!(first.attempt, 0);
-        assert!(failed.stopped_at.is_none());
-        assert!(failed.deleted_at.is_none());
-        assert_eq!(failed.conversation.last_seq, 10_001);
-        client.database(&database).drop().await.unwrap();
+        assert!(pending.stopped_at.is_none());
+        assert!(pending.deleted_at.is_none());
+        assert!(h.backend.prompt_acceptances().is_empty());
+        let row = scope.row(&full.id).await;
+        assert!(row.contains_key("startup_open_payload"));
+        assert!(!row.contains_key("startup_ready_receipt"));
+        let lease = scope.lease(&full.id).await;
+        assert_eq!(lease.op_id, admitted.op_id);
+        assert_eq!(lease.originating_fence(), admitted.originating_fence());
+        let reopened = reopen(scope.database.name()).await;
+        assert_eq!(reopened.get_agent(&full.id).await.unwrap(), Some(pending));
+        let pending_command = reopened.get_command(&command).await.unwrap().unwrap();
+        assert_eq!(pending_command.status, AgentResponseStatus::Queued);
+        assert_eq!(pending_command, original_command);
+        scope.database.drop().await.unwrap();
     }
 }
 
@@ -126,135 +119,111 @@ async fn byte_exhausted_reconnect_settles_before_lease_expiry_and_retains_native
 }
 
 async fn reconnect_case(bytes: bool) {
-    let (client, database, harness) = fixture().await;
-    let agent = harness
-        .admit_with_first_message(
-            "capacity-reconnect",
-            vec![],
-            Some("Do not resend this input"),
-        )
-        .await;
-    for _ in 0..4 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
-    let current = harness.stored(&agent.id).await;
-    let full =
-        crate::store::fill_agent_capacity_fixture(harness.store.as_ref(), current, bytes).await;
-    assert_eq!(full.work.step, AgentWorkStep::PublishConnection);
-    let before = harness.backend.requests().await.len();
+    let (scope, receiver) = hold::scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let scope = &fixture.scope;
+    let h = &scope.harness;
+    let (agent, command) = pending_startup_command(scope, "capacity-reconnect").await;
+    let candidate = scope.candidate(&agent.id).await;
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = h.stored(&agent.id).await;
+    let full = crate::store::fill_agent_capacity_fixture(&h.store, ready, bytes).await;
+    let target = Harness::<MongoSandboxStore>::target(&full);
+    let fence = fixture.settled_fence(&agent.id).await;
+    let before = receiver.mutations().len();
     let started = std::time::Instant::now();
-    harness.run(&agent.id, SystemTime::now()).await;
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert!(started.elapsed() < Duration::from_secs(30));
-    let failed = harness.stored(&agent.id).await;
-    assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        AGENT_LOG_CAPACITY_FAILURE
-    );
-    assert_eq!(failed.work.step, AgentWorkStep::None);
-    assert!(failed.work.lease.is_none());
-    assert_eq!(failed.conversation.last_seq, full.conversation.last_seq + 1);
-    assert_eq!(
-        failed.conversation.conversation_id,
-        full.conversation.conversation_id
-    );
-    assert_eq!(
-        failed.conversation.runtime_generation,
-        full.conversation.runtime_generation
-    );
-    assert_eq!(failed.work.receipts, full.work.receipts);
-    assert_eq!(failed.work.cleanup_debt, full.work.cleanup_debt);
-    let first = failed.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.state, FirstMessageDelivery::Failed);
+    assert!(h.registry.resolve(&target).is_some());
+    assert_eq!(h.stored(&agent.id).await, full);
+    assert_eq!(fixture.settled_fence(&agent.id).await, fence);
+    assert!(full.operation_lease().is_none());
+    let first = full.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first.state, FirstMessageDelivery::Queued);
     assert_eq!(first.attempt, 0);
-    assert_eq!(first.failure.as_ref().unwrap().code, "agent_startup_failed");
-    assert!(failed.stopped_at.is_none());
-    assert!(failed.deleted_at.is_none());
-    let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert!(first.failure.is_none());
+    assert!(h.backend.prompt_acceptances().is_empty());
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.mutations().len(), before);
+    let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
     assert!(snapshot
         .homes
-        .contains_key(&AgentSlot::new(agent.id.to_string())));
-    assert!(!harness.backend.requests().await[before..]
-        .iter()
-        .any(|(_, request)| matches!(
-            request.operation(),
-            WireOperation::CloseAgent
-                | WireOperation::RemoveAgentHome
-                | WireOperation::RemoveWorktree
-        )));
-    assert!(!harness
-        .worker
-        .run_one(&agent.id, SystemTime::now() + Duration::from_secs(19 * 60))
-        .await
-        .unwrap());
-    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
-    assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(failed));
+        .contains_key(&AgentSlot::new(agent.id.as_str())));
+    let reopened = reopen(scope.database.name()).await;
+    assert_eq!(
+        reopened.get_agent(&agent.id).await.unwrap(),
+        Some(full.clone())
+    );
+    assert!(reopened.get_command(&command).await.unwrap().is_some());
     let tail = reopened
         .agent_log(&agent.id, full.conversation.last_seq - 1, 20)
         .await
         .unwrap();
-    assert_eq!(tail.len(), 2);
+    assert_eq!(tail.len(), 1);
     assert!(matches!(
         tail[0].kind,
         AgentLogKind::ToolOutputReported { .. }
     ));
-    assert!(
-        matches!(&tail[1].kind, AgentLogKind::WorkStepFailed { failure, .. } if failure.class == AGENT_LOG_CAPACITY_FAILURE)
-    );
-    client.database(&database).drop().await.unwrap();
+    scope.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_close_failure_releases_lease_and_retries_original_effect() {
-    let (client, database, harness) = fixture().await;
-    let agent = harness.admit("capacity-close-retry", vec![]).await;
-    for _ in 0..5 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
-    let full = fill_history(&client, &database, &harness, &agent.id).await;
-    harness
+    let (scope, receiver) = hold::scoped_receiver().await;
+    let h = &scope.harness;
+    let stopping = pending_stop(&scope, "capacity-close-retry").await;
+    let full = crate::store::fill_agent_capacity_fixture(&h.store, stopping, false).await;
+    let candidate = scope.candidate(&full.id).await;
+    let original = scope.lease(&full.id).await;
+    let before = receiver.mutations().len();
+
+    receiver.lose_reply(ReceiverEffect::Stop);
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    let retry = h.stored(&full.id).await;
+    assert_eq!(retry.status, AgentStatus::Stopping);
+    assert_eq!(retry.work.attempts, 1);
+    assert_eq!(retry.conversation, full.conversation);
+    assert!(!h.store.has_owner_stop_receipt(&retry).await.unwrap());
+    assert!(retry.stopped_at.is_none());
+    assert!(hold::due(&retry).duration_since(SystemTime::now()).unwrap() < Duration::from_secs(60));
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Idle);
+    make_retry_due(&scope, &full.id).await;
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = h.stored(&full.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.work.attempts, 0);
+    assert!(h.store.has_owner_stop_receipt(&stopped).await.unwrap());
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Idle);
+    let requests = receiver.mutations();
+    let [first @ HostedMutation::Stop(_), second @ HostedMutation::Stop(_)] = &requests[before..]
+    else {
+        panic!("expected exactly two numbered Stop requests");
+    };
+    let (first_fence, first_key, first_origin) = hold::request_identity(first);
+    let (second_fence, second_key, second_origin) = hold::request_identity(second);
+    assert!(second_fence > first_fence);
+    assert_eq!(second_key, first_key);
+    assert_eq!(second_origin, first_origin);
+    assert!(first_fence >= original.op_fence);
+    let history = h
         .store
-        .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-            target: AgentControlTarget::from(&full),
-            reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(SystemTime::now()),
-        })
+        .agent_log(&full.id, full.conversation.last_seq, 10)
         .await
         .unwrap();
-    harness.run(&agent.id, SystemTime::now()).await;
-    // Native close succeeds, but its acknowledgement is lost. No completion
-    // receipt may be invented while recording the bounded capacity retry.
-    harness
-        .backend
-        .lose_next_response(WireOperation::CloseAgent);
-    harness.run(&agent.id, SystemTime::now()).await;
-    let retry = harness.stored(&agent.id).await;
-    assert_eq!(retry.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(retry.work.attempts, 1);
-    assert!(retry.work.lease.is_none());
-    assert!(!retry
-        .work
-        .receipts
-        .iter()
-        .any(|r| r.step == AgentWorkStep::CloseProcess));
-    assert!(retry.stopped_at.is_none());
-    let due = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&retry.work.ready_at).unwrap());
-    assert!(due.duration_since(SystemTime::now()).unwrap_or_default() < Duration::from_secs(60));
-    assert!(harness.worker.run_one(&agent.id, due).await.unwrap());
-    assert!(harness
-        .worker
-        .run_one(&agent.id, due + Duration::from_secs(1))
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::Stopped { .. }))
+            .count(),
+        1
+    );
+    scope.database.drop().await.unwrap();
+}
+
+async fn reopen(database: &str) -> MongoSandboxStore {
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
-        .unwrap());
-    let stopped = harness.stored(&agent.id).await;
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert!(stopped
-        .work
-        .receipts
-        .iter()
-        .any(|r| r.step == AgentWorkStep::CloseProcess));
-    assert_eq!(stopped.conversation.last_seq, 10_004);
-    client.database(&database).drop().await.unwrap();
+        .unwrap();
+    MongoSandboxStore::open(&client, database).await.unwrap()
 }

@@ -130,35 +130,6 @@ async fn cleanup_case(bytes: bool) {
     fixture.database.drop().await.unwrap();
 }
 
-async fn fixture() -> (Client, String, Harness<MongoSandboxStore>) {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let client = Client::with_uri_str(&uri).await.unwrap();
-    fixture_with_client(client).await
-}
-
-async fn fixture_with_client(client: Client) -> (Client, String, Harness<MongoSandboxStore>) {
-    let database = format!("cma_worker_capacity_{}", uuid::Uuid::new_v4().simple());
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let mut harness =
-        Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-    harness.now = SystemTime::now();
-    // Exercise the production lease rather than the short default test lease.
-    let config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    assert_eq!(config.lease_duration, Duration::from_secs(18 * 60));
-    harness.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(store, harness.registry.clone()),
-        },
-        config,
-    );
-    (client, database, harness)
-}
-
 async fn fill_history(
     client: &Client,
     database: &str,
