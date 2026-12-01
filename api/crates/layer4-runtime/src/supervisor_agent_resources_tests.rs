@@ -6,6 +6,7 @@ use super::super::*;
 pub(crate) mod v4_slots {
     use super::*;
     use layer3_adapter::wire::v4::*;
+    use layer3_adapter::{wire::FencedRequest, HomeFile};
 
     pub(crate) struct SlotFixture {
         directory: PathBuf,

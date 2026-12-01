@@ -26,6 +26,7 @@ async fn lower_runtime_generation_cannot_mutate_after_home_authority_advances() 
 #[tokio::test]
 async fn post_start_ledger_corruption_fences_v4_mutations() {
     use layer3_adapter::wire::v4::*;
+    use layer3_adapter::wire::FencedRequest;
 
     let fixture = Supervisor::slot_fixture().await;
     let config = &fixture.supervisor.config;
@@ -139,7 +140,7 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
     let namesake = stage.with_extension("1");
     std::fs::create_dir(&namesake).unwrap();
     std::fs::write(namesake.join("unrelated"), b"preserved").unwrap();
-    let home_plan = super::agent_resources::slot_home_plan(operation, plan.clone());
+    let home_plan = crate::supervisor::agent_resources::slot_home_plan(operation, plan.clone());
     let home_stage = crate::agent_home::staging_path(config, plan.agent_id.as_str(), operation);
     std::fs::create_dir_all(&home_stage).unwrap();
     std::fs::write(home_stage.join("partial-home"), b"interrupted").unwrap();
