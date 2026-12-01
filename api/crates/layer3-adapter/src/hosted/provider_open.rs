@@ -33,6 +33,13 @@ impl ProviderHostedControlTransport {
             _ => None,
         };
         let receipt = self.mutation_receipt(handle, mutation, provenance).await?;
+        if matches!(mutation, HostedMutation::OpenComplete(_)) {
+            if let Some(reply_loss) = self.open_reply_loss_for(handle).await {
+                if reply_loss.claim().await {
+                    return Err(AdapterError::Unavailable("runtime open reply lost".into()));
+                }
+            }
+        }
         if let Some((key, stamp)) = close_target {
             self.close_link_at(key, stamp).await;
         }
@@ -54,12 +61,12 @@ impl ProviderHostedControlTransport {
                 }
             }
         }
-        let endpoint = self.endpoint(handle).await?;
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
             return Err(AdapterError::Rejected(
                 "runtime mutation target differs from the bound sandbox".into(),
             ));
         }
+        let endpoint = self.endpoint(handle).await?;
         let slot = mutation.slot();
         let authority = crate::owner_protocol::current_authority();
         let receiver = match (slot, authority.as_ref()) {

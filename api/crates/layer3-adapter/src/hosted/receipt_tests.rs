@@ -68,30 +68,7 @@ impl HostedBackend for CorruptingBackend {
     ) -> crate::Result<HostedMutationReceipt> {
         use HostedMutationReceipt as Reply;
         self.mutations.lock().unwrap().push(request.clone());
-        let mut receipt = match request {
-            HostedMutation::Bootstrap(request) => {
-                Reply::Bootstrap(self.inner.bootstrap_runtime(handle, request).await?)
-            }
-            HostedMutation::InitializeWorkspace(request) => {
-                Reply::InitializeWorkspace(self.inner.initialize_workspace(handle, request).await?)
-            }
-            HostedMutation::RemoveWorkspace(request) => {
-                Reply::RemoveWorkspace(self.inner.remove_workspace(handle, request).await?)
-            }
-            HostedMutation::OpenComplete(request) => {
-                Reply::OpenComplete(self.inner.open_agent_complete(handle, request).await?)
-            }
-            HostedMutation::Stop(request) => {
-                Reply::Stop(self.inner.stop_agent(handle, request).await?)
-            }
-            HostedMutation::PurgeSlot(request) => {
-                Reply::PurgeSlot(self.inner.purge_agent_slot(handle, request).await?)
-            }
-            HostedMutation::RotateCredential(request) => {
-                Reply::RotateCredential(self.inner.rotate_credential(handle, request).await?)
-            }
-            _ => panic!("unexpected fixture mutation"),
-        };
+        let mut receipt = self.inner.exchange_mutation(handle, request).await?;
         if std::mem::take(&mut *self.lost_reply.lock().unwrap()) {
             return Err(AdapterError::Unavailable("runtime reply lost".into()));
         }
@@ -252,7 +229,7 @@ fn bootstrap_request(receiver: &RuntimeIdentity) -> BootstrapRuntimeRequest {
     )
 }
 
-fn open_request(receiver: &RuntimeIdentity) -> OpenAgentCompleteRequest {
+pub(super) fn open_request(receiver: &RuntimeIdentity) -> OpenAgentCompleteRequest {
     envelope(
         receiver,
         1,

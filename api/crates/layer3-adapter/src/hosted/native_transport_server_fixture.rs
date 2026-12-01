@@ -465,16 +465,20 @@ pub(super) async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Optio
 }
 
 fn persistent_response(request: &str) -> String {
+    use crate::wire::v4::{ControlRequest, ControlResponse, StopAgentReceipt};
     let (_, body) = request.split_once("\r\n\r\n").unwrap();
-    let response = match serde_json::from_str::<RequestFrame>(body).unwrap() {
-        RequestFrame::CloseAgent(request) => ResponseFrame::CloseAgent(FencedReceipt::new(
+    if let Ok(ControlRequest::StopAgent(request)) = serde_json::from_str(body) {
+        return serde_json::to_string(&ControlResponse::StopAgent(FencedReceipt::new(
             request.authority_fence,
-            crate::wire::AgentCloseReceipt {
-                operation_id: request.request.operation_id,
-                request_sha256: request.request.request_sha256,
-                agent_id: request.request.agent_id,
+            StopAgentReceipt {
+                rt_op_id: request.request.rt_op_id,
+                slot: request.request.slot,
+                live_processes: 0,
             },
-        )),
+        )))
+        .unwrap();
+    }
+    let response = match serde_json::from_str::<RequestFrame>(body).unwrap() {
         RequestFrame::RuntimeStatus(request) => ResponseFrame::RuntimeStatus(serde_json::from_value(json!({
             "sandbox_id":request.sandbox_id,"generation":request.generation,"home_identity":request.home_identity,
             "boot_id":"a".repeat(32),"installation_ready":true,"credential_ready":false,"restore_pending":false,"agent_processes":0

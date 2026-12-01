@@ -95,12 +95,23 @@ pub(super) fn decode_mutation_failure(
             failure.code.to_owned(),
         ));
     }
-    Some(super::reply::classify_failure(
+    match super::reply::classify_failure(
         failure.code,
         failure.detail,
         failure.retryable,
         install_skill,
-    ))
+    ) {
+        error @ (AdapterError::RuntimeLedgerHold(_) | AdapterError::SkillUpgradeRefused(_)) => {
+            Some(error)
+        }
+        AdapterError::AtCapacity(_) => Some(AdapterError::AtCapacity(
+            "runtime capacity exhausted".into(),
+        )),
+        AdapterError::OperationIdentityConflict(_) => Some(
+            AdapterError::OperationIdentityConflict("runtime mutation identity conflicts".into()),
+        ),
+        _ => None,
+    }
 }
 
 pub(super) fn runtime_failure(failure: WireFailure) -> AdapterError {

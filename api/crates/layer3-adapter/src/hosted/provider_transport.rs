@@ -13,10 +13,8 @@ use super::{control_correlation, HostedAgentOpenSettings};
 use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
 use crate::provider::SandboxClient;
 #[cfg(test)]
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest};
+use crate::wire::{FencedReceipt, FencedRequest};
 use crate::wire::{RequestFrame, ResponseFrame};
-#[cfg(test)]
-use crate::AgentLaunch;
 use crate::{AdapterError, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeHandle};
 
 const SUPERVISOR_PORT: u16 = 9090;
