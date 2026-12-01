@@ -222,20 +222,39 @@ async fn v4_workspace_snapshot_without_valid_checkout_evidence_refuses_replay() 
         }
         repository.reads.lock().unwrap().clear();
         let saved = std::fs::read(&checkpoint_path).unwrap();
-        let Err(error) = staging::prepare(&config, &request).await else {
-            panic!("recovery accepted {evidence} checkout evidence");
+        let checkpoint_states: &[bool] = if matches!(evidence, "different" | "explicit-public") {
+            &[true]
+        } else {
+            &[true, false]
         };
-        if evidence == "explicit-public" {
-            assert_eq!(error.code, "repository_source_invalid");
+        for &checkpoint_present in checkpoint_states {
+            if !checkpoint_present {
+                std::fs::remove_file(&checkpoint_path).unwrap();
+            }
+            let Err(error) = staging::prepare(&config, &request).await else {
+                panic!("recovery accepted {evidence} checkout evidence (checkpoint: {checkpoint_present})");
+            };
+            if evidence == "explicit-public" {
+                assert_eq!(error.code, "repository_source_invalid");
+            }
+            if checkpoint_present {
+                assert_eq!(
+                    std::fs::read(&checkpoint_path).unwrap(),
+                    saved,
+                    "{evidence}"
+                );
+            } else {
+                assert!(!checkpoint_path.exists(), "{evidence}");
+            }
+            assert!(!home.join("notes").exists(), "{evidence}");
+            assert!(!checkout.join("setup.log").exists(), "{evidence}");
+            assert!(repository.reads.lock().unwrap().is_empty(), "{evidence}");
+            assert_eq!(
+                std::fs::read(checkout.join("retained-work")).unwrap(),
+                b"original work",
+                "{evidence}"
+            );
         }
-        assert!(!home.join("notes").exists(), "{evidence}");
-        assert_eq!(std::fs::read(checkpoint_path).unwrap(), saved, "{evidence}");
-        assert!(!checkout.join("setup.log").exists(), "{evidence}");
-        assert!(repository.reads.lock().unwrap().is_empty(), "{evidence}");
-        assert_eq!(
-            std::fs::read(checkout.join("retained-work")).unwrap(),
-            b"original work"
-        );
         std::fs::remove_dir_all(home).unwrap();
     }
 }
