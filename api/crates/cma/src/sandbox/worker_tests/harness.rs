@@ -39,10 +39,10 @@ impl LiveAgentStopper for AgentStopRecorder {
     }
 }
 
-pub(super) struct Harness {
+pub(in crate::sandbox) struct Harness {
     pub(super) store: Arc<InMemorySandboxStore>,
     pub(super) service: Arc<SandboxService>,
-    pub(super) worker: Arc<SandboxWorker>,
+    pub(in crate::sandbox) worker: Arc<SandboxWorker>,
     pub(super) credentials: Arc<MemoryCredentials>,
     pub(super) backend: InMemoryHostedBackend,
     pub(super) adapter: Arc<dyn SandboxAdapter>,
@@ -53,7 +53,7 @@ pub(super) struct Harness {
 }
 
 impl Harness {
-    pub(super) async fn new(
+    pub(in crate::sandbox) async fn new(
         commands: Vec<String>,
         workspace_count: u16,
         retention: Duration,

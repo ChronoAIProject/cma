@@ -75,7 +75,7 @@ async fn transient_failure_keeps_the_step_and_delays_a_fenced_retry() {
     harness.run(&created.id, now).await;
     let retrying = harness.stored(&created.id).await;
 
-    assert_eq!(retrying.status, SandboxStatus::Installing);
+    assert_eq!(retrying.status, SandboxStatus::Provisioning);
     assert_eq!(retrying.work.step, SandboxWorkStep::MintInitialCredential);
     assert_eq!(retrying.work.attempts, 1);
     assert!(retrying.work.lease.is_none());

@@ -12,6 +12,7 @@ use super::sandbox_mongo::{
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
+use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
@@ -19,16 +20,60 @@ use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
+pub(in crate::store) mod atomic_create;
+pub(in crate::store) mod atomic_retire;
 mod channel_reuse;
 mod command_revival;
 mod commit;
 mod missing_runtime_stop_wake;
+mod readback;
 mod repository_failure;
+use readback::reconcile;
 mod sandbox_save;
 mod workspace_ready;
-pub(super) enum ApplyError {
+pub(in crate::store) use commit::settled_revive_mint;
+
+impl MongoSandboxStore {
+    pub(crate) async fn confirm_unbound_cold_create(
+        &self,
+        operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        let mut session = self
+            .client
+            .start_session()
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        match atomic_create::create_allocation_dispatch_recorded(self, &mut session, operation)
+            .await
+        {
+            Ok(recorded) => Ok(!recorded),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)) => Ok(false),
+            Err(ApplyError::Domain(error)) => Err(error),
+            Err(ApplyError::Driver(error)) => {
+                Err(SandboxStoreError::Unavailable(error.to_string()))
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReviveIssuanceDisposition {
+    NoDispatch,
+    Accepted {
+        provider_identity: String,
+        provider_key_id: String,
+    },
+    Unknown {
+        mint_op_id: String,
+        provider_identity: String,
+        request_digest: String,
+    },
 }
 
 impl From<TransitionOutcome> for Confirmed<()> {
@@ -105,36 +150,19 @@ mod operation_renewal {
             };
             let mut predicate = self.filters(ctx, renewed.phase, true)?;
             predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-            let current = collection
-                .find_one(predicate)
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?;
-            if current.is_none() {
-                // R1 preserves this lease as it advances the operation phase.
-                if ctx.lease.phase != OpExecPhase::Executing {
-                    return Ok(Confirmed::Superseded);
-                }
+            let mutation = doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } };
+            let mut outcome = self
+                .write_phase_where(ctx, session, predicate, mutation.clone())
+                .await?;
+            if outcome == Confirmed::Superseded && renewed.phase == OpExecPhase::Executing {
+                // A concurrent R1 can preserve the lease while advancing its phase.
                 let mut rollback = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
                 rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-                if collection
-                    .find_one(rollback)
-                    .session(&mut *session)
-                    .await
-                    .map_err(unavailable)?
-                    .is_none()
-                {
-                    return Ok(Confirmed::Superseded);
-                }
+                outcome = self
+                    .write_phase_where(ctx, session, rollback, mutation)
+                    .await?;
                 renewed.phase = OpExecPhase::FencingRollback;
             }
-            let outcome = self
-                .write_phase(
-                    ctx,
-                    session,
-                    doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
-                )
-                .await?;
             Ok(match outcome {
                 Confirmed::Applied(()) => Confirmed::Applied(renewed),
                 Confirmed::Replayed(()) => Confirmed::Replayed(renewed),
@@ -184,7 +212,7 @@ enum Receipt {
         bool,
         Option<Box<super::retirement_stop_wake::RetryWake>>,
     ),
-    SaveWorkspace(SandboxEvent),
+    SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
 
 impl From<TransactionEventError> for ApplyError {
@@ -365,11 +393,13 @@ async fn apply_transaction(
                 event.clone(),
             )
             .await?;
-            if let Some(runtime) = repository_runtime {
+            let retirement = if let Some(runtime) = repository_runtime {
                 repository_failure::settle(store, session, &current, workspace, runtime, event_at)
-                    .await?;
-            }
-            Ok(Receipt::SaveWorkspace(event))
+                    .await?
+            } else {
+                None
+            };
+            Ok(Receipt::SaveWorkspace(event, retirement))
         }
     }
 }
@@ -387,108 +417,5 @@ fn classify_sequence_write(error: mongodb::error::Error) -> ApplyError {
         ApplyError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         ApplyError::Driver(error)
-    }
-}
-
-async fn reconcile(
-    store: &MongoSandboxStore,
-    transaction: &SandboxTransaction,
-    receipt: &Receipt,
-    snapshot_time: Timestamp,
-) -> Result<bool, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(snapshot_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    match (transaction, receipt) {
-        (
-            SandboxTransaction::CreateWorktreeAndAgent {
-                worktree, agent, ..
-            },
-            Receipt::Create(event),
-        ) => {
-            let stored_worktree = store
-                .worktrees
-                .find_one(doc! { "_id": worktree.id.as_str() })
-                .read_concern(ReadConcern::snapshot())
-                .session(&mut session)
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_worktree)
-                .transpose()?;
-            let stored_agent = store
-                .agents
-                .find_one(doc! { "_id": agent.id.as_str() })
-                .read_concern(ReadConcern::snapshot())
-                .session(&mut session)
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_agent)
-                .transpose()?;
-            Ok(stored_worktree.as_ref() == Some(worktree.as_ref())
-                && stored_agent.as_ref() == Some(agent.as_ref())
-                && reconcile_event_with_snapshot_session(store, event, &mut session)
-                    .await?
-                    .is_some())
-        }
-        (
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival, origin_recorded, retirement_due),
-        ) => {
-            let stored = store
-                .sandboxes
-                .find_one(doc! { "_id": sandbox.id.as_str() })
-                .read_concern(ReadConcern::snapshot())
-                .session(&mut session)
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_sandbox)
-                .transpose()?;
-            let mut expected = std::borrow::Cow::Borrowed(sandbox.as_ref());
-            if *origin_recorded {
-                expected.to_mut().lifecycle.runtime_image_origin =
-                    Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
-            }
-            if let Some(wake) = retirement_due {
-                wake.apply(expected.to_mut());
-            }
-            Ok(
-                command_revival::matches(store, &mut session, revival.as_ref()).await?
-                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), &expected)
-                    && reconcile_event_with_snapshot_session(store, event, &mut session)
-                        .await?
-                        .is_some(),
-            )
-        }
-        (
-            SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. },
-            Receipt::SaveWorkspace(event),
-        ) => {
-            let stored = store
-                .workspaces
-                .find_one(doc! { "_id": workspace.id.as_str() })
-                .read_concern(ReadConcern::snapshot())
-                .session(&mut session)
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_workspace)
-                .transpose()?;
-            Ok(
-                crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
-                    && reconcile_event_with_snapshot_session(store, event, &mut session)
-                        .await?
-                        .is_some(),
-            )
-        }
-        _ => Err(SandboxStoreError::Corrupt(
-            "transaction receipt kind does not match its command".into(),
-        )),
     }
 }
