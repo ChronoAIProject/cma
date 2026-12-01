@@ -9,6 +9,12 @@ use super::settlement::{fence, verify_stored_identity};
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ClaimedHome {
+    Reservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    Group(Vec<HomeReleaseTarget>),
+}
+
 fn bucket_filter(buckets: &[u16]) -> Result<Document, WriterError> {
     if buckets.iter().any(|bucket| *bucket >= SHARD_BUCKET_COUNT) {
         return Err(WriterError::Invalid("outbox shard"));
@@ -70,6 +76,33 @@ fn restrict_effect(filter: &mut Document, effect: &Document) {
             .iter()
             .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
     );
+}
+
+pub(super) fn valid_home_group_finality(
+    targets: &[HomeReleaseTarget],
+    evidence: &[HomeReleaseFinality],
+) -> bool {
+    !targets.is_empty()
+        && targets.len() == evidence.len()
+        && targets.iter().zip(evidence).all(|(target, proof)| {
+            target == &proof.target
+                && nonempty(&proof.evidence_id).is_ok()
+                && proof.evidence_id.len() <= 256
+                && match (target, &proof.observed) {
+                    (HomeReleaseTarget::Confirmed(_), None) => true,
+                    (HomeReleaseTarget::Reservation(original), Some(observed)) => {
+                        validate_reservation_finality(
+                            original,
+                            &HomeReservationFinality {
+                                evidence_id: proof.evidence_id.clone(),
+                                observed: observed.clone(),
+                            },
+                        )
+                        .is_ok()
+                    }
+                    _ => false,
+                }
+        })
 }
 
 impl OutboxDebtStore {
@@ -177,7 +210,11 @@ impl OutboxDebtStore {
             .await?;
         match row {
             Some(row) => {
-                let current = self.checked_candidate(&row).await?;
+                let mut current = self.checked_candidate(&row).await?;
+                let acquired = current
+                    .stored_claim
+                    .ok_or(WriterError::Invalid("missing acquired claim"))?;
+                current.stored_effect.insert("claim", acquired);
                 Ok(ClaimOutcome::Claimed(ClaimToken {
                     debt_key: current.debt_key,
                     member: member.to_owned(),
@@ -190,8 +227,13 @@ impl OutboxDebtStore {
                             ..
                         }
                     ),
-                    reservation: match &current.payload {
-                        DebtPayload::HomeReservation(reservation) => Some(reservation.clone()),
+                    home: match &current.payload {
+                        DebtPayload::HomeReservation(reservation) => {
+                            Some(Box::new(ClaimedHome::Reservation(reservation.clone())))
+                        }
+                        DebtPayload::HomeGroup(homes) => {
+                            Some(Box::new(ClaimedHome::Group(homes.clone())))
+                        }
                         _ => None,
                     },
                     stored_effect: current.stored_effect,
@@ -223,9 +265,13 @@ impl OutboxDebtStore {
         }
         let mut filter = doc! {
             "_id": &claim.debt_key, "status": PENDING.as_str(),
-            "claim.member": &claim.member, "claim_revision": signed(claim.revision)?,
-            "claim.expires_at_ms": claim.expires_at_ms,
-            "$expr": {"$and": [{"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]}]},
+            "$expr": {"$and": [
+                {"$eq": ["$status", PENDING.as_str()]},
+                {"$eq": [{"$type": "$claim_revision"}, "long"]},
+                {"$eq": ["$claim_revision", signed(claim.revision)?]},
+                exact_field("$claim", claim.stored_effect.get("claim")),
+                {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
+            ]},
         };
         restrict_effect(&mut filter, &claim.stored_effect);
         let attempts = integer(&claim.stored_effect, "attempts")?;
@@ -248,23 +294,32 @@ impl OutboxDebtStore {
             }
         }
         let (result, fields) = match outcome {
-            AttemptResult::Settled { .. }
-                if claim.settlement_blocked || claim.reservation.is_some() =>
-            {
+            AttemptResult::Settled { .. } if claim.settlement_blocked || claim.home.is_some() => {
                 return Err(WriterError::Invalid(
                     "debt requires qualified settlement evidence",
                 ));
             }
             AttemptResult::ReservationSettled { finality } => {
-                let original = claim
-                    .reservation
-                    .as_deref()
-                    .ok_or(WriterError::Invalid("missing home reservation"))?;
+                let Some(ClaimedHome::Reservation(original)) = claim.home.as_deref() else {
+                    return Err(WriterError::Invalid("missing home reservation"));
+                };
                 validate_reservation_finality(original, &finality)?;
                 (
                     SETTLED,
                     doc! {"settlement": {"at_ms": now_ms, "evidence_id": &finality.evidence_id,
                     "reservation_finality": encode(finality.as_ref())?}},
+                )
+            }
+            AttemptResult::HomeGroupSettled { finality } => {
+                if !matches!(claim.home.as_deref(), Some(ClaimedHome::Group(targets)) if valid_home_group_finality(targets, &finality))
+                {
+                    return Err(WriterError::Invalid("home group finality evidence"));
+                }
+                (
+                    SETTLED,
+                    doc! {"settlement": {"at_ms": now_ms, "evidence_id": &finality[0].evidence_id,
+                    "home_group_finality": mongodb::bson::serialize_to_bson(&finality)
+                        .map_err(|_| WriterError::Invalid("home group finality BSON"))?}},
                 )
             }
             AttemptResult::Settled { evidence_id } => {

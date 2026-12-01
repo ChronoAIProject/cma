@@ -267,11 +267,17 @@ fn migrated_home_reference<'a>(
         .map(|receipt| historical_optional_document(receipt, "native_authority"))
         .transpose()?
         .flatten();
+    let full_receipt = receipt.is_some_and(|receipt| {
+        ["volume_id", "storage_generation", "request_sha256"]
+            .iter()
+            .any(|field| receipt.contains_key(field))
+    });
     // Reference-only receipts predate the full request digest and native custody.
     if records
         .into_iter()
         .flatten()
         .any(|record| record.contains_key("request_sha256"))
+        || full_receipt
         || native_pool.is_some()
         || native_authority.is_some()
     {
@@ -368,7 +374,9 @@ fn validate_native_home_identity(
         return Ok(());
     };
     if !request.policy.is_native_vct()
-        && !receipt.contains_key("request_sha256")
+        && !["volume_id", "storage_generation", "request_sha256"]
+            .iter()
+            .any(|field| receipt.contains_key(field))
         && historical_optional_document(receipt, "native_authority")?.is_none()
     {
         return Ok(());
@@ -382,7 +390,7 @@ fn validate_native_home_identity(
     if receipt
         .native_authority
         .as_ref()
-        .is_some_and(|origin| !valid_native_claim_identity(&origin.claim))
+        .is_some_and(|origin| !valid_native_home_origin(origin))
     {
         return Err(invalid());
     }
@@ -441,6 +449,15 @@ pub(super) fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
         && valid_native_label(&claim.uid)
         && nonempty(&claim.resource_version).is_ok()
         && claim.sandbox_name.as_deref().is_none_or(valid_native_label)
+}
+
+pub(super) fn valid_native_home_origin(
+    origin: &layer3_adapter::agent_sandbox::NativePoolHomeOrigin,
+) -> bool {
+    valid_native_claim_identity(&origin.claim)
+        && origin.claim.request.validate().is_ok()
+        && valid_native_label(&origin.sandbox_uid)
+        && valid_native_label(&origin.pvc_uid)
 }
 
 fn valid_native_label(value: &str) -> bool {
