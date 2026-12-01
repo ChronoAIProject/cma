@@ -500,11 +500,19 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         payload_sha256: "c".repeat(64),
         tombstones: Vec::new(),
     };
+    let operation = store
+        .read_admitted_sandbox_operation(
+            &paused.id,
+            layer2_core::sandbox_shard_id(paused.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     for _ in 0..2 {
         start_transaction(&mut session).await.unwrap();
         assert!(matches!(
             store
-                .stage_revive_batch(&mut session, &reviving, &lease, 1, &dispatch)
+                .stage_revive_batch(&mut session, &reviving, &operation, &dispatch)
                 .await,
             Ok(TransitionOutcome::Applied),
         ));
@@ -520,19 +528,29 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &lease, 1, &changed)
+            .stage_revive_batch(&mut session, &reviving, &operation, &changed)
             .await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     ));
     session.abort_transaction().await.unwrap();
-    let mut stale = lease.clone();
-    stale.op_fence += 1;
+    let mut stale = operation.clone();
+    stale.lease.op_fence += 1;
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &stale, 1, &changed)
+            .stage_revive_batch(&mut session, &reviving, &stale, &changed)
             .await,
         Ok(TransitionOutcome::StaleFence),
+    ));
+    session.abort_transaction().await.unwrap();
+    let mut superseded = operation.clone();
+    superseded.attempt += 1;
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_revive_batch(&mut session, &reviving, &superseded, &changed)
+            .await,
+        Ok(TransitionOutcome::Superseded),
     ));
     session.abort_transaction().await.unwrap();
     let saved = store

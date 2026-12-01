@@ -1566,13 +1566,7 @@ impl MongoSandboxStore {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         let staged = self
-            .stage_revive_batch(
-                &mut session,
-                sandbox,
-                &ctx.lease,
-                ctx.owner_epoch,
-                &dispatch,
-            )
+            .stage_revive_batch(&mut session, sandbox, ctx, &dispatch)
             .await;
         match staged {
             Ok(TransitionOutcome::Applied) => match commit_transaction(&mut session).await {
@@ -1618,10 +1612,12 @@ impl MongoSandboxStore {
         &self,
         session: &mut ClientSession,
         sandbox: &Sandbox,
-        lease: &ActiveOpLease,
-        owner_epoch: u64,
+        ctx: &OperationContext,
         dispatch: &ReviveBatchDispatch,
     ) -> Result<TransitionOutcome, ApplyError> {
+        use crate::store::work_schema::sandbox_phase_filter;
+
+        let lease = &ctx.lease;
         let id = sandbox.id.as_str();
         match check_fence(&self.sandboxes, session, id, lease.op_fence)
             .await
@@ -1644,7 +1640,9 @@ impl MongoSandboxStore {
         if lease.op_kind != MajorOpKind::ReviveSandbox
             || lease.phase != OpExecPhase::Executing
             || sandbox.status.name() != SandboxStatus::Reviving.as_str()
-            || owner_epoch == 0
+            || ctx.sandbox_id != sandbox.id
+            || ctx.runtime_generation != generation
+            || ctx.owner_epoch == 0
             || generation == 0
             || !valid_digest(&dispatch.boot_id, 32)
             || !valid_digest(&dispatch.payload_sha256, 64)
@@ -1656,29 +1654,22 @@ impl MongoSandboxStore {
         {
             return Ok(TransitionOutcome::Superseded);
         }
-        let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
-        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
-        let predicate = doc! {
-                "_id": id,
+        let authority = sandbox_phase_filter(
+            SandboxStatus::Reviving.as_str(),
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )
+        .map_err(ApplyError::Domain)?;
+        let predicate = doc! { "$and": [
+            authority,
+            executing_before_deadline(),
+            doc! {
                 "owner": sandbox.owner.as_str(),
                 "revision": signed(sandbox.revision, "Sandbox revision").map_err(corrupt)?,
-                "status": SandboxStatus::Reviving.as_str(),
-                "owner_epoch": epoch,
-                "runtime_generation": generation,
                 "runtime_image": &source.runtime_version,
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.op_kind": "revive_sandbox",
-                "op_lease.op_fence": signed(lease.op_fence, "operation fence").map_err(corrupt)?,
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.phase": "executing",
-                "op_lease.deadline_at_ms": lease.deadline_at_ms,
-                "$expr": { "$and": [
-                    { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
-                    { "$in": [{ "$type": "$op_lease.deadline_at_ms" }, ["int", "long"]] },
-                    { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
-                    { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
-                ] },
-        };
+            },
+        ] };
         let Some(row) = self
             .sandboxes
             .find_one(predicate.clone())
@@ -1688,14 +1679,7 @@ impl MongoSandboxStore {
         else {
             return Ok(TransitionOutcome::Superseded);
         };
-        if !retained_snapshot_matches(&row, sandbox)?
-            || row
-                .get("owner_epoch")
-                .is_none_or(|value| !numeric_matches(value, epoch))
-            || row
-                .get("runtime_generation")
-                .is_none_or(|value| !numeric_matches(value, generation))
-        {
+        if !retained_snapshot_matches(&row, sandbox)? {
             return Ok(TransitionOutcome::Superseded);
         }
         let serialized =
