@@ -1,3 +1,3 @@
 {
-  "prefix": "sandbox::worker_tests::funding_tests::"
+  "prefix": "sandbox::worker_tests::funding_tests::mongo::"
 }
