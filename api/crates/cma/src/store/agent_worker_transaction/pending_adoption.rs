@@ -96,23 +96,28 @@ fn event_agent(kind: &layer2_core::sandbox::SandboxEventKind) -> Result<&str, Ap
 }
 
 fn is_publication(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    match mutation.agent_logs.as_slice() {
+    matches!(
+        mutation.agent_logs.as_slice(),
         [
             AgentLogKind::ConversationOpened { .. },
             AgentLogKind::StatusChanged {
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            },
-        ] => true,
-        [] => {
-            current.work.step == AgentWorkStep::PublishConnection
-                && mutation.agent.work.step == AgentWorkStep::DispatchFirstMessage
-                && current.conversation.last_seq == mutation.agent.conversation.last_seq
-                && mutation.worktree.is_none()
-                && mutation.sandbox_event.is_none()
-        }
-        _ => false,
-    }
+            }
+        ]
+    ) || is_connection_completion(current, mutation)
+}
+
+fn is_connection_completion(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    current.work.step == AgentWorkStep::PublishConnection
+        && matches!(
+            mutation.agent.work.step,
+            AgentWorkStep::DispatchFirstMessage | AgentWorkStep::None
+        )
+        && mutation.agent_logs.is_empty()
+        && current.conversation.last_seq == mutation.agent.conversation.last_seq
+        && mutation.worktree.is_none()
+        && mutation.sandbox_event.is_none()
 }
 
 fn identity(
