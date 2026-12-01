@@ -4,7 +4,7 @@ import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
-import { parseRoute, type AppRouter } from '../routing/routes';
+import { replaceCurrentRoute, type AppRouter } from '../routing/routes';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
@@ -27,9 +27,8 @@ export function useConsoleAgentAccess(
     if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
       return;
     // The retained Agent view can receive a refusal while another service is active.
-    const current = parseRoute(window.location.pathname);
-    if (current.kind === 'agent' && current.agentId === agentId)
-      navigate({ kind: 'agent_manager' }, { replace: true });
+    if (agentId !== undefined)
+      replaceCurrentRoute({ kind: 'agent', agentId }, { kind: 'agent_manager' }, navigate);
   }, [agentId, denied, mayRedirect, navigate]);
   const downloadScope = useMemo(
     () => ({ authority, agentId, viewerId }),

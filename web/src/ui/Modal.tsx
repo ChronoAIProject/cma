@@ -32,6 +32,7 @@ interface ModalProps {
   readonly onClose: () => void;
   /** The heading, and the dialog's accessible name in every mode. */
   readonly title: string;
+  readonly focusTitle?: boolean;
   /** A supporting sentence under the title. */
   readonly description?: string;
   readonly children?: ReactNode;
@@ -64,6 +65,7 @@ export function Modal({
   presentation,
   onClose,
   title,
+  focusTitle,
   description,
   children,
   footer,
@@ -82,6 +84,7 @@ export function Modal({
       presentation={presentation}
       onClose={onClose}
       title={title}
+      focusTitle={focusTitle}
       description={description}
       footer={footer}
       dismissible={dismissible}
@@ -104,6 +107,7 @@ export function Modal({
           presentation={presentation}
           onClose={onClose}
           title={title}
+          focusTitle={focusTitle}
           description={description}
           footer={footer}
           dismissible={dismissible}
@@ -149,6 +153,7 @@ function ModalBody({
   onClose,
   presentation,
   title,
+  focusTitle,
   description,
   children,
   footer,
@@ -218,7 +223,13 @@ function ModalBody({
           <>
             <div className="modal__content">
               <div className="modal__header">
-                <h2 className="modal__title">{title}</h2>
+                <h2
+                  className="modal__title"
+                  tabIndex={focusTitle ? -1 : undefined}
+                  data-initial-focus={focusTitle ? 'true' : undefined}
+                >
+                  {title}
+                </h2>
                 <Button
                   size="sm"
                   placement="modal__close"

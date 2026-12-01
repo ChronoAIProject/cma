@@ -1,4 +1,5 @@
 import type { AppRoute } from '../routing/routes';
+import { routeDefinitions, type SearchRouteKind } from '../routing/routeDefinitions';
 import { agentDisplayTitle } from '../agent/presentation';
 import { sandboxChildStatus, sandboxLifecycleLabel } from '../sandbox/lifecycle';
 import { statusLabel } from '../vocabulary/status';
@@ -94,13 +95,16 @@ export function shellCommands({
       }
     }
   }
-  const go = (id: string, label: string, route: AppRoute): Command => ({
-    id: `go:${id}`,
-    group: 'Go to',
-    label,
-    icon: <IconRightUpOutline16 />,
-    run: () => onNavigate(route),
-  });
+  const go = (kind: SearchRouteKind): Command => {
+    const { id, label } = routeDefinitions[kind].search;
+    return {
+      id: `go:${id}`,
+      group: 'Go to',
+      label,
+      icon: <IconRightUpOutline16 />,
+      run: () => onNavigate({ kind }),
+    };
+  };
   const actions: Command[] = [
     ...(onNewAgent === undefined
       ? []
@@ -129,8 +133,8 @@ export function shellCommands({
     })),
   ];
   const destinations: Command[] = [
-    go('agent-manager', 'Agent Manager', { kind: 'agent_manager' }),
-    go('event-gateway', 'Event Gateway', { kind: 'event_gateway' }),
+    go('agent_manager'),
+    go('event_gateway'),
     {
       id: 'go:environments',
       group: 'Go to',
@@ -139,10 +143,10 @@ export function shellCommands({
       icon: <IconRightUpOutline16 />,
       run: onOpenEnvironments,
     },
-    ...(canOpenTriggers ? [go('triggers', 'Triggers', { kind: 'triggers' })] : []),
-    go('artifacts', 'Artifacts', { kind: 'artifacts' }),
-    go('docs', 'Docs', { kind: 'docs' }),
-    ...(canOpenOperations ? [go('operations', 'Operations', { kind: 'operations' })] : []),
+    ...(canOpenTriggers ? [go('triggers')] : []),
+    go('artifacts'),
+    go('docs'),
+    ...(canOpenOperations ? [go('operations')] : []),
   ];
   // Most recent first, so an empty query already lists the likely target.
   const recent = [...agents]

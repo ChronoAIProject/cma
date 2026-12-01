@@ -1,4 +1,5 @@
 import type { UsageClient } from './client';
+import { useRouteTitle } from '../routing/RouteBoundary';
 import { Modal } from '../ui/Modal';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
 import { useMeasuredUsage } from './metrics/useMeasuredUsage';
@@ -20,10 +21,18 @@ export function UsageDialog({
   readonly principal?: UsageReportOwner;
   readonly appearanceNotice?: boolean;
 }) {
+  useRouteTitle({ kind: 'usage' }, undefined, open);
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
-  const [selection, onSelection] = useUsageSelection(false, principal.principal);
+  const [selection, onSelection] = useUsageSelection(false, principal.principal, open);
   return (
-    <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
+    <Modal
+      keepMounted
+      open={open}
+      title="Your usage"
+      focusTitle
+      onClose={onClose}
+      placement="usage-dialog"
+    >
       {client?.accountQuotas ? (
         <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
       ) : (

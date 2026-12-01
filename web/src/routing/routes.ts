@@ -233,6 +233,15 @@ export interface AppRouter {
   readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
 }
 
+export function replaceCurrentRoute(
+  expected: AppRoute,
+  fallback: AppRoute,
+  navigate: AppRouter['navigate'],
+) {
+  if (routePath(parseRoute(window.location.pathname)) === routePath(expected))
+    navigate(fallback, { replace: true });
+}
+
 interface RouteState {
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;

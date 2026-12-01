@@ -98,6 +98,7 @@ function clientFixture() {
 }
 
 it('preserves both chosen names through Apply, Agent-picker unmount, and dialog close/reopen', async () => {
+  window.history.replaceState(null, '', '/usage');
   const client = clientFixture();
   const props = { client, principal, onClose: vi.fn() };
   const { rerender } = render(<UsageDialog {...props} open />);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isBotRoute } from '../BotManagement';
+import { routeDefinition, routeDefinitions } from '../routing/routeDefinitions';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
@@ -9,13 +9,13 @@ import './Services.css';
 type Service = 'agent_manager' | 'event_gateway';
 
 const SERVICE_LABEL: Readonly<Record<Service, string>> = {
-  agent_manager: 'Agent Manager',
-  event_gateway: 'Event Gateway',
+  agent_manager: routeDefinitions.agent_manager.search.label,
+  event_gateway: routeDefinitions.event_gateway.search.label,
 };
 
 /** Which service a route belongs to. Consumers live under Event Gateway. */
 export function serviceFor(route: AppRoute): Service {
-  return route.kind === 'event_gateway' || isBotRoute(route) ? 'event_gateway' : 'agent_manager';
+  return routeDefinition(route).service ?? 'agent_manager';
 }
 
 /**

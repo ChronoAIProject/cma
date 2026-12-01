@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { parseRoute } from '../routing/routes';
 import { AppFrame } from './AppFrame';
 
 beforeEach(() => {
@@ -26,12 +27,8 @@ function frame(path: string) {
     <AppFrame
       detailsOpen={false}
       sidebar={<a href="/agents">Agents</a>}
-      center={
-        <main id="agent-main" tabIndex={-1}>
-          <button type="button">Current Agent action</button>
-        </main>
-      }
-      mainContent={{ id: 'agent-main', path }}
+      center={<button type="button">Current Agent action</button>}
+      routeSurface={{ route: parseRoute(path), landmark: { id: 'agent-main' } }}
     />
   );
 }
@@ -69,4 +66,17 @@ it('preserves native modified activation of the current Agent skip link', () => 
   fireEvent(skip, click);
   expect(handled).toBe(false);
   expect(screen.getByRole('main')).not.toHaveFocus();
+});
+
+it('keeps the current query in the native destination and scopes unknown paths to the page', () => {
+  window.history.replaceState(null, '', '/agents/one?from=example');
+  try {
+    const { rerender } = render(frame('/agents/one'));
+    const link = () => screen.getByRole('link', { name: 'Skip to main content' });
+    expect(link()).toHaveAttribute('href', '/agents/one?from=example#agent-main');
+    rerender(frame('//missing'));
+    expect(link()).toHaveAttribute('href', '#agent-main');
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
 });

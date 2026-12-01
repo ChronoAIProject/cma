@@ -18,6 +18,8 @@ import {
 import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
+import { RouteBoundary, RouteSkipLink, type RouteSurface } from '../routing/RouteBoundary';
+import { routePath } from '../routing/routes';
 
 /**
  * The page — the shared style contracts
@@ -46,7 +48,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
-  readonly mainContent?: { readonly id: string; readonly path?: string };
+  readonly routeSurface?: RouteSurface;
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -78,7 +80,7 @@ interface AppFrameProps {
 export function AppFrame({
   sidebar,
   center,
-  mainContent,
+  routeSurface,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -319,35 +321,15 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
-  // Give each destination a fresh link so native accessibility clients release the old URL.
   const skipLink =
-    mainContent && !detailsModal ? (
-      <a
-        key={mainContent.path}
-        className="frame__skip-link sr-only"
-        href={`${mainContent.path ?? ''}#${mainContent.id}`}
-        onClick={(event) => {
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-          )
-            return;
-          const main = frameRef.current?.querySelector<HTMLElement>(
-            `#${CSS.escape(mainContent.id)}`,
-          );
-          if (!main) return;
-          event.preventDefault();
-          // Commit the drawer close and its focus restoration before entering main.
-          if (sidebarOverlay) flushSync(toggleSidebar);
-          main.focus();
-        }}
-      >
-        Skip to main content
-      </a>
+    routeSurface && !detailsModal ? (
+      <RouteSkipLink
+        key={routePath(routeSurface.route)}
+        id={routeSurface.landmark.id}
+        path={routePath(routeSurface.route)}
+        frame={frameRef}
+        beforeFocus={sidebarOverlay ? () => flushSync(toggleSidebar) : undefined}
+      />
     ) : null;
 
   const content = (
@@ -408,7 +390,11 @@ export function AppFrame({
             <span className="frame__title">{phoneTitle}</span>
           </div>
         ) : null}
-        {center}
+        {routeSurface ? (
+          <RouteBoundary {...routeSurface} view={{ kind: 'ready', content: center }} />
+        ) : (
+          center
+        )}
       </div>
       {sidebarOverlay ? (
         <div className="frame__scrim" aria-hidden="true" onClick={toggleSidebar} />

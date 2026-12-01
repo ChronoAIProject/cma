@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type Ref } from 'react';
+import { focusRouteDestination } from '../../routing/routeFocus';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
@@ -23,7 +24,7 @@ export function FileExplorerFrame({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (panel && !embedded) heading.current?.focus({ preventScroll: true });
+    if (panel && !embedded) focusRouteDestination(heading.current, { preventScroll: true });
   }, [panel, embedded]);
   const imageDialog = expanded ? (
     <Modal

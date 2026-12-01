@@ -32,7 +32,7 @@ for (const [width, height] of [
         await page.reload();
         await expect(page).toHaveURL(url);
         await expect(heading).toBeInViewport({ ratio: 1 });
-        await expect(heading).not.toBeFocused();
+        await expect(heading).toBeFocused();
       }
 
       await page.goBack();

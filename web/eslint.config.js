@@ -81,4 +81,22 @@ export default tseslint.config(
     plugins: { 'ui-contracts': focusRecovery },
     rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
   },
+  {
+    files: [
+      'src/{App,ConsoleContent}.tsx',
+      'src/shell/{AppFrame,PortalFrame,Sidebar}.tsx',
+      'src/agent/{AgentComputerTabs,AgentSidePanel,files/FileExplorerFrame}.tsx',
+      'src/usage/{UsageDialog.tsx,metrics/selection.ts}',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'MemberExpression[object.name="history"][property.name=/^(pushState|replaceState)$/], MemberExpression[object.property.name="history"][property.name=/^(pushState|replaceState)$/]',
+          message: 'Route changes belong in the shared routing layer.',
+        },
+      ],
+    },
+  },
 );

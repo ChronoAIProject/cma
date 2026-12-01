@@ -31,7 +31,7 @@ import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
+import { ConsoleNotices, NotFoundView, UnavailableView } from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
@@ -157,7 +157,6 @@ export function ConsoleContent({
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
   const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
-  useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
     { accessUncertain, access: agentAccess.state, agent },
@@ -345,7 +344,12 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
-        mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
+        routeSurface={{
+          route,
+          foreground: visible,
+          documentTitle: selectedAgent && (personalAgentId ?? shared) ? 'inherit' : undefined,
+          landmark: { id: 'agent-manager-main', className: 'console__surface', ref: surfaceRef },
+        }}
         taskLayout
         workspaceDetails={panel !== 'details'}
         detailsOpen={showAgentPanel && panel !== undefined}
@@ -411,11 +415,7 @@ export function ConsoleContent({
                 : undefined
             }
             onSearch={user.visitor ? undefined : () => setCommandsOpen(true)}
-            links={consoleLinks(
-              route,
-              canOpenTriggers,
-              client.documents !== undefined && !user.visitor,
-            )}
+            links={consoleLinks(canOpenTriggers, client.documents !== undefined && !user.visitor)}
             onHome={() => {
               setDetailsOpen(false);
               onSidebarNavigate();
@@ -471,7 +471,7 @@ export function ConsoleContent({
           />
         )}
         center={
-          <main id="agent-manager-main" className="console__surface" ref={surfaceRef} tabIndex={-1}>
+          <>
             <ShellCommandMenu
               open={commandsOpen}
               onOpenChange={setCommandsOpen}
@@ -487,7 +487,7 @@ export function ConsoleContent({
             {route.kind !== 'agent' ? actions.deletionStatusButton : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             {content}
-          </main>
+          </>
         }
       />
     </ComputerContext>
