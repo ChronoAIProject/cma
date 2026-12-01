@@ -116,7 +116,7 @@ impl MongoSandboxStore {
         scope: &layer2_core::agent_ownership::WorkScope<'_>,
         now: std::time::SystemTime,
         limit: u16,
-        receiver_holds: &std::collections::BTreeSet<layer2_core::AgentId>,
+        _receiver_holds: &std::collections::BTreeSet<layer2_core::AgentId>,
     ) -> Result<
         Vec<layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>>,
         SandboxStoreError,
@@ -131,10 +131,8 @@ impl MongoSandboxStore {
             "shard_id",
             doc! {"$in": scope.buckets.iter().map(|bucket| i32::from(*bucket)).collect::<Vec<_>>()},
         );
-        filter.insert(
-            "_id",
-            doc! {"$nin": receiver_holds.iter().map(|id| id.to_string()).collect::<Vec<_>>()},
-        );
+        // Background receiver cooldowns apply to startup and skill work.
+        // Owner controls have their own lease-qualified inspection park.
         filter.insert("work_ready_at", doc! {"$lte": layer2_core::rfc3339_at(now)});
         let mut pipeline = vec![doc! {"$match": filter}];
         pipeline.extend(agent_inspection_park::filter(self, false));

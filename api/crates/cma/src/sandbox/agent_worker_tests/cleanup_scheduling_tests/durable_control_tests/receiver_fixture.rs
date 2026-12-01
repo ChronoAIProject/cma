@@ -229,8 +229,9 @@ async fn scoped_stop_claim_consumes_inspection_retry_with_new_fence() {
         1
     );
 
+    let background_holds = std::collections::BTreeSet::from([agent.id.clone()]);
     let due = store
-        .due_scoped_agent_controls(&scope, SystemTime::now(), 8, &Default::default())
+        .due_scoped_agent_controls(&scope, SystemTime::now(), 8, &background_holds)
         .await
         .unwrap();
     assert!(due.iter().all(|item| item.id != agent.id));
@@ -246,7 +247,7 @@ async fn scoped_stop_claim_consumes_inspection_retry_with_new_fence() {
         1
     );
     let due = store
-        .due_scoped_agent_controls(&scope, SystemTime::now(), 8, &Default::default())
+        .due_scoped_agent_controls(&scope, SystemTime::now(), 8, &background_holds)
         .await
         .unwrap();
     assert!(due.iter().any(|item| item.id == agent.id));
