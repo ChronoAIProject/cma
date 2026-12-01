@@ -311,6 +311,12 @@ fn decode_mutation(
         HostedMutation::Bootstrap(_) => {
             guarded!("bootstrap", Bootstrap, v4::BootstrapRuntimeReceipt, bytes)
         }
+        HostedMutation::BootstrapPrepared(_) => guarded!(
+            "bootstrap_prepared_runtime",
+            BootstrapPrepared,
+            v4::BootstrapPreparedRuntimeReceipt,
+            bytes
+        ),
         HostedMutation::InitializeWorkspace(initialize) => {
             if status == v4::INITIALIZE_WORKSPACE_DISCARDED_STATUS {
                 return Err(super::super::provider_http::decode_workspace_discard(

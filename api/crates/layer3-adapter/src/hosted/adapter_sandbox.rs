@@ -272,6 +272,14 @@ impl SandboxAdapter for HostedAdapter {
         self.rotate_credential_exact(handle, request).await
     }
 
+    async fn bootstrap_prepared_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::BootstrapPreparedRuntimeRequest,
+    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
+        self.bootstrap_prepared_exact(handle, request).await
+    }
+
     async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,

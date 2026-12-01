@@ -15,7 +15,7 @@ use super::AgentWorker;
 const UPDATE_BUFFER: usize = 256;
 
 impl AgentWorker {
-    pub(super) async fn open_starting(
+    pub(super) async fn attach_retained_startup(
         &self,
         agent: &mut Agent,
         context: &AgentContext,
@@ -30,35 +30,33 @@ impl AgentWorker {
         } else {
             self.config.open_timeout
         };
-        let warm_conversation = agent.work.warm_conversation_id.clone();
-        let opening = async {
-            if let Some(conversation_id) = warm_conversation.as_deref() {
-                self.dependencies
-                    .adapter
-                    .reconnect_agent(
-                        &context.runtime,
-                        authority_fence,
-                        request,
-                        conversation_id,
-                        updates,
-                    )
-                    .await
-            } else {
-                self.dependencies
-                    .adapter
-                    .open_agent(&context.runtime, authority_fence, request, updates)
-                    .await
+        let conversation_id = agent.work.warm_conversation_id.clone().ok_or_else(|| {
+            WorkerFailure::terminal(
+                "prepared_agent_conversation_missing",
+                "the completed Sandbox transfer must identify its retained conversation",
+            )
+        })?;
+        let attachment = async {
+            let channel = self
+                .dependencies
+                .adapter
+                .reconnect_agent(
+                    &context.runtime,
+                    authority_fence,
+                    request,
+                    &conversation_id,
+                    updates,
+                )
+                .await?;
+            if channel.conversation_id.as_deref() != Some(conversation_id.as_str()) {
+                return Err(layer3_adapter::AdapterError::Rejected(
+                    "retained startup attachment returned a different conversation".into(),
+                ));
             }
+            Ok(channel)
         };
-        let class = if agent.conversation.active_turn.is_some()
-            || agent.conversation.conversation_id.is_some()
-            || warm_conversation.is_some()
-        {
-            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Continuity
-        } else {
-            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Ordinary
-        };
-        let opening = class.scope(opening);
+        let opening =
+            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Continuity.scope(attachment);
         self.await_startup_open(agent, &context.sandbox, receiver, opening, budget, now)
             .await
     }
