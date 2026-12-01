@@ -31,6 +31,109 @@ impl MongoSandboxStore {
     pub(crate) async fn verify_op7_admission_pins_retained_image_and_followup() {
         verify_op7_admission_pins_retained_image_and_followup().await;
     }
+
+    pub(crate) async fn verify_op6_admission_keeps_the_running_generation_and_home() {
+        verify_op6_admission_keeps_the_running_generation_and_home().await;
+    }
+}
+
+async fn verify_op6_admission_keeps_the_running_generation_and_home() {
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_transactions::ApplyError;
+    use crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+    use layer2_core::sandbox::SandboxStatus;
+    use mongodb::bson::doc;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database_name = format!("b3_pause_admission_{}", uuid::Uuid::new_v4().simple());
+    let store = MongoSandboxStore::open(&client, &database_name)
+        .await
+        .unwrap();
+    let mut active = active_sandbox("sandbox-retained-pause");
+    active.profile.always_on = Some(true);
+    active.lifecycle.home = Some(Box::new(home(&active.id)));
+    let binding = active.runtime.as_mut().unwrap();
+    binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    binding.runtime_version = release(1, 'a').agent;
+    store.create_sandbox(active.clone()).await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let request = |cause| RetainedPause {
+        operation_id: "fixture-op-6",
+        owner_member: "fixture-member",
+        owner_epoch: 1,
+        at: &at,
+        cause,
+        notice: None,
+    };
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_retained_pause(
+                &mut session,
+                &active,
+                request(RetainedPauseCause::Inactivity { eligible_at: &at }),
+            )
+            .await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
+
+    start_transaction(&mut session).await.unwrap();
+    let (pausing, lease) = match store
+        .stage_retained_pause(&mut session, &active, request(RetainedPauseCause::Manual))
+        .await
+    {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("{error}"),
+        Err(ApplyError::Driver(error)) => panic!("{error}"),
+    };
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.deadline_at_ms - lease.lease_until_ms, 25_000);
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(active.clone())
+    );
+    session.abort_transaction().await.unwrap();
+
+    start_transaction(&mut session).await.unwrap();
+    let (pausing, lease) = match store
+        .stage_retained_pause(
+            &mut session,
+            &active,
+            request(RetainedPauseCause::SpendStop),
+        )
+        .await
+    {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("{error}"),
+        Err(ApplyError::Driver(error)) => panic!("{error}"),
+    };
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(pausing.lifecycle.home, active.lifecycle.home);
+    assert_eq!(pausing.runtime, active.runtime);
+    assert_eq!(pausing.profile.always_on, Some(true));
+    assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(pausing));
+    let row = store
+        .sandboxes
+        .find_one(doc! { "_id": active.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("runtime_generation").unwrap(), 1);
+    assert_eq!(row.get_str("op_pause_cause").unwrap(), "spend_stop");
+    client.database(&database_name).drop().await.unwrap();
 }
 
 async fn verify_op7_admission_pins_retained_image_and_followup() {
