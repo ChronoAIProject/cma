@@ -352,13 +352,19 @@ async fn migrated_home_recovery_keeps_every_recorded_allocation_coordinate() {
     use mongodb::bson::doc;
 
     let fixture = Fixture::new(Hold::None).await;
-    let confirmed = HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
-        allocation_id: ALLOCATION.into(),
-        allocation_uid: "original-sandbox".into(),
-        home: fixture.attachment.request.clone(),
-        receipt: Some(fixture.attachment.receipt.clone()),
-    }));
-    let binding = doc! {"runtime_id": ALLOCATION, "provision_generation": 1_i64};
+    let confirmed = RecoveredHome {
+        target: HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
+            allocation_id: ALLOCATION.into(),
+            allocation_uid: "original-sandbox".into(),
+            home: fixture.attachment.request.clone(),
+            receipt: Some(fixture.attachment.receipt.clone()),
+        })),
+        reservation_operation: Some("original-allocation".into()),
+    };
+    let binding = doc! {
+        "runtime_id": format!("agent-sandbox:{ALLOCATION}:original-sandbox"),
+        "provision_generation": 1_i64,
+    };
     let reservation = doc! {"operation_id": "original-allocation", "generation": 1_i64};
     for recorded in [
         doc! {"legacy_runtime": &binding},
@@ -367,11 +373,18 @@ async fn migrated_home_recovery_keeps_every_recorded_allocation_coordinate() {
     ] {
         verify_migrated_target(&recorded, &confirmed).unwrap();
     }
-    let unresolved = HomeReleaseTarget::Reservation(Box::new(NativePoolCleanup {
-        request: fixture.original.request.clone(),
-        claim: None,
-        members: Vec::new(),
-    }));
+    let unresolved = RecoveredHome {
+        target: HomeReleaseTarget::Reservation(Box::new(NativePoolCleanup {
+            request: fixture.original.request.clone(),
+            claim: None,
+            members: Vec::new(),
+        })),
+        reservation_operation: Some("original-allocation".into()),
+    };
+    let replacement_attempt = RecoveredHome {
+        target: confirmed.target.clone(),
+        reservation_operation: Some("different-attempt".into()),
+    };
     for (recorded, target) in [
         (
             doc! {"legacy_runtime": &binding, "legacy_runtime_provision": &reservation},
@@ -382,8 +395,16 @@ async fn migrated_home_recovery_keeps_every_recorded_allocation_coordinate() {
             &confirmed,
         ),
         (
-            doc! {"legacy_runtime": {"runtime_id": "replacement-member"}},
+            doc! {"legacy_runtime": {"runtime_id": format!("agent-sandbox:{ALLOCATION}:replacement-uid")}},
             &confirmed,
+        ),
+        (
+            doc! {"legacy_runtime": {"runtime_id": format!("agent-sandbox:{ALLOCATION}:")}},
+            &confirmed,
+        ),
+        (
+            doc! {"legacy_runtime_provision": &reservation},
+            &replacement_attempt,
         ),
     ] {
         assert_eq!(

@@ -38,7 +38,7 @@ pub(crate) trait HomeRetirementAuthority: Send + Sync {
         &self,
         debt: &DebtCandidate,
         recorded: &Document,
-    ) -> Result<HomeReleaseTarget, HomeReleaseFailure>;
+    ) -> Result<RecoveredHome, HomeReleaseFailure>;
 
     /// Keep new provider identities across lost replies, member handoff and retries.
     /// Read back any earlier discovery and refuse conflicting identities.
@@ -49,6 +49,11 @@ pub(crate) trait HomeRetirementAuthority: Send + Sync {
         prior: &NativePoolCleanup,
         observed: &NativePoolCleanup,
     ) -> Result<NativePoolCleanup, HomeReleaseFailure>;
+}
+
+pub(crate) struct RecoveredHome {
+    pub target: HomeReleaseTarget,
+    pub reservation_operation: Option<String>,
 }
 
 pub(crate) struct HomeRelease {
@@ -113,9 +118,9 @@ impl HomeRelease {
             }
             DebtPayload::MigratedHome(recorded) => {
                 require_current(current)?;
-                let target = self.authority.recover_migrated(debt, recorded).await?;
-                verify_migrated_target(recorded, &target)?;
-                let proof = self.release(debt, claim, target, current).await?;
+                let recovered = self.authority.recover_migrated(debt, recorded).await?;
+                verify_migrated_target(recorded, &recovered)?;
+                let proof = self.release(debt, claim, recovered.target, current).await?;
                 Ok(AttemptResult::Settled {
                     evidence_id: proof.evidence_id,
                 })
@@ -213,10 +218,10 @@ impl HomeRelease {
 /// with a different logical identity or a different original home.
 fn verify_migrated_target(
     recorded: &Document,
-    target: &HomeReleaseTarget,
+    recovered: &RecoveredHome,
 ) -> Result<(), HomeReleaseFailure> {
     let mismatch = HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch);
-    let (generation, member, request, receipt) = match target {
+    let (generation, member_identity, request, receipt) = match &recovered.target {
         HomeReleaseTarget::Confirmed(target) => {
             let receipt = target.receipt.as_ref().ok_or_else(proof_unavailable)?;
             let origin = receipt
@@ -225,7 +230,10 @@ fn verify_migrated_target(
                 .ok_or_else(proof_unavailable)?;
             (
                 origin.claim.request.runtime_generation,
-                Some(target.allocation_id.as_str()),
+                Some((
+                    target.allocation_id.as_str(),
+                    target.allocation_uid.as_str(),
+                )),
                 &target.home,
                 Some(receipt),
             )
@@ -235,24 +243,33 @@ fn verify_migrated_target(
             cleanup
                 .claim
                 .as_ref()
-                .and_then(|claim| claim.sandbox_name.as_deref()),
+                .and_then(|claim| claim.sandbox_name.as_deref())
+                .and_then(|name| cleanup.members.iter().find(|member| member.name == name))
+                .map(|member| (member.name.as_str(), member.uid.as_str())),
             &cleanup.request.home,
             None,
         ),
     };
     if let Ok(binding) = recorded.get_document("legacy_runtime") {
         let runtime_id = binding.get_str("runtime_id").map_err(|_| mismatch)?;
-        if member != Some(runtime_id) {
+        let recorded_identity = runtime_id
+            .strip_prefix("agent-sandbox:")
+            .and_then(|payload| payload.split_once(':'))
+            .filter(|(name, uid)| !name.is_empty() && !uid.is_empty() && !uid.contains(':'))
+            .ok_or(mismatch)?;
+        if member_identity != Some(recorded_identity)
+            || binding
+                .get("provision_generation")
+                .is_some_and(|value| recorded_generation(value) != Some(generation))
+        {
             return Err(mismatch);
-        }
-        if let Some(value) = binding.get("provision_generation") {
-            if recorded_generation(value) != Some(generation) {
-                return Err(mismatch);
-            }
         }
     }
     if let Ok(reservation) = recorded.get_document("legacy_runtime_provision") {
-        if reservation.get("generation").and_then(recorded_generation) != Some(generation) {
+        let operation = reservation.get_str("operation_id").map_err(|_| mismatch)?;
+        if recovered.reservation_operation.as_deref() != Some(operation)
+            || reservation.get("generation").and_then(recorded_generation) != Some(generation)
+        {
             return Err(mismatch);
         }
     }
