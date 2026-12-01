@@ -1,6 +1,7 @@
 use super::*;
 use layer2_core::sandbox::store::{
-    agent_cleanup_capacity_retry_hint, plan_agent_marked_cleanup_capacity_retry,
+    agent_cleanup_capacity_retry_hint, plan_agent_cleanup_capacity_retry,
+    plan_agent_marked_cleanup_capacity_retry, validate_agent_cleanup_capacity_log,
     AGENT_LOG_CAPACITY_FAILURE, NORMAL_AGENT_LOG_ENTRIES,
 };
 use layer2_core::sandbox::{
