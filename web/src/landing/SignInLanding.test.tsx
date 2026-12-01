@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentMascotAssets } from '../brand/agentMascotAssets';
+import { pixelBrand } from '../assets/brand/pixel/identity';
 import { LandingCharacter } from './LandingCharacter';
 import { SignInLanding } from './SignInLanding';
 
@@ -70,7 +71,15 @@ describe('the signed-out landing', () => {
   it('explains how it works in three ordered steps', () => {
     render(<SignInLanding onSignIn={vi.fn()} />);
     const how = screen.getByRole('region', { name: 'From a first thought to work in motion' });
-    expect(how.querySelectorAll('ol > li')).toHaveLength(3);
+    const steps = [...how.querySelectorAll('ol > li')];
+    expect(steps).toHaveLength(3);
+    for (const [index, action] of (['idea', 'working', 'ready'] as const).entries()) {
+      expect(steps[index]?.querySelector('img')).toHaveAttribute(
+        'src',
+        agentMascotAssets[action].light.posters[48],
+      );
+      expect(steps[index]?.querySelector('img')).toHaveAttribute('alt', '');
+    }
   });
 
   const appearances = [
@@ -90,6 +99,10 @@ describe('the signed-out landing', () => {
       }));
       document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
       const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
+      expect(screen.getByRole('img', { name: 'CMA' })).toHaveAttribute(
+        'src',
+        pixelBrand.lockup[theme],
+      );
       const hero = container.querySelector('.sign-in-landing__brand');
       expect(hero?.querySelector('img')).toHaveAttribute(
         'src',

@@ -4,7 +4,7 @@ import type { AgentVisual } from './agentVisual';
 import { useMascotFrame, type MascotPlayback } from './useMascotFrame';
 import './agent-mascot.css';
 
-export type AgentMascotSize = 16 | 32 | 48 | 96;
+export type AgentMascotSize = 16 | 32 | 48 | 96 | 192;
 
 interface AgentMascotProps {
   readonly visual: Pick<AgentVisual, 'action' | 'label'>;
@@ -82,7 +82,7 @@ export function AgentMascot({ visual, size, ref, playback, decorative }: AgentMa
   const motion = agentMascotAssets[visual.action];
   const { posters, sprite } = motion[theme];
   const frame = useMascotFrame(slot, visual.action, motion.frameDurationsMs, playback);
-  const poster = posters[size === 96 ? 48 : size];
+  const poster = posters[size === 96 || size === 192 ? 48 : size];
   const slotSize = size === 16 ? 24 : size;
 
   return (

@@ -1,10 +1,4 @@
-/*
- * The signed-out landing — the shared style contracts
- *
- * One page that says what CMA is, offers one primary action, and explains the
- * product in two short sections. Colour comes only from alias tokens.
- */
-/* Keep the landing layout when the portal supplies the main landmark. */
+/* The signed-out surface uses the shared palette and an intentionally squared pixel-art frame. */
 :is(main, div).sign-in-landing {
   overflow-y: auto;
   justify-content: flex-start;
@@ -18,40 +12,46 @@
 .sign-in-landing__layout {
   display: flex;
   flex-direction: column;
-  gap: 80px;
+  gap: var(--space-16);
   box-sizing: border-box;
   width: min(1200px, calc(100% - 48px));
   margin-inline: auto;
-  padding: 64px 0 80px;
+  padding: var(--space-12) 0 var(--space-16);
 }
 .sign-in-landing__hero {
-  min-height: 480px;
-  animation: sign-in-landing-arrive var(--ds-transition-duration-slow) var(--ds-ease-in-out) both;
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 48px;
+  gap: var(--space-12);
   align-items: center;
 }
 .sign-in-landing__copy {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 20px;
+  gap: var(--space-4);
   min-width: 0;
+}
+.sign-in-landing__wordmark {
+  display: block;
+  width: 256px;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
 }
 .sign-in-landing__eyebrow {
   margin: 0;
   color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
 }
 .sign-in-landing__headline {
   color: var(--dsw-alias-label-primary);
-  font-size: clamp(40px, 5.5vw, 72px);
-  font-weight: 500;
-  line-height: 1.04;
-  letter-spacing: -0.045em;
+  font-size: clamp(36px, 5.2vw, 64px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
   text-wrap: balance;
 }
 .sign-in-landing__lede {
@@ -63,49 +63,99 @@
 .sign-in-landing__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  padding-top: 4px;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
 }
 .sign-in-landing__actions > a {
   text-decoration: none;
 }
+.sign-in-landing .button {
+  border-radius: 0;
+  min-height: 44px;
+  border: 2px solid var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+}
+.sign-in-landing .button--primary {
+  box-shadow: 4px 4px 0 var(--dsw-alias-label-primary);
+}
+.sign-in-landing .button:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 4px;
+}
 .sign-in-landing__note {
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
+}
+.sign-in-landing__note a {
+  color: var(--dsw-alias-label-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .sign-in-landing__alert {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--dsw-alias-state-error-primary);
-  border-radius: 12px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 2px solid var(--dsw-alias-state-error-primary);
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-label-primary);
 }
 .sign-in-landing__brand {
+  position: relative;
   display: grid;
   place-items: center;
+  min-height: 320px;
+  border: 2px solid var(--dsw-alias-label-primary);
+  box-shadow: 8px 8px 0 var(--dsw-alias-brand-primary);
+  background-color: var(--dsw-alias-bg-layer-1);
+  background-image:
+    linear-gradient(var(--dsw-alias-border-l2) 1px, transparent 1px),
+    linear-gradient(90deg, var(--dsw-alias-border-l2) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.sign-in-landing__brand::before,
+.sign-in-landing__brand::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--dsw-alias-label-primary);
+}
+.sign-in-landing__brand::before {
+  inset: 0 auto auto 0;
+}
+.sign-in-landing__brand::after {
+  inset: auto 0 0 auto;
 }
 .sign-in-landing__section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .sign-in-landing__kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--dsw-alias-brand-text);
   font-family: var(--ds-font-family-code);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.sign-in-landing__kicker::before {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
 }
 .sign-in-landing__section h2 {
-  max-width: 640px;
-  margin: 0 0 28px;
+  margin: 0 0 var(--space-2);
   color: var(--dsw-alias-label-primary);
   font-size: 32px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 40px;
   letter-spacing: -0.025em;
   text-wrap: balance;
@@ -113,31 +163,31 @@
 .sign-in-landing__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.sign-in-landing__grid--services {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .sign-in-landing__card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 24px 0 0;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 2px solid var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-bg-layer-1);
 }
-.sign-in-landing__card--soon {
-  color: var(--dsw-alias-label-secondary);
+.sign-in-landing__card > .agent-mascot {
+  align-self: center;
 }
 .sign-in-landing__card h3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   margin: 0;
   color: var(--dsw-alias-label-primary);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: 18px;
+  font-weight: 600;
   line-height: 24px;
 }
 .sign-in-landing__card p {
@@ -145,38 +195,27 @@
   font-size: 15px;
   line-height: 24px;
 }
-.sign-in-landing__step {
-  color: var(--dsw-alias-label-secondary);
-  font-family: var(--ds-font-family-code);
-  font-size: 12px;
-  line-height: 20px;
-}
-.sign-in-landing__soon {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  font-weight: 500;
-}
 .sign-in-landing__open {
   margin-top: auto;
 }
 @media (max-width: 900px) {
   .sign-in-landing__hero {
     grid-template-columns: 1fr;
-    min-height: 0;
-    gap: 24px;
+    gap: var(--space-6);
   }
 }
 @media (max-width: 760px) {
   .sign-in-landing__layout {
-    gap: 56px;
+    gap: var(--space-12);
     width: min(100% - 32px, 560px);
-    padding: 40px 0 56px;
+    padding: var(--space-6) 0 var(--space-12);
+  }
+  .sign-in-landing__wordmark {
+    width: 128px;
+  }
+  .sign-in-landing__brand {
+    min-height: 224px;
+    box-shadow: 4px 4px 0 var(--dsw-alias-brand-primary);
   }
   .sign-in-landing__grid {
     grid-template-columns: 1fr;
@@ -186,21 +225,8 @@
     line-height: 32px;
   }
 }
-@keyframes sign-in-landing-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   :is(main, div).sign-in-landing {
     transition: none;
-  }
-  .sign-in-landing__hero {
-    animation: none;
   }
 }

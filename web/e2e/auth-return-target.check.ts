@@ -115,3 +115,165 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL pixel brand signed-out landing at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (appearance) => localStorage.setItem('cma:appearance', appearance),
+        theme,
+      );
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      await new LocalUsageMetrics().route(page);
+      await page.route('**/auth/session', (route) =>
+        route.fulfill({
+          status: 401,
+          json: {
+            authenticated: false,
+            legal_terms: {
+              version: 'fixture-v1',
+              terms_url: 'https://legal.example.test/terms',
+              privacy_url: 'https://legal.example.test/privacy',
+            },
+          },
+        }),
+      );
+      await page.goto('/');
+      const landing = page.locator('.sign-in-landing');
+      await expect(landing.getByRole('button', { name: 'Get Started' })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await landing
+        .locator('img')
+        .evaluateAll((images) =>
+          Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+        );
+      await expect(
+        landing.getByRole('heading', { level: 1, name: 'ChronoAI Managed Agent' }),
+      ).toBeVisible();
+      await expect(landing.getByRole('img', { name: 'CMA' })).toBeVisible();
+      await expect(landing.locator('.agent-mascot__poster')).toHaveCount(4);
+      await expect(landing.locator('.agent-mascot__sprite')).toHaveCount(0);
+      await expect(landing.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
+        'href',
+        'https://legal.example.test/terms',
+      );
+      await expect(landing.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
+        'href',
+        'https://legal.example.test/privacy',
+      );
+      expect(await landing.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      const cells = await landing.getByRole('img', { name: 'CMA' }).evaluate((element) => {
+        const image = element as HTMLImageElement;
+        const samples = [];
+        for (const scale of [1, 2]) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 128 * scale;
+          canvas.height = 40 * scale;
+          const context = canvas.getContext('2d')!;
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          const at = (x: number, y: number) =>
+            Array.from(pixels.slice((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4));
+          const logical = [];
+          for (let y = 0; y < 40; y++) {
+            for (let x = 0; x < 40; x++) {
+              const first = at(x * scale, y * scale);
+              for (let dy = 0; dy < scale; dy++) {
+                for (let dx = 0; dx < scale; dx++) {
+                  if (at(x * scale + dx, y * scale + dy).join() !== first.join())
+                    throw new Error('Pixel mark is not crisp at integer scale');
+                }
+              }
+              logical.push(first.join());
+            }
+          }
+          samples.push(logical);
+        }
+        return samples;
+      });
+      expect(cells[0]).toEqual(cells[1]);
+      const ink = theme === 'light' ? '27,26,31,255' : '29,28,33,255';
+      const green = theme === 'light' ? '211,245,106,255' : '209,244,108,255';
+      const at = (x: number, y: number) => cells[0]?.[y * 40 + x];
+      expect(at(17, 15)).toBe(ink);
+      expect(at(26, 15)).toBe(ink);
+      expect(at(13, 15)).toBe(green);
+      expect(at(20, 15)).toBe(green);
+      expect(at(28, 33)).toBe(theme === 'light' ? ink : green);
+      expect(at(33, 33)).toBe('0,0,0,0');
+      expect(at(6, 33)).toBe(theme === 'light' ? ink : green);
+      expect(at(12, 33)).toBe('0,0,0,0');
+      expect(at(22, 33)).toBe(theme === 'light' ? ink : green);
+      // Verify the actual themed foregrounds on the surface behind each text.
+      const contrast = await landing.evaluate((root) => {
+        const channels = (color: string) => color.match(/[\d.]+/g)!.map(Number);
+        const luma = (color: string) =>
+          channels(color)
+            .slice(0, 3)
+            .map((v) => {
+              const c = v / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            })
+            .reduce((sum, c, i) => sum + c * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+        return [...root.querySelectorAll('h1,h2,h3,p,button,a')].map((element) => {
+          let background = getComputedStyle(element).backgroundColor;
+          for (
+            let parent = element.parentElement;
+            channels(background)[3] === 0 && parent;
+            parent = parent.parentElement
+          )
+            background = getComputedStyle(parent).backgroundColor;
+          const fg = luma(getComputedStyle(element).color);
+          const bg = luma(background);
+          return {
+            text: element.textContent,
+            ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+          };
+        });
+      });
+      expect(contrast.filter(({ ratio }) => ratio < 4.5)).toEqual([]);
+      const evidence = process.env.CMA_BRAND_EVIDENCE;
+      if (evidence) await page.screenshot({ path: `${evidence}/${width}-${theme}.png` });
+      if (evidence) {
+        await landing
+          .locator('.sign-in-landing__layout')
+          .screenshot({ path: `${evidence}/${width}-${theme}-content.png` });
+      }
+      await page.screenshot({ path: info.outputPath(`${width}-${theme}.png`) });
+      const controls = [
+        landing.getByRole('button', { name: 'Get Started' }),
+        landing.getByRole('link', { name: 'See how it works' }),
+        landing.getByRole('link', { name: 'Terms of Service' }),
+        landing.getByRole('link', { name: 'Privacy Notice' }),
+        landing.getByRole('button', { name: 'Open Agent Manager' }),
+        landing.getByRole('button', { name: 'Open Event Gateway' }),
+      ];
+      await landing.getByRole('button', { name: 'Get Started' }).focus();
+      for (const [index, control] of controls.entries()) {
+        if (index > 0) await page.keyboard.press('Tab');
+        await expect(control).toBeFocused();
+        expect(
+          await control.evaluate((element) => {
+            const style = getComputedStyle(element);
+            return style.outlineStyle !== 'none' || style.boxShadow !== 'none';
+          }),
+        ).toBe(true);
+      }
+      await expect(landing.getByRole('link', { name: 'See how it works' })).toHaveAttribute(
+        'href',
+        '#sign-in-landing-how',
+      );
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}

@@ -5,6 +5,8 @@ export interface MascotPlayback {
   /** One stable object for the current client, viewer, auth epoch, Agent, incarnation and turn. */
   readonly scope: object;
   readonly enabled?: boolean;
+  /** Bound automatically playing decorative artwork. */
+  readonly maxDurationMs?: number;
 }
 
 export function useMascotFrame(
@@ -15,7 +17,11 @@ export function useMascotFrame(
 ) {
   const scope = playback?.scope;
   const enabled = playback?.enabled === true;
-  const run = useMemo(() => ({ scope, action, enabled }), [scope, action, enabled]);
+  const maxDurationMs = playback?.maxDurationMs;
+  const run = useMemo(
+    () => ({ scope, action, enabled, maxDurationMs }),
+    [scope, action, enabled, maxDurationMs],
+  );
   const [sample, setSample] = useState<{ run: typeof run; frame?: number }>();
   const intersection = useRef(false);
   const update = useRef<() => void>(undefined);
@@ -69,7 +75,10 @@ export function useMascotFrame(
     const cycle = frameDurations.reduce((total, duration) => total + duration, 0);
     if (cycle <= 0) return;
     const oneShot = love || action === 'failed';
-    const limit = oneShot ? Math.min(4000, cycle) : Number.POSITIVE_INFINITY;
+    const limit = Math.min(
+      oneShot ? Math.min(4000, cycle) : Number.POSITIVE_INFINITY,
+      run.maxDurationMs ?? Number.POSITIVE_INFINITY,
+    );
     let elapsed = 0;
     let started: number | undefined;
     let timer: number | undefined;
@@ -80,7 +89,8 @@ export function useMascotFrame(
       const now = performance.now();
       const time = elapsed + (started === undefined ? 0 : now - started);
       if (!visible() || time >= limit) {
-        elapsed = oneShot ? (love ? limit : time) : time % cycle;
+        elapsed =
+          oneShot && love ? limit : Number.isFinite(limit) ? Math.min(time, limit) : time % cycle;
         started = undefined;
         setSample({ run });
         return;
