@@ -6,6 +6,7 @@ use super::{member, sample, ShardRouter, ShardView};
 mod agent_lane;
 mod command_witness;
 mod mongo_fixture;
+mod outbox_lane;
 mod rank_zero;
 mod sandbox_lane;
 mod workspace_lane;
@@ -35,6 +36,16 @@ async fn agent_scoped_startup_store_witness() {
         let view = local_view(count);
         let scope = view.work_scope().unwrap();
         agent_lane::assert_agent_lane(&scope, count).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn outbox_scoped_debt_store_witness() {
+    for count in [1, 3, 8] {
+        let view = local_view(count);
+        let scope = view.work_scope().unwrap();
+        outbox_lane::assert_outbox_lane(&scope, count).await;
     }
 }
 
