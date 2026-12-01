@@ -1,7 +1,10 @@
 //! Read historical inline retirement receipts for credential purge.
 
-use super::*;
 use crate::auth::keys::CredentialRetirementReceipt;
+use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
+use mongodb::bson::{self, Document};
+
+use super::corrupt;
 
 const RECEIPT: &str = "retirement_receipt";
 
@@ -17,8 +20,7 @@ pub(in crate::store::sandbox_credentials) fn decode_receipt(
 ) -> Result<Option<CredentialRetirementReceipt>, CredentialCustodyError> {
     row.get(RECEIPT)
         .map(|value| {
-            let receipt =
-                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| corrupt())?;
+            let receipt = bson::deserialize_from_bson(value.clone()).map_err(|_| corrupt())?;
             matches(intent, &receipt)
                 .then_some(receipt)
                 .ok_or_else(corrupt)
