@@ -1,5 +1,9 @@
 use super::*;
-use crate::sandbox::store::{plan_agent_runtime_startup_hold_retry, SandboxStoreError};
+use crate::sandbox::event::AgentPreparationStage;
+use crate::sandbox::store::{
+    plan_agent_runtime_startup_hold_retry, SandboxStoreError, AGENT_RUNTIME_STARTUP_HOLD,
+    AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
+};
 use crate::sandbox::{AgentLogEntry, TypedFailure};
 
 #[tokio::test]
@@ -14,8 +18,8 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
                 agent_id: creation.agent.id.clone(),
                 seq,
                 appended_at: NOW.into(),
-                kind: AgentLogKind::WorkStepFailed {
-                    step: creation.agent.work.step,
+                kind: AgentLogKind::InitialPreparationFailed {
+                    stage: AgentPreparationStage::AddWorktree,
                     failure: TypedFailure {
                         class: "ordinary_failure".into(),
                         detail: "temporary".into(),
@@ -66,6 +70,15 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
         let logs = &store.lock().agent_logs[&held.id];
         assert_eq!(logs.len(), 10_001);
         assert_eq!(&logs[..10_000], original.as_slice());
+        assert_eq!(
+            logs[10_000].kind,
+            AgentLogKind::LifecycleCapacityExhausted {
+                failure: TypedFailure {
+                    class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                    detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+                },
+            }
+        );
         at = due;
     }
 }

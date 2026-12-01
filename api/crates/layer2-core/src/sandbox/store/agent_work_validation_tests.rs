@@ -1,5 +1,6 @@
 use crate::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::{
     Agent, AgentCleanupDebt, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
     AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageRecord,
@@ -187,7 +188,7 @@ fn skill_material_is_committed_once_with_the_first_home_intent() {
         assert_conflict(&current, &worktree, &invalid);
     }
     let selected = intent.agent;
-    let retry = retry_publication(&selected);
+    let retry = retry_publication(&selected, Some(AgentPreparationStage::MaterializeHome));
     assert_valid(&selected, &worktree, &retry);
     for material in [None, Some(vec![])] {
         let mut replacement = retry.clone();
@@ -285,7 +286,10 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
     let mut invalid_intent = intent.clone();
     invalid_intent
         .agent_logs
-        .push(completed(AgentWorkStep::AddWorktree));
+        .push(AgentLogKind::ConversationOpened {
+            conversation_id: "unpublished".into(),
+            runtime_generation: 1,
+        });
     invalid_intent.agent.conversation.last_seq += 1;
     assert_conflict(&current, &worktree, &invalid_intent);
 
@@ -304,13 +308,7 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
             AT.into(),
         )
         .unwrap();
-    let advanced = publication(
-        &intent_current,
-        advanced,
-        vec![completed(AgentWorkStep::AddWorktree)],
-        None,
-        None,
-    );
+    let advanced = publication(&intent_current, advanced, vec![], None, None);
     assert_valid(&intent_current, &worktree, &advanced);
 
     let mut changed_grants = advanced.clone();
@@ -341,7 +339,10 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
     let retry = publication(
         &current,
         retry_agent,
-        vec![failed(AgentWorkStep::AddWorktree, "runtime_unavailable")],
+        vec![failed(
+            AgentPreparationStage::AddWorktree,
+            "runtime_unavailable",
+        )],
         None,
         None,
     );
@@ -354,7 +355,10 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
     invalid_retry.agent.work.ready_at = AT.into();
     assert_conflict(&current, &worktree, &invalid_retry);
     let mut invalid_retry = retry.clone();
-    invalid_retry.agent_logs = vec![completed(AgentWorkStep::AddWorktree)];
+    invalid_retry.agent_logs = vec![AgentLogKind::ConversationOpened {
+        conversation_id: "unpublished".into(),
+        runtime_generation: 1,
+    }];
     assert_conflict(&current, &worktree, &invalid_retry);
 }
 
@@ -384,7 +388,10 @@ fn only_effect_free_parent_wait_can_remain_due_at_publication() {
     let mut failure = publication(
         &current,
         waiting,
-        vec![failed(AgentWorkStep::WaitForWorkspace, "store_unavailable")],
+        vec![failed(
+            AgentPreparationStage::WaitForWorkspace,
+            "store_unavailable",
+        )],
         None,
         None,
     );
@@ -490,8 +497,8 @@ fn startup_failure_preserves_debt_and_requires_matching_failure_evidence() {
     let failed = publication(
         &current,
         next,
-        vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::MaterializeHome,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::MaterializeHome,
             failure: failure.clone(),
         }],
         Some(SandboxEventKind::AgentStatusChanged {
@@ -707,7 +714,7 @@ fn cleanup_advance_settles_only_the_required_compensation() {
     let mutation = publication(
         &current,
         next,
-        vec![completed(AgentWorkStep::RemoveWorktree)],
+        vec![],
         Some(SandboxEventKind::WorktreeRemoved {
             workspace_id: worktree.workspace_id.clone(),
             worktree_id: worktree.id.clone(),
@@ -744,13 +751,7 @@ fn elapsed_cleanup_delay_allows_fenced_agent_shutdown_to_continue() {
             .unwrap();
         assert_eq!(next.work.ready_at, AT);
         assert!(next.work.cleanup_not_before.is_none());
-        let mutation = publication(
-            &current,
-            next,
-            vec![completed(AgentWorkStep::FenceInteraction)],
-            None,
-            None,
-        );
+        let mutation = publication(&current, next, vec![], None, None);
         assert_valid(&current, &worktree, &mutation);
         let mut premature = mutation.clone();
         premature.agent.work.ready_at = NOW.into();
@@ -776,13 +777,7 @@ fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
             AT.into(),
         )
         .unwrap();
-    let mutation = publication(
-        &delayed,
-        next,
-        vec![completed(AgentWorkStep::FenceInteraction)],
-        None,
-        None,
-    );
+    let mutation = publication(&delayed, next, vec![], None, None);
     assert_valid(&delayed, &worktree, &mutation);
     let mut invalid = mutation.clone();
     invalid.agent.work.ready_at = AT.into();
@@ -805,7 +800,7 @@ fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
     overflowing.work.receipts = (0..=MAX_AGENT_WORK_RECEIPTS)
         .map(|_| receipt(&overflowing, AgentWorkStep::AddWorktree))
         .collect();
-    let retry = retry_publication(&overflowing);
+    let retry = retry_publication(&overflowing, None);
     assert_conflict(&overflowing, &overflow_worktree, &retry);
 
     let (mut overflowing, overflow_worktree) = claimed(
@@ -816,7 +811,7 @@ fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
     overflowing.work.cleanup_debt = (0..=MAX_AGENT_CLEANUP_DEBT)
         .map(|_| debt(&overflowing, AgentWorkStep::AddWorktree))
         .collect();
-    let retry = retry_publication(&overflowing);
+    let retry = retry_publication(&overflowing, Some(AgentPreparationStage::AddWorktree));
     assert_conflict(&overflowing, &overflow_worktree, &retry);
 
     let (mut overlapping, overlap_worktree) = claimed(
@@ -832,7 +827,7 @@ fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
         .work
         .cleanup_debt
         .push(debt(&overlapping, AgentWorkStep::AddWorktree));
-    let retry = retry_publication(&overlapping);
+    let retry = retry_publication(&overlapping, Some(AgentPreparationStage::MaterializeHome));
     assert_conflict(&overlapping, &overlap_worktree, &retry);
 }
 
@@ -1010,16 +1005,13 @@ fn completed_advance(current: &Agent, next_step: AgentWorkStep) -> AgentWorkMuta
     next.work
         .advance("worker", fence(current), next_step, AT.into())
         .unwrap();
-    publication(
-        current,
-        next,
-        vec![completed(current.work.step)],
-        None,
-        None,
-    )
+    publication(current, next, vec![], None, None)
 }
 
-fn retry_publication(current: &Agent) -> AgentWorkMutation {
+fn retry_publication(
+    current: &Agent,
+    preparation_stage: Option<AgentPreparationStage>,
+) -> AgentWorkMutation {
     let mut next = current.clone();
     next.work
         .retry("worker", fence(current), RETRY_AT.into())
@@ -1027,7 +1019,10 @@ fn retry_publication(current: &Agent) -> AgentWorkMutation {
     publication(
         current,
         next,
-        vec![failed(current.work.step, "retryable")],
+        preparation_stage
+            .map(|stage| failed(stage, "retryable"))
+            .into_iter()
+            .collect(),
         None,
         None,
     )
@@ -1092,13 +1087,9 @@ fn operation_id(agent: &Agent, step: AgentWorkStep) -> String {
     }
 }
 
-fn completed(step: AgentWorkStep) -> AgentLogKind {
-    AgentLogKind::WorkStepCompleted { step }
-}
-
-fn failed(step: AgentWorkStep, class: &str) -> AgentLogKind {
-    AgentLogKind::WorkStepFailed {
-        step,
+fn failed(stage: AgentPreparationStage, class: &str) -> AgentLogKind {
+    AgentLogKind::InitialPreparationFailed {
+        stage,
         failure: typed(class),
     }
 }
