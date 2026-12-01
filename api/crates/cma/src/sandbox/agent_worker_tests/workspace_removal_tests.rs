@@ -242,7 +242,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
     assert_eq!(removing.status, WorkspaceStatus::Removing);
     assert_eq!(admit().await.unwrap(), removing);
 
-    let removals = Arc::default();
+    let removals = Arc::new(Mutex::new(Vec::new()));
     let worker = || {
         WorkspaceWorker::new_recording_removals(
             WorkspaceWorkerDependencies {
