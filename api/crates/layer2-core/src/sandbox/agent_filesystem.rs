@@ -441,7 +441,7 @@ fn runtime_request<T>(
     build: impl FnOnce(&Sandbox, String) -> Result<T, AgentFileError>,
 ) -> Result<T, AgentFileError> {
     public_path(agent_id, path, remove)?;
-    if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+    if !sandbox.status.accepts_work() {
         return Err(AgentFileError::NotReady);
     }
     let home = sandbox

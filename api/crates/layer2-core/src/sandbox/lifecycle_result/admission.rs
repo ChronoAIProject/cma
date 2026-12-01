@@ -2,6 +2,7 @@ use super::super::{
     control::{
         SandboxControl, SandboxControlDisposition, SandboxControlRecord, SandboxControlStatus,
     },
+    lifecycle::MajorOpKind,
     Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
 };
 
@@ -29,9 +30,11 @@ impl SandboxLifecycleAdmission {
         sandbox: &Sandbox,
         transitions: &'a [SandboxEvent],
     ) -> Option<&'a SandboxEvent> {
-        if sandbox.status != SandboxStatus::Failed || sandbox.lifecycle.operation.is_some() {
+        if sandbox.status != SandboxStatus::Failed {
             return None;
         }
+        let lease = sandbox.operation_lease()?;
+        let admitted_at = super::lease_started_at(lease)?.as_secs();
         let mut events = transitions.iter();
         let mut event = events.next()?;
         let failed_from = if let SandboxEventKind::StatusChanged {
@@ -47,10 +50,16 @@ impl SandboxLifecycleAdmission {
         let SandboxEventKind::StatusChanged { to, .. } = event.kind else {
             return None;
         };
-        if !matches!(to, SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating)
+        let expected_kind = match to {
+            SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
+            SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
+            SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
+            _ => return None,
+        };
+        if lease.op_kind != expected_kind
             || failed_from.is_some_and(|from| from != to)
             || event.sandbox_id != sandbox.id
-            || crate::seconds_from_rfc3339(&event.appended_at).is_none()
+            || crate::seconds_from_rfc3339(&event.appended_at) != Some(admitted_at)
             // Runtime loss may replace authority without a status transition.
             || sandbox.lifecycle.interruption.as_ref().is_some_and(|interruption| interruption.detected_at >= event.appended_at)
         {
@@ -65,6 +74,7 @@ impl SandboxLifecycleAdmission {
         controls: &[SandboxControlRecord],
     ) -> Option<Self> {
         let event = Self::event(sandbox, transitions)?;
+        let lease = sandbox.operation_lease()?;
         let SandboxEventKind::StatusChanged { to, .. } = event.kind else {
             return None;
         };
@@ -93,6 +103,7 @@ impl SandboxLifecycleAdmission {
                 previous.seq < event.seq && previous.appended_at >= event.appended_at
             }) || matching.next().is_some()
                 || record.validate().is_err()
+                || record.envelope.command_id.as_str() != lease.op_id
                 || record.envelope.sandbox_created_at != sandbox.created_at
                 || sandbox_revision > sandbox.revision
                 || match &record.envelope.owner {
@@ -108,16 +119,8 @@ impl SandboxLifecycleAdmission {
         } else {
             event.appended_at.clone()
         };
-        // Checkpoint capture allocates authority only while Active. A subsequent
-        // lifecycle admission supersedes it; no capture can advance this counter
-        // between the admitted transition and failure.
-        let generation = sandbox
-            .lifecycle
-            .next_authority
-            .checked_sub(1)
-            .filter(|value| *value > 0)?;
         Some(Self {
-            operation_id: format!("sandbox-lifecycle-v1:{}:{generation}", sandbox.id),
+            operation_id: lease.op_id.clone(),
             requested_at,
         })
     }
