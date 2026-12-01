@@ -202,6 +202,56 @@ impl MongoSandboxStore {
         verify_op6_admission_keeps_the_running_generation_and_home().await;
     }
 
+    pub(crate) async fn admit_retained_reopen_slots(
+        &self,
+        at: &str,
+    ) -> (
+        layer2_core::sandbox::Sandbox,
+        [layer2_core::sandbox::Agent; 3],
+    ) {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            insert_agent, ready_agent,
+        };
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
+
+        let paused = self.seed_retained_paused_sandbox("sbx_reopen_slots").await;
+        let mut agents = ["agt_reopen_first", "agt_reopen_invalid", "agt_reopen_last"]
+            .map(|id| ready_agent(&paused, id));
+        for agent in &mut agents {
+            agent.status = AgentStatus::Paused;
+            insert_agent(self, agent, at).await;
+        }
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let reviving = match self
+            .admit_same_image_revive(
+                &mut session,
+                &paused,
+                SameImageRevive {
+                    operation_id: "fixture-reopen-slots",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at,
+                    pending_followup_update: None,
+                },
+            )
+            .await
+        {
+            Ok((sandbox, _)) => sandbox,
+            Err(ApplyError::Domain(error)) => panic!("admit retained reopen slots: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("admit retained reopen slots: {error}"),
+        };
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        (reviving, agents)
+    }
+
     pub(crate) async fn seed_retained_paused_sandbox(
         &self,
         id: &str,

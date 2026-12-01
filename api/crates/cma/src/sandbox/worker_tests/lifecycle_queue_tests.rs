@@ -66,7 +66,7 @@ mod b3_mongo_contracts {
     }
 
     #[derive(Default)]
-    struct SuspensionObservation {
+    struct RetainedRuntimeObservation {
         checking_absence: tokio::sync::Notify,
         compute_absent: tokio::sync::Notify,
         cancellation_boot: std::sync::Mutex<Option<String>>,
@@ -74,10 +74,11 @@ mod b3_mongo_contracts {
         absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
         active_successor: Option<u64>,
         suspended_generation: std::sync::Mutex<Option<u64>>,
+        failed_reopen_slot: Option<AgentId>,
     }
 
     #[async_trait::async_trait]
-    impl SandboxAdapter for SuspensionObservation {
+    impl SandboxAdapter for RetainedRuntimeObservation {
         fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
             Default::default()
         }
@@ -98,6 +99,46 @@ mod b3_mongo_contracts {
 
         async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
             panic!("Pause must keep its provider object and home")
+        }
+
+        async fn restore_and_reopen_batch(
+            &self,
+            _: &RuntimeHandle,
+            request: &layer3_adapter::wire::v4::RestoreAndReopenBatchRequest,
+        ) -> layer3_adapter::Result<layer3_adapter::wire::v4::RestoreAndReopenBatchResponse>
+        {
+            use layer3_adapter::wire::v4::{
+                AgentFault, AgentReopenOutcome, Reopened, RestoreAndReopenBatchReceipt,
+                RestoreAndReopenBatchResponse,
+            };
+
+            let failed_slot = self.failed_reopen_slot.as_ref().expect("fixture reopens");
+            let outcomes = request
+                .request
+                .agents
+                .iter()
+                .map(|slot| {
+                    if slot.agent_id.as_str() == failed_slot.as_str() {
+                        AgentReopenOutcome::AgentFault(AgentFault {
+                            agent_id: slot.agent_id.clone(),
+                            code: "conversation_unavailable".into(),
+                            detail: "recorded fixture conversation cannot be opened".into(),
+                        })
+                    } else {
+                        AgentReopenOutcome::Reopened(Reopened {
+                            agent_id: slot.agent_id.clone(),
+                            conversation_id: slot.conversation_id.clone(),
+                        })
+                    }
+                })
+                .collect();
+            Ok(RestoreAndReopenBatchResponse::new(
+                request.authority_fence,
+                RestoreAndReopenBatchReceipt {
+                    rt_op_id: request.request.rt_op_id.clone(),
+                    agents: outcomes,
+                },
+            ))
         }
 
         async fn prepare_runtime_transition(
@@ -220,7 +261,7 @@ mod b3_mongo_contracts {
         let database = format!("b3_pause_absence_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
         let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
-        let adapter = Arc::new(SuspensionObservation::default());
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
         let worker = retained_worker(store.clone(), adapter.clone()).await;
         let paused = worker.execute_retained_pause(&store, &operation);
         tokio::pin!(paused);
@@ -263,7 +304,7 @@ mod b3_mongo_contracts {
         let database = format!("b3_pause_cancel_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
         let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
-        let adapter = Arc::new(SuspensionObservation::default());
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
         {
             let worker = retained_worker(store.clone(), adapter.clone()).await;
             let pending = worker.execute_retained_pause(&store, &operation);
@@ -369,7 +410,7 @@ mod b3_mongo_contracts {
             .await
             .unwrap()
             .unwrap();
-        let adapter = Arc::new(SuspensionObservation::default());
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
         let source = crate::sandbox::runtime_attachment::retained_runtime_request(
             &reviving,
             reviving.retained_runtime_binding().unwrap(),
@@ -538,7 +579,7 @@ mod b3_mongo_contracts {
             .await
             .unwrap();
         assert_eq!(seeded.matched_count, 1);
-        let provider = Arc::new(SuspensionObservation {
+        let provider = Arc::new(RetainedRuntimeObservation {
             active_successor: Some(ctx.runtime_generation),
             ..Default::default()
         });
@@ -674,6 +715,168 @@ mod b3_mongo_contracts {
             row.get_array("pending_dir_tombstones").unwrap(),
             &[Bson::Document(entry)],
         );
+        client.database(&database).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn one_bad_conversation_two_ready_same_history() {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::sandbox::worker::lifecycle::reopen_owned::{
+            ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
+        };
+        use layer2_core::sandbox::store::AgentLogStore;
+        use layer2_core::sandbox::AgentLogKind;
+        use layer3_adapter::wire::v4::{
+            AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity,
+        };
+        use layer3_adapter::{AgentSlot, ConversationId, RuntimeCredential, RuntimeStatus};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_reopen_slots_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let reader = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let peer = MongoSandboxStore::open(&reader, &database).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        let (reviving, agents) = store.admit_retained_reopen_slots(&at).await;
+        let bad = &agents[1].id;
+        let mut original_logs = Vec::with_capacity(agents.len());
+        for agent in &agents {
+            let log = peer.agent_log(&agent.id, 0, 10).await.unwrap();
+            assert_eq!(log.len(), 1);
+            original_logs.push(log[0].clone());
+        }
+        let ctx = store
+            .read_admitted_sandbox_operation(
+                &reviving.id,
+                layer2_core::sandbox_shard_id(reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let source = reviving.retained_runtime_binding().unwrap();
+        let handle = RuntimeHandle::new(source.runtime_id.clone());
+        let runtime = RuntimeIdentity {
+            sandbox_id: reviving.id.to_string(),
+            generation: ctx.runtime_generation,
+            home_identity: reviving
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+            boot_id: "b".repeat(32),
+        };
+        let observed: RuntimeStatus = serde_json::from_value(serde_json::json!({
+            "sandbox_id": runtime.sandbox_id,
+            "generation": runtime.generation,
+            "home_identity": runtime.home_identity,
+            "boot_id": runtime.boot_id,
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0,
+        }))
+        .unwrap();
+        let slots = agents
+            .iter()
+            .map(|agent| {
+                (
+                    agent,
+                    ReopenAgent {
+                        agent_id: AgentSlot::new(agent.id.to_string()),
+                        conversation_id: ConversationId::new(
+                            agent.conversation.conversation_id.as_deref().unwrap(),
+                        ),
+                        cwd: format!("/home/test/work/{}", agent.id),
+                        home: format!("/home/test/agent/{}", agent.id),
+                        launch: AgentProcessPlan {
+                            program: "fixture-agent".into(),
+                            args: Vec::new(),
+                            env: Default::default(),
+                        },
+                    },
+                )
+            })
+            .collect();
+        let now_ms = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let batch = RetainedReopenBatch::new(
+            ReopenAuthority {
+                lease: &ctx.lease,
+                originating_fence: ctx.lease.originating_fence(),
+                owner_epoch: ctx.owner_epoch,
+                runtime,
+                attempt: ReopenAttempt::Revive,
+                now_ms,
+            },
+            CredentialPlan {
+                value: RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            Vec::new(),
+            slots,
+        )
+        .unwrap();
+        let adapter = Arc::new(RetainedRuntimeObservation {
+            failed_reopen_slot: Some(bad.clone()),
+            ..Default::default()
+        });
+        let worker = retained_worker(store.clone(), adapter).await;
+        let result = worker
+            .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch)
+            .await
+            .unwrap()
+            .publish(&store, &ctx, now_ms, &at)
+            .await
+            .unwrap();
+        assert_eq!(result, Confirmed::Applied(()));
+        let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(active.status, SandboxStatus::Active);
+        let runtime = active.runtime.as_ref().unwrap();
+        assert_eq!(runtime.runtime_version, source.runtime_version);
+        assert_eq!(runtime.provision_generation, Some(ctx.runtime_generation));
+        assert_eq!(active.lifecycle.home, reviving.lifecycle.home);
+        for (original, original_log) in agents.iter().zip(&original_logs) {
+            let published = peer.get_agent(&original.id).await.unwrap().unwrap();
+            let status = if &original.id == bad {
+                assert_eq!(published.failure.unwrap().class, "conversation_unavailable");
+                assert_eq!(
+                    published.conversation.runtime_generation,
+                    original.conversation.runtime_generation
+                );
+                AgentStatus::Failed
+            } else {
+                assert!(published.failure.is_none());
+                assert_eq!(
+                    published.conversation.runtime_generation,
+                    Some(ctx.runtime_generation)
+                );
+                AgentStatus::Ready
+            };
+            assert_eq!(published.status, status);
+            assert_eq!(
+                published.conversation.conversation_id,
+                original.conversation.conversation_id
+            );
+            let logs = peer.agent_log(&original.id, 0, 10).await.unwrap();
+            assert_eq!(logs.len(), 2);
+            assert_eq!(&logs[0], original_log);
+            assert_eq!(logs[1].seq, original_log.seq + 1);
+            assert_eq!(
+                logs[1].kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Paused,
+                    to: status
+                }
+            );
+            assert_eq!(published.conversation.last_seq, logs[1].seq);
+        }
         client.database(&database).drop().await.unwrap();
     }
 }
