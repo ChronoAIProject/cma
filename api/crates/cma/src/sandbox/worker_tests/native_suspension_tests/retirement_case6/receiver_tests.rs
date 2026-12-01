@@ -6,9 +6,7 @@ use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::AgentStatus;
 use std::time::SystemTime;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
+pub(super) async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
     let fixture = SealedFixture::open("isolated_child").await;
     let unrelated = fixture
         .store
@@ -57,9 +55,7 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
     fixture.database.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn alternating_ownership_challenges_keep_retirement_on_graceful_close() {
+pub(super) async fn alternating_ownership_challenges_keep_retirement_on_graceful_close() {
     let fixture = SealedFixture::open("owner_transition").await;
     let relay = "http://127.0.0.1:1";
     let (store, current) =

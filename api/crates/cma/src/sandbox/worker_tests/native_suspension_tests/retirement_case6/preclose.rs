@@ -2,9 +2,7 @@ use super::*;
 
 pub(super) mod mongo;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn owned_preclose_challenge_refusal_seals_capture_without_dispatching_close() {
+pub(super) async fn owned_preclose_challenge_refusal_seals_capture_without_dispatching_close() {
     use crate::sandbox::native_retire::RetirementOutcome;
 
     let fixture = mongo::SealedFixture::open("receiver_unreachable").await;

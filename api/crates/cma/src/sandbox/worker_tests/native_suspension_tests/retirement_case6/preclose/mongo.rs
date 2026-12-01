@@ -178,3 +178,28 @@ async fn retirement_capture_proves_lost_observation_acknowledgement() {
     assert_eq!(fixture.snapshot().await, committed);
     fixture.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owned_preclose_challenge_refusal_seals_capture_without_dispatching_close() {
+    Box::pin(super::owned_preclose_challenge_refusal_seals_capture_without_dispatching_close())
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
+    Box::pin(super::super::receiver_tests::reachable_retirement_receiver_brings_only_its_failed_close_due()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn alternating_ownership_challenges_keep_retirement_on_graceful_close() {
+    Box::pin(super::super::receiver_tests::alternating_ownership_challenges_keep_retirement_on_graceful_close()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_removes_workspace_after_stopping_an_agent_with_first_worktree_debt() {
+    Box::pin(super::super::starting_worktree_cleanup::retirement_removes_workspace_after_stopping_an_agent_with_first_worktree_debt()).await;
+}
