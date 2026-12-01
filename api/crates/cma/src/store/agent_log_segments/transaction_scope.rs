@@ -36,6 +36,31 @@ impl<'session> TransactionScope<'session> {
         })
     }
 
+    pub(in crate::store) async fn check_lifecycle_fence(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+        fence: u64,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::FenceCheck,
+        cma_am_mongo_primitives::guarded::GuardedWriteError,
+    > {
+        cma_am_mongo_primitives::guarded::check_fence(collection, self.session, id, fence).await
+    }
+
+    pub(in crate::store) async fn publish_sandbox_terminal(
+        &mut self,
+        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
+        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        phases
+            .publish_terminal_in_session(write, self.session)
+            .await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,
