@@ -287,7 +287,7 @@ async fn generic_store_writes_cannot_lower_high_water_or_forget_a_bound_generati
                     event_at: LATER.into(),
                     event: SandboxEventKind::Historical(serde_json::json!({
                         "type": "work_step_completed",
-                        "step": "provision_runtime",
+                        "step": { "kind": "provision_runtime" },
                     })),
                 })
                 .await,
@@ -354,7 +354,7 @@ fn reservation_mutation(current: &Sandbox, sandbox: Sandbox) -> SandboxLifecycle
         appended_at: LATER.into(),
         events: vec![SandboxEventKind::Historical(serde_json::json!({
             "type": "work_step_completed",
-            "step": "run_lifecycle_operation",
+            "step": { "kind": "run_lifecycle_operation" },
         }))],
     }
 }

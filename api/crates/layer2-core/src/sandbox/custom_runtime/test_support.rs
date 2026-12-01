@@ -84,7 +84,7 @@ pub(in crate::sandbox) fn step(
     );
     let mut events = vec![SandboxEventKind::Historical(serde_json::json!({
         "type": "work_step_completed",
-        "step": "run_lifecycle_operation",
+        "step": { "kind": "run_lifecycle_operation" },
     }))];
     if previous.status != value.status {
         events = vec![SandboxEventKind::StatusChanged {

@@ -258,7 +258,7 @@ fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
         appended_at: LATER.into(),
         events: vec![SandboxEventKind::Historical(serde_json::json!({
             "type": "work_step_failed",
-            "step": "run_lifecycle_operation",
+            "step": { "kind": "run_lifecycle_operation" },
             "failure": failure,
         }))],
     };
@@ -309,7 +309,7 @@ fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
         vec![terminal.clone(), terminal],
         vec![SandboxEventKind::Historical(serde_json::json!({
             "type": "work_step_failed",
-            "step": "run_lifecycle_operation",
+            "step": { "kind": "run_lifecycle_operation" },
             "failure": failure,
         }))],
         vec![SandboxEventKind::Failed {
