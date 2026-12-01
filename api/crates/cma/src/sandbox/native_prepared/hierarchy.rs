@@ -1,38 +1,250 @@
 //! Stable runtime request identities survive transfer to the owned hierarchy.
 
-use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
+use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
 use layer3_adapter::codex::{render_agent_home, render_launch, CodexConfig};
-use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, CommandPlan, InitializeWorkspacePayload,
-    InitializeWorkspaceRequest, OpenAgentCompletePayload, OpenAgentCompleteRequest, WorkspacePlan,
-    WorktreeTarget,
+    AgentProcessPlan, AgentResourcePlan, CommandPlan, CredentialPlan, InitializeWorkspacePayload,
+    InitializeWorkspaceRequest, MutationProvenance, OpenAgentCompletePayload,
+    OpenAgentCompleteRequest, PrepareAgentResourcesPayload, PrepareAgentResourcesRequest,
+    PrepareAgentResourcesResponse, RuntimeIdentity, WorkspacePlan, WorktreeTarget,
 };
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, ConversationChannel, RuntimeHandle, SandboxAdapter,
-    WorkspaceSource,
+    AgentHomeRequest, AgentOpenRequest, RuntimeHandle, SandboxAdapter, WorkspaceSource,
 };
 
-use super::{rejected, NativePreparedWorkspaceProof, PreparationAuthority};
+use super::rejected;
+
+pub(in crate::sandbox) fn verify_prepared_create_receipt(
+    request: &PrepareAgentResourcesRequest,
+    response: &PrepareAgentResourcesResponse,
+    retained_branch: &str,
+) -> layer3_adapter::Result<()> {
+    let expected = &request.request.resources;
+    let actual = &response.receipt.resources;
+    // Adoption retains the Worktree created during pool preparation.
+    let path = format!(
+        "/home/cma/{}/.worktrees/{}",
+        expected.worktree.workspace, expected.worktree.name
+    );
+    let home = format!("/home/cma/.cma/agents/{}/home", expected.agent_id.as_str());
+    if response.authority_fence != request.authority_fence
+        || response.receipt.rt_op_id != request.request.rt_op_id
+        || actual.agent_id != expected.agent_id
+        || actual.base_commit != expected.base
+        || actual.worktree_path != path
+        || actual.branch != retained_branch
+        || actual.home != home
+        || response.receipt.conversation_id != request.request.conversation_id
+        || response.receipt.output_stream_id.is_nil()
+    {
+        return Err(rejected(
+            "prepared receipt does not match the admitted Agent resources",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::sandbox) fn prepared_create_request(
+    parent: &Sandbox,
+    prepared: &WarmSandbox,
+    ctx: &OperationContext,
+    credential: CredentialPlan,
+) -> layer3_adapter::Result<PrepareAgentResourcesRequest> {
+    let invalid = || rejected("prepared adoption requires the admitted hierarchy and runtime");
+    if ctx.resource != OperationResource::Sandbox
+        || ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+        || ctx.lease.phase != OpExecPhase::Executing
+        || parent.status != SandboxStatus::Provisioning
+        || ctx.sandbox_id != parent.id
+        || prepared.id != parent.id
+        || prepared.state != WarmSandboxState::Claimed
+        || prepared.home != parent.lifecycle.home
+        || prepared.installed_request_sha256.is_none()
+        || prepared.installed_request_sha256 != parent.work.prepared_installation_digest
+        || credential.custody_generation != Some(1)
+    {
+        return Err(invalid());
+    }
+    super::validate_plan(prepared)?;
+    let [workspace] = prepared.workspaces.as_slice() else {
+        return Err(invalid());
+    };
+    let [agent] = workspace.agents.as_slice() else {
+        return Err(invalid());
+    };
+    let conversation = agent.conversation_id.as_ref().ok_or_else(invalid)?;
+    let runtime = parent.runtime.as_ref().ok_or_else(invalid)?;
+    let retained = prepared.runtime.as_ref().ok_or_else(invalid)?;
+    if !workspace.is_ready()
+        || runtime.provision_generation != Some(ctx.runtime_generation)
+        || runtime.runtime_id != retained.runtime_id
+        || runtime.provision_generation != retained.provision_generation
+        || runtime.runtime_version != retained.runtime_version
+        || runtime.boot_id != retained.boot_id
+    {
+        return Err(invalid());
+    }
+    let boot_id = runtime
+        .boot_id
+        .clone()
+        .filter(|_| runtime.valid_boot_id())
+        .ok_or_else(invalid)?;
+    let home = prepared
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(invalid)?;
+    let op_id = ctx
+        .keys()
+        .supervisor_operation_key("prepare_agent_resources")
+        .to_string();
+    let (resources, launch) = prepared_resources(prepared, &op_id)?;
+    Ok(PrepareAgentResourcesRequest::new_v4(
+        ctx.lease.op_fence,
+        PrepareAgentResourcesPayload {
+            rt_op_id: op_id,
+            credential,
+            resources,
+            conversation_id: layer3_adapter::ConversationId::new(conversation.as_str()),
+            launch,
+        },
+        MutationProvenance {
+            originating_fence: ctx.lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: parent.id.to_string(),
+                generation: ctx.runtime_generation,
+                home_identity: home.identity()?,
+                boot_id,
+            },
+            workspace_id: Some(workspace.id.to_string()),
+        },
+    ))
+}
+
+fn prepared_resources(
+    prepared: &WarmSandbox,
+    operation: &str,
+) -> layer3_adapter::Result<(AgentResourcePlan, AgentProcessPlan)> {
+    let workspace = &prepared.workspaces[0];
+    let agent = &workspace.agents[0];
+    let profile = &prepared.plan.workspaces[0].agents[0].content;
+    let options = super::super::runtime_mapping::profile_runtime_options(
+        profile,
+        &prepared.plan.profile.content,
+        &agent.id,
+        "/home/cma/workspace/.worktrees/wt-1",
+    );
+    let home = render_agent_home(
+        &AgentHomeRequest::new(
+            operation,
+            options.clone(),
+            profile.system_prompt.clone(),
+            vec![],
+        ),
+        &CodexConfig::default(),
+    )?;
+    let process = render_launch(&AgentOpenRequest::new(operation, options, None))?;
+    Ok((
+        AgentResourcePlan {
+            agent_id: home.agent_id,
+            worktree: WorktreeTarget {
+                workspace: "workspace".into(),
+                name: "wt-1".into(),
+            },
+            base: workspace
+                .resolved_commit
+                .clone()
+                .ok_or_else(|| rejected("prepared workspace base is missing"))?,
+            files: home.files,
+            symlinks: home.symlinks,
+            skills: home.skills,
+        },
+        AgentProcessPlan {
+            program: process.program,
+            args: process.args,
+            env: process.env,
+        },
+    ))
+}
+
+fn open_operation(sandbox: &str, operation: &str, fence: u64) -> String {
+    DeterministicKeyTree::new(sandbox, operation, fence)
+        .supervisor_operation_key("open_agent_complete")
+        .to_string()
+}
+
+pub(crate) fn prepared_worktree_branch(sandbox: &str) -> String {
+    let operation = open_operation(sandbox, &format!("native-preparation:{sandbox}"), 1);
+    format!("cma/wt-1-{operation}")
+}
+
+async fn open_prepared_agent(
+    adapter: &dyn SandboxAdapter,
+    record: &WarmSandbox,
+    handle: &RuntimeHandle,
+    authority: super::PreparationAuthority<'_>,
+) -> layer3_adapter::Result<String> {
+    let operation = open_operation(
+        record.id.as_str(),
+        authority.operation_id,
+        authority.originating_fence,
+    );
+    let (resources, launch) = prepared_resources(record, &operation)?;
+    let request = OpenAgentCompleteRequest::new_v4(
+        authority.write_fence,
+        OpenAgentCompletePayload {
+            rt_op_id: operation,
+            resources,
+            launch,
+        },
+        MutationProvenance {
+            originating_fence: authority.originating_fence,
+            runtime: super::prepared_runtime_identity(record)?,
+            workspace_id: Some(record.workspaces[0].id.to_string()),
+        },
+    );
+    let response = adapter.open_agent_complete(handle, &request).await?;
+    let resources = &response.receipt.resources;
+    let expected = &request.request.resources;
+    if response.authority_fence != request.authority_fence
+        || response.receipt.rt_op_id != request.request.rt_op_id
+        || resources.agent_id != expected.agent_id
+        || resources.base_commit != expected.base
+        || resources.worktree_path != "/home/cma/workspace/.worktrees/wt-1"
+        || resources.branch != prepared_worktree_branch(record.id.as_str())
+        || resources.home != format!("/home/cma/.cma/agents/{}/home", expected.agent_id.as_str())
+        || response.receipt.conversation_id.to_string().is_empty()
+    {
+        return Err(rejected("prepared open returned another Agent hierarchy"));
+    }
+    Ok(response.receipt.conversation_id.to_string())
+}
 
 pub(super) async fn prepare_step(
     adapter: &dyn SandboxAdapter,
     record: &mut WarmSandbox,
     handle: &RuntimeHandle,
-    proof: &mut Option<NativePreparedWorkspaceProof>,
-    authority: PreparationAuthority<'_>,
+    authority: super::PreparationAuthority<'_>,
+    proof: &mut Option<super::NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<()> {
-    let workspace = &record.workspaces[0];
-    if !workspace.setup_ready {
+    if !record.workspaces[0].setup_ready {
         let execution = record.plan.execution;
-        let workspace_id = workspace.id.to_string();
-        let request: InitializeWorkspaceRequest = authority.request(
-            record,
-            Some(workspace_id.clone()),
+        let keys = DeterministicKeyTree::new(
+            record.id.as_str(),
+            authority.operation_id,
+            authority.originating_fence,
+        );
+        let request = InitializeWorkspaceRequest::new_v4(
+            authority.write_fence,
             InitializeWorkspacePayload {
-                rt_op_id: authority.effect_key(record, "initialize_workspace"),
+                rt_op_id: keys
+                    .supervisor_operation_key("initialize-workspace")
+                    .to_string(),
                 workspace: WorkspacePlan {
-                    workspace_id,
+                    workspace_id: record.workspaces[0].id.to_string(),
                     name: "workspace".into(),
                     source: WorkspaceSource::Init,
                     clone_depth: execution.clone_depth,
@@ -45,26 +257,43 @@ pub(super) async fn prepare_step(
                     output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
                 },
             },
-        )?;
+            MutationProvenance {
+                originating_fence: authority.originating_fence,
+                runtime: super::prepared_runtime_identity(record)?,
+                workspace_id: None,
+            },
+        );
         let response = adapter.initialize_workspace(handle, &request).await?;
-        let commit = &response.receipt.workspace.resolved_commit;
-        if workspace
-            .resolved_commit
-            .as_ref()
-            .is_some_and(|previous| previous != commit)
+        let checkout = &response.receipt.workspace;
+        if response.authority_fence != request.authority_fence
+            || response.receipt.rt_op_id != request.request.rt_op_id
+            || checkout.workspace_id != request.request.workspace.workspace_id
+            || checkout.name != request.request.workspace.name
+            || checkout.path != "/home/cma/workspace"
+            || !matches!(checkout.resolved_commit.len(), 40 | 64)
+            || !checkout
+                .resolved_commit
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || checkout.source_commit.is_some()
+            || !response.receipt.setup_commands.is_empty()
+            || record.workspaces[0]
+                .resolved_commit
+                .as_ref()
+                .is_some_and(|existing| existing != &checkout.resolved_commit)
         {
-            return Err(rejected("prepared Workspace checkout changed"));
+            return Err(rejected("prepared Workspace initialization proof changed"));
         }
-        record.workspaces[0].resolved_commit = Some(commit.clone());
+        record.workspaces[0].resolved_commit = Some(checkout.resolved_commit.clone());
         record.workspaces[0].setup_ready = true;
         *proof = Some(
-            NativePreparedWorkspaceProof::initialized(record, &request, response)
+            super::NativePreparedWorkspaceProof::initialized(record, &request, response)
                 .map_err(|error| rejected(&error.to_string()))?,
         );
         return Ok(());
     }
-
-    let agent = &mut record.workspaces[0].agents[0];
+    let workspace = &mut record.workspaces[0];
+    let agent = &mut workspace.agents[0];
     if agent.skills.is_none() {
         agent.skills = Some(Vec::new());
         return Ok(());
@@ -74,164 +303,50 @@ pub(super) async fn prepare_step(
         record.workspaces[0].agents[0].conversation_id = Some(conversation);
         return Ok(());
     }
-    if record.workspaces[0].is_ready() {
+    if workspace.is_ready() {
         record.state = WarmSandboxState::Ready;
     }
     Ok(())
-}
-
-async fn open_prepared_agent(
-    adapter: &dyn SandboxAdapter,
-    record: &WarmSandbox,
-    handle: &RuntimeHandle,
-    authority: PreparationAuthority<'_>,
-) -> layer3_adapter::Result<String> {
-    let workspace = &record.workspaces[0];
-    let attach = attachment_request(record, authority);
-    let profile = &record.plan.workspaces[0].agents[0].content;
-    let home = render_agent_home(
-        &AgentHomeRequest::new(
-            attach.operation_id.clone(),
-            attach.options.clone(),
-            profile.system_prompt.clone(),
-            Vec::new(),
-        ),
-        &CodexConfig::default(),
-    )?;
-    let launch = render_launch(&attach)?;
-    let base = workspace
-        .resolved_commit
-        .clone()
-        .ok_or_else(|| rejected("prepared Workspace commit missing"))?;
-    let request: OpenAgentCompleteRequest = authority.request(
-        record,
-        Some(workspace.id.to_string()),
-        OpenAgentCompletePayload {
-            rt_op_id: attach.operation_id.clone(),
-            resources: AgentResourcePlan {
-                agent_id: home.agent_id,
-                worktree: WorktreeTarget {
-                    workspace: "workspace".into(),
-                    name: "wt-1".into(),
-                },
-                base,
-                files: home.files,
-                symlinks: home.symlinks,
-                skills: home.skills,
-            },
-            launch: AgentProcessPlan {
-                program: launch.program,
-                args: launch.args,
-                env: launch.env,
-            },
-        },
-    )?;
-    let response = adapter.open_agent_complete(handle, &request).await?;
-    let receipt = response.receipt;
-    let conversation = receipt.conversation_id.0.to_string();
-    if response.authority_fence != request.authority_fence
-        || receipt.rt_op_id != request.request.rt_op_id
-        || receipt.resources.agent_id != request.request.resources.agent_id
-        || receipt.resources.base_commit != request.request.resources.base
-        || receipt.resources.worktree_path != attach.options.working_directory
-        || receipt.resources.home != attach.options.home_directory
-        || conversation.is_empty()
-        || conversation.len() > 512
-        || conversation.trim() != conversation
-        || conversation.chars().any(char::is_control)
-    {
-        return Err(rejected(
-            "prepared Agent open receipt does not match its request",
-        ));
-    }
-    let provenance = request.provenance.expect("prepared request is fenced");
-    let identity = HostedAttachmentIdentity {
-        runtime: handle.clone(),
-        slot: receipt.resources.agent_id,
-        authority_fence: response.authority_fence,
-        boot_id: provenance.runtime.boot_id,
-        rt_op_id: receipt.rt_op_id,
-        conversation_id: receipt.conversation_id,
-        stream_id: None,
-    };
-    let attach = attach_session(
-        adapter,
-        handle,
-        authority.current_fence,
-        &attach,
-        &conversation,
-    );
-    check_conversation(
-        with_hosted_attachment_identity(identity, attach).await?,
-        &conversation,
-    )?;
-    Ok(conversation)
 }
 
 pub(super) async fn verify_session(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     handle: &RuntimeHandle,
-    authority: PreparationAuthority<'_>,
+    authority: super::PreparationAuthority<'_>,
 ) -> layer3_adapter::Result<()> {
-    let conversation = record.workspaces[0].agents[0]
+    let agent = &record.workspaces[0].agents[0];
+    let conversation = agent
         .conversation_id
         .as_deref()
         .ok_or_else(|| rejected("prepared conversation missing"))?;
-    let request = attachment_request(record, authority);
-    let opened = attach_session(
-        adapter,
-        handle,
-        authority.current_fence,
-        &request,
-        conversation,
-    )
-    .await?;
-    check_conversation(opened, conversation)
-}
-
-fn attachment_request(
-    record: &WarmSandbox,
-    authority: PreparationAuthority<'_>,
-) -> AgentOpenRequest {
-    let agent = &record.workspaces[0].agents[0];
     let options = super::super::runtime_mapping::profile_runtime_options(
         &record.plan.workspaces[0].agents[0].content,
         &record.plan.profile.content,
         &agent.id,
         "/home/cma/workspace/.worktrees/wt-1",
     );
-    AgentOpenRequest::new(
-        authority.effect_key(record, "open_agent_complete"),
-        options,
-        None,
-    )
-}
-
-async fn attach_session(
-    adapter: &dyn SandboxAdapter,
-    handle: &RuntimeHandle,
-    fence: u64,
-    request: &AgentOpenRequest,
-    conversation: &str,
-) -> layer3_adapter::Result<ConversationChannel> {
+    let operation = open_operation(
+        record.id.as_str(),
+        authority.operation_id,
+        authority.originating_fence,
+    );
+    let request = AgentOpenRequest::new(operation, options, None);
     let (sender, mut receiver) = tokio::sync::mpsc::channel(256);
     let mut drain = tokio::task::JoinSet::new();
     drain.spawn(async move { while receiver.recv().await.is_some() {} });
-    let result = adapter
-        .reconnect_agent(handle, fence, request, conversation, sender)
+    let opened = adapter
+        .reconnect_agent(
+            handle,
+            authority.write_fence,
+            &request,
+            conversation,
+            sender,
+        )
         .await;
     drain.shutdown().await;
-    result
-}
-
-fn check_conversation(
-    channel: ConversationChannel,
-    conversation: &str,
-) -> layer3_adapter::Result<()> {
-    if channel.conversation_id.as_deref() == Some(conversation) {
-        Ok(())
-    } else {
-        Err(rejected("prepared conversation identity changed"))
+    if opened?.conversation_id.as_deref() != Some(conversation) {
+        return Err(rejected("prepared conversation identity changed"));
     }
+    Ok(())
 }

@@ -1,7 +1,4 @@
 use super::*;
-use layer2_core::sandbox::store::{
-    AgentStore as _, SandboxStore as _, WorkspaceStore as _, WorktreeStore as _,
-};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};

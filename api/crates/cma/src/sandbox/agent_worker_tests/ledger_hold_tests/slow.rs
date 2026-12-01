@@ -123,7 +123,11 @@ async fn ledger_hold_reattaches_the_same_retained_conversation() {
     let candidate = startup.candidate(&agent.id).await;
     assert_eq!(startup.run(&candidate).await, ScheduleOutcome::Completed);
     let ready = h.stored(&agent.id).await;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let authority = startup
         .coordinator
@@ -212,8 +216,7 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             .await
             .unwrap()
             .unwrap();
-        let digest =
-            crate::store::MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+        let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
         let first_call = receiver.count(effect);
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
             let ready = fixture.candidate(&initial.id).await;
