@@ -37,18 +37,23 @@ impl MongoSandboxStore {
                 assert_eq!(current.runtime, *runtime);
                 assert_eq!(current.receiver.boot_id, observed.boot_id);
                 let mut next = current.sandbox.clone();
-                let previous = next.lifecycle.suspended_runtime.take().unwrap();
-                next.runtime = Some(RuntimeBinding {
-                    runtime_id: runtime.0.clone(),
-                    runtime_version: previous.runtime_version,
-                    provision_generation: Some(observed.generation),
-                    boot_id: Some(observed.boot_id.clone()),
-                    bound_at: at.clone(),
-                });
-                next.lifecycle.home_recovery = None;
-                next.lifecycle.operation = None;
-                next.transition(SandboxStatus::Active, at.clone(), None)
-                    .unwrap();
+                let original_image = next
+                    .retained_runtime_binding()
+                    .unwrap()
+                    .runtime_version
+                    .clone();
+                next.publish_same_image_revival(
+                    &current.lease,
+                    RuntimeBinding {
+                        runtime_id: runtime.0.clone(),
+                        runtime_version: original_image,
+                        provision_generation: Some(observed.generation),
+                        boot_id: Some(observed.boot_id.clone()),
+                        bound_at: at.clone(),
+                    },
+                    at.clone(),
+                )
+                .unwrap();
                 Ok((
                     SandboxLifecycleMutation {
                         guard: SandboxMutationGuard::capture(&current.sandbox),
@@ -237,10 +242,12 @@ impl MongoSandboxStore {
                     },
                     &"d".repeat(64),
                     |current| {
+                        assert_eq!(current.in_flight_operation(), Some(&ctx.lease));
                         let mut next = current.clone();
-                        next.lifecycle.operation = None;
+                        next.lifecycle.runtime_provision = None;
                         next.hydrate_pending_followup_update(None).unwrap();
                         next.transition(SandboxStatus::Paused, at, None).unwrap();
+                        next.validate().unwrap();
                         Ok(next)
                     },
                 )
@@ -256,6 +263,8 @@ impl MongoSandboxStore {
             .unwrap();
         let final_state = store.get_sandbox(&paused.id).await.unwrap().unwrap();
         assert_eq!(final_state.status, SandboxStatus::Paused);
+        assert_eq!(final_state.operation_lease(), Some(&ctx.lease));
+        assert!(final_state.in_flight_operation().is_none());
         assert_eq!(final_state.lifecycle.home, paused.lifecycle.home);
         assert_eq!(
             final_state.retained_runtime_binding(),
