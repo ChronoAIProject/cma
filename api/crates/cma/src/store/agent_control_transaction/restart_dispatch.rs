@@ -12,6 +12,7 @@ use crate::store::{
     sandbox_mongo::record_bson,
     work_publication::FenceError,
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
@@ -175,11 +176,12 @@ async fn apply(
             FenceError::Driver(error) => DispatchError::Driver(error),
         })?;
 
-    let marker = format!(
-        "{}:dispatch:{}",
-        work.acceptance.operation_id,
-        uuid::Uuid::new_v4().simple()
-    );
+    let marker = DeterministicKeyTree::new(
+        current.agent.id.as_str(),
+        &work.acceptance.operation_id,
+        lease.fence,
+    )
+    .supervisor_operation_key("restart_dispatch");
     if let Some(dispatched) = work.dispatched_open {
         if dispatched != request.open
             || scope
@@ -198,7 +200,7 @@ async fn apply(
         }
         let session = scope.release();
         fence_dispatch_owner(store, &current.agent, session).await?;
-        fence_restart_lineage(store, &current, &marker, session)
+        fence_restart_lineage(store, &current, marker.as_str(), session)
             .await
             .map_err(lineage_error)?;
         return Ok((current.agent, None, false));
@@ -288,7 +290,7 @@ async fn apply(
     };
     let session = scope.release();
     fence_dispatch_owner(store, &current.agent, session).await?;
-    fence_restart_lineage(store, &current, &marker, session)
+    fence_restart_lineage(store, &current, marker.as_str(), session)
         .await
         .map_err(lineage_error)?;
     Ok((next, publication, true))

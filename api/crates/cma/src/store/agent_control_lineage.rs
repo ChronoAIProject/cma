@@ -193,6 +193,7 @@ async fn fence_lineage(
     session: &mut mongodb::ClientSession,
     requires_active_parent: bool,
 ) -> Result<(), LineageError> {
+    let mutation = lineage_write(operation_id);
     let worktree_revision = signed(snapshot.worktree.revision, "worktree revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
     let result = store
@@ -207,7 +208,7 @@ async fn fence_lineage(
                 "owner": snapshot.agent.owner.as_str(),
                 "record.agent_id": snapshot.agent.id.as_str(),
             },
-            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
+            mutation.clone(),
         )
         .session(&mut *session)
         .await
@@ -228,10 +229,7 @@ async fn fence_lineage(
     );
     let result = store
         .workspaces
-        .update_one(
-            workspace_filter,
-            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
-        )
+        .update_one(workspace_filter, mutation.clone())
         .session(&mut *session)
         .await
         .map_err(LineageError::Driver)?;
@@ -256,14 +254,20 @@ async fn fence_lineage(
     }
     let result = store
         .sandboxes
-        .update_one(
-            without_ledger_maintenance(sandbox_filter),
-            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
-        )
+        .update_one(without_ledger_maintenance(sandbox_filter), mutation)
         .session(session)
         .await
         .map_err(LineageError::Driver)?;
     require_match(result.matched_count)
+}
+
+fn lineage_write(operation_id: &str) -> mongodb::bson::Document {
+    // Replaying the same marker must still take a write conflict with a parent
+    // transition that changes the snapshot's revision or lineage.
+    doc! {
+        "$set": { CONTROL_MARKER_FIELD: operation_id },
+        "$inc": { "agent_control_write_sequence": 1i64 },
+    }
 }
 
 fn active_parent_filter(
