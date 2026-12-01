@@ -9,10 +9,12 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AgentHomeRequest, RuntimeHandle};
 
 use super::{
-    AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
-    Confirmed, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
+    ActiveOpLease, AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady,
+    AgentWorker, Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError,
+    VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
+use crate::sandbox::agent_worker::{inspection_park, startup_timing::StartupTiming};
 
 impl AgentOperationClaim {
     pub(super) async fn open(
@@ -58,6 +60,7 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let mut timing = StartupTiming::new(&startup.agent);
         let conversation_generation = startup
             .agent
             .conversation
@@ -128,10 +131,14 @@ impl AgentOperationClaim {
             Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
             Confirmed::Superseded => return Err(AgentOpenError::Superseded),
         }
+        timing.completed("open_intent");
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
-        let runtime = self.inspect_claimed_runtime(worker).await?;
+        let runtime = self
+            .inspect_claimed_runtime(worker, &self.context.lease)
+            .await?;
+        timing.completed("open_context");
         let custody = worker
             .dependencies
             .store
@@ -149,26 +156,62 @@ impl AgentOperationClaim {
             .adapter
             .open_agent_complete(&runtime, &request)
             .await?;
-        self.verify_open_reply(
+        timing.completed("open_runtime");
+        let verified = self.verify_open_reply(
             reply,
             &expected,
             conversation_generation,
             &open_request_sha256,
+        )?;
+        if !scope_is_current() {
+            return Err(AgentOpenError::Superseded);
+        }
+        // Desktop preparation happens inside the same custody and timeout
+        // boundary as Open, before Ready can release the original command.
+        layer2_core::sandbox::desktop_creation::prepare_desktop(
+            worker.dependencies.adapter.as_ref(),
+            &startup.agent,
+            &startup.sandbox,
         )
-        .map_err(Into::into)
+        .await
+        .map_err(|detail| {
+            tracing::warn!(
+                agent_id = %startup.agent.id,
+                detail,
+                "Agent startup desktop preparation is pending"
+            );
+            PhaseBError::RetryAfter(Duration::from_millis(250))
+        })?;
+        worker.retain_startup_timing(&startup.agent.id, timing.finish());
+        Ok(verified)
     }
 
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
+        lease: &ActiveOpLease,
     ) -> layer3_adapter::Result<RuntimeHandle> {
         let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
-        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
-            worker.dependencies.adapter.as_ref(),
+        let (runtime, _) = inspection_park::observe(
+            &startup.agent,
             &startup.sandbox,
-            &worker.config.deployment_id,
+            Some(lease),
+            None,
+            crate::sandbox::runtime_attachment::inspect_bound_runtime(
+                worker.dependencies.adapter.as_ref(),
+                &startup.sandbox,
+                &worker.config.deployment_id,
+            ),
         )
         .await?;
+        if lease.phase == OpExecPhase::Executing {
+            worker
+                .confirm_inspection(&startup.agent, &startup.sandbox, lease)
+                .await
+                .map_err(|_| {
+                    AdapterError::Unavailable("Agent inspection handoff is unconfirmed".into())
+                })?;
+        }
         Ok(runtime)
     }
 

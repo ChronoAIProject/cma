@@ -1,7 +1,17 @@
+use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, TypedFailure};
 use layer3_adapter::wire::v4::{OpenAgentCompletePayload, RuntimeIdentity};
 use mongodb::bson::deserialize_from_bson;
 
 use super::*;
+use crate::store::agent_log_integrity::AppendCapacity;
+use crate::store::agent_log_segments::{
+    publication::{self, PublicationIdentity},
+    writer_commit::{AggregateUpdate, PublicationInput},
+};
+use crate::store::agents::agent_replacement_fields;
+
+const STARTUP_HOLD: &str = "startup_runtime_hold";
 
 impl Rollback<'_> {
     pub(super) fn purge_plan(&self) -> Result<ReservedPurge, ApplyError> {
@@ -141,5 +151,214 @@ impl Rollback<'_> {
             doc! {"$set": {"startup_purge_reservation": reservation}},
         )
         .await?)
+    }
+}
+
+impl MongoAgentStartupCustody {
+    pub(crate) async fn schedule_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        retry_not_before_ms: i64,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let mut rollback_context = context.clone();
+        rollback_context.lease.phase = OpExecPhase::FencingRollback;
+        let custody = Rollback {
+            claim,
+            context: &rollback_context,
+            scope_is_current,
+        };
+        if context.lease != claim.lease
+            || context.lease.phase != OpExecPhase::Executing
+            || !custody.matches_claim()
+            || !scope_is_current()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let custody = Rollback { context, ..custody };
+        let store = &self.store;
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(unavailable)?;
+        let result = custody
+            .write_hold(store, &mut scope, retry_not_before_ms)
+            .await;
+        let session = scope.release();
+        let expected = match result {
+            Ok(Confirmed::Applied(expected)) => expected,
+            other => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                return other
+                    .map(|outcome| match outcome {
+                        Confirmed::StaleFence => Confirmed::StaleFence,
+                        Confirmed::Superseded => Confirmed::Superseded,
+                        Confirmed::Applied(_) | Confirmed::Replayed(_) => unreachable!(),
+                    })
+                    .map_err(ApplyError::into_store);
+            }
+        };
+        match commit_transaction(session).await {
+            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+            CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
+            CommitOutcome::Unknown(error) => {
+                let exact = store
+                    .agents
+                    .find_one(expected)
+                    .read_concern(mongodb::options::ReadConcern::majority())
+                    .await
+                    .map_err(unavailable)?;
+                if exact.is_some() {
+                    Ok(Confirmed::Replayed(()))
+                } else {
+                    Err(unavailable(error))
+                }
+            }
+            CommitOutcome::Failed(error) => Err(unavailable(error)),
+        }
+    }
+}
+
+impl Rollback<'_> {
+    async fn write_hold(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        retry_not_before_ms: i64,
+    ) -> Result<Confirmed<Document>, ApplyError> {
+        let lease = &self.context.lease;
+        let agent = &self.claim.agent;
+        match scope
+            .check_lifecycle_fence(&store.agents, agent.id.as_str(), lease.op_fence)
+            .await?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+        }
+        let predicate = self.live_filter()?;
+        let Some(row) = scope.find_one(&store.agents, predicate.clone()).await? else {
+            return Ok(Confirmed::Superseded);
+        };
+        let current = read_agent(&row)?;
+        if !self.matches_agent_record(&current)?
+            || !self.pin_hierarchy(store, scope, &current).await?
+        {
+            return Ok(Confirmed::Superseded);
+        }
+
+        // An expired operation is due for rollback even if the policy would
+        // normally defer another Open attempt beyond that point.
+        let due_ms = retry_not_before_ms.min(lease.deadline_at_ms);
+        let ready_at = mongodb::bson::DateTime::from_millis(due_ms)
+            .try_to_rfc3339_string()
+            .map_err(invalid)?;
+        let mut next = current.clone();
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("Agent revision overflow"))?;
+        next.work.attempts = next.work.attempts.saturating_add(1);
+        next.updated_at = layer2_core::now_rfc3339().max(current.updated_at.clone());
+        next.work.ready_at = ready_at.clone();
+        let origin = signed(lease.originating_fence(), "original Agent fence").map_err(invalid)?;
+        let mut logs = Vec::new();
+        let marker_seq = if let Some(marker) = row.get(STARTUP_HOLD) {
+            let marker = marker
+                .as_document()
+                .ok_or_else(|| invalid("Invalid startup hold"))?;
+            let seq = marker.get_i64("marker_seq").map_err(invalid)?;
+            if marker.get_str("operation_id").ok() != Some(lease.op_id.as_str())
+                || marker.get_i64("originating_fence").ok() != Some(origin)
+                || seq <= 0
+                || u64::try_from(seq).map_err(invalid)? > current.conversation.last_seq
+            {
+                return Err(invalid("Startup hold belongs to a different operation"));
+            }
+            seq
+        } else {
+            let seq = current
+                .conversation
+                .last_seq
+                .checked_add(1)
+                .ok_or_else(|| invalid("Agent sequence overflow"))?;
+            next.conversation.last_seq = seq;
+            logs.push(AgentLogEntry {
+                agent_id: current.id.clone(),
+                seq,
+                appended_at: next.updated_at.clone(),
+                kind: AgentLogKind::LifecycleCapacityExhausted {
+                    failure: TypedFailure {
+                        class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                        detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+                    },
+                },
+            });
+            signed(seq, "Agent startup hold sequence").map_err(invalid)?
+        };
+
+        let revision = signed(next.revision, "Agent retry revision").map_err(invalid)?;
+        let marker = doc! {
+            "operation_id": &lease.op_id, "originating_fence": origin,
+            "marker_seq": marker_seq, "retry_not_before_ms": retry_not_before_ms,
+            "attempts": i64::from(next.work.attempts), "revision": revision,
+        };
+        let mut fields = agent_replacement_fields(&next)?;
+        crate::store::agent_conversation_store::carry_checkpoint_fields(
+            &row,
+            &current,
+            &next,
+            &mut fields,
+        )?;
+        fields.insert(STARTUP_HOLD, &marker);
+        let live_until = row
+            .get_document("op_lease")
+            .and_then(|lease| lease.get_i64("lease_until_ms"))
+            .map_err(invalid)?;
+        fields.insert("op_lease.lease_until_ms", live_until.min(due_ms));
+        let operation = PublicationIdentity {
+            key: self
+                .context
+                .keys()
+                .supervisor_operation_key(&format!("startup_hold_{revision}"))
+                .to_string(),
+            fingerprint: publication::request_digest(&marker)?,
+            appended_at: next.updated_at.clone(),
+        };
+        projection::publish_starting_change(
+            store,
+            scope,
+            &row,
+            PublicationInput {
+                operation: &operation,
+                current: &current,
+                next: &next,
+                logs: &logs,
+                capacity: if logs.is_empty() {
+                    AppendCapacity::Normal
+                } else {
+                    AppendCapacity::StopOrFailure
+                },
+                result_digest: publication::result_digest(&marker)?,
+            },
+            AggregateUpdate {
+                fields,
+                filter: cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+                    agent.id.as_str(),
+                    Some(lease.op_fence),
+                    AgentStatus::Starting.as_str(),
+                    predicate,
+                )?,
+            },
+        )
+        .await?;
+        Ok(Confirmed::Applied(doc! {
+            "_id": agent.id.as_str(), "revision": revision, "status": "starting",
+            "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
+            "work_ready_at": &ready_at, "record.work.ready_at": &ready_at,
+            "record.work.attempts": i64::from(next.work.attempts),
+            (STARTUP_HOLD): marker,
+        }))
     }
 }
