@@ -787,15 +787,40 @@ fn failed_creation_rejects_omitted_debt_and_wrong_key_retirement() {
     assert_eq!(verdict(&result, "exact_external_settlement"), Verdict::Fail);
 }
 
+fn replay_reference(scope: &Id, witness: &Witness, source: &str) -> serde_json::Value {
+    serde_json::json!({
+        "source": source, "scope": scope.as_str(), "source_ref": witness.source_ref.as_str(),
+        "artifact": witness.artifact.sha256.as_str(),
+        "locator": witness.artifact.locator.as_ref().map_or("", Id::as_str),
+    })
+}
+
+fn store_projection(
+    result: &mut OperationResult,
+    directory: &std::path::Path,
+    projection: &serde_json::Value,
+) {
+    let bytes = serde_json::to_vec(projection).unwrap();
+    let path = format!("synthetic/{}-projection.json", result.sample.sample_id);
+    std::fs::write(directory.join(&path), &bytes).unwrap();
+    result.sample.raw_refs = vec![Artifact {
+        path,
+        sha256: crate::alv2::evidence::digest(&bytes),
+        locator: Some(id("u7_operation_replay")),
+    }];
+}
+
 fn replay_case(
     variant: CreationVariant,
     ordinal: usize,
     directory: &std::path::Path,
-) -> OperationResult {
+) -> (OperationResult, serde_json::Value) {
     use crate::alv2::evidence::digest as sha;
+    use serde_json::json;
     let name = format!("replay-{}-{ordinal}", variant.label());
     let mut result = row(variant);
     result.sample.sample_id = id(&name);
+    result.sample.case_id = id(&name);
     result.sample.subjects = vec![subject(&name, SubjectRole::Primary)];
     let first = attempt(&name, 1);
     let mut retry = attempt(&name, 2);
@@ -812,22 +837,21 @@ fn replay_case(
         &[("original_deadline_ns", state("30000000000"))],
     );
     let terminal_state = if variant.warm() { "Ready" } else { "Active" };
-    let retry_event = Event {
-        at: retry.witness.at.clone(),
-        witness: retry.witness.clone(),
+    let kind = if variant.warm() {
+        "claim_prepared_sandbox"
+    } else {
+        "provision_sandbox"
     };
+    let receipt = digest();
     insert_facts(
-        &mut observed.facts,
-        &retry_event,
+        &mut result.sample.facts,
+        &admitted,
         &[
-            ("replay_2_operation_ref", state(&name)),
+            ("receipt_admission", ids(&[kind, &name, receipt.as_str()])),
             (
-                "replay_2_receipt_ref",
-                state(first.receipt_sha256.as_ref().unwrap().as_str()),
+                "receipt_transition_1",
+                ids(&[&name, receipt.as_str(), "admitted"]),
             ),
-            ("replay_2_deadline_ns", state("30000000000")),
-            ("replay_2_resource_ref", state(&name)),
-            ("replay_2_state", state(terminal_state)),
         ],
     );
     result.sample.attempts = vec![first, retry];
@@ -862,33 +886,27 @@ fn replay_case(
         for &stage in stages {
             let mut rec = reconciliation(&name, domain, stage, source);
             rec.sample_id = result.sample.sample_id.clone();
-            let witness = Event {
-                at: rec.witness.at.clone(),
-                witness: rec.witness.clone(),
-            };
+            rec.case_id = result.sample.case_id.clone();
             if domain == Domain::M && stage == Stage::Terminal {
+                let witness = Event {
+                    at: rec.witness.at.clone(),
+                    witness: rec.witness.clone(),
+                };
                 insert_facts(
-                    &mut rec.facts,
+                    &mut result.sample.facts,
                     &witness,
-                    &[
-                        ("terminal_operation_ref", state(&name)),
-                        ("terminal_resource_ref", state(&name)),
-                        ("terminal_receipt_ref", state(digest().as_str())),
-                        ("terminal_receipt_sha256", state(digest().as_str())),
-                        ("terminal_creation_state", state(terminal_state)),
-                        ("terminal_http_status", state("202")),
-                    ],
-                );
-            }
-            if domain == Domain::R && stage == Stage::Settled {
-                insert_facts(
-                    &mut rec.facts,
-                    &witness,
-                    &[
-                        ("applied_creation_effect_ids", ids(&["one-effect"])),
-                        ("creation_effect_operation_ref", state(&name)),
-                        ("unauthorized_state_changed", FactValue::Bool(false)),
-                    ],
+                    &[(
+                        "receipt_transition_2",
+                        ids(&[
+                            &name,
+                            receipt.as_str(),
+                            "terminal",
+                            &name,
+                            terminal_state,
+                            "202",
+                            receipt.as_str(),
+                        ]),
+                    )],
                 );
             }
             attach(&mut result, rec);
@@ -918,6 +936,9 @@ fn replay_case(
             pin(&mut fact.witness);
         }
     }
+    for fact in result.sample.facts.values_mut() {
+        pin(&mut fact.witness);
+    }
     for key in [
         "same_logical_identity",
         "original_deadline_preserved",
@@ -938,39 +959,110 @@ fn replay_case(
             .facts
             .insert(key.into(), fact(integer(0), Source::Runtime));
     }
-    result
+    let scope = &result.sample.sample_id;
+    let record = |domain, stage| {
+        result
+            .reconciliation
+            .iter()
+            .find(|r| r.authority == domain && r.stage == stage)
+            .unwrap()
+    };
+    let comparison = |domain, source| {
+        json!({
+            "before": replay_reference(scope, &record(domain, Stage::Before).witness, source),
+            "settled": replay_reference(scope, &record(domain, Stage::Settled).witness, source),
+        })
+    };
+    let admitted_ref = replay_reference(
+        scope,
+        &result.sample.subject_observations[0].events["durable_admitted"].witness,
+        "mongo",
+    );
+    let terminal_ref =
+        replay_reference(scope, &record(Domain::M, Stage::Terminal).witness, "mongo");
+    let retry_ref = replay_reference(scope, &result.sample.attempts[1].witness, "public_receipt");
+    let effects_ref =
+        replay_reference(scope, &record(Domain::R, Stage::Settled).witness, "runtime");
+    let admission = json!({
+        "kind": kind, "operation": name, "receipt": receipt.as_str(), "deadline_ns": 30000000000u64,
+        "request": {
+            "kind": "public", "key": result.sample.attempts[0].logical_key_sha256.as_ref().unwrap().as_str(),
+            "request_sha256": receipt.as_str(),
+        },
+    });
+    let terminal = json!({
+        "operation": name, "receipt": receipt.as_str(), "resource": name, "state": terminal_state,
+        "status": 202, "body_sha256": receipt.as_str(),
+    });
+    let projection = json!({
+        "case_id": name,
+        "original": {"evidence": admitted_ref, "value": admission},
+        "retries": [{"evidence": retry_ref, "value": admission}],
+        "settled": {"evidence": terminal_ref, "value": terminal},
+        "terminal_replays": [{"evidence": retry_ref, "value": terminal}],
+        "history": [
+            {"evidence": admitted_ref, "value": {"position": 1, "operation": name, "receipt": receipt.as_str(), "phase": {"state": "admitted"}}},
+            {"evidence": terminal_ref, "value": {"position": 2, "operation": name, "receipt": receipt.as_str(), "phase": {"state": "terminal", "detail": terminal}}},
+        ],
+        "effects": {"evidence": effects_ref, "value": {"operation": name, "effect_ids": ["one-effect"], "unauthorized_state_changed": false}},
+        "reconciliation": {
+            "mongo": comparison(Domain::M, "mongo"),
+            "runtime": comparison(Domain::R, "runtime"),
+            "kubernetes": comparison(Domain::K, "operator"),
+            "nyxid": comparison(Domain::N, "nyx_id"),
+            "gateway": comparison(Domain::G, "gateway"),
+        },
+        "successor": null, "stale_authority": null, "followup": null,
+    });
+    store_projection(&mut result, directory, &projection);
+    (result, projection)
 }
 
 #[test]
 fn creation_replay_groups_recompute_deadline_and_terminal_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let mut results = Vec::new();
+    let mut projections = Vec::new();
     for variant in [
         CreationVariant::ReplayWarmCreate,
         CreationVariant::ReplayColdCreate,
     ] {
         for ordinal in 1..=3 {
-            results.push(replay_case(variant, ordinal, temp.path()));
+            let (result, projection) = replay_case(variant, ordinal, temp.path());
+            results.push(result);
+            projections.push(projection);
         }
     }
+    let planned: Vec<_> = results
+        .iter()
+        .map(|result| crate::alv2::types::PlanCase {
+            case_id: result.sample.case_id.clone(),
+            row_id: result.sample.row,
+            variant: result.sample.variant.clone(),
+            population: result.sample.population.clone(),
+            fixture_id: result.sample.fixture_id.clone(),
+            class: result.sample.class,
+            ordinal: UInt::new(1).unwrap(),
+            max_observation_ns: ns(120 * SECOND),
+            expected_fault_kinds: vec![],
+            scenario_offset_tolerance_ns: ns(0),
+            max_observation_gap_ns: ns(0),
+        })
+        .collect();
     let check = |results: &[OperationResult]| {
-        validate_creation_replays(temp.path(), results)
+        validate_creation_replays(temp.path(), &planned, results)
             .into_iter()
             .map(|check| check.verdict)
             .collect::<Vec<_>>()
     };
     assert_eq!(check(&results), [Verdict::Pass, Verdict::Pass]);
-    results[0].sample.subject_observations[0]
-        .facts
-        .get_mut("replay_2_deadline_ns")
-        .unwrap()
-        .value = state("30000000001");
+    projections[0]["retries"][0]["value"]["deadline_ns"] = serde_json::json!(30000000001u64);
+    store_projection(&mut results[0], temp.path(), &projections[0]);
     assert_eq!(check(&results), [Verdict::Fail, Verdict::Pass]);
-    results[0].sample.subject_observations[0]
-        .facts
-        .get_mut("replay_2_deadline_ns")
-        .unwrap()
-        .value = state("30000000000");
-    results[3].sample.attempts[1].receipt_sha256 = Some(Sha::new("b".repeat(64)).unwrap());
+    projections[0]["retries"][0]["value"]["deadline_ns"] = serde_json::json!(30000000000u64);
+    store_projection(&mut results[0], temp.path(), &projections[0]);
+    projections[3]["terminal_replays"][0]["value"]["body_sha256"] =
+        serde_json::json!("b".repeat(64));
+    store_projection(&mut results[3], temp.path(), &projections[3]);
     assert_eq!(check(&results), [Verdict::Pass, Verdict::Fail]);
 }
