@@ -128,6 +128,8 @@ async fn root(
     sandbox.validate().unwrap();
     if canonical != "missing_root" {
         let mut row = sandbox_document(&sandbox, 0).unwrap();
+        let lease = sandbox.operation_lease().unwrap();
+        row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
         if let Some(marker) = marker {
             // Even a malformed/null marker must hold generic cleanup.
             row.insert(marker, Bson::Null);

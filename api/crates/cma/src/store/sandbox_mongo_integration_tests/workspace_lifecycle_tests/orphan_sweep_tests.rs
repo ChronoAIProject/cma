@@ -301,6 +301,16 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
     });
     let child = workspace(&parent, "wks_parent_hold", "held");
     store.create_sandbox(parent.clone()).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": parent.id.as_str() },
+            doc! { "$set": {
+                "op_lease": mongodb::bson::serialize_to_bson(parent.operation_lease().unwrap()).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     insert(&store, &child).await;
     assert_eq!(
         store

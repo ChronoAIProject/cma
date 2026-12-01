@@ -22,8 +22,8 @@ async fn fresh_admission_refuses_new_child_message_and_stop_after_native_proof()
                     .unwrap();
             }
             "message" | "stop" => {
-                agent.revision += 1;
                 if change == "message" {
+                    agent.revision += 1;
                     agent.conversation.queued_messages.push(
                         QueuedAgentMessage::new(3, "new owner input".into(), NOW.into()).unwrap(),
                     );
@@ -41,12 +41,13 @@ async fn fresh_admission_refuses_new_child_message_and_stop_after_native_proof()
                         ),
                     );
                 }
+                let mut row = agent_document(&agent).unwrap();
+                if let Some(lease) = agent.operation_lease() {
+                    row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
+                }
                 store
                     .agents
-                    .replace_one(
-                        doc! { "_id": agent.id.as_str() },
-                        agent_document(&agent).unwrap(),
-                    )
+                    .replace_one(doc! { "_id": agent.id.as_str() }, row)
                     .await
                     .unwrap();
             }
@@ -67,7 +68,20 @@ async fn fresh_admission_refuses_new_child_message_and_stop_after_native_proof()
                 .unwrap(),
             request.snapshot.sandbox
         );
-        assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+        let observed = store.get_agent(&agent.id).await.unwrap().unwrap();
+        let row = store
+            .agents
+            .find_one(doc! { "_id": agent.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        if let Some(lease) = agent.operation_lease() {
+            assert_eq!(
+                row.get("op_lease"),
+                Some(&mongodb::bson::serialize_to_bson(lease).unwrap())
+            );
+        }
+        assert_eq!(observed, agent);
         for original in &request.snapshot.agents {
             if original.id != agent.id {
                 assert_eq!(

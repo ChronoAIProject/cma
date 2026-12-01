@@ -12,6 +12,20 @@ use super::{
     RetainedPause, RetainedPauseCause, ReviveCredentialRenewal, SameImageRevive,
 };
 
+fn has_active_agent_operation(row: &Document) -> bool {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => false,
+        Some(Bson::Document(lease)) => {
+            lease.len() != 1
+                || !lease
+                    .get_i64("op_fence")
+                    .or_else(|_| lease.get_i32("op_fence").map(i64::from))
+                    .is_ok_and(|fence| fence > 0)
+        }
+        Some(_) => true,
+    }
+}
+
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
     /// Inactivity and SpendStop callers must fence their policy and quiet-work
@@ -152,10 +166,11 @@ impl MongoSandboxStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
         if !matches!(request.cause, RetainedPauseCause::Manual)
-            && agent_sequence.iter().any(|agent| {
+            && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
                 !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
                     || agent.conversation.active_turn.is_some()
                     || !agent.work.is_settled()
+                    || has_active_agent_operation(row)
                     || agent.requested_stop_reason.is_some()
                     || !agent.conversation.queued_messages.is_empty()
             })
@@ -283,6 +298,7 @@ impl MongoSandboxStore {
                 || agent.conversation.active_turn.is_some()
                 || agent.conversation.turn_timeout.is_some()
                 || !agent.work.is_settled()
+                || has_active_agent_operation(row)
                 || agent.requested_stop_reason.is_some()
                 || !agent.conversation.queued_messages.is_empty()
             {

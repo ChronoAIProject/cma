@@ -1,7 +1,7 @@
 //! Retire only the original allocation of a never-started repository task.
 
 use layer2_core::sandbox::{
-    lifecycle::{MajorOpKind, OpExecPhase},
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::RepositoryPreparationRuntime,
     Agent, AgentOrigin, AgentStatus, FirstMessageDelivery, FirstMessagePurpose, Sandbox,
     SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorktreeStatus,
@@ -279,20 +279,22 @@ async fn fence_starting_hierarchy(
     session: &mut ClientSession,
 ) -> Result<Option<Option<String>>, ApplyError> {
     let sandbox = workspace.sandbox_id.as_str();
-    let agent = find(&store.agents, doc! {"sandbox_id":sandbox}, session).await?;
-    let Some(agent) = agent
-        .as_ref()
-        .map(read_agent)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-    else {
+    let Some(agent_row) = find(&store.agents, doc! {"sandbox_id":sandbox}, session).await? else {
         let free = operation.agent_id.is_none()
             && find(&store.worktrees, doc! {"sandbox_id":sandbox}, session)
                 .await?
                 .is_none();
         return Ok(free.then_some(None));
     };
-    if !never_dispatched(&agent, workspace, operation)
+    let agent = read_agent(&agent_row).map_err(ApplyError::Domain)?;
+    let Some(stored_lease @ Bson::Document(_)) = agent_row.get("op_lease") else {
+        return Ok(None);
+    };
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(stored_lease.clone())
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    if lease.op_kind != MajorOpKind::StartAgent
+        || lease.phase != OpExecPhase::Executing
+        || !never_dispatched(&agent, workspace, operation)
         || find(
             &store.agents,
             doc! {"sandbox_id":sandbox, "_id":{"$ne":agent.id.as_str()}},
@@ -334,21 +336,32 @@ async fn fence_starting_hierarchy(
         return Ok(None);
     }
     // Current control or Agent work must conflict with this teardown decision.
-    for (collection, id, revision) in [
-        (&store.agents, agent.id.as_str(), agent.revision),
-        (&store.worktrees, worktree.id.as_str(), worktree.revision),
+    for (collection, id, revision, custody) in [
+        (
+            &store.agents,
+            agent.id.as_str(),
+            agent.revision,
+            doc! { "op_lease": stored_lease.clone() },
+        ),
+        (
+            &store.worktrees,
+            worktree.id.as_str(),
+            worktree.revision,
+            Document::new(),
+        ),
     ] {
         let revision = signed(revision, "repository cleanup child revision")
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?;
+        let mut filter = doc! {
+            "_id": id,
+            "revision": revision,
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+        };
+        filter.extend(custody);
         let changed = collection
-            .update_one(
-                doc! {"_id":id,"revision":revision,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "channel_reuse_cleanup_execution": { "$exists": false },
-                },
-                doc! {"$inc":{"repository_cleanup_fence":1_i64}},
-            )
+            .update_one(filter, doc! {"$inc":{"repository_cleanup_fence":1_i64}})
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
@@ -372,9 +385,6 @@ fn never_dispatched(agent: &Agent, workspace: &Workspace, operation: &LifecycleR
             .as_deref()
             .is_none_or(|id| id == agent.id.as_str())
         && agent.status == AgentStatus::Starting
-        && agent.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
-        })
         && agent.requested_stop_reason.is_none()
         && agent.has_no_runtime_effects()
         && agent
