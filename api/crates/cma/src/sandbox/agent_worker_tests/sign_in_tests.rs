@@ -2,6 +2,8 @@ use super::ledger_hold_tests::{request_identity, scoped_receiver, ReceiverEffect
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore as _};
+use layer2_core::AgentCommandId;
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::ConversationChannel;
 use mongodb::bson::{doc, DateTime, Document};
@@ -12,6 +14,7 @@ pub(super) async fn exercise_startup_sign_in(
     first_prompt: bool,
     lose_notice_reply: bool,
 ) {
+    const PROMPT: &str = "Inspect the workspace";
     let (fixture, backend) = scoped_receiver().await;
     let h = &fixture.harness;
     let mut sandbox = h
@@ -28,7 +31,7 @@ pub(super) async fn exercise_startup_sign_in(
     h.backend.record_receiver_observations();
     let initial = if first_prompt {
         configure_funding(&fixture.database, &h.workspace.owner).await;
-        h.admit_with_first_message("sign-in-prompt", Vec::new(), Some("Inspect the workspace"))
+        h.admit_with_first_message("sign-in-prompt", Vec::new(), Some(PROMPT))
             .await
     } else {
         h.admit("sign-in", Vec::new()).await
@@ -54,12 +57,21 @@ pub(super) async fn exercise_startup_sign_in(
     let commands = fixture.database.collection::<Document>("agent_commands");
     let command_filter = doc! {"agent_id": initial.id.as_str()};
     let command = commands.find_one(command_filter.clone()).await.unwrap();
-    if first_prompt {
+    let receipt = if first_prompt {
+        let command = command.as_ref().unwrap();
+        assert_eq!(command.get_str("status").unwrap(), "pending_startup");
+        let command_id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
+        let admitted = h.store.get_command(&command_id).await.unwrap().unwrap();
+        assert_eq!(admitted.receipt.envelope.agent_id, initial.id);
         assert_eq!(
-            command.as_ref().unwrap().get_str("status").unwrap(),
-            "pending_startup"
+            admitted.receipt.envelope.command,
+            AgentCommand::message(PROMPT)
         );
-    }
+        Some(admitted.receipt)
+    } else {
+        assert!(command.is_none());
+        None
+    };
     let notice = OpenAgentSignInNotice {
         url: "https://login.example.test/device".into(),
         code: Some("fixture-code".into()),
@@ -117,11 +129,15 @@ pub(super) async fn exercise_startup_sign_in(
             command
         );
         assert!(h.backend.prompt_acceptances().is_empty());
-        if first_prompt {
-            assert_eq!(
-                visible.conversation.first_message.as_ref().unwrap().text,
-                "Inspect the workspace"
-            );
+        if let Some(receipt) = &receipt {
+            assert!(visible.conversation.first_message.is_none());
+            let pending = h
+                .store
+                .get_command(&receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&pending.receipt, receipt);
         }
         if !timeout {
             release.notify_one();
@@ -141,13 +157,24 @@ pub(super) async fn exercise_startup_sign_in(
             .count(),
         1,
     );
-    if first_prompt {
+    if let Some(receipt) = &receipt {
         assert_eq!(
-            logs.iter()
-                .filter(|entry| matches!(entry.kind, AgentLogKind::FirstMessageChanged { .. }))
-                .count(),
+            commands
+                .count_documents(command_filter.clone())
+                .await
+                .unwrap(),
             1
         );
+        let settled = h
+            .store
+            .get_command(&receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&settled.receipt, receipt);
+        assert!(logs
+            .iter()
+            .all(|entry| !matches!(entry.kind, AgentLogKind::FirstMessageChanged { .. })));
     }
     assert_eq!(backend.count(ReceiverEffect::Open), 1);
     let mutations = backend.mutations();
