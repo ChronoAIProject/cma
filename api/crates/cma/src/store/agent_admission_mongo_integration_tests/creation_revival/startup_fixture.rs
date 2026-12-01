@@ -1,14 +1,28 @@
 use super::*;
 
-async fn startup_parent(suffix: &str) -> (Client, String, MongoSandboxStore, AgentAdmission) {
+async fn startup_parent(
+    suffix: &str,
+    native: bool,
+) -> (Client, String, MongoSandboxStore, AgentAdmission) {
     let (client, database, store, mut sandbox, _, mut admission) =
         super::super::fixture(suffix).await;
     let previous = sandbox.revision;
     sandbox.revision += 1;
-    let home = native_home(&sandbox.id);
-    sandbox.runtime = Some(native_binding(&home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.lifecycle.home = Some(Box::new(home));
+    if native {
+        let home = native_home(&sandbox.id);
+        sandbox.runtime = Some(native_binding(&home));
+        sandbox.lifecycle.home = Some(Box::new(home));
+    } else {
+        sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+            boot_id: Some("a".repeat(32)),
+            runtime_id: "fixture-runtime".into(),
+            runtime_version: "fixture".into(),
+            provision_generation: Some(1),
+            bound_at: NOW.into(),
+        });
+        crate::store::agent_admission::commit::attach_startup_fixture_home(&mut sandbox);
+    }
     store.save_sandbox(previous, sandbox).await.unwrap();
     admission.event_at = layer2_core::now_rfc3339();
     (client, database, store, admission)
@@ -17,7 +31,7 @@ async fn startup_parent(suffix: &str) -> (Client, String, MongoSandboxStore, Age
 pub(in crate::store) async fn c3b_idle_startup_fixture(
     suffix: &str,
 ) -> (Client, String, MongoSandboxStore, AgentAdmission) {
-    let (client, database, store, admission) = startup_parent(suffix).await;
+    let (client, database, store, admission) = startup_parent(suffix, false).await;
     assert!(admission.first_message.is_none());
     assert!(matches!(
         store.admit_agent(admission.clone()).await.unwrap(),
@@ -35,8 +49,33 @@ pub(in crate::store) async fn c3b_startup_fixture(
     AgentAdmission,
     layer2_core::ids::AgentCommandId,
 ) {
+    startup_fixture(suffix, false).await
+}
+
+pub(in crate::store) async fn c3b_native_startup_fixture(
+    suffix: &str,
+) -> (
+    Client,
+    String,
+    MongoSandboxStore,
+    AgentAdmission,
+    layer2_core::ids::AgentCommandId,
+) {
+    startup_fixture(suffix, true).await
+}
+
+async fn startup_fixture(
+    suffix: &str,
+    native: bool,
+) -> (
+    Client,
+    String,
+    MongoSandboxStore,
+    AgentAdmission,
+    layer2_core::ids::AgentCommandId,
+) {
     use layer2_core::budget::{BudgetPolicy, BudgetSettings, PlatformBudgetPolicy};
-    let (client, database, store, mut admission) = startup_parent(suffix).await;
+    let (client, database, store, mut admission) = startup_parent(suffix, native).await;
     let budget = BudgetSettings {
         enabled: true,
         platform: Some(PlatformBudgetPolicy {

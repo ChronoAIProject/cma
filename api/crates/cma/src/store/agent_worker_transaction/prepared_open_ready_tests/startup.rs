@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) async fn assert_pause_fences_startup() {
     use super::prepared_open_ready::{parent_fence, verify_startup_source, StartupSource};
-    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use crate::store::agent_admission::mongo_integration_tests::c3b_native_startup_fixture;
     use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -13,7 +13,8 @@ pub(super) async fn assert_pause_fences_startup() {
         AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter, WorktreeStore,
     };
 
-    let (client, name, store, admission, command_id) = c3b_startup_fixture("pause_startup").await;
+    let (client, name, store, admission, command_id) =
+        c3b_native_startup_fixture("pause_startup").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {

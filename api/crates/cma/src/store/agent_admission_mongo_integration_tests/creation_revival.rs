@@ -447,4 +447,6 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
 
 #[path = "creation_revival/startup_fixture.rs"]
 mod startup_fixture;
-pub(in crate::store) use startup_fixture::{c3b_idle_startup_fixture, c3b_startup_fixture};
+pub(in crate::store) use startup_fixture::{
+    c3b_idle_startup_fixture, c3b_native_startup_fixture, c3b_startup_fixture,
+};
