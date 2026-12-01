@@ -225,8 +225,8 @@ struct ScopedTimeout<'a> {
 }
 
 pub(in crate::sandbox) struct StartupOpenMaterial {
-    pub(super) originating_fence: u64,
-    pub(super) payload: Option<OpenAgentCompletePayload>,
+    pub(in crate::sandbox) originating_fence: u64,
+    pub(in crate::sandbox) payload: Option<OpenAgentCompletePayload>,
 }
 
 #[derive(Clone, Copy)]
