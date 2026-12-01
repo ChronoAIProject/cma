@@ -36,6 +36,7 @@ enum Hold {
 #[derive(Default)]
 struct Record {
     calls: Mutex<Vec<(Method, String)>>,
+    volume: Mutex<Option<Value>>,
 }
 
 struct Fixture {
@@ -172,6 +173,28 @@ impl Fixture {
         }
     }
 
+    fn set_original_volume(&self) {
+        let receipt = &self.attachment.receipt;
+        let policy = &self.attachment.request.policy;
+        let origin = receipt.native_authority.as_ref().unwrap();
+        *self.record.volume.lock().unwrap() = Some(json!({
+            "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {
+                "name": receipt.storage_reference, "namespace": NAMESPACE,
+                "uid": receipt.storage_generation, "resourceVersion": "9",
+                "labels": {"cma/pool-config": &origin.claim.request.pool.config_sha256[..52]},
+                "annotations": {"cma/home-layout": "native-vct-empty-v1"},
+                "ownerReferences": [{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                    "name":ALLOCATION,"uid":origin.sandbox_uid,"controller":true}]
+            },
+            "spec": {
+                "storageClassName": policy.storage_class,
+                "accessModes": ["ReadWriteOncePod"],
+                "resources": {"requests": {"storage": format!("{}Gi", policy.capacity_gib)}}
+            }
+        }));
+    }
+
     async fn verify(&self) -> Result<(), HomeReleaseFailure> {
         // The fixture begins with an exact provider plan and a previously fenced allocator.
         clean_and_confirm(
@@ -208,6 +231,11 @@ async fn response(
     }
     if resource == ALLOCATION && path.contains("/sandboxes/") && matches!(hold, Hold::Member) {
         return status(StatusCode::CONFLICT, "Conflict");
+    }
+    if resource == format!("home-{ALLOCATION}") {
+        if let Some(volume) = record.volume.lock().unwrap().clone() {
+            return (StatusCode::OK, Json(volume));
+        }
     }
     if resource == format!("home-{ALLOCATION}") && matches!(hold, Hold::ReplacementPvc) {
         return (
@@ -272,6 +300,18 @@ async fn d4_outbox_no_home_release_before_claim_crd_and_every_owned_pod_are_gone
 #[tokio::test]
 async fn d4_outbox_pvc_404_requires_fresh_exact_absence_proof() {
     let fixture = Fixture::new(Hold::None).await;
+    fixture.set_original_volume();
+    assert_eq!(fixture.attachment.request.policy.capacity_gib, 64);
+    assert_eq!(
+        fixture.verify().await,
+        Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
+    );
+    assert!(fixture
+        .calls()
+        .iter()
+        .all(|(method, _)| *method == Method::GET));
+    *fixture.record.volume.lock().unwrap() = None;
+    fixture.record.calls.lock().unwrap().clear();
     fixture.verify().await.unwrap();
     let calls = fixture.calls();
     let volume = calls
