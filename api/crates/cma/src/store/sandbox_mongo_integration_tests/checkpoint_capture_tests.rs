@@ -398,25 +398,44 @@ async fn assert_no_writer_claims(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work() {
-    let (client, name) = database("capture_pending_writer").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    for (kind, expired) in [
-        ("agent", false),
-        ("agent", true),
-        ("workspace", false),
-        ("workspace", true),
-    ] {
-        let (parent, mut workspace, mut agent) =
-            capture_fixture(&store, &format!("{kind}_{expired}")).await;
-        if kind == "agent" {
+async fn inactivity_pause_refuses_pending_and_expired_child_writer_work() {
+    use layer2_core::sandbox::store::{
+        SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
+    };
+    use layer2_core::sandbox::InactivityPauseRefusal;
+
+    for (agent_writer, expired) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (client, name) = database("pause_pending_writer").await;
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let mut agent = ready_agent(&parent, "agt_pause_pending_writer");
+        let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+        store.create_workspace(workspace.clone()).await.unwrap();
+        insert_agent(&store, &agent, QUIET_AT).await;
+        let request = SandboxInactivityPauseRequest {
+            sandbox_id: parent.id.clone(),
+            requested_at: "2026-09-05T00:30:00Z".into(),
+            pause_after_seconds: 900,
+            auto_pause_enabled: false,
+            expected_policy_revision: None,
+            cause: Default::default(),
+        };
+        let before = store
+            .preview_inactivity_pause_with_reason(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.outcome, SandboxMaintenanceOutcome::Scheduled);
+        assert_eq!(before.refusal, None);
+        let refusal = if agent_writer {
             let revision = agent.revision;
             agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
             if expired {
                 agent.work.claim("old".into(), NOW, MINUTE.into()).unwrap();
             }
             agent.revision += 1;
-            store.save_agent(revision, agent).await.unwrap();
+            store.save_agent(revision, agent.clone()).await.unwrap();
+            InactivityPauseRefusal::PendingAgentWork
         } else {
             let revision = workspace.revision;
             workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
@@ -428,25 +447,37 @@ async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work(
                     .unwrap();
             }
             workspace.revision += 1;
-            store.save_workspace(revision, workspace).await.unwrap();
-        }
-        let mut next = parent.clone();
-        next.begin_checkpoint_capture(TWO_MINUTES.into()).unwrap();
-        assert_eq!(
             store
-                .commit_sandbox_lifecycle(mutation(&parent, next, TWO_MINUTES))
-                .await,
-            Err(SandboxStoreError::Conflict)
+                .save_workspace(revision, workspace.clone())
+                .await
+                .unwrap();
+            InactivityPauseRefusal::PendingWorkspaceWork
+        };
+        let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let after = peer
+            .preview_inactivity_pause_with_reason(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(after.outcome, SandboxMaintenanceOutcome::NotEligible);
+        assert_eq!(after.refusal, Some(refusal));
+        assert_eq!(
+            peer.schedule_inactivity_pause(request).await.unwrap(),
+            SandboxMaintenanceOutcome::NotEligible
         );
         assert_eq!(
-            store.get_sandbox(&parent.id).await.unwrap(),
+            peer.get_sandbox(&parent.id).await.unwrap(),
             Some(parent.clone())
         );
-        assert!(store
+        assert_eq!(
+            peer.get_workspace(&workspace.id).await.unwrap(),
+            Some(workspace)
+        );
+        assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert!(peer
             .sandbox_events(&parent.id, 0, 10)
             .await
             .unwrap()
             .is_empty());
+        client.database(&name).drop().await.unwrap();
     }
-    client.database(&name).drop().await.unwrap();
 }
