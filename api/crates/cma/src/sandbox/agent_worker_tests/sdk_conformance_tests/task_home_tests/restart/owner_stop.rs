@@ -127,6 +127,7 @@ async fn exercise_owner_stop_restart(
         prompts: Arc::default(),
         lose_prompt_response: false,
         stop_receipts: Arc::default(),
+        restart_attempts: AtomicUsize::default(),
         restart_supported: restart_supported.clone(),
         close_refusal: close_refusal.clone(),
         replay_restart_history: !historical,
@@ -236,8 +237,7 @@ async fn exercise_owner_stop_restart(
         .await;
         runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &working);
         runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &working, &worktree.path);
-        // A lost commit acknowledgement may replay the proof-only Close request.
-        // Durable terminal publication and interruption remain exactly once.
+        // Confirm the durable interruption is published once after scheduler recovery.
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
         assert_eq!(
             history.iter().filter(|row| matches!(
@@ -283,19 +283,16 @@ async fn exercise_owner_stop_restart(
     };
     let key = "stop-restart-fixture";
     assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
+    runtime_boundary.assert_restart_not_dispatched();
     assert_eq!(harness.stored(&agent.id).await, stopped);
     if let Some(budget) = budget {
         budget.assert_held(&store).await;
-        assert!(runtime_boundary
-            .restarted_sessions
-            .lock()
-            .unwrap()
-            .is_empty());
         restart_supported.store(true, Ordering::SeqCst);
         assert_eq!(
             restart.restart(&caller, &agent.id, key).await,
             Err(AgentServiceError::ControlConflict)
         );
+        runtime_boundary.assert_restart_not_dispatched();
         assert_eq!(harness.stored(&agent.id).await, stopped);
         budget.assert_held(&store).await;
         *close_refusal.lock().unwrap() = Some("agent_process_close_unproved");
@@ -303,6 +300,7 @@ async fn exercise_owner_stop_restart(
             restart.restart(&caller, &agent.id, key).await,
             Err(AgentServiceError::RestartTurnUnsettled)
         );
+        runtime_boundary.assert_restart_not_dispatched();
         assert_eq!(harness.stored(&agent.id).await, stopped);
         budget.assert_held(&store).await;
         *close_refusal.lock().unwrap() = None;

@@ -9,13 +9,14 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
     AgentSlot, ContentBlock, ConversationChannel, PromptIdentity, RuntimeObservation,
 };
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 struct RuntimeBoundary {
     backend: InMemoryHostedBackend,
     prompts: Arc<Mutex<Vec<ConversationInput>>>,
     lose_prompt_response: bool,
     stop_receipts: Arc<Mutex<Vec<ObservedStop>>>,
+    restart_attempts: AtomicUsize,
     restart_supported: Arc<AtomicBool>,
     close_refusal: Arc<Mutex<Option<&'static str>>>,
     replay_restart_history: bool,
@@ -55,6 +56,14 @@ impl RuntimeBoundary {
         assert_eq!(
             provenance.workspace_id.as_deref(),
             Some(agent.workspace_id.as_str())
+        );
+    }
+
+    fn assert_restart_not_dispatched(&self) {
+        assert_eq!(
+            self.restart_attempts.load(Ordering::SeqCst),
+            0,
+            "restart admission refusal must precede the typed receiver call"
         );
     }
 
@@ -137,6 +146,7 @@ impl HostedBackend for RuntimeBoundary {
         request: &HostedMutation,
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
         if matches!(request, HostedMutation::Restart(_)) {
+            self.restart_attempts.fetch_add(1, Ordering::SeqCst);
             if !self.restart_supported.load(Ordering::SeqCst) {
                 return Err(AdapterError::Unsupported(
                     "fixture Restart unavailable".into(),
@@ -304,6 +314,7 @@ async fn exercise_restart(phase: &str) {
             prompts: prompts.clone(),
             lose_prompt_response: phase == "uncertain",
             stop_receipts: Arc::default(),
+            restart_attempts: AtomicUsize::default(),
             restart_supported: Arc::new(AtomicBool::new(false)),
             close_refusal: Arc::new(Mutex::new(None)),
             replay_restart_history: false,
