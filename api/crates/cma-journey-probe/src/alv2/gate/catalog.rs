@@ -35,7 +35,7 @@ pub(super) struct Variant {
     pub fault_kinds: &'static [&'static str],
 }
 
-pub(super) struct Row {
+pub(in crate::alv2) struct Row {
     pub id: &'static str,
     pub variants: &'static [Variant],
     pub replay_operations: &'static [&'static str],
@@ -70,7 +70,7 @@ pub(super) static ROWS: [&Row; 19] = [
     &distributed_rows::STREAM_RESUME,
 ];
 
-pub(super) fn row(id: &str) -> Option<&'static Row> {
+pub(in crate::alv2) fn row(id: &str) -> Option<&'static Row> {
     ROWS.iter().copied().find(|row| row.id == id)
 }
 
