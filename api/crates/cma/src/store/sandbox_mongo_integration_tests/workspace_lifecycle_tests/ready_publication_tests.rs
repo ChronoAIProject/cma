@@ -113,13 +113,49 @@ async fn ready_refuses_retiring_retired_and_missing_parent_without_event_or_wake
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn ready_preserves_active_installing_progress_and_single_revision_publication() {
-    for status in [SandboxStatus::Active, SandboxStatus::Installing] {
+async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
+    for bootstrap in [false, true] {
         let mut f = Fixture::new().await;
-        if status == SandboxStatus::Installing {
-            f.parent.status = status;
+        if bootstrap {
+            f.parent.status = SandboxStatus::Provisioning;
+            f.parent.origin = SandboxOrigin::Lifecycle {
+                operation_id: "fixture-workspace-bootstrap".into(),
+            };
+            f.parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
+                f.original.profile.id.clone(),
+                f.original.profile.revision,
+            )];
+            f.parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+                runtime_id: "fixture-bootstrap-runtime".into(),
+                runtime_version: "fixture-image".into(),
+                provision_generation: Some(1),
+                boot_id: Some("a".repeat(32)),
+                bound_at: NOW.into(),
+            });
+            f.parent.lifecycle.runtime_generation_high_water = 1;
+            f.parent.lifecycle.home = Some(Box::new(
+                crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(
+                    &f.parent.id,
+                ),
+            ));
             f.parent.revision += 1;
             f.peer.save_sandbox(1, f.parent.clone()).await.unwrap();
+
+            let before = f.rows().await;
+            assert_eq!(
+                f.peer.commit(publication(&f.original)).await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(f.rows().await, before);
+            f.original.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+            f.peer
+                .workspaces
+                .replace_one(
+                    doc! { "_id": f.original.id.as_str() },
+                    crate::store::workspaces::workspace_document(&f.original).unwrap(),
+                )
+                .await
+                .unwrap();
         }
         let (a, b) = tokio::join!(
             f.store.commit(publication(&f.original)),
