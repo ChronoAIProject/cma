@@ -1,8 +1,11 @@
 use super::*;
+use crate::store::agent_access_requests::grant::tests::{
+    pause_access_fixture, put_access_fixture_sandbox,
+};
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{Sandbox, SandboxWorkState};
+use layer2_core::sandbox::Sandbox;
 use std::sync::Arc;
 
 fn baseline() -> Vec<ServiceId> {
@@ -256,14 +259,8 @@ async fn mongo_competing_owner_saves_cannot_apply_stale_scope_after_the_winner()
 async fn mongo_owner_save_while_paused_records_consent_without_resuming_or_rotating() {
     let (client, name, store, original, before) = fixture().await;
     let mut paused = before.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
-    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
-    put(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
     let saved = save(
         &store,
         &original,
