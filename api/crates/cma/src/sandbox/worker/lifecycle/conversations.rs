@@ -1,12 +1,8 @@
 //! Dispatch one fenced reopen to the verified retained runtime.
 
-use std::future::Future;
-
 use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
-use layer3_adapter::wire::v4::{RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse};
-use layer3_adapter::{
-    AdapterError, Result, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest, SandboxAdapter,
-};
+use layer3_adapter::wire::v4::RestoreAndReopenBatchResponse;
+use layer3_adapter::{AdapterError, Result, RuntimeHandle, RuntimeStatusRequest, SandboxAdapter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -65,24 +61,6 @@ impl RetainedReopenBatch {
         runtime: &RuntimeHandle,
         admitted: &RetainedReopenDispatch,
     ) -> Result<DispatchedRetainedReopen> {
-        self.send_with(
-            runtime,
-            admitted,
-            async |request| adapter.restore_and_reopen_batch(runtime, request).await,
-            async { adapter.runtime_status(runtime).await },
-        )
-        .await
-    }
-
-    async fn send_with(
-        self,
-        runtime: &RuntimeHandle,
-        admitted: &RetainedReopenDispatch,
-        dispatch: impl for<'request> AsyncFnOnce(
-            &'request RestoreAndReopenBatchRequest,
-        ) -> Result<RestoreAndReopenBatchResponse>,
-        observe: impl Future<Output = Result<RuntimeStatus>>,
-    ) -> Result<DispatchedRetainedReopen> {
         self.require_dispatch(runtime, admitted)?;
         let request = self.request();
         let receiver = &request
@@ -98,7 +76,7 @@ impl RetainedReopenBatch {
             tombstones = request.request.pending_dir_tombstones.len(),
             "sending retained reopen batch"
         );
-        let response = match dispatch(request).await {
+        let response = match adapter.restore_and_reopen_batch(runtime, request).await {
             Ok(response) => response,
             Err(error) => {
                 tracing::warn!(
@@ -113,7 +91,7 @@ impl RetainedReopenBatch {
 
         // A stable handle may route to a different process while a response
         // is in flight. Observation completes before the publication session.
-        let observed = observe.await?;
+        let observed = adapter.runtime_status(runtime).await?;
         observed.validate_for(&RuntimeStatusRequest {
             sandbox_id: receiver.sandbox_id.clone(),
             generation: receiver.generation,
@@ -171,37 +149,53 @@ mod tests {
     use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, Reopened,
-        RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone, RuntimeIdentity,
+        RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RetainedDirectoryTombstone,
+        RuntimeIdentity,
     };
-    use layer3_adapter::{AgentSlot, ConversationId, RuntimeCredential};
+    use layer3_adapter::{
+        AdapterCapabilities, AgentOpenRequest, AgentSlot, ConversationChannel, ConversationId,
+        ConversationUpdate, ResourceReading, RuntimeCredential, RuntimeStatus, SandboxSpec,
+    };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::sandbox::worker::lifecycle::reopen_owned::{ReopenAttempt, ReopenAuthority};
 
-    struct ReplayRuntime {
+    pub(in crate::sandbox) struct ReplayRuntime {
         runtime: RuntimeIdentity,
         lose_reply: AtomicBool,
         replace_boot: AtomicBool,
         calls: AtomicUsize,
         executions: AtomicUsize,
         recorded: std::sync::Mutex<Option<RestoreAndReopenBatchReceipt>>,
+        held_reply: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
     }
 
     impl ReplayRuntime {
-        async fn send(
+        fn new(runtime: RuntimeIdentity, lose_reply: bool) -> Self {
+            Self {
+                runtime,
+                lose_reply: AtomicBool::new(lose_reply),
+                replace_boot: AtomicBool::new(false),
+                calls: AtomicUsize::new(0),
+                executions: AtomicUsize::new(0),
+                recorded: std::sync::Mutex::new(None),
+                held_reply: None,
+            }
+        }
+
+        pub(in crate::sandbox) fn executions(&self) -> usize {
+            self.executions.load(Ordering::SeqCst)
+        }
+
+        pub(in crate::sandbox) async fn before_releasing_reply<T>(
             &self,
-            batch: RetainedReopenBatch,
-            handle: &RuntimeHandle,
-            admitted: &RetainedReopenDispatch,
-        ) -> Result<DispatchedRetainedReopen> {
-            batch
-                .send_with(
-                    handle,
-                    admitted,
-                    async |request| self.reopen(request),
-                    async { self.status() },
-                )
-                .await
+            change: impl std::future::Future<Output = T>,
+        ) -> T {
+            let (received, release) = self.held_reply.as_ref().unwrap();
+            received.notified().await;
+            let value = change.await;
+            release.notify_one();
+            value
         }
 
         fn reopen(
@@ -238,7 +232,7 @@ mod tests {
             ))
         }
 
-        fn status(&self) -> Result<RuntimeStatus> {
+        pub(in crate::sandbox) fn status(&self) -> Result<RuntimeStatus> {
             Ok(serde_json::from_value(serde_json::json!({
                 "sandbox_id": self.runtime.sandbox_id,
                 "generation": self.runtime.generation,
@@ -249,6 +243,53 @@ mod tests {
                 "restore_pending": false,
                 "agent_processes": 1,
             })).unwrap())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for ReplayRuntime {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> Result<RuntimeHandle> {
+            panic!("reopen must reuse its retained runtime")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> Result<ResourceReading> {
+            panic!("reopen must not inspect resource usage")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
+            panic!("reopen must not tear down its retained runtime")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> Result<ConversationChannel> {
+            panic!("reopen must not send first input or reopen a slot serially")
+        }
+
+        async fn restore_and_reopen_batch(
+            &self,
+            _: &RuntimeHandle,
+            request: &RestoreAndReopenBatchRequest,
+        ) -> Result<RestoreAndReopenBatchResponse> {
+            let reply = self.reopen(request);
+            if let Some((received, release)) = &self.held_reply {
+                received.notify_one();
+                release.notified().await;
+            }
+            reply
+        }
+
+        async fn runtime_status(&self, _: &RuntimeHandle) -> Result<RuntimeStatus> {
+            self.status()
         }
     }
 
@@ -323,6 +364,38 @@ mod tests {
     }
 
     impl SandboxWorker {
+        pub(in crate::sandbox) fn retained_reopen_fixture_runtime(
+            runtime: RuntimeIdentity,
+            lose_reply: bool,
+        ) -> ReplayRuntime {
+            let mut adapter = ReplayRuntime::new(runtime, lose_reply);
+            if !lose_reply {
+                adapter.held_reply = Some(Default::default());
+            }
+            adapter
+        }
+
+        pub(in crate::sandbox) fn retained_reopen_fixture_batch(
+            lease: &ActiveOpLease,
+            runtime: RuntimeIdentity,
+            agent: &Agent,
+            requested: Vec<RetainedDirectoryTombstone>,
+            now_ms: i64,
+        ) -> RetainedReopenBatch {
+            batch(
+                ReopenAuthority {
+                    lease,
+                    originating_fence: lease.op_fence,
+                    owner_epoch: 1,
+                    runtime,
+                    attempt: ReopenAttempt::Revive,
+                    now_ms,
+                },
+                agent,
+                requested,
+            )
+        }
+
         pub(in crate::sandbox) async fn verify_retained_batch_retry_fixture(
             agent: &Agent,
             reject_replacement_boot: bool,
@@ -342,14 +415,7 @@ mod tests {
             )
             .unwrap();
             let handle = RuntimeHandle::new("retained-runtime");
-            let adapter = ReplayRuntime {
-                runtime: runtime.clone(),
-                lose_reply: AtomicBool::new(true),
-                replace_boot: AtomicBool::new(false),
-                calls: AtomicUsize::new(0),
-                executions: AtomicUsize::new(0),
-                recorded: std::sync::Mutex::new(None),
-            };
+            let adapter = ReplayRuntime::new(runtime.clone(), true);
             let old = RetainedDirectoryTombstone {
                 home_identity: runtime.home_identity.clone(),
                 incarnation_id: "wsp_original".into(),
@@ -361,13 +427,13 @@ mod tests {
             };
             let first = batch(authority(&lease, &runtime), agent, vec![old.clone()]);
             let admitted = first.dispatch_identity(&handle).unwrap();
-            assert!(adapter.send(first, &handle, &admitted).await.is_err());
+            assert!(first.send(&adapter, &handle, &admitted).await.is_err());
 
             for (coordinate, change) in agent_position_changes() {
                 let mut changed = agent.clone();
                 change(&mut changed);
                 let retry = batch(authority(&lease, &runtime), &changed, vec![old.clone()]);
-                let failure = adapter.send(retry, &handle, &admitted).await.err();
+                let failure = retry.send(&adapter, &handle, &admitted).await.err();
                 assert!(
                     matches!(failure, Some(AdapterError::Rejected(_))),
                     "the admitted batch must reject a changed {coordinate} before dispatch"
@@ -380,15 +446,11 @@ mod tests {
                 vec![old.clone(), replacement],
             ] {
                 let changed = batch(authority(&lease, &runtime), agent, changed);
-                assert!(adapter.send(changed, &handle, &admitted).await.is_err());
+                assert!(changed.send(&adapter, &handle, &admitted).await.is_err());
             }
             let changed_handle = batch(authority(&lease, &runtime), agent, vec![old.clone()]);
-            assert!(adapter
-                .send(
-                    changed_handle,
-                    &RuntimeHandle::new("replaced-runtime"),
-                    &admitted,
-                )
+            assert!(changed_handle
+                .send(&adapter, &RuntimeHandle::new("replaced-runtime"), &admitted)
                 .await
                 .is_err());
             assert_eq!(adapter.calls.load(Ordering::SeqCst), 1);
@@ -397,7 +459,7 @@ mod tests {
                 .replace_boot
                 .store(reject_replacement_boot, Ordering::SeqCst);
             let retry = batch(authority(&lease, &runtime), agent, vec![old.clone()]);
-            let observed = adapter.send(retry, &handle, &admitted).await;
+            let observed = retry.send(&adapter, &handle, &admitted).await;
             assert_eq!(adapter.calls.load(Ordering::SeqCst), 2);
             assert_eq!(adapter.executions.load(Ordering::SeqCst), 1);
             if reject_replacement_boot {
