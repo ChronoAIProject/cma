@@ -27,7 +27,7 @@ pub(crate) fn validate(request: &AgentSkillInstallRequest) -> Result<()> {
             .skill
             .version
             .as_ref()
-            .is_none_or(|version| version.is_empty() || version.len() > 256)
+            .is_some_and(|version| version.is_empty() || version.len() > 256)
         || request.skill.archive_sha256.len() != 64
         || !request
             .skill
@@ -45,7 +45,7 @@ pub(crate) fn validate(request: &AgentSkillInstallRequest) -> Result<()> {
                 .previous
                 .version
                 .as_ref()
-                .is_none_or(|v| v.is_empty() || v.len() > 256)
+                .is_some_and(|v| v.is_empty() || v.len() > 256)
             || upgrade.previous.archive_sha256.len() != 64
             || !upgrade
                 .previous

@@ -41,7 +41,9 @@ fn cleanup(config: &RuntimeConfig) {
 
 #[tokio::test]
 async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
-    let (config, request) = fixture();
+    let (config, mut request) = fixture();
+    request.skill.version = None;
+    request.request_sha256 = request.computed_sha256();
     let parent = root(&config, &request).unwrap();
     let prefix = format!(".cma-skill-{}", request.request_sha256);
     let foreign = parent.join(&prefix);
