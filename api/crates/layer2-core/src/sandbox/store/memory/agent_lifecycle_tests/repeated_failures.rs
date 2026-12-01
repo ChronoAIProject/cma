@@ -49,6 +49,8 @@ fn repeat(current: &Agent, marker: &AgentLogEntry) -> AgentRepeatedFailure {
 async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat")).await.unwrap());
+    // This fixture exercises retry for Agents with persisted step-based startup.
+    store.lock().agent_startup.remove(&creation.agent.id);
     let current = store
         .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
         .await
@@ -165,6 +167,8 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
 async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat-marker")).await.unwrap());
+    // This fixture exercises retry for Agents with persisted step-based startup.
+    store.lock().agent_startup.remove(&creation.agent.id);
     let current = store
         .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
         .await

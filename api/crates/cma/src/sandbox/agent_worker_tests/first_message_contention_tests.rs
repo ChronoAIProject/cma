@@ -401,6 +401,10 @@ async fn c3_first_prompt_commits_with_ready() {
     use super::first_message_publication_tests::startup_hold;
     use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
 
+    super::startup_cases::startup_is_isolated_receipted_published_and_records_runtime_updates()
+        .await;
+    super::create_completion_tests::ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat().await;
+
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     for first in [Some("Original startup prompt"), None] {
         let mut fixture =

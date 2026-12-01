@@ -4,6 +4,7 @@ pub(crate) mod agent_process_proof;
 mod agent_scheduler;
 mod agent_skills;
 mod agent_worker;
+pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
 mod capacity_scheduler;
 mod composition;
 mod credential;
@@ -74,6 +75,8 @@ pub(crate) use reconciliation::SandboxReconciler;
 #[cfg(test)]
 #[cfg(test)]
 mod agent_worker_tests;
+#[cfg(test)]
+mod checkpoint_maintenance;
 #[cfg(test)]
 mod worker_tests;
 #[cfg(test)]
