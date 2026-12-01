@@ -68,10 +68,7 @@ async fn cleanup_case(bytes: bool) {
         stopped.conversation.runtime_generation,
         identity.runtime_generation
     );
-    assert!(harness
-        .registry
-        .resolve(&Harness::<MongoSandboxStore>::target(&ready))
-        .is_none());
+    assert!(harness.registry.resolve(&Harness::target(&ready)).is_none());
     let slot = AgentSlot::new(ready.id.as_str());
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert!(snapshot.homes.contains_key(&slot));

@@ -47,7 +47,7 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     );
     let full = crate::store::fill_agent_capacity_fixture(&h.store, current, false).await;
     let fence = fixture.settled_fence(&agent.id).await;
-    let target = Harness::<MongoSandboxStore>::target(&full);
+    let target = Harness::target(&full);
     let attachment = h.registry.published_attachment(&target).unwrap();
     h.registry.connection_ended(attachment.identity()).await;
     assert!(h.registry.resolve(&target).is_none());
@@ -128,7 +128,7 @@ async fn reconnect_case(bytes: bool) {
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     let ready = h.stored(&agent.id).await;
     let full = crate::store::fill_agent_capacity_fixture(&h.store, ready, bytes).await;
-    let target = Harness::<MongoSandboxStore>::target(&full);
+    let target = Harness::target(&full);
     let fence = fixture.settled_fence(&agent.id).await;
     let before = receiver.mutations().len();
     let started = std::time::Instant::now();

@@ -108,7 +108,7 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = Client::with_uri_str(uri).await.unwrap();
     let current = fill_history(&client, fixture.scope.database.name(), h, &id).await;
-    let target = Harness::<MongoSandboxStore>::target(&current);
+    let target = Harness::target(&current);
     let fence = fixture.settled_fence(&id).await;
     let mut assembly = serde_json::to_value(AgentMessageAssembly::default()).unwrap();
     assembly["message_id"] = serde_json::json!("synthetic-message");
