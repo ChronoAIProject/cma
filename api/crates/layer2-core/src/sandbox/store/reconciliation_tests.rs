@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
+use crate::sandbox::lifecycle_test_support::{agent, retained_launch_home, sandbox, NOW};
 use crate::sandbox::*;
 use crate::{SandboxId, SubjectId};
 
@@ -91,7 +91,8 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         let evidence = [(pending.clone(), pending.conversation.last_seq)];
         assert!(
             matches!(
-                apply_sandbox_runtime_loss(&parent, &evidence, &request).unwrap(),
+                apply_sandbox_runtime_loss(&parent, &evidence, &request, unexpected_successor)
+                    .unwrap(),
                 SandboxRuntimeLossApplication::Persist(_)
             ),
             "{phase:?}"
@@ -181,9 +182,17 @@ use crate::sandbox::store::{
 #[test]
 fn sandbox_precheck_matches_full_application_for_every_row_refusal() {
     for case in [
-        "eligible", "request", "identity", "revision", "runtime", "status", "updated", "invalid",
+        "eligible", "no_home", "request", "identity", "revision", "runtime", "status", "updated",
+        "invalid",
     ] {
         let mut row = sandbox();
+        if case == "eligible" {
+            row.lifecycle.home = Some(Box::new(retained_launch_home(&row.id)));
+            row.lifecycle.runtime_generation_high_water = 4;
+            let runtime = row.runtime.as_mut().unwrap();
+            runtime.provision_generation = Some(4);
+            runtime.boot_id = Some("a".repeat(32));
+        }
         let mut request = loss_request(&row);
         match case {
             "request" => request.expected_revision = 0,
@@ -200,7 +209,33 @@ fn sandbox_precheck_matches_full_application_for_every_row_refusal() {
             _ => {}
         }
         let precheck = precheck_sandbox_runtime_loss(&row, &request);
-        let full = apply_sandbox_runtime_loss(&row, &[], &request);
+        let full = apply_sandbox_runtime_loss(&row, &[], &request, |kind, operation_id| {
+            assert_eq!(case, "eligible");
+            assert_eq!(kind, MajorOpKind::ReviveSandbox);
+            ActiveOpLease::successor(
+                row.operation_lease(),
+                operation_id.to_owned(),
+                kind,
+                "fixture-recovery".into(),
+                i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+            )
+        });
+        if case == "eligible" {
+            let Ok(SandboxRuntimeLossApplication::Persist(mutation)) = &full else {
+                panic!("retained home recovery must publish a numbered successor");
+            };
+            let lease = mutation.sandbox.in_flight_operation().unwrap();
+            assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+            assert_eq!(lease.owner_member, "fixture-recovery");
+            assert_eq!(
+                mutation
+                    .sandbox
+                    .retained_home_recovery()
+                    .unwrap()
+                    .source_generation,
+                4
+            );
+        }
         match precheck {
             Ok(Some(expected)) => assert!(
                 matches!(full, Ok(SandboxRuntimeLossApplication::Complete(actual)) if actual == expected),
@@ -248,7 +283,7 @@ fn agent_precheck_matches_full_application_without_changing_head_error_precedenc
             .iter()
             .map(|a| (a.clone(), a.conversation.last_seq))
             .collect::<Vec<_>>();
-        let full = apply_sandbox_runtime_loss(&row, &evidence, &request);
+        let full = apply_sandbox_runtime_loss(&row, &evidence, &request, unexpected_successor);
         match precheck {
             Ok(Some(expected)) => assert!(
                 matches!(full, Ok(SandboxRuntimeLossApplication::Complete(actual)) if actual == expected),
@@ -264,7 +299,11 @@ fn agent_precheck_matches_full_application_without_changing_head_error_precedenc
     let mut newer = agent("agt_check", "conversation", 1);
     newer.updated_at = "2099-01-01T00:00:00Z".into();
     assert!(matches!(
-        apply_sandbox_runtime_loss(&row, &[(newer, 99)], &request),
+        apply_sandbox_runtime_loss(&row, &[(newer, 99)], &request, unexpected_successor),
         Err(SandboxStoreError::SequenceConflict)
     ));
+}
+
+fn unexpected_successor(kind: MajorOpKind, operation_id: &str) -> Option<ActiveOpLease> {
+    panic!("unexpected recovery lease for {kind:?}: {operation_id}");
 }
