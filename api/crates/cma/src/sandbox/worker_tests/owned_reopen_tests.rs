@@ -47,9 +47,7 @@ async fn unchanged_retained_dispatch_replays_and_only_acknowledges_its_original_
 mod b3b_mongo_contracts {
     use super::super::checkpoint_maintenance_tests::verify_offline_export_in_mongo;
     use super::*;
-    use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, OperationContext, OperationResource, QuiescenceTarget,
-    };
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
@@ -110,19 +108,14 @@ mod b3b_mongo_contracts {
                 .clone(),
             boot_id: "b".repeat(32),
         };
-        let ctx = OperationContext {
-            sandbox_id: reviving.id.clone(),
-            resource: OperationResource::Sandbox,
-            lease,
-            owner_epoch: 1,
-            runtime_generation: runtime.generation,
-            attempt: 0,
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: handle.0.clone(),
-                claim: None,
-                controller: None,
-            },
-        };
+        let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+        let ctx = store
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.lease, lease);
+        assert_eq!(ctx.runtime_generation, runtime.generation);
         let tombstone = requested.first().unwrap();
         let later = RetainedDirectoryTombstone {
             incarnation_id: "wkt_later".into(),
