@@ -255,12 +255,17 @@ async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
         tokio::time::Instant::now() + std::time::Duration::from_secs(30),
     );
     let now = std::time::SystemTime::now();
-    assert!(stale_receiver
+    let refused = stale_receiver
         .run(predecessor.claim_in(&original_scope, &candidate, now, None))
         .await
         .expect("the claim must reach the durable receiver fence")
-        .expect("stale receiver custody returns a clean refusal")
-        .is_none());
+        .unwrap_or_else(|error| {
+            panic!(
+                "stale receiver custody must return a clean refusal: {} ({:?})",
+                error.store_error, error.detail
+            )
+        });
+    assert!(refused.is_none());
     assert_eq!(
         predecessor.get_agent(&agent.id).await.unwrap(),
         Some(before)
@@ -272,8 +277,14 @@ async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
     let next = successor
         .run(store.claim_in(&successor_scope, &candidate, now, None))
         .await
-        .unwrap()
-        .unwrap();
+        .expect("the successor receiver must stay current during the claim")
+        .unwrap_or_else(|error| {
+            panic!(
+                "successor startup claim failed: {} ({:?})",
+                error.store_error, error.detail
+            )
+        })
+        .expect("the successor must acquire the expired startup lease");
     assert_eq!(next.agent.id, agent.id);
     assert_eq!(next.lease.op_id, original.lease.op_id);
     assert_eq!(next.lease.op_fence, original.lease.op_fence + 1);
