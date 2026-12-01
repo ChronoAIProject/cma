@@ -11,7 +11,9 @@ use layer2_core::sandbox::{
     Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
 use layer3_adapter::codex::render_launch;
-use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use layer3_adapter::hosted::{
+    with_hosted_attachment_identity, with_numbered_access_tool_request, HostedAttachmentIdentity,
+};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, MutationProvenance, ReopenAgent, RestartAgentPayload, RestartAgentRequest,
 };
@@ -32,7 +34,11 @@ impl AgentWorker {
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<(DurableAgentControlReceipt, ConversationChannel), AdapterError> {
         let adapter = &self.dependencies.adapter;
-        let reply = adapter.restart_agent(&context.runtime, request).await?;
+        let reply = with_numbered_access_tool_request(
+            open.clone(),
+            adapter.restart_agent(&context.runtime, request),
+        )
+        .await?;
         let evidence = DurableAgentControlReceipt::restart(request, reply)?;
         let DurableAgentControlReceipt::Restart {
             provenance,
