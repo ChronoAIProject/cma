@@ -282,7 +282,7 @@ fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precisi
     .pop()
     .unwrap();
     sample.elapsed_ms = Some(40.0);
-    let mut normalized = serde_json::to_value(&sample).unwrap();
+    let normalized = serde_json::to_value(&sample).unwrap();
     assert_eq!(
         normalized["measurements"]["e2e"]["value"],
         json!("40000001")
@@ -296,13 +296,26 @@ fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precisi
         measure.value.get()
     );
 
-    normalized["elapsed_ns"] = json!(40_000_001);
-    let raw = serde_json::to_vec(&normalized).unwrap();
+    let frozen = FrozenInput::new();
+    assert_eq!(
+        EvidenceBundle::read(frozen.refresh_checksums())
+            .unwrap()
+            .samples,
+        [frozen.sample.clone()]
+    );
+    let mut legacy = serde_json::to_value(&frozen.sample).unwrap();
+    legacy["elapsed_ns"] = json!(40_000_001);
+    let raw = serde_json::to_string(&legacy).unwrap();
+    fs::write(frozen.directory.join("samples.jsonl"), format!("{raw}\n")).unwrap();
     assert!(matches!(
-        evidence::decode::<Sample>(&raw),
-        Err(Error::Invalid("JSON schema"))
+        EvidenceBundle::read(frozen.refresh_checksums()),
+        Err(Error::JsonLine {
+            file: "samples.jsonl",
+            line: 1,
+            reason: "JSON schema",
+        })
     ));
-    let schema_error = serde_json::from_slice::<Sample>(&raw).unwrap_err();
+    let schema_error = serde_json::from_str::<Sample>(&raw).unwrap_err();
     assert!(schema_error
         .to_string()
         .contains("unknown field `elapsed_ns`"));
