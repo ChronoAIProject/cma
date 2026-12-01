@@ -1,9 +1,12 @@
 use super::*;
 use crate::resource_access::CallerContext;
 use crate::sandbox::{
-    AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
-    AgentTurnOutcome,
+    store::AgentLogFinalAnswer, AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole,
 };
+
+const LEGACY_ANSWER_FORWARD_ROWS: u64 = 128;
+const LEGACY_ANSWER_TURN_SPAN: u64 = 2048;
+const LEGACY_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct AgentFinalAnswer {
     pub turn_sequence: u64,
@@ -86,124 +89,18 @@ impl AgentReadService {
                     )
                 };
                 require_granted(&agent, crate::RuntimeCapability::Conversation)?;
-                if let Some(evidence) = self
+                let evidence = match self
                     .store
                     .agent_log_final_answer(&agent, sequence)
                     .await
                     .map_err(store_error)?
                 {
-                    let answer = AgentFinalAnswer {
-                        turn_sequence: evidence.turn_sequence,
-                        message: evidence.message,
-                        authority,
-                    };
-                    Box::pin(self.validate_final_answer(&answer)).await?;
-                    return Ok(answer);
-                }
-                let mut budget = 4 * 1024 * 1024;
-                let entry = self.answer_entry(&agent, sequence, &mut budget).await?;
-                if !matches!(entry.kind, AgentLogKind::AgentMessage { .. }) {
-                    return Err(AgentReadError::NotFound);
-                }
-                let mut terminal = None;
-                for next in sequence.saturating_add(1)
-                    ..=agent
-                        .conversation
-                        .last_seq
-                        .min(sequence.saturating_add(128))
-                {
-                    let entry = self.answer_entry(&agent, next, &mut budget).await?;
-                    match entry.kind {
-                        AgentLogKind::TurnCompleted { turn_sequence } => {
-                            terminal = Some((turn_sequence, next, entry.appended_at));
-                            break;
-                        }
-                        AgentLogKind::TurnStarted { .. }
-                        | AgentLogKind::ConversationGap { .. }
-                        | AgentLogKind::TurnFailed { .. }
-                        | AgentLogKind::TurnInterrupted { .. }
-                        | AgentLogKind::ConversationOpened { .. }
-                        | AgentLogKind::RuntimeGenerationRetired { .. }
-                        | AgentLogKind::Created { .. } => {
-                            return Err(AgentReadError::NotFound);
-                        }
-                        _ => {}
-                    }
-                }
-                let (turn_sequence, end, completed_at) = terminal.ok_or_else(|| {
-                    if agent.conversation.last_seq > sequence.saturating_add(128) {
-                        AgentReadError::Unavailable("answer exceeds the forward read bound".into())
-                    } else {
-                        AgentReadError::NotFound
-                    }
-                })?;
-                if turn_sequence == 0 || turn_sequence >= sequence {
-                    return Err(AgentReadError::NotFound);
-                }
-                if end - turn_sequence > 512 {
-                    return Err(AgentReadError::Unavailable(
-                        "answer exceeds the turn read bound".into(),
-                    ));
-                }
-                let start = self
-                    .answer_entry(&agent, turn_sequence, &mut budget)
-                    .await?;
-                let AgentLogKind::TurnStarted {
-                    turn_sequence: declared,
-                    origin_key,
-                    ..
-                } = start.kind
-                else {
-                    return Err(AgentReadError::NotFound);
+                    Some(evidence) => evidence,
+                    None => self.legacy_final_answer(&agent, sequence).await?,
                 };
-                if declared != turn_sequence {
-                    return Err(AgentReadError::NotFound);
-                }
-                let mut turn = AgentTranscriptTurn {
-                    retained_output: None,
-                    turn_sequence,
-                    started_at: start.appended_at,
-                    origin_key,
-                    owner_message: String::new(),
-                    agent_messages: Vec::new(),
-                    messages: Vec::new(),
-                    metadata: Default::default(),
-                    outcome: AgentTurnOutcome::Completed { at: completed_at },
-                };
-                for current in turn_sequence + 1..end {
-                    let entry = self.answer_entry(&agent, current, &mut budget).await?;
-                    let (role, content) = match entry.kind {
-                        AgentLogKind::AgentMessage { content } => {
-                            (AgentTranscriptRole::Agent, content)
-                        }
-                        AgentLogKind::OwnerMessage { content } => {
-                            (AgentTranscriptRole::Owner, content)
-                        }
-                        AgentLogKind::TurnStarted { .. }
-                        | AgentLogKind::ConversationGap { .. }
-                        | AgentLogKind::TurnCompleted { .. }
-                        | AgentLogKind::TurnFailed { .. }
-                        | AgentLogKind::TurnInterrupted { .. }
-                        | AgentLogKind::ConversationOpened { .. }
-                        | AgentLogKind::RuntimeGenerationRetired { .. }
-                        | AgentLogKind::Created { .. } => return Err(AgentReadError::NotFound),
-                        _ => continue,
-                    };
-                    turn.messages.push(AgentTranscriptMessage {
-                        sequence: current,
-                        role,
-                        content,
-                        appended_at: entry.appended_at,
-                    });
-                }
-                let message = turn
-                    .final_answer()
-                    .filter(|message| message.sequence == sequence)
-                    .ok_or(AgentReadError::NotFound)?
-                    .clone();
                 let answer = AgentFinalAnswer {
-                    turn_sequence,
-                    message,
+                    turn_sequence: evidence.turn_sequence,
+                    message: evidence.message,
                     authority,
                 };
                 Box::pin(self.validate_final_answer(&answer)).await?;
@@ -237,6 +134,102 @@ impl AgentReadService {
         }
     }
 
+    async fn legacy_final_answer(
+        &self,
+        agent: &Agent,
+        sequence: u64,
+    ) -> Result<AgentLogFinalAnswer, AgentReadError> {
+        let mut budget = LEGACY_ANSWER_BYTES;
+        let entry = self.answer_entry(agent, sequence, &mut budget).await?;
+        let AgentLogKind::AgentMessage { content } = entry.kind else {
+            return Err(AgentReadError::NotFound);
+        };
+        if content.trim().is_empty() {
+            return Err(AgentReadError::NotFound);
+        }
+        let (turn_sequence, end) = self
+            .legacy_answer_completion(agent, sequence, &mut budget)
+            .await?;
+        if turn_sequence == 0 || turn_sequence >= sequence {
+            return Err(AgentReadError::NotFound);
+        }
+        let span = end - turn_sequence;
+        if span > LEGACY_ANSWER_TURN_SPAN {
+            tracing::debug!(span, "legacy final answer exceeds the turn read bound");
+            return Err(AgentReadError::Unavailable(
+                "answer exceeds the turn read bound".into(),
+            ));
+        }
+        let start = self.answer_entry(agent, turn_sequence, &mut budget).await?;
+        if !matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence: declared, .. }
+            if declared == turn_sequence)
+        {
+            return Err(AgentReadError::NotFound);
+        }
+
+        // The answer and its suffix have already been verified. The prefix
+        // only needs consecutive rows and proof that no boundary split the turn.
+        let mut after = turn_sequence;
+        let through = sequence - 1;
+        while after < through {
+            let limit = (through - after).min(u64::from(MAX_PAGE_SIZE)) as u16;
+            let rows = self
+                .store
+                .agent_log_answer_range(agent, after, limit, budget)
+                .await
+                .map_err(log_store_error)?
+                .ok_or_else(answer_byte_bound)?;
+            if rows.len() != usize::from(limit) {
+                return Err(corrupt("answer log contains a gap"));
+            }
+            for row in rows {
+                after += 1;
+                validate_answer_entry(agent, after, &row, &mut budget)?;
+                if breaks_answer_turn(&row.kind) {
+                    return Err(AgentReadError::NotFound);
+                }
+            }
+        }
+        Ok(AgentLogFinalAnswer {
+            turn_sequence,
+            message: AgentTranscriptMessage {
+                sequence,
+                role: AgentTranscriptRole::Agent,
+                content,
+                appended_at: entry.appended_at,
+            },
+        })
+    }
+
+    async fn legacy_answer_completion(
+        &self,
+        agent: &Agent,
+        sequence: u64,
+        budget: &mut usize,
+    ) -> Result<(u64, u64), AgentReadError> {
+        let forward = sequence.saturating_add(LEGACY_ANSWER_FORWARD_ROWS);
+        let mut later_message = false;
+        for next in sequence.saturating_add(1)..=agent.conversation.last_seq.min(forward) {
+            let entry = self.answer_entry(agent, next, budget).await?;
+            match entry.kind {
+                AgentLogKind::TurnCompleted { turn_sequence } if !later_message => {
+                    return Ok((turn_sequence, next));
+                }
+                AgentLogKind::OwnerMessage { .. } | AgentLogKind::AgentMessage { .. } => {
+                    later_message = true;
+                }
+                kind if breaks_answer_turn(&kind) => return Err(AgentReadError::NotFound),
+                _ => {}
+            }
+        }
+        if agent.conversation.last_seq > forward {
+            return Err(AgentReadError::Unavailable(
+                "answer exceeds the forward read bound".into(),
+            ));
+        }
+        Err(AgentReadError::NotFound)
+    }
+
     async fn answer_entry(
         &self,
         agent: &Agent,
@@ -252,18 +245,44 @@ impl AgentReadService {
             .await
             .map_err(log_store_error)?
             .ok_or_else(|| corrupt("answer log contains a gap"))?;
-        if entry.seq != sequence
-            || entry.agent_id != agent.id
-            || crate::seconds_from_rfc3339(&entry.appended_at).is_none()
-        {
-            return Err(corrupt("answer log identity is invalid"));
-        }
-        let size = serde_json::to_vec(&entry)
-            .map_err(|_| corrupt("invalid answer log"))?
-            .len();
-        *budget = budget.checked_sub(size).ok_or_else(|| {
-            AgentReadError::Unavailable("answer exceeds the read byte bound".into())
-        })?;
+        validate_answer_entry(agent, sequence, &entry, budget)?;
         Ok(entry)
     }
+}
+
+fn validate_answer_entry(
+    agent: &Agent,
+    sequence: u64,
+    entry: &AgentLogEntry,
+    budget: &mut usize,
+) -> Result<(), AgentReadError> {
+    if entry.seq != sequence
+        || entry.agent_id != agent.id
+        || crate::seconds_from_rfc3339(&entry.appended_at).is_none()
+    {
+        return Err(corrupt("answer log identity is invalid"));
+    }
+    let size = serde_json::to_vec(entry)
+        .map_err(|_| corrupt("invalid answer log"))?
+        .len();
+    *budget = budget.checked_sub(size).ok_or_else(answer_byte_bound)?;
+    Ok(())
+}
+
+fn answer_byte_bound() -> AgentReadError {
+    AgentReadError::Unavailable("answer exceeds the read byte bound".into())
+}
+
+fn breaks_answer_turn(kind: &AgentLogKind) -> bool {
+    matches!(
+        kind,
+        AgentLogKind::TurnStarted { .. }
+            | AgentLogKind::ConversationGap { .. }
+            | AgentLogKind::TurnCompleted { .. }
+            | AgentLogKind::TurnFailed { .. }
+            | AgentLogKind::TurnInterrupted { .. }
+            | AgentLogKind::ConversationOpened { .. }
+            | AgentLogKind::RuntimeGenerationRetired { .. }
+            | AgentLogKind::Created { .. }
+    )
 }
