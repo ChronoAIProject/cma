@@ -58,7 +58,7 @@ fn source_config(request: &HomeSnapshotExportRequest) -> Result<RuntimeConfig> {
         home: PathBuf::from("/home/cma"),
         state_root: PathBuf::from("/var/lib/cma-runtime").join(sandbox_id),
         // Hosted persistent homes place TMPDIR on the same disk as home and
-        // runtime state. Installation and writer journals live beneath it;
+        // runtime state. Historical installation journals live beneath it;
         // the export output must never stand in for that captured authority.
         checkpoint_root: PathBuf::from("/var/lib/cma-transfer/cma-checkpoints"),
         install_env: BTreeMap::new(),
@@ -73,9 +73,6 @@ fn source_config(request: &HomeSnapshotExportRequest) -> Result<RuntimeConfig> {
         allow_local_git: false,
         machine_included: false,
         extended_desktop_startup: false,
-        capacity_recovery_enabled: false,
-        legacy_journal_recovery_enabled: false,
-        agent_process_restart_enabled: false,
         preserve_file_mode: false,
     })
 }
