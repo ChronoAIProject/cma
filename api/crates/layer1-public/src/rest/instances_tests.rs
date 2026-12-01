@@ -407,7 +407,12 @@ fn stored_worktree(parent: &Workspace, id: &str, agent_id: &str) -> Worktree {
     }
 }
 
-fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
+fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str, status: AgentStatus) -> Agent {
+    let step = if status == AgentStatus::Starting {
+        AgentWorkStep::OpenConversation
+    } else {
+        AgentWorkStep::None
+    };
     Agent {
         id: AgentId(id.into()),
         worktree_id: tree.id.clone(),
@@ -432,7 +437,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
         capabilities: layer2_core::RuntimeCapabilities::new([
             layer2_core::RuntimeCapability::Conversation,
         ]),
-        status: AgentStatus::Starting,
+        status,
         conversation: ConversationState {
             turn_timeout: None,
             preferences: Default::default(),
@@ -447,7 +452,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::OpenConversation, NOW.into()),
+        work: AgentWorkState::new(step, NOW.into()),
         failure: None,
         title: Some("Hierarchy route".into()),
         created_at: NOW.into(),
@@ -896,9 +901,7 @@ async fn task_navigation_workspace_list_reports_completion_without_reading_conve
     let sandbox = stored_sandbox("sbx_tasks", "owner", SandboxStatus::Active, 4);
     let workspace = stored_workspace(&sandbox, "wks_tasks");
     let tree = stored_worktree(&workspace, "wkt_tasks", "agt_tasks");
-    let mut agent = stored_agent(&workspace, &tree, "agt_tasks");
-    agent.status = AgentStatus::Ready;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    let mut agent = stored_agent(&workspace, &tree, "agt_tasks", AgentStatus::Ready);
     agent.conversation.conversation_id = Some("tasks-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 3;
@@ -946,9 +949,7 @@ async fn task_clock_uses_its_recorded_turn_start_instead_of_last_metadata_update
     let sandbox = stored_sandbox("sbx_clock", "owner", SandboxStatus::Active, 4);
     let workspace = stored_workspace(&sandbox, "wks_clock");
     let tree = stored_worktree(&workspace, "wkt_clock", "agt_clock");
-    let mut agent = stored_agent(&workspace, &tree, "agt_clock");
-    agent.status = AgentStatus::Working;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    let mut agent = stored_agent(&workspace, &tree, "agt_clock", AgentStatus::Working);
     agent.conversation.conversation_id = Some("clock-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
@@ -1009,7 +1010,7 @@ async fn hierarchy_reads_filter_page_count_and_replay_events() {
     }
     let workspace = stored_workspace(&last, "wks_3");
     let tree = stored_worktree(&workspace, "wkt_3", "agt_3");
-    let agent = stored_agent(&workspace, &tree, "agt_3");
+    let agent = stored_agent(&workspace, &tree, "agt_3", AgentStatus::Starting);
     fixture
         .store
         .create_workspace(workspace.clone())
@@ -1120,7 +1121,7 @@ async fn foreign_and_missing_hierarchy_responses_are_byte_identical() {
     let sandbox = stored_sandbox("sbx_foreign", "foreign", SandboxStatus::Active, 4);
     let workspace = stored_workspace(&sandbox, "wks_foreign");
     let tree = stored_worktree(&workspace, "wkt_foreign", "agt_foreign");
-    let agent = stored_agent(&workspace, &tree, "agt_foreign");
+    let agent = stored_agent(&workspace, &tree, "agt_foreign", AgentStatus::Starting);
     insert_hierarchy(
         &fixture.store,
         &sandbox,
@@ -1352,7 +1353,7 @@ async fn workspace_mutations_project_conflicts_and_admit_live_child_removal() {
     let live_parent = stored_sandbox("sbx_live", "owner", SandboxStatus::Active, 2);
     let live_workspace = stored_workspace(&live_parent, "wks_live");
     let tree = stored_worktree(&live_workspace, "wkt_live", "agt_live");
-    let agent = stored_agent(&live_workspace, &tree, "agt_live");
+    let agent = stored_agent(&live_workspace, &tree, "agt_live", AgentStatus::Starting);
     insert_hierarchy(
         &fixture.store,
         &live_parent,
