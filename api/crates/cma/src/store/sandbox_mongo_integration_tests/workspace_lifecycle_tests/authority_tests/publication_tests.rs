@@ -1,14 +1,17 @@
 use super::*;
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority, WorkLeaseGrant};
 
+mod numbered;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn malformed_claim_identity_cannot_authorize_renewal_or_publication() {
+    numbered::malformed_claim().await;
     let (client, name) = database("work_scalar_identity").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
     seed(&store).await;
-    for kind in [Kind::Sandbox, Kind::Workspace] {
+    for kind in [Kind::Workspace] {
         kind.claim(&store, "original", at(0), at(15))
             .await
             .unwrap()
@@ -57,9 +60,17 @@ async fn malformed_claim_identity_cannot_authorize_renewal_or_publication() {
 async fn restore_cleanup_accepts_renewed_snapshot_but_refuses_expired_claim() {
     use layer2_core::sandbox::store::SandboxLifecycleExecutionStore;
     let (client, name) = database("work_cleanup_snapshot").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = MongoSandboxStore::open(&client, &name)
+        .await
+        .unwrap()
+        .with_renewable_work(true);
     let independent = peer(&name).await;
-    seed(&store).await;
+    // The retained cleanup planner still consumes ordinary work authority.
+    // Give it an ordinary retained parent without an overlapping numbered claim.
+    let mut retained = provisioning_sandbox(Kind::Sandbox.id());
+    retained.hydrate_operation_lease(None);
+    retained.work = SandboxWorkState::settled(at(-1));
+    store.create_sandbox(retained).await.unwrap();
     let claimed = store
         .claim_sandbox_work(
             &SandboxId(Kind::Sandbox.id().into()),
@@ -160,11 +171,12 @@ async fn save(store: &MongoSandboxStore, claim: &ClaimedWork) -> Result<(), Sand
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn worker_publication_preserves_current_renewal_and_rejects_server_expiry() {
+    numbered::publication_expiry().await;
     let (client, name) = database("work_publication_expiry").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
     seed(&first).await;
-    for kind in [Kind::Sandbox, Kind::Workspace] {
+    for kind in [Kind::Workspace] {
         kind.claim(&first, "original", at(0), at(5))
             .await
             .unwrap()
@@ -191,11 +203,12 @@ async fn worker_publication_preserves_current_renewal_and_rejects_server_expiry(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
+    numbered::takeover().await;
     let (client, name) = database("work_publication_takeover").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let successor = peer(&name).await;
     seed(&first).await;
-    for kind in [Kind::Sandbox, Kind::Workspace] {
+    for kind in [Kind::Workspace] {
         kind.claim(&first, "original", at(0), at(5))
             .await
             .unwrap()
