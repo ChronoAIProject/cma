@@ -321,3 +321,79 @@ async fn purge_transaction_removes_the_aggregate_hierarchy_events_and_checkpoint
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn orphan_workspace_recheck_uses_mongo_clock_when_manager_is_behind() {
+    use self::orphan_sweep_tests::{assert_deferred, insert, mongo_time};
+    use layer2_core::rfc3339_at;
+    use std::time::Duration;
+
+    let (admin, name) = database("orphan_clock_skew").await;
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let observed = writes.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_str("update").ok() == Some(WORKSPACES) {
+                observed.lock().unwrap().push(event.command);
+            }
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let missing = sandbox("sbx_orphan_clock_skew");
+    let child = workspace(&missing, "wks_orphan_clock_skew", "orphan-skew");
+    insert(&store, &child).await;
+    let before = mongo_time(&store).await;
+    let skewed_now = rfc3339_at(before - Duration::from_secs(45));
+    assert_eq!(
+        store
+            .claim_workspace_work(&child.id, "slow-manager", skewed_now, work_lease_deadline())
+            .await
+            .unwrap(),
+        None
+    );
+    let deferred = assert_deferred(&store, &child, before).await;
+    assert!(!store
+        .due_workspace_work(&rfc3339_at(mongo_time(&store).await), 50)
+        .await
+        .unwrap()
+        .contains(&child.id));
+    assert!(store
+        .due_workspace_work(&deferred.work.ready_at, 50)
+        .await
+        .unwrap()
+        .contains(&child.id));
+
+    // Wire proof covers local wall-clock skew as well as the skewed sweep timestamp.
+    {
+        let writes = writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        let update = writes[0].get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap();
+        let fields = update.get_array("u").unwrap()[0]
+            .as_document()
+            .unwrap()
+            .get_document("$set")
+            .unwrap();
+        let indexed_due = fields.get_document("work_ready_at").unwrap();
+        assert_eq!(
+            fields.get_document("record.work.ready_at").unwrap(),
+            indexed_due
+        );
+        let expression = indexed_due
+            .get_document("$dateToString")
+            .unwrap()
+            .get_document("date")
+            .unwrap()
+            .get_document("$dateAdd")
+            .unwrap();
+        assert_eq!(expression.get_str("startDate").unwrap(), "$$NOW");
+        assert_eq!(expression.get_i64("amount").unwrap(), 30);
+    }
+    admin.database(&name).drop().await.unwrap();
+}

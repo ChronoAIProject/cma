@@ -1,12 +1,14 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::SandboxAdapter;
 
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::binding_lifecycle_test_support::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
@@ -26,7 +28,7 @@ fn worker(
     )
 }
 
-async fn insert(store: &MongoSandboxStore, child: &Workspace) {
+pub(super) async fn insert(store: &MongoSandboxStore, child: &Workspace) {
     // Seed retained rows a normal parent-guarded insertion would refuse.
     store
         .workspaces
@@ -42,7 +44,30 @@ fn removing(parent: &Sandbox, id: &str) -> Workspace {
     child
 }
 
-async fn mongo_time(store: &MongoSandboxStore) -> SystemTime {
+async fn insert_admitted_removal(store: &MongoSandboxStore, child: &Workspace, admitted_at: i64) {
+    // Recreate the rows left when a parent disappears after removal admission.
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("workspace:{}:remove:{}", child.id, child.revision),
+        MajorOpKind::RemoveWorkspace,
+        "workspace-admission".into(),
+        admitted_at,
+    )
+    .unwrap();
+    lease.lease_until_ms = admitted_at;
+    let mut row = workspace_document(child).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&lease).unwrap(),
+    );
+    row.insert(
+        "workspace_removal_victims",
+        doc! {"agents": [], "worktrees": []},
+    );
+    store.workspaces.insert_one(row).await.unwrap();
+}
+
+pub(super) async fn mongo_time(store: &MongoSandboxStore) -> SystemTime {
     store
         .client
         .database("admin")
@@ -54,7 +79,7 @@ async fn mongo_time(store: &MongoSandboxStore) -> SystemTime {
         .to_system_time()
 }
 
-async fn assert_deferred(
+pub(super) async fn assert_deferred(
     store: &MongoSandboxStore,
     original: &Workspace,
     start: SystemTime,
@@ -83,6 +108,11 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
     let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
     let first = worker(first_store.clone(), adapter.clone(), "first");
     let peer = worker(peer_store.clone(), adapter.clone(), "peer");
+    let routing = DispatchRouting::fixture();
+    let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let admitted_at =
+        mongodb::bson::DateTime::from_system_time(mongo_time(&peer_store).await).timestamp_millis();
 
     let missing = retired_sandbox("sbx_orphan_missing");
     let wrong_owner = retired_sandbox("sbx_orphan_wrong_owner");
@@ -96,27 +126,37 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
         .unwrap();
     let mut healthy = removing(&healthy_parent, "wks_healthy");
     healthy.work.ready_at = MINUTE.into();
-    insert(&peer_store, &healthy).await;
+    insert_admitted_removal(&peer_store, &healthy, admitted_at).await;
     let mut orphans = Vec::new();
     for index in 0..DISCOVERY_PAGE {
         let parent = if index == 0 { &missing } else { &wrong_owner };
         let child = removing(parent, &format!("wks_orphan_{index:02}"));
-        insert(&peer_store, &child).await;
+        insert_admitted_removal(&peer_store, &child, admitted_at).await;
         orphans.push(child);
     }
     let now = SystemTime::now();
+    let page = first_store
+        .due_workspace_work_in(&scope, &rfc3339_at(now), None, DISCOVERY_PAGE)
+        .await
+        .unwrap();
     assert_eq!(
-        first_store
-            .due_workspace_work(&rfc3339_at(now), DISCOVERY_PAGE)
-            .await
-            .unwrap(),
-        orphans
+        page.candidates
             .iter()
-            .map(|child| child.id.clone())
-            .collect::<Vec<_>>()
+            .map(|item| &item.id)
+            .collect::<Vec<_>>(),
+        orphans.iter().collect::<Vec<_>>()
     );
+    let next = page.next.unwrap();
+    assert_eq!(next.placement_revision, scope.placement_revision);
+    let healthy_page = first_store
+        .due_workspace_work_in(&scope, &rfc3339_at(now), Some(&next), DISCOVERY_PAGE)
+        .await
+        .unwrap();
+    assert_eq!(healthy_page.candidates.len(), 1);
+    assert_eq!(healthy_page.candidates[0].id, healthy);
+    assert!(healthy_page.next.is_none());
     let before = mongo_time(&peer_store).await;
-    assert_eq!(first.run_due(now).await.unwrap(), 0);
+    assert_eq!(first.run_due_in(now, &routing).await.unwrap(), 0);
     assert!(backend.requests().await.is_empty());
     assert_eq!(
         peer_store.get_sandbox(&wrong_owner.id).await.unwrap(),
@@ -133,7 +173,7 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
         assert_deferred(&peer_store, orphan, before).await;
     }
 
-    assert_eq!(peer.run_due(now).await.unwrap(), 1);
+    assert_eq!(peer.run_due_in(now, &routing).await.unwrap(), 1);
     assert_eq!(
         peer_store
             .get_workspace(&healthy.id)
@@ -147,15 +187,16 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
     drop(first_store);
     let restarted_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let restarted = worker(restarted_store.clone(), adapter, "restarted");
-    assert_eq!(restarted.run_due(now).await.unwrap(), 0);
+    assert_eq!(restarted.run_due_in(now, &routing).await.unwrap(), 0);
     assert!(backend.requests().await.is_empty());
 
     peer_store.create_sandbox(missing.clone()).await.unwrap();
-    assert!(!restarted.run_one(&repaired.id, now).await.unwrap());
+    assert_eq!(restarted.run_due_in(now, &routing).await.unwrap(), 0);
     assert!(restarted_store
-        .due_workspace_work(&rfc3339_at(now), DISCOVERY_PAGE)
+        .due_workspace_work_in(&scope, &rfc3339_at(now), None, DISCOVERY_PAGE)
         .await
         .unwrap()
+        .candidates
         .is_empty());
     let retry =
         UNIX_EPOCH + Duration::from_secs(seconds_from_rfc3339(&deferred.work.ready_at).unwrap());
@@ -167,15 +208,17 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
     .await;
     let now = mongo_time(&restarted_store).await;
     assert!(restarted_store
-        .due_workspace_work(&rfc3339_at(now), DISCOVERY_PAGE)
+        .due_workspace_work_in(&scope, &rfc3339_at(now), None, DISCOVERY_PAGE)
         .await
         .unwrap()
-        .contains(&repaired.id));
+        .candidates
+        .iter()
+        .any(|candidate| candidate.id.id == repaired.id));
     let (first_result, peer_result) = tokio::join!(
-        restarted.run_one(&repaired.id, now),
-        peer.run_one(&repaired.id, now),
+        restarted.run_due_in(now, &routing),
+        peer.run_due_in(now, &routing),
     );
-    assert_ne!(first_result.unwrap(), peer_result.unwrap());
+    assert_eq!(first_result.unwrap() + peer_result.unwrap(), 1);
     let completed = restarted_store
         .get_workspace(&repaired.id)
         .await
@@ -422,77 +465,5 @@ async fn orphan_workspace_deferral_does_not_repeat_after_uncertain_acknowledgeme
         None
     );
     assert_eq!(peer.get_workspace(&child.id).await.unwrap(), Some(deferred));
-    admin.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn orphan_workspace_recheck_uses_mongo_clock_when_manager_is_behind() {
-    let (admin, name) = database("orphan_clock_skew").await;
-    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-        .await
-        .unwrap();
-    let writes = Arc::new(Mutex::new(Vec::new()));
-    let observed = writes.clone();
-    options.command_event_handler = Some(EventHandler::callback(move |event| {
-        if let CommandEvent::Started(event) = event {
-            if event.command.get_str("update").ok() == Some(WORKSPACES) {
-                observed.lock().unwrap().push(event.command);
-            }
-        }
-    }));
-    let client = Client::with_options(options).unwrap();
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let missing = sandbox("sbx_orphan_clock_skew");
-    let child = workspace(&missing, "wks_orphan_clock_skew", "orphan-skew");
-    insert(&store, &child).await;
-    let before = mongo_time(&store).await;
-    let skewed_now = rfc3339_at(before - Duration::from_secs(45));
-    assert_eq!(
-        store
-            .claim_workspace_work(&child.id, "slow-manager", skewed_now, work_lease_deadline())
-            .await
-            .unwrap(),
-        None
-    );
-    let deferred = assert_deferred(&store, &child, before).await;
-    assert!(!store
-        .due_workspace_work(&rfc3339_at(mongo_time(&store).await), 50)
-        .await
-        .unwrap()
-        .contains(&child.id));
-    assert!(store
-        .due_workspace_work(&deferred.work.ready_at, 50)
-        .await
-        .unwrap()
-        .contains(&child.id));
-
-    // Wire proof covers local wall-clock skew as well as the skewed sweep timestamp.
-    {
-        let writes = writes.lock().unwrap();
-        assert_eq!(writes.len(), 1);
-        let update = writes[0].get_array("updates").unwrap()[0]
-            .as_document()
-            .unwrap();
-        let fields = update.get_array("u").unwrap()[0]
-            .as_document()
-            .unwrap()
-            .get_document("$set")
-            .unwrap();
-        let indexed_due = fields.get_document("work_ready_at").unwrap();
-        assert_eq!(
-            fields.get_document("record.work.ready_at").unwrap(),
-            indexed_due
-        );
-        let expression = indexed_due
-            .get_document("$dateToString")
-            .unwrap()
-            .get_document("date")
-            .unwrap()
-            .get_document("$dateAdd")
-            .unwrap();
-        assert_eq!(expression.get_str("startDate").unwrap(), "$$NOW");
-        assert_eq!(expression.get_i64("amount").unwrap(), 30);
-    }
     admin.database(&name).drop().await.unwrap();
 }
