@@ -3,7 +3,7 @@ use crate::trigger::{
     LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError, LaunchWorker,
     LaunchWorkerConfig,
 };
-use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
+use layer2_core::sandbox::store::SandboxStore;
 
 struct Driver(Arc<Fixture>);
 #[async_trait::async_trait]
@@ -171,7 +171,7 @@ async fn run_launch_scenario(stopped: bool) {
     assert!(durable.work.effect.is_none());
     assert!(durable.input_binding_sha256.is_some());
     assert_eq!(durable.initiation, launch.initiation);
-    let mut agent = f
+    let agent = f
         .resources
         .get_agent(durable.resolution.agent.id().unwrap())
         .await
@@ -190,36 +190,9 @@ async fn run_launch_scenario(stopped: bool) {
         .unwrap()
         .receipt()
         .clone();
-    agent.status = AgentStatus::Ready;
-    agent.ready_at = Some(layer2_core::now_rfc3339());
-    agent.conversation.conversation_id = Some("worker-common-input".into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
-    agent.revision += 1;
-    let mut tree = f
-        .resources
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    tree.status = WorktreeStatus::Ready;
-    tree.revision += 1;
-    f.resources
-        .worktrees
-        .replace_one(
-            doc! {"_id":tree.id.as_str()},
-            crate::store::worktrees::worktree_document(&tree).unwrap(),
-        )
-        .await
-        .unwrap();
-    f.resources
-        .agents
-        .replace_one(
-            doc! {"_id":agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
-        )
-        .await
-        .unwrap();
+    let agent = f
+        .publish_trigger_startup(&agent, "worker-common-input", Some(&receipt))
+        .await;
     let runtime = Runtime::new(false, false);
     let operations = AgentOperationService::new(f.resources.clone(), runtime.clone());
     let claim = f

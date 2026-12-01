@@ -19,7 +19,7 @@ impl Accepted {
             )
             .await
             .unwrap();
-        let mut agent = created.creation().agent.clone();
+        let agent = created.creation().agent.clone();
         let binding = agent
             .conversation
             .first_message
@@ -42,41 +42,13 @@ impl Accepted {
             .unwrap()
             .unwrap();
         binding.require_launch(&launch).unwrap();
-        let now = layer2_core::now_rfc3339();
-        agent.status = AgentStatus::Ready;
-        agent.ready_at = Some(now.clone());
-        agent.conversation.conversation_id = Some("common-trigger-conversation".into());
-        agent.conversation.runtime_generation = Some(1);
-        agent.work = AgentWorkState::new(AgentWorkStep::DispatchFirstMessage, now.clone());
-        agent.work.claim("startup".into(), &now, expiry()).unwrap();
-        agent.revision += 1;
-        agent.updated_at = now;
-        let tree_row = f
-            .resources
-            .worktrees
-            .find_one(doc! {"_id":agent.worktree_id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        let mut tree = crate::store::worktrees::read_worktree(&tree_row).unwrap();
-        tree.status = WorktreeStatus::Ready;
-        tree.revision += 1;
-        f.resources
-            .worktrees
-            .replace_one(
-                doc! {"_id":tree.id.as_str()},
-                crate::store::worktrees::worktree_document(&tree).unwrap(),
+        let agent = f
+            .publish_trigger_startup(
+                &agent,
+                "common-trigger-conversation",
+                Some(&command.receipt),
             )
-            .await
-            .unwrap();
-        f.resources
-            .agents
-            .replace_one(
-                doc! {"_id":agent.id.as_str()},
-                crate::store::agents::agent_document(&agent).unwrap(),
-            )
-            .await
-            .unwrap();
+            .await;
         Self {
             f,
             launch,
@@ -114,6 +86,136 @@ impl Accepted {
             .unwrap()
     }
 }
+
+impl Fixture {
+    pub(in crate::store) async fn publish_trigger_startup(
+        &self,
+        agent: &Agent,
+        conversation_id: &str,
+        expected_command: Option<&AdmissionReceipt>,
+    ) -> Agent {
+        use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+        use layer2_core::sandbox::store::{
+            AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkerStore,
+            SandboxStore, StartupWorkFilter,
+        };
+        let mut sandbox = self
+            .resources
+            .get_sandbox(&agent.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let now = std::time::SystemTime::now();
+        let at = layer2_core::rfc3339_at(now);
+        if sandbox.runtime.is_none() {
+            let revision = sandbox.revision;
+            sandbox.runtime = Some(RuntimeBinding {
+                boot_id: None,
+                runtime_id: "trigger-fixture-runtime".into(),
+                runtime_version: "fixture".into(),
+                provision_generation: None,
+                bound_at: at.clone(),
+            });
+            sandbox.revision += 1;
+            self.resources
+                .save_sandbox(revision, sandbox)
+                .await
+                .unwrap();
+        }
+        let bucket = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: "trigger-startup-fixture",
+            protocol: PROTOCOL_VERSION,
+            buckets: &bucket,
+            placement_revision: 1,
+        };
+        let holds = Default::default();
+        let page = self
+            .resources
+            .due_in(
+                &scope,
+                now,
+                None,
+                16,
+                AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
+            )
+            .await
+            .unwrap();
+        let candidate = page
+            .candidates
+            .iter()
+            .find(|candidate| candidate.id == agent.id)
+            .unwrap();
+        let claim = self
+            .resources
+            .claim_in(&scope, candidate, now, None)
+            .await
+            .map_err(|error| error.store_error)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.first_command.as_ref(), expected_command);
+        if let Some(receipt) = expected_command {
+            let row = self
+                .resources
+                .agent_commands
+                .find_one(doc! {"_id": receipt.envelope.command_id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.get_str("status").unwrap(), "pending_startup");
+            assert!(self
+                .resources
+                .claim_next_command(CommandClaimRequest {
+                    agent_id: agent.id.clone(),
+                    holder: "before-trigger-ready".into(),
+                    now: at.clone(),
+                    expires_at: expiry(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+        }
+        let effect_key = claim
+            .lease
+            .effect_keys(claim.agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let proof = AgentStartupReady {
+            agent_id: claim.agent.id.clone(),
+            effect_key: effect_key.to_string(),
+            authority_fence: claim.lease.op_fence,
+            runtime_generation: 1,
+            conversation_id: conversation_id.into(),
+            worktree_path: claim.worktree.path.clone(),
+            worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+            worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+        };
+        assert_eq!(
+            self.resources
+                .publish_startup_ready(&claim, &proof, &at)
+                .await
+                .unwrap(),
+            AgentStartupPublication::Committed,
+        );
+        let published = self.resources.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(published.status, AgentStatus::Ready);
+        assert_eq!(
+            published.conversation.conversation_id.as_deref(),
+            Some(conversation_id)
+        );
+        if let Some(receipt) = expected_command {
+            let queued = self
+                .resources
+                .get_command(&receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(queued.status, AgentResponseStatus::Queued);
+            assert_eq!(&queued.receipt, receipt);
+        }
+        published
+    }
+}
+
 pub(super) async fn pending() -> (Fixture, Launch, AgentAdmission) {
     let mut f = Fixture::new(false).await;
     f.service = f.service.with_common_first_messages(true);
