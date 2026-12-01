@@ -288,6 +288,7 @@ pub(crate) struct AgentWorker {
 struct RegisteredAgentOperations {
     effects: Arc<dyn ScopedAgentOperations>,
     startup_writes: AgentStartupWrites,
+    codex_config: layer3_adapter::codex::CodexConfig,
 }
 
 impl AgentWorker {
@@ -330,6 +331,7 @@ impl AgentWorker {
         startup_custody: Arc<dyn AgentStartupWriteCustody>,
         ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
         commands: Arc<crate::store::MongoSandboxStore>,
+        codex_config: layer3_adapter::codex::CodexConfig,
     ) -> Result<(), SandboxStoreError> {
         self.scoped_operations
             .set(RegisteredAgentOperations {
@@ -341,6 +343,7 @@ impl AgentWorker {
                     ownership,
                     commands,
                 ),
+                codex_config,
             })
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")

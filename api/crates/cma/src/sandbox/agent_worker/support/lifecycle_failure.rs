@@ -19,7 +19,7 @@ use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
-    PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
+    OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
 };
 use mongodb::bson::{doc, serialize_to_bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
@@ -193,6 +193,11 @@ pub(super) struct ScopedTimeout<'a> {
     pub(super) scope_is_current: &'a (dyn Fn() -> bool + Sync),
 }
 
+pub(super) struct StartupOpenMaterial {
+    pub(super) originating_fence: u64,
+    pub(super) payload: Option<OpenAgentCompletePayload>,
+}
+
 impl ScopedTimeout<'_> {
     fn filter(&self, phase: OpExecPhase) -> Result<Document, SandboxStoreError> {
         let claim = self.claim;
@@ -211,6 +216,8 @@ impl ScopedTimeout<'_> {
             "worktree_id": claim.worktree.id.as_str(),
             "revision": revision,
             "op_lease.op_id": &claim.lease.op_id,
+            "op_lease.op_fence": i64::try_from(claim.lease.op_fence)
+                .map_err(|_| SandboxStoreError::Corrupt("Invalid startup fence".into()))?,
             "op_lease.owner_member": &claim.lease.owner_member,
             "op_lease.phase": phase,
             "op_lease.deadline_at_ms": claim.lease.deadline_at_ms,
@@ -312,6 +319,81 @@ impl ScopedTimeout<'_> {
             | CommitResolution::Retry(error)
             | CommitResolution::Failed(error) => Err(write_unavailable(error)),
         }
+    }
+
+    pub(super) async fn open_material(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
+        let row = self
+            .writes
+            .agents
+            .find_one(self.filter(OpExecPhase::Executing)?)
+            .projection(doc! {"op_lease": 1, "startup_open_payload": 1})
+            .await
+            .map_err(write_unavailable)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let lease = row
+            .get_document("op_lease")
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let originating_fence = match lease.get("admitted_fence") {
+            Some(mongodb::bson::Bson::Int64(value)) => u64::try_from(*value).ok(),
+            Some(mongodb::bson::Bson::Int32(value)) => u64::try_from(*value).ok(),
+            None => Some(context.lease.op_fence),
+            Some(_) => None,
+        }
+        .filter(|fence| *fence > 0 && *fence <= context.lease.op_fence)
+        .ok_or_else(|| SandboxStoreError::Corrupt("Invalid originating Agent fence".into()))?;
+        let payload = row
+            .get("startup_open_payload")
+            .cloned()
+            .map(mongodb::bson::deserialize_from_bson)
+            .transpose()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(Some(StartupOpenMaterial {
+            originating_fence,
+            payload,
+        }))
+    }
+
+    pub(super) async fn pin_open_payload(
+        &self,
+        context: &OperationContext,
+        payload: &OpenAgentCompletePayload,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let mut session = self.writes.begin().await?;
+        let checked = self.check(context, &mut session).await?;
+        if checked != Confirmed::Applied(()) {
+            return Ok(checked);
+        }
+        let encoded = serialize_to_bson(payload)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let Some(row) = self
+            .writes
+            .agents
+            .find_one(self.filter(OpExecPhase::Executing)?)
+            .projection(doc! {"startup_open_payload": 1})
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+        else {
+            return Ok(Confirmed::Superseded);
+        };
+        if let Some(existing) = row.get("startup_open_payload") {
+            return if existing == &encoded {
+                Ok(Confirmed::Replayed(()))
+            } else {
+                Err(SandboxStoreError::Conflict)
+            };
+        }
+        self.update(
+            context,
+            &mut session,
+            doc! {"$set": {"startup_open_payload": encoded}},
+        )
+        .await
     }
 
     pub(super) async fn publish_failed(

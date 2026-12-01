@@ -23,9 +23,9 @@ use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
-    PreparedAgentResources, WorktreeTarget,
+    PreparedAgentResources, RuntimeIdentity, WorktreeTarget,
 };
-use layer3_adapter::{AdapterError, AgentHomeRequest, AgentSkill, RuntimeHandle};
+use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 #[cfg(test)]
 use super::claimed_fence;
@@ -47,12 +47,6 @@ pub(crate) struct AgentOperationClaim {
     pub(crate) home_identity: String,
 }
 
-pub(crate) struct AgentOpenPlan {
-    pub(crate) provenance: MutationProvenance,
-    pub(crate) config: CodexConfig,
-    pub(crate) skills: Vec<AgentSkill>,
-}
-
 pub(crate) struct AgentPurgePlan {
     pub(crate) authority_fence: u64,
     pub(crate) provenance: MutationProvenance,
@@ -68,6 +62,17 @@ pub(crate) enum AgentOpenError {
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
         Self::Effect(error)
+    }
+}
+
+impl From<SandboxStoreError> for AgentOpenError {
+    fn from(error: SandboxStoreError) -> Self {
+        match error {
+            SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            _ => PhaseBError::Fatal.into(),
+        }
     }
 }
 
@@ -135,10 +140,6 @@ pub(crate) trait ScopedAgentOperations: Send + Sync {
         &self,
         claim: &AgentOperationClaim,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
-
-    /// Resolve the immutable request under the current startup fence.
-    async fn open_plan(&self, claim: &AgentOperationClaim)
-        -> Result<AgentOpenPlan, AgentOpenError>;
 
     /// After R1, confirm current custody and reserve newer receiver authority.
     async fn purge_plan(
@@ -295,7 +296,10 @@ impl AgentOperationClaim {
         let run = timeout.run(
             context,
             async {
-                match self.open(worker, operations, &may_act).await {
+                match self
+                    .open(worker, &registered.codex_config, &persistence, &may_act)
+                    .await
+                {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
                     Err(error) => {
@@ -410,23 +414,37 @@ impl AgentOperationClaim {
     async fn open(
         &self,
         worker: &AgentWorker,
-        operations: &dyn ScopedAgentOperations,
+        config: &CodexConfig,
+        persistence: &ScopedTimeout<'_>,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<VerifiedAgentOpen, AgentOpenError> {
         let QuiescenceTarget::AgentSlot {
             slot,
             authority_fence,
+            boot_id,
             ..
         } = &self.context.quiescence_target
         else {
             return Err(PhaseBError::Fatal.into());
         };
-        let plan = operations.open_plan(self).await?;
+        let Some(material) = persistence.open_material(&self.context).await? else {
+            return Err(AgentOpenError::StaleFence);
+        };
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
         let expected = self.expected_open_resources().ok_or(PhaseBError::Fatal)?;
-        if !self.matches_provenance(&plan.provenance, *authority_fence) {
+        let provenance = MutationProvenance {
+            originating_fence: material.originating_fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: self.context.sandbox_id.to_string(),
+                generation: self.context.runtime_generation,
+                home_identity: self.home_identity.clone(),
+                boot_id: boot_id.clone(),
+            },
+            workspace_id: Some(self.workspace_id.to_string()),
+        };
+        if !self.matches_provenance(&provenance, *authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
         let key = self
@@ -434,27 +452,65 @@ impl AgentOperationClaim {
             .keys()
             .supervisor_operation_key("open_agent_complete");
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
-        let options = crate::sandbox::runtime_mapping::runtime_options(
-            &startup.agent,
-            &startup.sandbox,
-            &startup.worktree,
-        );
-        let home = AgentHomeRequest::new(
-            key.as_str(),
-            options,
-            &startup.agent.profile.content.system_prompt,
-            plan.skills,
-        );
-        let payload = render_open_agent_plan(
-            &home,
-            self.worktree.clone(),
-            expected.base_commit.clone(),
-            &plan.config,
-        )?;
-        if payload.resources.agent_id.as_str() != slot {
+        let payload = match material.payload {
+            Some(payload) => payload,
+            None => {
+                use crate::sandbox::agent_skills::AgentSkillResolutionError;
+                let resolver = &worker.dependencies.skills;
+                let resolve_error = |error| match error {
+                    AgentSkillResolutionError::Unavailable(_) => {
+                        PhaseBError::RetryAfter(Duration::from_millis(250))
+                    }
+                    AgentSkillResolutionError::NotFound(_)
+                    | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
+                };
+                let resolved;
+                let material = match startup.agent.work.resolved_skills.as_deref() {
+                    Some(material) => material,
+                    None => {
+                        resolved = resolver
+                            .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
+                            .await
+                            .map_err(resolve_error)?;
+                        &resolved
+                    }
+                };
+                let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
+                let options = crate::sandbox::runtime_mapping::runtime_options(
+                    &startup.agent,
+                    &startup.sandbox,
+                    &startup.worktree,
+                );
+                let home = AgentHomeRequest::new(
+                    key.as_str(),
+                    options,
+                    &startup.agent.profile.content.system_prompt,
+                    skills,
+                );
+                let payload = render_open_agent_plan(
+                    &home,
+                    self.worktree.clone(),
+                    expected.base_commit.clone(),
+                    config,
+                )?;
+                match persistence
+                    .pin_open_payload(&self.context, &payload)
+                    .await?
+                {
+                    Confirmed::Applied(()) | Confirmed::Replayed(()) => payload,
+                    Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
+                    Confirmed::Superseded => return Err(AgentOpenError::Superseded),
+                }
+            }
+        };
+        if payload.rt_op_id != key.as_str()
+            || payload.resources.agent_id.as_str() != slot
+            || payload.resources.worktree != self.worktree
+            || payload.resources.base != expected.base_commit
+        {
             return Err(PhaseBError::Fatal.into());
         }
-        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, plan.provenance);
+        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let runtime = self.inspect_claimed_runtime(worker).await?;
         let custody = worker
             .dependencies
