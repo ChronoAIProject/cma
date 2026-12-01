@@ -206,13 +206,15 @@ pub(in crate::store) async fn admit_suspended(
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     request.proof.validate(&request.snapshot)?;
     for _ in 0..TRANSACTION_ATTEMPTS {
+        // A replay can use its committed receipt even if the admission clock is unavailable.
+        let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
         let mut session = store.client.start_session().await.map_err(unavailable)?;
         let scope = match TransactionScope::start(&mut session).await {
             Ok(scope) => scope,
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (receipt, event, repeat) = match apply(store, &request, scope).await {
+        let (receipt, event, repeat) = match apply(store, &request, admitted_at, scope).await {
             Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
             Ok(Applied::Replay(accepted)) => {
                 let _ = session.abort_guarded().await;
@@ -254,6 +256,7 @@ pub(in crate::store) async fn admit_suspended(
 async fn apply(
     store: &MongoSandboxStore,
     request: &RetainedSuspendedReopenRequest,
+    admitted_at: Result<i64, SandboxStoreError>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Applied, ApplyError> {
     let parent = &request.snapshot.retained.sandbox;
@@ -293,7 +296,12 @@ async fn apply(
             IntegrityFailurePolicy::Quarantine,
         )
         .await?;
-    let lease = propose_lease(store, &durable, &request.key_sha256).await?;
+    let lease = propose_lease(
+        store,
+        &durable,
+        &request.key_sha256,
+        admitted_at.map_err(ApplyError::Domain)?,
+    )?;
     let (settlement, receipt) =
         apply_suspended_reopen(&current, request, lease.clone()).map_err(ApplyError::Domain)?;
     let loss = SandboxRuntimeLossRequest {
@@ -399,10 +407,11 @@ async fn apply(
     Ok(Applied::Commit(Box::new(receipt), event, repeat))
 }
 
-async fn propose_lease(
+fn propose_lease(
     store: &MongoSandboxStore,
     parent: &Sandbox,
     key_sha256: &str,
+    now: i64,
 ) -> Result<ActiveOpLease, ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let shard = sandbox_shard_id(parent.id.as_str());
@@ -421,11 +430,6 @@ async fn propose_lease(
         .map_or(0, |lease| lease.op_fence)
         .checked_add(1)
         .ok_or_else(conflict)?;
-    let now = store
-        .sandbox_phases("failed")
-        .server_time_ms()
-        .await
-        .map_err(ApplyError::Domain)?;
     ActiveOpLease::successor(
         predecessor,
         operation_id(parent, parent.revision, key_sha256, fence),

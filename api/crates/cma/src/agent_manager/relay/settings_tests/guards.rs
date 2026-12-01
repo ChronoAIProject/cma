@@ -2,22 +2,11 @@ use super::*;
 use layer2_core::sandbox::*;
 use std::sync::atomic::Ordering;
 
-fn pause(parent: &mut Sandbox) {
-    parent.status = SandboxStatus::Paused;
-    parent.runtime = None;
-    assert!(parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .is_some());
-}
-
 async fn queue_message(store: &MongoSandboxStore, agent: &Agent) {
     let original = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut paused = original.clone();
     paused.revision += 1;
-    pause(&mut paused);
+    pause_with_retained_home(&mut paused);
     store
         .save_sandbox(original.revision, paused.clone())
         .await
@@ -89,7 +78,7 @@ async fn routed_settings_keep_busy_parent_and_generation_refusals() {
                     SandboxStatus::Retiring
                 };
                 if condition == "paused" {
-                    pause(&mut parent);
+                    pause_with_retained_home(&mut parent);
                 }
                 durable.save_sandbox(revision, parent).await.unwrap();
             }

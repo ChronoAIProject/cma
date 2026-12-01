@@ -471,3 +471,10 @@ async fn bootstrap_parent_failure_terminalizes_queued_v2_without_runtime_effects
     assert!(probe.inputs().is_empty());
     assert_eq!(h.backend.requests().await.len(), before);
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn setup_output_conflict_releases_original_queued_append() {
+    super::setup_output_recovery_tests::setup_output_conflict_releases_original_queued_append()
+        .await;
+}
