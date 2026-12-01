@@ -16,11 +16,11 @@ use layer3_adapter::{
     PromptResponse, TurnStopReason, WriterState,
 };
 
-mod b3_mongo_contracts {
+pub(super) mod b3_mongo_contracts {
     use super::*;
     use crate::store::MongoSandboxStore;
 
-    async fn retained_worker(
+    pub(in crate::sandbox::worker_tests) async fn retained_worker(
         store: Arc<MongoSandboxStore>,
         adapter: Arc<dyn SandboxAdapter>,
     ) -> Arc<SandboxWorker> {
@@ -703,7 +703,7 @@ mod b3_mongo_contracts {
             AgentCommandStore, AgentResponseStatus, CommandFailureCode,
         };
         use layer2_core::sandbox::lifecycle::OpExecPhase;
-        use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
+        use layer3_adapter::wire::v4::RuntimeIdentity;
         use mongodb::bson::{doc, Bson, Document};
 
         let uri =
@@ -717,7 +717,7 @@ mod b3_mongo_contracts {
             .await
             .unwrap();
         let at = layer2_core::now_rfc3339();
-        let (reviving, lease, agent, command) = store.admit_reopen_fixture(&at).await;
+        let (reviving, lease, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
         let ctx = peer
             .read_admitted_sandbox_operation(
                 &reviving.id,
@@ -735,24 +735,14 @@ mod b3_mongo_contracts {
             boot_id: "b".repeat(32),
         };
         let handle = RuntimeHandle::new(binding.runtime_id.clone());
-        let tombstone = RetainedDirectoryTombstone {
-            home_identity: home.home_identity.clone(),
-            incarnation_id: "wkt_retired".into(),
-            path: "/home/test/retired".into(),
+        let [tombstone] = tombstones.as_slice() else {
+            panic!("the admitted fixture must retain exactly one directory tombstone");
         };
-        let entry = mongodb::bson::serialize_to_document(&tombstone).unwrap();
+        let entry = mongodb::bson::serialize_to_document(tombstone).unwrap();
         let sandboxes = client
             .database(&database)
             .collection::<Document>("sandboxes");
         let filter = doc! {"_id": reviving.id.as_str()};
-        let seeded = sandboxes
-            .update_one(
-                filter.clone(),
-                doc! {"$set": {"pending_dir_tombstones": [&entry]}},
-            )
-            .await
-            .unwrap();
-        assert_eq!(seeded.matched_count, 1);
         let provider = Arc::new(RetainedRuntimeObservation {
             active_successor: Some(ctx.runtime_generation),
             ..Default::default()
@@ -787,11 +777,7 @@ mod b3_mongo_contracts {
         let now_ms = phases.server_time_ms().await.unwrap();
         let observed = adapter.status().unwrap();
         let batch = SandboxWorker::retained_reopen_fixture_batch(
-            &lease,
-            runtime,
-            &agent,
-            vec![tombstone],
-            now_ms,
+            &lease, runtime, &agent, tombstones, now_ms,
         );
         let (result, rollback) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
@@ -909,7 +895,7 @@ mod b3_mongo_contracts {
             .database(&database)
             .collection::<Document>("sandboxes");
         let at = layer2_core::now_rfc3339();
-        let (reviving, lease, agent, _) = store.admit_reopen_fixture(&at).await;
+        let (reviving, lease, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
         let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
         let ctx = store
             .read_admitted_sandbox_operation(&reviving.id, shard)
@@ -923,27 +909,16 @@ mod b3_mongo_contracts {
             .unwrap()
             .home_identity
             .clone();
-        let old = RetainedDirectoryTombstone {
-            home_identity: home_identity.clone(),
-            incarnation_id: "wks_original_incarnation".into(),
-            path: "/home/test/customer-project".into(),
+        let [old] = tombstones.as_slice() else {
+            panic!("the admitted fixture must retain exactly one directory tombstone");
         };
         let replacement = RetainedDirectoryTombstone {
             incarnation_id: "wks_new_incarnation".into(),
             ..old.clone()
         };
-        let old_row = mongodb::bson::serialize_to_document(&old).unwrap();
+        let old_row = mongodb::bson::serialize_to_document(old).unwrap();
         let replacement_row = mongodb::bson::serialize_to_document(&replacement).unwrap();
         let row_id = doc! {"_id": reviving.id.as_str()};
-        let seeded = rows
-            .update_one(
-                row_id.clone(),
-                doc! {"$set": {"pending_dir_tombstones": [&old_row]}},
-            )
-            .await
-            .unwrap();
-        assert_eq!(seeded.modified_count, 1);
-
         let runtime = RuntimeIdentity {
             sandbox_id: reviving.id.to_string(),
             generation: ctx.runtime_generation,
@@ -959,7 +934,7 @@ mod b3_mongo_contracts {
             &lease,
             runtime.clone(),
             &agent,
-            vec![old],
+            tombstones,
             now_ms,
         );
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
