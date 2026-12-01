@@ -139,9 +139,10 @@ impl MongoSandboxStore {
         };
         let attachment = &dispatch.attachment;
         let fail = |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let stored_error = |error: ApplyError| match error {
-            ApplyError::Driver(error) => fail(error),
-            ApplyError::Domain(error) => error,
+        let stored_error = |error: LineageError| match error {
+            LineageError::Driver(error) => fail(error),
+            LineageError::Domain(_) => SandboxStoreError::Conflict,
+            LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
         };
         let guard_error = |error: cma_am_mongo_primitives::guarded::GuardedWriteError| match error {
             cma_am_mongo_primitives::guarded::GuardedWriteError::Mongo(error) => fail(error),
@@ -186,7 +187,6 @@ impl MongoSandboxStore {
         let snapshot =
             load_control_snapshot(self, &AgentControlTarget::from(agent), &mut tx, false)
                 .await
-                .map_err(lineage_error)
                 .map_err(stored_error)?;
         let raw = snapshot
             .row
@@ -221,7 +221,6 @@ impl MongoSandboxStore {
         }
         fence_restart_lineage(self, &snapshot, &lease.op_id, &mut tx)
             .await
-            .map_err(lineage_error)
             .map_err(stored_error)?;
 
         let mut ready = agent.clone();
