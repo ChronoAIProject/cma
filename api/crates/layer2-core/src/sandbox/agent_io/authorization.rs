@@ -58,6 +58,16 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
         owner: &super::AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError>;
 
+    /// Verify independent bearer authority without retaining a credential.
+    async fn input_receipt_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+        _owner: &super::AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        Err(CommandAuthorizationError::Unavailable)
+    }
+
     /// Resolve the original key namespace under live credentials without
     /// creating or refreshing durable command custody.
     async fn control_receipt_authority(

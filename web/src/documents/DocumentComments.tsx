@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
@@ -9,7 +9,6 @@ import { presenceAttributes, usePresence } from '../ui/Presence';
 export function DocumentComments({
   client,
   open,
-  opener,
   document,
   viewer,
   shareToken,
@@ -18,7 +17,6 @@ export function DocumentComments({
 }: {
   readonly client: DocumentsClient;
   readonly open: boolean;
-  readonly opener: RefObject<HTMLButtonElement | null>;
   readonly document: DocumentView;
   readonly viewer: string;
   readonly shareToken?: string;
@@ -26,7 +24,7 @@ export function DocumentComments({
   readonly onClose: () => void;
 }) {
   const { present, exiting } = usePresence(open);
-  const [previousOpen, setPreviousOpen] = useState(open);
+  const [wasOpen, setWasOpen] = useState(open);
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
   const [error, setError] = useState<string>();
@@ -35,9 +33,10 @@ export function DocumentComments({
   const [reload, setReload] = useState(0);
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
-  // Refresh the discussion when it reopens without resetting the composer.
-  if (previousOpen !== open) {
-    setPreviousOpen(open);
+  const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
+  // Start a fresh read on reopen while retaining the composer and any pending post.
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       setComments([]);
       setCursor(undefined);
@@ -46,7 +45,6 @@ export function DocumentComments({
       setError(undefined);
     }
   }
-  const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -126,7 +124,7 @@ export function DocumentComments({
   };
   if (!present) return null;
   return (
-    <aside
+    <section
       className="document-comments"
       aria-label="Document comments"
       {...presenceAttributes(exiting)}
@@ -138,10 +136,7 @@ export function DocumentComments({
           variant="ghost"
           icon={<IconCloseOutline16 />}
           aria-label="Close comments"
-          onClick={() => {
-            opener.current?.focus();
-            onClose();
-          }}
+          onClick={onClose}
         />
       </header>
       <div className="document-comments__list">
@@ -211,6 +206,6 @@ export function DocumentComments({
           </Button>
         </form>
       )}
-    </aside>
+    </section>
   );
 }

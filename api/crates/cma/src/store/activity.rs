@@ -104,6 +104,7 @@ use page_item::ActivityPageItem;
 pub struct MongoActivityStore {
     entries: Collection<ActivityDoc>,
     indexes: schema::PageIndexes,
+    retention: Duration,
 }
 
 impl MongoActivityStore {
@@ -140,12 +141,17 @@ impl MongoActivityStore {
         Ok(Self {
             entries: majority_collection(&database, ACTIVITY),
             indexes: assessment.capability,
+            retention,
         })
     }
 }
 
 #[async_trait::async_trait]
 impl ActivityStore for MongoActivityStore {
+    fn retention_policy(&self) -> Option<Duration> {
+        Some(self.retention)
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
