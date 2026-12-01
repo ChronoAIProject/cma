@@ -184,22 +184,6 @@ pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
         .map(|binding| RuntimeHandle(binding.runtime_id.clone()))
 }
 
-pub(super) fn operation_id(sandbox: &Sandbox) -> String {
-    if sandbox.work.authority_protocol.is_some() {
-        // A new claimant continues the same effect. Runtime and credential
-        // generations distinguish later obligations without using lease fences.
-        return format!(
-            "sandbox-work-v1:{}:{:?}:{}:{}",
-            sandbox.id,
-            sandbox.work.step,
-            sandbox.lifecycle.runtime_generation_high_water,
-            sandbox.credential.key_generation
-        );
-    }
-    let fence = sandbox.work.lease.as_ref().map_or(0, |lease| lease.fence);
-    format!("{}:{:?}:{fence}", sandbox.id, sandbox.work.step)
-}
-
 pub(super) fn system_time(stamp: &str) -> Option<SystemTime> {
     seconds_from_rfc3339(stamp).map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
 }
