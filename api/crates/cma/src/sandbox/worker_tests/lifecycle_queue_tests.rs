@@ -922,8 +922,20 @@ pub(super) mod b3_mongo_contracts {
             .unwrap()
             .unwrap();
         let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        let (starting, startup) = store
+            .seed_retained_starting_agent_fixture(&current, &at)
+            .await;
+        let starting_rows = client.database(&database).collection::<Document>("agents");
+        let starting_filter = doc! {"_id": starting.id.as_str()};
+        starting_rows
+            .update_one(
+                starting_filter.clone(),
+                doc! {"$set": {"record.conversation.active_turn": 1_i64}},
+            )
+            .await
+            .unwrap();
         let worker = retained_worker(store.clone(), adapter.clone()).await;
-        let publication = async {
+        let publish = || async {
             let receipt = worker
                 .fence_retained_revive_for_rollback(&store, &rollback, &current)
                 .await
@@ -933,6 +945,7 @@ pub(super) mod b3_mongo_contracts {
                 .publish(&store, &custody, &rollback, RollbackCause::Deadline, &at)
                 .await
         };
+        let publication = publish();
         tokio::pin!(publication);
         tokio::time::timeout(Duration::from_secs(4), async {
             tokio::select! {
@@ -953,10 +966,60 @@ pub(super) mod b3_mongo_contracts {
             assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
             assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
             adapter.compute_absent.notify_one();
-            assert_eq!(publication.await.unwrap(), Confirmed::Applied(()));
+            assert!(matches!(publication.await, Err(SandboxStoreError::Conflict)));
         })
         .await
         .expect("provider proof must arrive within the admitted lease");
+
+        assert_eq!(
+            peer.get_sandbox(&reviving.id).await.unwrap().as_ref(),
+            Some(&current)
+        );
+        assert_eq!(
+            peer.get_command(command_id).await.unwrap().as_ref(),
+            Some(&command)
+        );
+        assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
+        starting_rows
+            .update_one(
+                starting_filter.clone(),
+                doc! {
+                    "$unset": {"record.conversation.active_turn": ""},
+                    "$set": {"record.conversation.turn_timeout": {"version": 1_i64}},
+                },
+            )
+            .await
+            .unwrap();
+        adapter.compute_absent.notify_one();
+        assert!(matches!(publish().await, Err(SandboxStoreError::Conflict)));
+        assert_eq!(
+            peer.get_sandbox(&reviving.id).await.unwrap().as_ref(),
+            Some(&current)
+        );
+        assert_eq!(
+            peer.get_command(command_id).await.unwrap().as_ref(),
+            Some(&command)
+        );
+        assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
+
+        starting_rows
+            .update_one(
+                starting_filter.clone(),
+                doc! {
+                    "$unset": {"record.conversation.turn_timeout": ""},
+                },
+            )
+            .await
+            .unwrap();
+        adapter.compute_absent.notify_one();
+        assert_eq!(publish().await.unwrap(), Confirmed::Applied(()));
+        let waiting_agent = starting_rows
+            .find_one(starting_filter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting_agent.get_document("op_lease").unwrap(), &startup);
+        assert_eq!(peer.get_agent(&starting.id).await.unwrap(), Some(starting));
 
         let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
         assert_eq!(paused.status, SandboxStatus::Paused);

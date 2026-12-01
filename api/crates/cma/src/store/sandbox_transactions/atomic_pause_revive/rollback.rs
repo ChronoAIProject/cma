@@ -111,8 +111,8 @@ impl MongoSandboxStore {
                 "sandbox_id": previous.id.as_str(),
                 "$or": [
                     {"status": {"$in": ["ready", "working", "waiting_approval"]}},
-                    {"status": "starting", "conversation.active_turn": {"$ne": Bson::Null}},
-                    {"status": "starting", "conversation.turn_timeout": {"$ne": Bson::Null}},
+                    {"status": "starting", "record.conversation.active_turn": {"$ne": Bson::Null}},
+                    {"status": "starting", "record.conversation.turn_timeout": {"$ne": Bson::Null}},
                 ],
             })
             .projection(doc! {"_id": 1})

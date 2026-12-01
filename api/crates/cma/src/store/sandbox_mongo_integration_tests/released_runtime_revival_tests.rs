@@ -171,10 +171,9 @@ impl MongoSandboxStore {
         };
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
-        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-        use layer2_core::sandbox::store::{AgentStore, SandboxStore};
-        use layer2_core::sandbox::{AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep};
-        use mongodb::bson::{self, doc};
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{AgentStatus, AgentStopReason};
+        use mongodb::bson::doc;
 
         let active = retained_sandbox("sandbox-retained-pause");
         self.create_sandbox(active.clone()).await.unwrap();
@@ -182,37 +181,9 @@ impl MongoSandboxStore {
         let mut live = ready_agent(&active, "agt_paused_sandbox_live");
         self.insert_retained_history_fixture(&mut live, &at).await;
         self.install_segmented_control_fixture(&live).await;
-        let mut starting = ready_agent(&active, "agt_paused_sandbox_starting");
-        starting.status = AgentStatus::Starting;
-        starting.conversation.conversation_id = None;
-        starting.conversation.runtime_generation = None;
-        starting.conversation.last_seq = 0;
-        starting.ready_at = None;
-        starting.work = AgentWorkState::new(AgentWorkStep::AddWorktree, at.clone());
-        self.create_agent(starting.clone()).await.unwrap();
-        let startup = ActiveOpLease::successor(
-            None,
-            "fixture-starting-agent".into(),
-            MajorOpKind::StartAgent,
-            "fixture-member".into(),
-            self.sandbox_phases("active")
-                .server_time_ms()
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        let startup = bson::serialize_to_document(&startup).unwrap();
-        assert_eq!(
-            self.agents
-                .update_one(
-                    doc! {"_id": starting.id.as_str()},
-                    doc! {"$set": {"op_lease": &startup}},
-                )
-                .await
-                .unwrap()
-                .matched_count,
-            1
-        );
+        let (starting, startup) = self
+            .seed_retained_starting_agent_fixture(&active, &at)
+            .await;
         let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
         stopped
             .transition(
@@ -279,6 +250,51 @@ impl MongoSandboxStore {
         let mut unchanged_agents = terminal_agents;
         unchanged_agents.push(starting);
         (active, operation, live, unchanged_agents)
+    }
+
+    pub(crate) async fn seed_retained_starting_agent_fixture(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        at: &str,
+    ) -> (layer2_core::sandbox::Agent, mongodb::bson::Document) {
+        use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+        use layer2_core::sandbox::store::AgentStore;
+        use layer2_core::sandbox::{AgentStatus, AgentWorkState, AgentWorkStep};
+        use mongodb::bson::{self, doc};
+
+        let mut starting = ready_agent(sandbox, "agt_fixture_retained_starting");
+        starting.status = AgentStatus::Starting;
+        starting.conversation.conversation_id = None;
+        starting.conversation.runtime_generation = None;
+        starting.conversation.last_seq = 0;
+        starting.ready_at = None;
+        starting.work = AgentWorkState::new(AgentWorkStep::AddWorktree, at.to_owned());
+        self.create_agent(starting.clone()).await.unwrap();
+        let startup = ActiveOpLease::successor(
+            None,
+            "fixture-starting-agent".into(),
+            MajorOpKind::StartAgent,
+            "fixture-member".into(),
+            self.sandbox_phases("active")
+                .server_time_ms()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let startup = bson::serialize_to_document(&startup).unwrap();
+        assert_eq!(
+            self.agents
+                .update_one(
+                    doc! {"_id": starting.id.as_str()},
+                    doc! {"$set": {"op_lease": &startup}},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        (starting, startup)
     }
 
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
