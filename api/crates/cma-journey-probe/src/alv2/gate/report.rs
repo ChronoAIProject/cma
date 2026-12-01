@@ -32,11 +32,7 @@ pub(super) fn compute(bundle: &EvidenceBundle) -> Result<Report> {
         .iter()
         .map(|(&row, plans)| assess_row(bundle, &samples, row, plans))
         .collect();
-    let mut global_checks = vec![
-        missing("physical_gates"),
-        missing("cleanup_witness"),
-        missing("approval_verification"),
-    ];
+    let mut global_checks = vec![missing("physical_gates"), missing("cleanup_witness")];
     if bundle.manifest.purpose == Purpose::RowDiagnostic {
         global_checks.push(missing("full_gate_coverage"));
     }
@@ -296,16 +292,112 @@ fn missing(check_id: &str) -> Check {
 }
 
 pub(super) fn write(directory: &Path, report: &Report) -> Result<()> {
-    let json =
+    let mut json =
         serde_json::to_vec_pretty(report).map_err(|_| Error::Invalid("qualification report"))?;
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(directory.join("summary.json"))?;
-    output.write_all(&json)?;
-    output.write_all(b"\n")?;
-    output.sync_all()?;
-    Ok(())
+    json.push(b'\n');
+    write_if_new(&directory.join("summary.json"), &json)?;
+    write_if_new(&directory.join("summary.md"), markdown(report).as_bytes())?;
+    super::checksums::write(directory).map_err(|_| Error::Invalid("qualification checksum index"))
+}
+
+fn write_if_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let root = path
+        .parent()
+        .ok_or(Error::Invalid("qualification output path"))?
+        .canonicalize()?;
+    let pending = root.join(format!(".qualification-report-{}", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&pending)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        match std::fs::hard_link(&pending, path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or(Error::Invalid("qualification report filename"))?;
+                let existing = super::checksums::bundle_file(&root, name)
+                    .map_err(|_| Error::Invalid("qualification report path"))?;
+                if crate::config::bounded_read(&existing, bytes.len())? != bytes {
+                    return Err(Error::Invalid("existing qualification report differs"));
+                }
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    })();
+    let _ = std::fs::remove_file(pending);
+    result
+}
+
+fn markdown(report: &Report) -> String {
+    use std::fmt::Write;
+    let mut text =
+        format!(
+        "# Qualification report\n\nRun `{}` for candidate `{}` has evidence verdict **{:?}**.\n\n",
+        report.run_id.as_str(), report.candidate_commit.as_str(), report.global_verdict,
+    );
+    writeln!(
+        text,
+        "Review payload SHA-256 `{}`\n",
+        report.review_payload_sha256.as_str()
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "| Row | Planned | Completed | Failed | Blocked | Realism | Verdict |"
+    )
+    .unwrap();
+    writeln!(text, "| --- | ---: | ---: | ---: | ---: | ---: | --- |").unwrap();
+    for row in &report.rows {
+        writeln!(
+            text,
+            "| {} | {} | {} | {} | {} | {} | {:?} |",
+            coverage::requirement(row.row_id).id,
+            row.planned_cases.get(),
+            row.completed_cases.get(),
+            row.failed_cases.get(),
+            row.blocked_cases.get(),
+            row.realism_pass_count.get(),
+            row.verdict,
+        )
+        .unwrap();
+    }
+    for row in &report.rows {
+        if row.populations.is_empty() {
+            continue;
+        }
+        writeln!(
+            text,
+            "\n## {} populations\n\n| Population | Metric | Measured | P50 ns | P95 ns | Max ns |",
+            coverage::requirement(row.row_id).id
+        )
+        .unwrap();
+        writeln!(text, "| --- | --- | ---: | ---: | ---: | ---: |").unwrap();
+        for stats in &row.populations {
+            let display = |v: Option<crate::alv2::types::Ns>| {
+                v.map(|value| value.get().to_string())
+                    .unwrap_or_else(|| "—".into())
+            };
+            writeln!(
+                text,
+                "| {} | {} | {} / {} | {} | {} | {} |",
+                stats.population.as_str(),
+                stats.metric.as_str(),
+                stats.n.get(),
+                stats.n_planned.get(),
+                display(stats.p50_ns),
+                display(stats.p95_ns),
+                display(stats.max_ns)
+            )
+            .unwrap();
+        }
+    }
+    text
 }
 
 fn review_digest(report: &Report) -> Result<crate::alv2::types::Sha> {

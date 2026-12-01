@@ -6,6 +6,7 @@ mod checksums;
 mod coverage;
 mod execute;
 mod report;
+mod review;
 mod timing;
 #[cfg(test)]
 mod validator_fixtures;
@@ -60,7 +61,20 @@ fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
         let bundle = EvidenceBundle::read(directory)?;
         let report = report::compute(&bundle)?;
         report::write(directory, &report)?;
-        Ok::<_, crate::alv2::evidence::Error>(report.global_verdict)
+        let review = review::verify(directory, &report, |decision, _| {
+            tracing::debug!(
+                role = ?decision.role,
+                reviewer = %decision.identity_ref.as_str(),
+                signed_at = %decision.signed_utc.as_str(),
+                review_payload = %decision.review_payload_sha256.as_str(),
+                "approval awaits independent authority verification"
+            );
+            Verdict::Blocked
+        });
+        Ok::<_, crate::alv2::evidence::Error>(crate::alv2::reconcile::combine([
+            report.global_verdict,
+            review,
+        ]))
     })();
     match verified {
         Ok(Verdict::Pass) => Ok(()),

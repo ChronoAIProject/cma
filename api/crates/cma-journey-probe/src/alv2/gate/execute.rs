@@ -69,7 +69,7 @@ pub(super) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Resul
     }
     result?;
     sink.finish()?;
-    Ok(())
+    super::checksums::write(evidence).map_err(|_| Error::Invalid("qualification checksum index"))
 }
 
 fn matches_case(spec: &CaseSpec, context: &CaseContext<'_>) -> bool {

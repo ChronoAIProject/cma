@@ -1,4 +1,4 @@
-use super::{fault, sla, timing, Row};
+use super::{fault, sla, strict_maximum, timing, variant, Class, Row, Variant};
 
 pub(super) const WARM_CREATE: Row = Row {
     id: "8.1-1A",
@@ -176,6 +176,20 @@ pub(super) const UPDATE: Row = Row {
     replay_operations: &["update_active", "update_paused"],
 };
 
+const RETIRE_FAULT_TIMING: &[super::Measurement] = &[
+    strict_maximum("api", 50),
+    timing("full", None, None, Some(25_000)),
+];
+
+const fn retire_fault(name: &'static str, fault_kinds: &'static [&'static str]) -> Variant {
+    variant(
+        name,
+        Class::FaultOrConformance,
+        RETIRE_FAULT_TIMING,
+        fault_kinds,
+    )
+}
+
 pub(super) const RETIRE: Row = Row {
     id: "8.1-9",
     variants: &[
@@ -186,14 +200,14 @@ pub(super) const RETIRE: Row = Row {
                 timing("full", None, Some(25_000), None),
             ],
         ),
-        fault("retire_provisioning", &[]),
-        fault("retire_paused", &[]),
-        fault("retire_rotating", &[]),
-        fault("retire_unavailable", &["runtime_unavailable"]),
-        fault("retire_reviving", &[]),
-        fault("retire_failed", &[]),
-        fault("retire_immediate_recreate", &[]),
-        fault("retire_bound_sandbox", &[]),
+        retire_fault("retire_provisioning", &[]),
+        retire_fault("retire_paused", &[]),
+        retire_fault("retire_rotating", &[]),
+        retire_fault("retire_unavailable", &["runtime_unavailable"]),
+        retire_fault("retire_reviving", &[]),
+        retire_fault("retire_failed", &[]),
+        retire_fault("retire_immediate_recreate", &[]),
+        retire_fault("retire_bound_sandbox", &[]),
         fault("account_erasure", &["provider_finality_observation"]),
         fault("outbox_alert", &["outbox_alert_observation"]),
     ],

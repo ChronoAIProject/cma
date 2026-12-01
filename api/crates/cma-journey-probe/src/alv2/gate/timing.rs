@@ -90,8 +90,14 @@ pub(super) fn assess(
             }
         };
         times.push(elapsed.upper_ns as u128);
+        complete += usize::from(verdict == Verdict::Pass);
+        let maximum = if measurement.max_exclusive {
+            CheckOperator::Lt
+        } else {
+            CheckOperator::Le
+        };
         for (rule, op, bounds) in [
-            ("max", CheckOperator::Le, measurement.max_ns),
+            ("max", maximum, measurement.max_ns),
             ("min", CheckOperator::Ge, measurement.min_ns),
         ] {
             let Some(bound) = bounds else {
@@ -99,6 +105,7 @@ pub(super) fn assess(
             };
             let actual = bound_value(elapsed, op);
             let passed = match op {
+                CheckOperator::Lt => actual < u128::from(bound),
                 CheckOperator::Le => actual <= u128::from(bound),
                 CheckOperator::Ge => actual >= u128::from(bound),
                 _ => unreachable!("time value has a bound"),
@@ -126,7 +133,6 @@ pub(super) fn assess(
             verdict = combine([verdict, cap]);
         }
         failed += usize::from(verdict == Verdict::Fail);
-        complete += usize::from(verdict == Verdict::Pass);
     }
 
     times.sort_unstable();
@@ -230,7 +236,7 @@ fn case_check(
 }
 
 fn bound_value(elapsed: Elapsed, operator: CheckOperator) -> u128 {
-    if operator == CheckOperator::Le {
+    if matches!(operator, CheckOperator::Lt | CheckOperator::Le) {
         elapsed.upper_ns as u128
     } else {
         elapsed.lower_ns as u128

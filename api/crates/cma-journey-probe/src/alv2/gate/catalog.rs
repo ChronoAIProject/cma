@@ -11,6 +11,7 @@ pub(super) struct Measurement {
     pub p50_max_ns: Option<u64>,
     pub p95_max_ns: Option<u64>,
     pub max_ns: Option<u64>,
+    pub max_exclusive: bool,
     pub min_ns: Option<u64>,
 }
 
@@ -135,7 +136,15 @@ const fn timing(
         p50_max_ns: milliseconds(p50_ms),
         p95_max_ns: milliseconds(p95_ms),
         max_ns: milliseconds(max_ms),
+        max_exclusive: false,
         min_ns: None,
+    }
+}
+
+const fn strict_maximum(key: &'static str, max_ms: u64) -> Measurement {
+    Measurement {
+        max_exclusive: true,
+        ..timing(key, None, None, Some(max_ms))
     }
 }
 
