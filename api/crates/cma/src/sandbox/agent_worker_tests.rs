@@ -76,6 +76,237 @@ mod lifecycle_mongo {
     use mongodb::bson::{doc, Document};
     use std::collections::BTreeSet;
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_failed_startup_settles_exact_custody_atomically() {
+        exercise_failed_startup(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn c3_failed_startup_replays_only_after_confirmed_readback() {
+        exercise_failed_startup(true).await;
+    }
+
+    async fn exercise_failed_startup(lose_ack: bool) {
+        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use crate::store::agent_log_segments::startup_failure::{
+            tests::{assert_publication, configure_funding},
+            MongoAgentStartupCustody,
+        };
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use layer2_core::sandbox::lifecycle::OpExecPhase;
+        use layer3_adapter::wire::v4::{
+            PurgeAgentSlotPayload, PurgeAgentSlotRequest, WorktreeTarget,
+        };
+
+        let uri = if lose_ack {
+            std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+                .expect("C3 MongoDB failpoint fixture is required")
+        } else {
+            std::env::var("CHRONO_TEST_MONGODB_URI")
+                .expect("C3 MongoDB replica set fixture is required")
+        };
+        let fixture =
+            StartupFixture::with_client(Arc::new(EmptyAgentSkillResolver), 8, &uri, None).await;
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = fixture.database.name();
+        configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
+        let agent = fixture
+            .harness
+            .admit_with_first_message(
+                "rollback-original",
+                Vec::new(),
+                Some("original startup prompt"),
+            )
+            .await;
+        let app = format!("c3-w18-{}", uuid::Uuid::new_v4().simple());
+        let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(app.clone());
+        let transactions = Arc::new(AtomicUsize::new(0));
+        let traced = transactions.clone();
+        options.command_event_handler =
+            Some(mongodb::event::EventHandler::callback(move |event| {
+                if matches!(event, mongodb::event::command::CommandEvent::Started(event)
+                if event.command.get_bool("startTransaction").ok() == Some(true))
+                {
+                    traced.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        let writer_client = mongodb::Client::with_options(options).unwrap();
+        let store = Arc::new(
+            MongoSandboxStore::open(&writer_client, database)
+                .await
+                .unwrap()
+                .enable_agent_ownership(MEMBER.into())
+                .await
+                .unwrap(),
+        );
+        let custody = MongoAgentStartupCustody::new(store.clone());
+        let authority = fixture
+            .coordinator
+            .acquire(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: shard,
+            placement_revision: 1,
+        };
+        let scope = WorkScope {
+            member_instance_id: MEMBER,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard],
+            placement_revision: 1,
+        };
+        let admin = client.database("admin");
+
+        authority
+            .run(async {
+                let mut claim = store
+                    .claim_in(&scope, &candidate, SystemTime::now(), None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(claim.first_command.is_some());
+                assert!(claim.first_command_hold.is_some());
+                let agents = fixture.database.collection::<Document>("agents");
+                let cause = RollbackCause::EffectRefused;
+                let mut session = client.start_session().await.unwrap();
+                crate::store::sandbox_mongo::start_transaction(&mut session)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    transition_with_fence_where(
+                        &agents,
+                        &mut session,
+                        claim.agent.id.as_str(),
+                        claim.lease.op_fence,
+                        "starting",
+                        doc! {"op_lease.phase": "executing"},
+                        doc! {"$set": {"op_lease.phase": "fencing_rollback",
+                        "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap()}},
+                    )
+                    .await
+                    .unwrap(),
+                    TransitionOutcome::Applied
+                );
+                session.commit_guarded().await.unwrap();
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let state = fixture
+                    .harness
+                    .adapter
+                    .runtime_status(&fixture.harness.runtime)
+                    .await
+                    .unwrap();
+                let context = OperationContext {
+                    sandbox_id: agent.sandbox_id.clone(),
+                    resource: OperationResource::Agent(agent.id.to_string()),
+                    lease: claim.lease.clone(),
+                    owner_epoch: claim.receiver_epoch.unwrap(),
+                    runtime_generation: state.generation,
+                    attempt: 0,
+                    quiescence_target: QuiescenceTarget::AgentSlot {
+                        runtime_id: fixture.harness.runtime.0.clone(),
+                        boot_id: state.boot_id.clone(),
+                        slot: agent.id.to_string(),
+                        authority_fence: claim.lease.op_fence,
+                    },
+                };
+                let current = || authority.is_current();
+                let reserved = custody
+                    .reserve_startup_purge(&claim, &context, &current)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let request = PurgeAgentSlotRequest::new_v4(
+                    reserved,
+                    PurgeAgentSlotPayload {
+                        rt_op_id: context.quiescence_key().to_string(),
+                        slot: AgentSlot::new(agent.id.as_str()),
+                        worktree: Some(WorktreeTarget {
+                            workspace: claim.workspace.name.clone(),
+                            name: claim.worktree.name.clone(),
+                        }),
+                    },
+                    MutationProvenance {
+                        originating_fence: claim.lease.originating_fence(),
+                        runtime: RuntimeIdentity {
+                            sandbox_id: state.sandbox_id,
+                            generation: state.generation,
+                            home_identity: state.home_identity,
+                            boot_id: state.boot_id,
+                        },
+                        workspace_id: Some(claim.workspace.id.to_string()),
+                    },
+                );
+                let receipt = fixture
+                    .harness
+                    .adapter
+                    .purge_agent_slot(&fixture.harness.runtime, &request)
+                    .await
+                    .unwrap();
+                let proof =
+                    AgentOperationClaim::verify_purge_reply(&context, reserved, receipt).unwrap();
+
+                if lose_ack {
+                    admin.run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": "alwaysOn",
+                    "data": {
+                        "failCommands": ["commitTransaction"], "appName": &app,
+                        "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                            "errmsg": "injected startup failure commit acknowledgement loss"},
+                    },
+                }).await.unwrap();
+                    let before = transactions.load(Ordering::Relaxed);
+                    let ambiguous = custody
+                        .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                        .await;
+                    admin
+                        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+                        .await
+                        .unwrap();
+                    assert!(
+                        matches!(ambiguous, Err(SandboxStoreError::Unavailable(_))),
+                        "{ambiguous:?}"
+                    );
+                    assert_eq!(transactions.load(Ordering::Relaxed) - before, 2);
+                    assert_publication(&client, database, &claim, true).await;
+                } else {
+                    let mut wrong_hold = claim.clone();
+                    wrong_hold.first_command_hold = Some("different-claim".into());
+                    assert_eq!(
+                        custody
+                            .publish_failed_startup(&wrong_hold, &context, &proof, cause, &current)
+                            .await,
+                        Err(SandboxStoreError::Conflict)
+                    );
+                    assert_publication(&client, database, &claim, false).await;
+                    assert_eq!(
+                        custody
+                            .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                            .await
+                            .unwrap(),
+                        Confirmed::Applied(())
+                    );
+                }
+                assert_eq!(
+                    custody
+                        .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                        .await
+                        .unwrap(),
+                    Confirmed::Replayed(())
+                );
+                assert_publication(&client, database, &claim, true).await;
+            })
+            .await
+            .unwrap();
+        fixture.database.drop().await.unwrap();
+    }
+
     #[derive(Default)]
     struct StartupEffects {
         ready: Mutex<Vec<AgentStartupReady>>,
