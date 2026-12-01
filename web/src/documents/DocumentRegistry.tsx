@@ -3,10 +3,10 @@ import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
-import { documentLimit } from './documentLimits';
+import { documentLimit, documentWriteRefused } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
-import { creationRefused, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
-import { useEffect, useRef, useState } from 'react';
+import { readCreationRecovery, writeCreationRecovery } from './creationRecovery';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -68,6 +68,11 @@ export function DocumentRegistry({
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [deleting, setDeleting] = useState<DocumentView>();
   const [deletedDocumentId, setDeletedDocumentId] = useState<string>();
+  const searchInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    // The deleted row can no longer receive focus when its dialog closes.
+    if (deletedDocumentId) searchInput.current?.focus();
+  }, [deletedDocumentId]);
   const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
   const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
@@ -77,7 +82,7 @@ export function DocumentRegistry({
   const [createError, setCreateError] = useState<string>();
   const { recovery, error: recoveryError } = saved;
   const intent = recovery?.request;
-  const refused = creationRefused(recovery?.status);
+  const refused = documentWriteRefused(recovery?.status);
   const mutation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => mutation.current?.abort(), []);
   useEffect(() => {
@@ -170,7 +175,7 @@ export function DocumentRegistry({
         const status = cause instanceof DocumentError ? cause.status : undefined;
         const failed = {
           request: retained,
-          uncertain: !!recovery?.uncertain || !creationRefused(status) || status === 409,
+          uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
           status,
           limit: documentLimit(cause),
           limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
@@ -238,6 +243,7 @@ export function DocumentRegistry({
           ))}
         </div>
         <Input
+          ref={searchInput}
           aria-label="Search artifacts"
           placeholder="Search artifacts"
           type="search"
