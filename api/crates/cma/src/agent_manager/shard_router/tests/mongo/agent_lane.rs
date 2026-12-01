@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use layer2_core::{
     agent_ownership::{Member, OwnershipStore, WorkScope, PROTOCOL_VERSION},
     sandbox::{
+        lifecycle::ActiveOpLease,
         store::{
             AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentStore,
             AgentWorkDiscovery, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
@@ -169,14 +170,11 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        persisted
-            .get_document("op_lease")
-            .unwrap()
-            .get_str("owner_member")
-            .unwrap(),
-        member
-    );
+    let durable_lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+        persisted.get_document("op_lease").unwrap().clone(),
+    )
+    .unwrap();
+    assert_eq!(durable_lease, winner.lease);
     test.db.drop().await.unwrap();
 }
 
