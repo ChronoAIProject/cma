@@ -173,6 +173,7 @@ fn binary_reports_all_accepted_feature_bundle_children() {
 #[test]
 fn execution_exposes_public_flags_and_scalars_without_hashing_sources() {
     const VIEWS: &str = "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED";
+    const RECEIPTS: &str = "CHRONO_USAGE_RECEIPTS_ENABLED";
     const REPORT: &str = "CHRONO_USAGE_METRICS_REPORT_MIB";
     const FRESH: &str = "CHRONO_USAGE_REPORT_FRESH_SECONDS";
     const CPU: &str = "CHRONO_AGENT_MANAGER_SANDBOX_CPU";
@@ -193,16 +194,29 @@ fn execution_exposes_public_flags_and_scalars_without_hashing_sources() {
     let defaults = snapshot(&[]);
     let explicit_defaults = snapshot(&[(VIEWS, "false"), (REPORT, "256"), (CPU, "2000m")]);
     let changed_flag = snapshot(&[(VIEWS, "true")]);
+    let enabled_receipts = snapshot(&[(RECEIPTS, "true")]);
     let changed_number = snapshot(&[(REPORT, "128"), (FRESH, "60")]);
     assert_eq!(
         defaults["effective_hash"],
         explicit_defaults["effective_hash"]
     );
     assert_ne!(defaults["effective_hash"], changed_flag["effective_hash"]);
+    assert_ne!(
+        defaults["effective_hash"],
+        enabled_receipts["effective_hash"]
+    );
     assert_ne!(defaults["effective_hash"], changed_number["effective_hash"]);
     for (snapshot, name, kind, value, source) in [
         (&defaults, VIEWS, "bool", Value::from(false), "default"),
         (&changed_flag, VIEWS, "bool", Value::from(true), "env"),
+        (&defaults, RECEIPTS, "bool", Value::from(false), "default"),
+        (
+            &enabled_receipts,
+            RECEIPTS,
+            "bool",
+            Value::from(true),
+            "env",
+        ),
         (&defaults, REPORT, "integer", Value::from("256"), "default"),
         (
             &changed_number,

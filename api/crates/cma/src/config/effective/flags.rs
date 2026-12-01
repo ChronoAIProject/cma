@@ -223,6 +223,7 @@ declare_flags! {
     CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.views.allocation_rollups_enabled), |_| None;
     CHRONO_USAGE_BILLING_ENABLED => Execution, |c: &Config| Some(c.usage_billing.is_some()), |_| None;
     CHRONO_USAGE_METRICS_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.enabled), |_| None;
+    CHRONO_USAGE_RECEIPTS_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.views.receipts_enabled), |_| None;
     CHRONO_USAGE_REPORT_AGGREGATE_PROJECTIONS_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.views.aggregate_projections_enabled), |_| None;
     CHRONO_USAGE_REPORT_VIEWS_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.views.enabled), |_| None;
     CHRONO_USAGE_REPORT_WARMER_ENABLED => Execution, |c: &Config| Some(c.usage_metrics.views.warm_enabled), |_| None;
