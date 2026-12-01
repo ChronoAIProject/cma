@@ -1,7 +1,4 @@
 use super::*;
-use crate::store::agent_control_transaction::restart::plan::{
-    PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
-};
 use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::profiles::content_digest;
@@ -20,8 +17,13 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     let lineage = &mut state.resource.lineage;
     let tree = lineage.worktree.as_mut().unwrap();
     tree.status = WorktreeStatus::Ready;
+    tree.revision += 1;
+    store
+        .save_worktree(tree.revision - 1, tree.clone())
+        .await
+        .unwrap();
     let agent = lineage.agent.as_mut().unwrap();
-    agent.status = AgentStatus::Restarting;
+    agent.status = AgentStatus::Starting;
     agent.conversation.conversation_id = Some("original-native".into());
     agent.conversation.runtime_generation = Some(2);
     agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
@@ -84,14 +86,13 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
         write_fence: lease.op_fence,
     };
     let fence = i64::try_from(lease.op_fence).unwrap();
-    let dispatch = PinnedRestartDispatch {
-        operation_id: lease.op_id.clone(),
-        write_fence: lease.op_fence,
-        payload_sha256: digest.clone(),
-        payload: payload.clone(),
-        provenance: provenance.clone(),
-        attachment,
-        stream_id: None,
+    let dispatch = doc! {
+        "operation_id": &lease.op_id,
+        "write_fence": fence,
+        "payload_sha256": &digest,
+        "payload": record_bson(&payload).unwrap(),
+        "provenance": record_bson(&provenance).unwrap(),
+        "attachment": record_bson(&attachment).unwrap(),
     };
     let filter = doc! {"_id": agent.id.as_str()};
     let retained_lease = record_bson(&lease).unwrap();
@@ -100,8 +101,7 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     save_agent_row(&store, &filter, &row).await;
     assert_eq!(observe(&store, lineage, &identity).await, None);
 
-    let dispatch = record_bson(&dispatch).unwrap();
-    row.insert(PINNED_RESTART_DISPATCH, dispatch.clone());
+    row.insert("agent_restart_dispatch", dispatch.clone());
     save_agent_row(&store, &filter, &row).await;
     assert_eq!(
         observe(&store, lineage, &identity).await,
@@ -116,7 +116,7 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     lineage.agent = Some(ready.clone());
     let mut row = crate::store::agents::agent_document(&ready).unwrap();
     row.insert("op_lease", retained_lease);
-    row.insert(SETTLED_RESTART_DISPATCH, dispatch);
+    row.insert("agent_restart_open_qualification", dispatch);
     row.insert(
         "agent_settled_operation",
         doc! {

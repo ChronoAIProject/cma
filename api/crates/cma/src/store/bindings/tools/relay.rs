@@ -1,7 +1,16 @@
 //! Relay enrollment is distinct from the original provider open receipt.
 use super::*;
 use crate::config::ProviderToolRelay;
+use crate::store::agent_control_transaction::restart::plan::{
+    PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+};
+use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::AgentRestartSource;
+use layer2_core::DeterministicKeyTree;
+use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentResponse};
+use layer3_adapter::AgentProcessAction;
 
 pub(super) struct Authority {
     pub config: ProviderToolRelay,
@@ -129,6 +138,15 @@ impl MongoProviderToolSource {
         previously_opened: bool,
         session: &mut ClientSession,
     ) -> transaction::Result<HostedProviderToolBinding> {
+        let (_, request, fence, _) = attachment.scope();
+        let numbered = if scope.numbered_open.is_some() {
+            Some(
+                self.read_numbered_open(scope, request, fence, session)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let Some(authority) = self
             .relay
             .as_ref()
@@ -137,13 +155,20 @@ impl MongoProviderToolSource {
             return Ok(attachment);
         };
         let existing = self.relay_record(scope, session).await?;
-        let (_, request, fence, _) = attachment.scope();
-        let retain_relay = if !existing.as_ref().is_some_and(|record| record.confirmed)
-            && request.restart_runtime.is_some()
+        if existing
+            .as_ref()
+            .is_some_and(|record| record.request != *request || record.fence > fence)
         {
-            self.predecessor_used_relay(scope, request, session).await?
-        } else {
-            false
+            return Err(refused().into());
+        }
+        let retain_relay = match numbered {
+            Some((row, OpenPublication::Pending))
+                if !existing.as_ref().is_some_and(|record| record.confirmed) =>
+            {
+                self.predecessor_used_relay(&row, scope, request, fence, session)
+                    .await?
+            }
+            _ => false,
         };
         // Existing connections change transport only through idle maintenance.
         // A successor may enroll setup for the predecessor's confirmed relay.
@@ -160,7 +185,6 @@ impl MongoProviderToolSource {
             confirmed: false,
             migration_sequence: None,
         });
-        record.request = request.clone();
         record.fence = fence;
         self.save_relay(&record, session).await?;
         if record.confirmed || !previously_opened || retain_relay {
@@ -170,15 +194,16 @@ impl MongoProviderToolSource {
         }
     }
 
-    async fn predecessor_used_relay(
+    pub(super) async fn read_numbered_open(
         &self,
         scope: &Scope,
         request: &AgentOpenRequest,
+        fence: u64,
         session: &mut ClientSession,
-    ) -> transaction::Result<bool> {
-        use crate::store::agent_control_transaction::restart_dispatch::read_work;
-        use layer2_core::sandbox::AgentWorkStep;
-
+    ) -> transaction::Result<(Document, OpenPublication)> {
+        let snapshot =
+            crate::store::agent_provenance::read_snapshot(&self.store, &scope.agent_id, session)
+                .await?;
         let row = self
             .store
             .agents
@@ -186,25 +211,87 @@ impl MongoProviderToolSource {
             .session(&mut *session)
             .await?
             .ok_or_else(refused)?;
-        let agent = crate::store::agents::read_agent(&row).map_err(unavailable)?;
-        if agent.work.step != AgentWorkStep::RestartConversation {
-            return Ok(false);
-        }
-        let work = read_work(&row, &agent).map_err(unavailable)?;
-        if work.dispatched_open.as_ref() != Some(request) {
+        let field = if row.contains_key(PINNED_RESTART_DISPATCH) {
+            PINNED_RESTART_DISPATCH
+        } else {
+            SETTLED_RESTART_DISPATCH
+        };
+        let pinned: PinnedRestartDispatch = read_witness(&row, field)?;
+        if pinned.attachment != *request {
             return Err(refused().into());
         }
+        let identity = OpenIdentity {
+            effect_id: &request.operation_id,
+            request_sha256: &pinned.payload_sha256,
+            provenance: &pinned.provenance,
+            conversation_id: request.resume_conversation.as_deref(),
+            write_fence: fence,
+        };
+        let status = read_verified(&self.store, session, &snapshot.resource.lineage, &identity)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(refused)?;
+        Ok((row, status))
+    }
+
+    async fn predecessor_used_relay(
+        &self,
+        row: &Document,
+        scope: &Scope,
+        request: &AgentOpenRequest,
+        fence: u64,
+        session: &mut ClientSession,
+    ) -> transaction::Result<bool> {
+        use crate::store::agent_control_transaction::restart_dispatch::read_work;
+
+        let agent = crate::store::agents::read_agent(row).map_err(unavailable)?;
+        let work = read_work(row, &agent).map_err(unavailable)?;
+        let source = work.acceptance.source.as_ref().ok_or_else(refused)?;
+        let current: PinnedRestartDispatch = read_witness(row, PINNED_RESTART_DISPATCH)?;
+        let current_time = mongodb::bson::DateTime::now().timestamp_millis();
+        if work.lease.op_kind != MajorOpKind::RestartAgent
+            || work.lease.phase != OpExecPhase::Executing
+            || work.lease.lease_until_ms <= current_time
+            || work.lease.deadline_at_ms <= current_time
+            || current.operation_id != work.lease.op_id
+            || current.write_fence != fence
+            || current.write_fence != work.lease.op_fence
+            || current.provenance.originating_fence != work.lease.originating_fence()
+            || current.attachment != *request
+            || !matches_stop_runtime(&current.provenance, source)
+            || scope.runtime.boot_id.as_deref() != Some(source.stop.runtime.boot_id.as_str())
+            || scope.runtime.provision_generation != Some(source.stop.runtime.generation)
+            || request.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
+        {
+            return Err(refused().into());
+        }
+        let predecessor_incarnation = work
+            .acceptance
+            .next_incarnation
+            .checked_sub(1)
+            .filter(|number| *number > 0)
+            .ok_or_else(refused)?;
+        let (open, numbered) = if predecessor_incarnation == 1 {
+            // The original hosted attachment has a stable identity even when
+            // its v4 runtime mutation uses a separate effect key.
+            let operation = AgentProcessAction::Open.operation_id(scope.agent_id.as_str(), 1);
+            (
+                AgentOpenRequest::new(operation, request.options.clone(), None),
+                false,
+            )
+        } else {
+            (
+                settled_predecessor(row, scope, source, predecessor_incarnation)?,
+                true,
+            )
+        };
         let mut predecessor = scope.clone();
-        let open = work.acceptance.source.predecessor_open;
-        predecessor.request_sha256 = open.request_sha256;
-        predecessor.numbered_open = layer3_adapter::AgentProcessAction::Open
-            .incarnation(scope.agent_id.as_str(), &open.operation_id)
-            .filter(|number| *number > 1)
-            .map(|_| open.operation_id.clone());
+        predecessor.request_sha256.clone_from(&open.request_sha256);
+        predecessor.numbered_open = numbered.then(|| open.operation_id.clone());
         let previous = self.relay_record(&predecessor, session).await?;
         Ok(previous.is_some_and(|record| {
             record.confirmed
-                && record.request.operation_id == open.operation_id
+                && record.request == open
                 && record.conversation.as_ref() == request.resume_conversation.as_ref()
                 && record.boot_id == scope.runtime.boot_id
         }))
@@ -240,6 +327,72 @@ impl MongoProviderToolSource {
         record.confirmed = true;
         self.save_relay(&record, session).await
     }
+}
+
+fn read_witness<T: serde::de::DeserializeOwned>(
+    row: &Document,
+    field: &str,
+) -> layer3_adapter::Result<T> {
+    let value = row.get(field).cloned().ok_or_else(refused)?;
+    mongodb::bson::deserialize_from_bson(value).map_err(unavailable)
+}
+
+fn matches_stop_runtime(provenance: &MutationProvenance, source: &AgentRestartSource) -> bool {
+    let runtime = &source.stop.runtime;
+    provenance.workspace_id.as_deref() == Some(source.stop.workspace_id.as_str())
+        && provenance.runtime.sandbox_id == runtime.sandbox_id.as_str()
+        && provenance.runtime.generation == runtime.generation
+        && provenance.runtime.boot_id == runtime.boot_id
+        && provenance.runtime.home_identity == runtime.home_identity
+}
+
+fn settled_predecessor(
+    row: &Document,
+    scope: &Scope,
+    source: &AgentRestartSource,
+    incarnation: u64,
+) -> layer3_adapter::Result<AgentOpenRequest> {
+    let previous: PinnedRestartDispatch = read_witness(row, SETTLED_RESTART_DISPATCH)?;
+    let finality = row
+        .get_document("agent_restart_finality")
+        .map_err(unavailable)?;
+    let provenance: MutationProvenance = read_witness(finality, "provenance")?;
+    let response: RestartAgentResponse = read_witness(finality, "response")?;
+    let attachment = row
+        .get_document("runtime_attachment")
+        .map_err(unavailable)?;
+    let effect = DeterministicKeyTree::new(
+        scope.agent_id.as_str(),
+        &previous.operation_id,
+        previous.provenance.originating_fence,
+    )
+    .supervisor_operation_key("restart_agent");
+    if finality.get_str("operation").ok() != Some("restart")
+        || provenance != previous.provenance
+        || !matches_stop_runtime(&provenance, source)
+        || provenance.originating_fence == 0
+        || provenance.originating_fence > previous.write_fence
+        || previous.write_fence >= source.stop.originating_fence
+        || response.authority_fence != previous.write_fence
+        || previous.attachment.operation_id != effect.as_str()
+        || response.receipt.rt_op_id != effect.as_str()
+        || response.receipt.reopened.agent_id.as_str() != scope.agent_id.as_str()
+        || response.receipt.reopened.conversation_id.as_str() != source.conversation_id
+        || attachment.get_str("rt_op_id").ok() != Some(effect.as_str())
+        || attachment.get_str("runtime_id").ok() != Some(scope.runtime.runtime_id.as_str())
+        || attachment.get_i64("authority_fence").ok()
+            != Some(i64::try_from(previous.write_fence).map_err(unavailable)?)
+        || attachment.get_str("boot_id").ok() != Some(source.stop.runtime.boot_id.as_str())
+        || attachment.get_str("conversation_id").ok() != Some(source.conversation_id.as_str())
+        || attachment.get_i64("conversation_generation").ok()
+            != Some(i64::try_from(incarnation).map_err(unavailable)?)
+        || previous.attachment.resume_conversation.as_deref()
+            != Some(source.conversation_id.as_str())
+        || !previous.attachment.has_valid_sha256()
+    {
+        return Err(refused());
+    }
+    Ok(previous.attachment)
 }
 
 impl Authority {
