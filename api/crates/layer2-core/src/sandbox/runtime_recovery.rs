@@ -7,6 +7,15 @@ use super::{
 };
 
 impl Sandbox {
+    pub(super) fn runtime_loss_retains_home(&self) -> bool {
+        self.credential.current.is_some()
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.attachment().is_some())
+    }
+
     /// Unbound provisioning/recovery steps are intentional and are not runtime loss.
     pub fn requires_runtime_loss_recovery(&self) -> bool {
         // A just-assigned warm runtime has not delivered user credentials or
@@ -60,7 +69,7 @@ impl Sandbox {
             *self = next;
             return Ok(());
         }
-        if self.lifecycle.home.is_some() && self.credential.current.is_some() {
+        if self.runtime_loss_retains_home() {
             if retain_runtime {
                 // Preserve storage-owning authority until the old incarnation is quiescent.
                 next.lifecycle.suspended_runtime =

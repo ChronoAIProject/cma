@@ -103,8 +103,40 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     let mut value = sandbox();
     let historical = checkpoint(1, IDLE_AT);
     value.lifecycle.checkpoints.latest = Some(historical.clone());
+    let original = agent("agt_a", "conversation-a", 7);
+    let (stopped, logs) =
+        crate::sandbox::runtime_recovery_agents::recover_agent(&value, &original, NOW, false)
+            .unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::RuntimeLost));
+    assert_eq!(
+        stopped.conversation.conversation_id,
+        original.conversation.conversation_id
+    );
+    assert_eq!(
+        stopped.conversation.runtime_generation,
+        original.conversation.runtime_generation
+    );
+    assert_eq!(
+        stopped.conversation.last_seq,
+        original.conversation.last_seq + 2
+    );
+    assert_eq!(
+        logs,
+        vec![
+            AgentLogKind::Stopped {
+                reason: "runtime_lost".into()
+            },
+            AgentLogKind::StatusChanged {
+                from: AgentStatus::Ready,
+                to: AgentStatus::Stopped
+            },
+        ]
+    );
 
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss(&[stopped], false, NOW.into())
+        .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Failed);
     assert_eq!(value.failure.as_ref().unwrap().class, "runtime_lost");
