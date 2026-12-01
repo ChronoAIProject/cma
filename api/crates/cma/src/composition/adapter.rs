@@ -194,8 +194,7 @@ pub(super) async fn production_adapter(
         .with_bounded_update_relay(config.features.bounded_update_relay)
         .with_output_json_budget(config.features.output_json_budget)
         .with_shared_runtime_output(config.features.shared_runtime_output)
-        .with_native_close_agent_lane(config.features.native_close_agent_lane)
-        .with_legacy_receiver_image(config.runtime.legacy_receiver_image.clone());
+        .with_native_close_agent_lane(config.features.native_close_agent_lane);
         let transport = match &config.runtime.stale_turn_runtime_digest {
             Some(digest)
                 if config.features.stale_turn_reconciliation
