@@ -27,7 +27,6 @@ fn flags() -> WriteFlags {
         telegram_message_events: true,
         telegram_topic_lifecycle: true,
         telegram_topic_creation: true,
-        dynamic_sources: true,
         ..Default::default()
     }
 }

@@ -73,6 +73,17 @@ describe('the signed-out landing', () => {
     expect(how.querySelectorAll('ol > li')).toHaveLength(3);
   });
 
+  it('targets the how-it-works heading without adding a tab stop', () => {
+    render(<SignInLanding onSignIn={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'See how it works' });
+    const heading = screen.getByRole('heading', {
+      level: 2,
+      name: 'From a first thought to work in motion',
+    });
+    expect(link).toHaveAttribute('href', `#${heading.id}`);
+    expect(heading).toHaveAttribute('tabindex', '-1');
+  });
+
   const appearances = [
     ['light', false],
     ['dark', false],

@@ -111,6 +111,12 @@ function CommandList({
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // An IME uses these keys to compose; they are not ours until it finishes.
     if (event.nativeEvent.isComposing) return;
+    if (
+      (event.key === 'Home' || event.key === 'End') &&
+      (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
+    ) {
+      return;
+    }
     const move = (to: number) => {
       event.preventDefault();
       if (drawn.length === 0) return;

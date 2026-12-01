@@ -83,12 +83,28 @@ impl<T> ActivityDoc<T> {
     fn cursor(&self) -> String {
         format!("{}:{}", self.recorded_at.timestamp_millis(), self.id)
     }
+
+    fn into_page_item(mut self) -> Result<T, StoreError>
+    where
+        T: ActivityPageItem,
+    {
+        let recorded_at = self
+            .recorded_at
+            .try_to_rfc3339_string()
+            .map_err(|_| StoreError::Malformed("invalid Activity recorded time".into()))?;
+        self.record.set_recorded_at(recorded_at);
+        Ok(self.record)
+    }
 }
+
+mod page_item;
+use page_item::ActivityPageItem;
 
 /// Durable activity adapter with bounded, cursor-based reads.
 pub struct MongoActivityStore {
     entries: Collection<ActivityDoc>,
     indexes: schema::PageIndexes,
+    retention: Duration,
 }
 
 impl MongoActivityStore {
@@ -125,12 +141,17 @@ impl MongoActivityStore {
         Ok(Self {
             entries: majority_collection(&database, ACTIVITY),
             indexes: assessment.capability,
+            retention,
         })
     }
 }
 
 #[async_trait::async_trait]
 impl ActivityStore for MongoActivityStore {
+    fn retention_policy(&self) -> Option<Duration> {
+        Some(self.retention)
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
@@ -254,7 +275,7 @@ impl MongoActivityStore {
         }
     }
 
-    async fn read_page<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn read_page<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -272,7 +293,7 @@ impl MongoActivityStore {
         result
     }
 
-    async fn read_page_inner<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn read_page_inner<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -407,7 +428,9 @@ impl MongoActivityStore {
                 .cursor()
         });
         Ok(Page::new(
-            rows.into_iter().map(|row| row.record).collect(),
+            rows.into_iter()
+                .map(ActivityDoc::into_page_item)
+                .collect::<Result<_, _>>()?,
             next_cursor,
         ))
     }

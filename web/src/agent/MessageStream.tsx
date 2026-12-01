@@ -44,6 +44,7 @@ interface MessageStreamProps {
   /** The Agent's recorded status, which poses the empty conversation's character. */
   readonly agentStatus?: ResourceStatus;
   readonly optimisticMessages?: readonly OptimisticMessage[];
+  readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
   readonly user?: MessageUser;
@@ -72,6 +73,7 @@ export function MessageStream({
   emptyMessage = 'Tell the Agent what you need in your own words, for example “Compare three project management tools for a small team.”',
   agentStatus,
   optimisticMessages,
+  pendingInput = false,
   viewPosition,
   historyLoading = false,
   user,
@@ -86,8 +88,15 @@ export function MessageStream({
 }: MessageStreamProps) {
   const activeRunId = historyOnly ? undefined : conversation.activeRunId;
   const latestTurnId = conversation.latestTurnId;
+  const lastMessage = conversation.messages.at(-1);
+  // A newly admitted message can be visible before its turn starts.
   const turnCompleted =
     activeRunId === undefined &&
+    (turnAvailability === undefined || turnAvailability === 'available') &&
+    !historyLoading &&
+    !pendingInput &&
+    !optimisticMessages?.some((message) => message.state !== 'not_sent') &&
+    !(lastMessage?.role === 'user' && lastMessage.runId !== latestTurnId) &&
     latestTurnId !== undefined &&
     conversation.turnOutcomes?.[latestTurnId] === 'completed';
   const {

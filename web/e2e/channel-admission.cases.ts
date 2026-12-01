@@ -115,7 +115,7 @@ async function savedChannel(
     await row.click();
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)', exact: true })
+      .getByRole('button', { name: /^Producer: Telegram, NyxID relay/ })
       .click();
   };
   await open();

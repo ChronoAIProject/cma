@@ -297,6 +297,7 @@
             "launch_triggers"
           ],
           "visitor": true,
+          "model_credits_management_url": "https://identity.example.test/billing",
           "display_name": "Contract Visitor",
           "email": "visitor@example.test"
         },
@@ -650,6 +651,122 @@
           "email_signup": true,
           "invite_code_required": false,
           "register_available": true
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-agents-refusal-disabled",
+      "operation": "POST /api/v1/agents",
+      "scenario": "auth_create_refusal_disabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents",
+        "headers": {
+          "cookie": "cma_session=contract-browser"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-agents-refusal-enabled",
+      "operation": "POST /api/v1/agents",
+      "scenario": "auth_create_refusal_enabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents",
+        "headers": {
+          "cookie": "cma_session=contract-browser"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "cma-create-attempt": "not-admitted-v1",
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-sandboxes-refusal-disabled",
+      "operation": "POST /api/v1/sandboxes",
+      "scenario": "auth_create_refusal_disabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sandboxes",
+        "headers": {
+          "cookie": "cma_session=contract-browser"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-sandboxes-refusal-enabled",
+      "operation": "POST /api/v1/sandboxes",
+      "scenario": "auth_create_refusal_enabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sandboxes",
+        "headers": {
+          "cookie": "cma_session=contract-browser"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "cma-create-attempt": "not-admitted-v1",
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
         },
         "bodyKind": "json"
       },

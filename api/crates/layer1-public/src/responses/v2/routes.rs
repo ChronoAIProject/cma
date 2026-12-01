@@ -338,7 +338,14 @@ async fn submit(
     .await
 }
 
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}", tag = "responses v2", params(("response_id" = String, Path)), responses((status = 200, body = super::V2ResponseObject), (status = 404, body = Value)))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}", tag = "responses v2",
+    params(("response_id" = String, Path)),
+    responses(
+        (status = 200, body = super::V2ResponseObject),
+        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn retrieve(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -376,8 +383,9 @@ pub(super) struct ReplayQuery {
     get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2",
     params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)),
     responses(
-        (status = 200, body = String, content_type = "text/event-stream"),
-        (status = 422, description = "Invalid replay cursor (invalid_replay_cursor)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 200, description = "Response event stream. If starting_after or Last-Event-ID is ahead of durable events and the cursor is checked after headers, the stream sends one event: error frame with JSON data carrying code invalid_replay_cursor and no SSE id, then closes.", body = String, content_type = "text/event-stream"),
+        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid replay cursor before the stream opens (invalid_replay_cursor). Includes malformed, conflicting, and overflowing cursors, or a future cursor detected before headers.", body = error::ResponsesV2ErrorEnvelope),
         (status = 429, description = "Replay admission capacity exhausted", body = crate::rest::ProblemDocument,
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay")))

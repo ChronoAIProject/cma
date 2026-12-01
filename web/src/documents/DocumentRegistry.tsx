@@ -1,10 +1,12 @@
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
-import { documentLimit } from './documentLimits';
+import { DocumentDeleteDialog } from './DocumentDeleteDialog';
+import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
+import { documentLimit, documentWriteRefused } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
-import { creationRefused, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
-import { useEffect, useRef, useState } from 'react';
+import { readCreationRecovery, writeCreationRecovery } from './creationRecovery';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -63,6 +65,16 @@ export function DocumentRegistry({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
+  const [quotaRevision, setQuotaRevision] = useState(0);
+  const [deleting, setDeleting] = useState<DocumentView>();
+  const [deletedDocumentId, setDeletedDocumentId] = useState<string>();
+  const searchInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    // The deleted row can no longer receive focus when its dialog closes.
+    if (deletedDocumentId) searchInput.current?.focus();
+  }, [deletedDocumentId]);
+  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
+  const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
   const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
   const [title, setTitle] = useState(saved.recovery?.request.title ?? 'Untitled');
@@ -70,7 +82,7 @@ export function DocumentRegistry({
   const [createError, setCreateError] = useState<string>();
   const { recovery, error: recoveryError } = saved;
   const intent = recovery?.request;
-  const refused = creationRefused(recovery?.status);
+  const refused = documentWriteRefused(recovery?.status);
   const mutation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => mutation.current?.abort(), []);
   useEffect(() => {
@@ -163,18 +175,20 @@ export function DocumentRegistry({
         const status = cause instanceof DocumentError ? cause.status : undefined;
         const failed = {
           request: retained,
-          uncertain: !!recovery?.uncertain || !creationRefused(status) || status === 409,
+          uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
           status,
           limit: documentLimit(cause),
+          limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
         };
         const storageError = writeCreationRecovery(viewer, failed);
         setSaved({
           recovery: storageError ? pending : failed,
           error: storageError,
         });
-        if (failed.limit)
+        if (failed.limit) {
+          refreshQuota();
           console.warn('Document creation refused by a limit.', { limit: failed.limit });
-        else
+        } else
           setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
       }
     } finally {
@@ -199,6 +213,11 @@ export function DocumentRegistry({
           </Button>
         ) : null}
       </header>
+      <DocumentQuota
+        {...quota}
+        waitingForDeletion={deletedDocumentId !== undefined}
+        onRefresh={refreshQuota}
+      />
       {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
       {intent && !create ? (
         <Alert tone="warning" title={`Creation request: ${intent.title}`}>
@@ -224,6 +243,7 @@ export function DocumentRegistry({
           ))}
         </div>
         <Input
+          ref={searchInput}
           aria-label="Search artifacts"
           placeholder="Search artifacts"
           type="search"
@@ -264,7 +284,17 @@ export function DocumentRegistry({
         <Alert
           tone="error"
           actions={
-            <Button size="sm" onClick={() => setReload((value) => value + 1)}>
+            <Button
+              size="sm"
+              onClick={({ currentTarget }) => {
+                if (currentTarget.ownerDocument.activeElement === currentTarget) {
+                  searchInput.current?.focus();
+                }
+                setError(undefined);
+                setLoading(true);
+                setReload((value) => value + 1);
+              }}
+            >
               Retry
             </Button>
           }
@@ -274,29 +304,48 @@ export function DocumentRegistry({
       ) : null}
       <div className="document-gallery" aria-busy={loading}>
         {items.map((document) => (
-          <a
-            key={document.id}
-            className="document-card"
-            href={`/artifacts/${document.id}`}
-            onClick={(event) => {
-              if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-                return;
-              event.preventDefault();
-              onNavigate({ kind: 'document', documentId: document.id });
-            }}
-          >
-            <div className="document-card__preview" aria-hidden="true">
-              <IconListPenOutline16 size={24} />
-              <span>{document.title}</span>
-            </div>
-            <div className="document-card__info">
-              <strong>{document.title}</strong>
-              <small>
-                {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
-                {new Date(document.updated_at).toLocaleDateString()}
-              </small>
-            </div>
-          </a>
+          <div className="document-gallery__item" key={document.id}>
+            <a
+              className="document-card"
+              href={`/artifacts/${document.id}`}
+              onClick={(event) => {
+                if (
+                  event.button ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                onNavigate({ kind: 'document', documentId: document.id });
+              }}
+            >
+              <div className="document-card__preview" aria-hidden="true">
+                <IconListPenOutline16 size={24} />
+                <span>{document.title}</span>
+              </div>
+              <div className="document-card__info">
+                <strong>{document.title}</strong>
+                <small>
+                  {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
+                  {new Date(document.updated_at).toLocaleDateString()}
+                </small>
+              </div>
+            </a>
+            {quota.snapshot?.state === 'ready' &&
+            quota.snapshot.deletion_available &&
+            document.access === 'owner' &&
+            document.owner_subject === viewer ? (
+              <Button
+                size="sm"
+                aria-label={`Delete ${document.title}`}
+                onClick={() => setDeleting(document)}
+              >
+                Delete
+              </Button>
+            ) : null}
+          </div>
         ))}
       </div>
       {loading ? (
@@ -306,12 +355,37 @@ export function DocumentRegistry({
           <IconListPenOutline16 size={24} />
           <strong>{empty.title}</strong>
           <p>{empty.description}</p>
+          {normalizedQuery ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                searchInput.current?.focus();
+                setQuery('');
+                resetList();
+              }}
+            >
+              Clear search
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {next ? (
         <Button disabled={loading} onClick={() => setCursor(next)}>
           Load more
         </Button>
+      ) : null}
+      {deleting ? (
+        <DocumentDeleteDialog
+          client={client}
+          document={deleting}
+          onClose={() => setDeleting(undefined)}
+          onDeleted={(id) => {
+            setDeleting(undefined);
+            setDeletedDocumentId(id);
+            resetList();
+            setReload((value) => value + 1);
+          }}
+        />
       ) : null}
       <Modal
         open={create}
@@ -368,6 +442,7 @@ export function DocumentRegistry({
                 <DocumentLimitNotice
                   creating
                   limit={recovery.limit}
+                  reasons={recovery.limitReasons}
                   onDownload={() =>
                     downloadDocumentFile({
                       blob: new Blob([intent.title], { type: 'text/plain;charset=utf-8' }),

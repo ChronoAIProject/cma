@@ -17,6 +17,7 @@ pub mod events;
 pub mod form_preparation;
 mod telegram_refusal_notice;
 
+pub(crate) mod configuration_view;
 pub mod history;
 pub(crate) mod html;
 pub mod management;

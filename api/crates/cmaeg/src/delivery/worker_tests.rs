@@ -12,6 +12,7 @@ use super::{
     next_wake_at, run, EVENT_RETENTION,
 };
 use crate::{
+    channels::definition::fixture,
     channels::resolver::ResolvedChannel,
     http::readiness::Readiness,
     ingress::launch::LaunchRequest,
@@ -262,9 +263,9 @@ fn channel(id: &str, edit: impl FnOnce(&mut Value)) -> Arc<ResolvedChannel> {
         "../../../cmaeg-core/tests/fixtures/channel.json"
     ))
     .unwrap();
-    value["secrets"]["provider_credential"] = "provider-bearer".into();
     edit(&mut value);
-    let definition: ChannelDefinition = serde_json::from_value(value).unwrap();
+    let mut definition: ChannelDefinition = serde_json::from_value(value).unwrap();
+    fixture::replace_default_credential(&mut definition, Some("provider-bearer"));
     Arc::new(ResolvedChannel {
         id: ChannelId::new(id).unwrap(),
         pointer: ChannelPointer {

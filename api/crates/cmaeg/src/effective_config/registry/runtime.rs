@@ -85,7 +85,7 @@ cma_effective_config::settings! {
             .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED", "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED"]);
         pub(crate) DISCORD_EFFECTS_ISSUANCE: bool = Setting::boolean("discord_effects_issuance", Serve, Startup).as_effect();
         pub(crate) CUSTOM_DURABLE_EXECUTION: bool = Setting::boolean("custom_durable_execution", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_MULTI_CONSUMER_WRITES_ENABLED"]);
+            .with_dependencies(&["CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED"]);
         pub(crate) TELEGRAM_TOPIC_CREATION: bool = Setting::boolean("telegram_topic_creation", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED"]);
         pub(crate) TELEGRAM_TOPIC_LIFECYCLE: bool = Setting::boolean("telegram_topic_lifecycle", Serve, Startup).as_effect()
