@@ -181,7 +181,7 @@ async fn parent_with_shard(test: &Fixture, parent_id: &str) -> Sandbox {
     parent
 }
 
-fn pending_workspace(parent: &Sandbox, id: &str, ready_at: &str) -> Workspace {
+pub(super) fn pending_workspace(parent: &Sandbox, id: &str, ready_at: &str) -> Workspace {
     Workspace {
         id: WorkspaceId(id.into()),
         sandbox_id: parent.id.clone(),
