@@ -18,7 +18,7 @@ pub(super) async fn finish(ledger: &Ledger, index: usize) {
         .finish(
             entry
                 .record
-                .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: operation.operation_id,
                     request_sha256: operation.request_sha256,
                     agent_id: AgentSlot::new(format!("inventory-{index:04}")),

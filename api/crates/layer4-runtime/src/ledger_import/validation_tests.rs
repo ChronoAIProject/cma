@@ -276,7 +276,7 @@ fn preserves_completed_and_indeterminate_receipts_in_historical_process_scopes()
         let started = Record::started(&scoped, &operation).unwrap();
         let record = if generation == 2 {
             started
-                .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: operation.operation_id.clone(),
                     request_sha256: operation.request_sha256.clone(),
                     agent_id: AgentSlot::new("agent"),
