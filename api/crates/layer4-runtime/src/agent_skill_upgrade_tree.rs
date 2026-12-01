@@ -5,9 +5,7 @@ use super::{
     MARKER,
 };
 use crate::{
-    agent_filesystem::io as fd,
-    agent_skill_install::{io_error, rejected, rename_new_at},
-    config::RuntimeConfig,
+    agent_filesystem::io as fd, agent_skill_install::rename_new_at, config::RuntimeConfig,
     failure::Result,
 };
 use layer3_adapter::{AgentSkill, AgentSkillInstallReceipt};
@@ -156,8 +154,7 @@ pub(crate) async fn install_staged_archive(
     // The shared extractor uses paths. Receive the archive in private runtime
     // state outside the Agent Home, then transfer it through held descriptors.
     let scratch_name = reservation.extraction_name();
-    let scratch = create_directory(&private, &scratch_name)?;
-    reservation.remember_entry("extract", &scratch)?;
+    let scratch = reservation.create_private_entry(&private, &scratch_name, "extract")?;
     let result = async {
         let scratch_path = config.state_root.join(&scratch_name);
         crate::skills::install_prepared(config, client, skill, &scratch_path.join("archive"))
@@ -178,8 +175,8 @@ pub(crate) async fn install_staged_archive(
             Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
                 reservation.forget_entry(entry)?;
                 let (private_home, copy_name) = reservation.copy_location(entry);
-                let destination = create_directory(private_home, &copy_name)?;
-                reservation.remember_entry(entry, &destination)?;
+                let destination =
+                    reservation.create_private_entry(private_home, &copy_name, entry)?;
                 copy_archive(&archive, &destination)?;
                 reservation.require_current()?;
                 require_child(private_home, &copy_name, &destination)?;
@@ -418,90 +415,5 @@ pub(super) fn open_entry(parent: &File, name: &str) -> Result<Option<File>> {
         Ok(_) => Ok(None),
         Err(error) if error.code == "file_not_found" => Ok(None),
         Err(error) => Err(error),
-    }
-}
-
-pub(super) fn isolate(
-    from: &File,
-    name: &str,
-    to: &File,
-    isolated: &str,
-    expected: DirectoryIdentity,
-) -> Result<()> {
-    let Some(directory) = open_entry(from, name)? else {
-        return Ok(());
-    };
-    if DirectoryIdentity::from_file(&directory)? != expected {
-        return Ok(());
-    }
-    match fd::stat(to, isolated) {
-        Ok(_) => return Ok(()),
-        Err(error) if error.code == "file_not_found" => {}
-        Err(error) => return Err(error),
-    }
-    let rename = |from: &File, source: &str, to: &File, destination: &str| {
-        rename_new_at(
-            from.as_raw_fd(),
-            Path::new(source),
-            to.as_raw_fd(),
-            Path::new(destination),
-        )
-        .map_err(io_error)
-    };
-    rename(from, name, to, isolated)?;
-    let observed = open_entry(to, isolated)?;
-    if observed
-        .as_ref()
-        .map(DirectoryIdentity::from_file)
-        .transpose()?
-        != Some(expected)
-    {
-        rename(to, isolated, from, name)?;
-        return Err(rejected("skill cleanup entry changed before isolation"));
-    }
-    from.sync_all().map_err(io_error)?;
-    to.sync_all().map_err(io_error)
-}
-
-pub(super) fn reclaim(parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
-    if let Some(directory) = open_entry(parent, name)? {
-        if DirectoryIdentity::from_file(&directory)? != expected {
-            return Ok(());
-        }
-        remove_tree(parent, name, &directory, 0)?;
-    }
-    Ok(())
-}
-
-pub(super) fn remove_tree(parent: &File, name: &str, directory: &File, depth: usize) -> Result<()> {
-    if depth >= 128 {
-        return Err(rejected("skill cleanup exceeded directory depth"));
-    }
-    let Some(named) = open_entry(parent, name)? else {
-        return Err(rejected("isolated skill directory disappeared"));
-    };
-    if DirectoryIdentity::from_file(&named)? != DirectoryIdentity::from_file(directory)? {
-        return Err(rejected("isolated skill directory changed"));
-    }
-    for child in fd::names(&named)? {
-        if let Some(subdirectory) = open_entry(&named, &child)? {
-            remove_tree(&named, &child, &subdirectory, depth + 1)?;
-        } else {
-            unlink(&named, &child, 0)?;
-        }
-    }
-    unlink(parent, name, libc::AT_REMOVEDIR)?;
-    parent.sync_all().map_err(io_error)
-}
-
-pub(super) fn unlink(parent: &File, name: &str, flags: i32) -> Result<()> {
-    let name = std::ffi::CString::new(name)
-        .map_err(std_io::Error::other)
-        .map_err(io_error)?;
-    // SAFETY: unlinkat addresses one entry under the retained descriptor and never follows links.
-    if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } == 0 {
-        Ok(())
-    } else {
-        Err(io_error(std_io::Error::last_os_error()))
     }
 }

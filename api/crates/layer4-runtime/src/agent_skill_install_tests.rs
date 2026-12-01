@@ -1,6 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
-fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
+pub(crate) fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     let base = std::env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -37,7 +37,7 @@ fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     std::fs::write(home.join("AGENTS.md"), "preserve instructions").unwrap();
     (config, request)
 }
-fn cleanup(config: &RuntimeConfig) {
+pub(crate) fn cleanup(config: &RuntimeConfig) {
     std::fs::remove_dir_all(&config.home).unwrap();
     std::fs::remove_dir_all(&config.state_root).unwrap();
 }

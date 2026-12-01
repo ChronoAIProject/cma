@@ -1,8 +1,5 @@
 //! Durable bounded preparation; terminal exhaustion prevents restart-side publication.
-use super::{
-    conflict, tree,
-    tree::{isolate, open_entry, reclaim, remove_tree, unlink},
-};
+use super::{conflict, tree, tree::open_entry};
 use crate::{
     agent_attachment::{staging_name, STAGING_PROBES},
     agent_filesystem::io as fd,
@@ -23,6 +20,11 @@ use std::{
     },
     path::{Path, PathBuf},
 };
+
+#[path = "agent_skill_upgrade_custody.rs"]
+mod custody;
+#[path = "agent_skill_upgrade_publication.rs"]
+mod publication;
 
 pub(super) fn refusal() -> RuntimeError {
     let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
@@ -129,21 +131,26 @@ impl DirectoryIdentity {
     }
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
-struct PublicationIdentity {
-    parent: DirectoryIdentity,
-    target: DirectoryIdentity,
-    #[serde(default)]
-    displaced: Option<DirectoryIdentity>,
-    #[serde(default)]
-    confirmed: bool,
-}
-
 impl Stage {
     pub(crate) fn evidence(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> PathBuf {
         config
             .state_root
             .join(format!("skill-stage-{}.json", request.request_sha256))
+    }
+
+    pub(crate) fn has_preparation(evidence: &Path) -> Result<bool> {
+        for name in [
+            evidence.to_owned(),
+            evidence.with_extension("allocate"),
+            evidence.with_extension("cursor"),
+        ] {
+            match fs::symlink_metadata(name) {
+                Ok(_) => return Ok(true),
+                Err(error) if error.kind() == std_io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_error(error)),
+            }
+        }
+        Ok(false)
     }
 
     fn stage_root(config: &RuntimeConfig, evidence: &Path) -> Result<PathBuf> {
@@ -327,121 +334,6 @@ impl Stage {
         remove_record(&evidence.with_extension("cursor"))
     }
 
-    pub(crate) fn record_publication(
-        evidence: &Path,
-        parent: &File,
-        candidate: &File,
-        displaced: Option<&File>,
-    ) -> Result<()> {
-        let record = PublicationIdentity {
-            parent: DirectoryIdentity::from_file(parent)?,
-            target: DirectoryIdentity::from_file(candidate)?,
-            displaced: displaced.map(DirectoryIdentity::from_file).transpose()?,
-            confirmed: false,
-        };
-        Self::write_publication(evidence, &record)
-    }
-
-    fn write_publication(evidence: &Path, record: &PublicationIdentity) -> Result<()> {
-        replace_record(
-            &evidence.with_extension("publication"),
-            &serde_json::to_vec(record).expect("serializable publication identity"),
-        )
-    }
-
-    fn read_publication(
-        evidence: &Path,
-        parent: &File,
-        target: &File,
-    ) -> Result<Option<PublicationIdentity>> {
-        let record = evidence.with_extension("publication");
-        let state = tree::directory(record.parent().expect("evidence parent"))?;
-        let bytes = match fd::read_regular(&state, path_name(&record)?, 256) {
-            Ok(bytes) => bytes,
-            // Retained pre-custody receipts have no private publication record.
-            Err(error) if error.code == "file_not_found" => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let identity: PublicationIdentity =
-            serde_json::from_slice(&bytes).map_err(|_| rejected("invalid skill publication"))?;
-        if identity.parent != DirectoryIdentity::from_file(parent)?
-            || identity.target != DirectoryIdentity::from_file(target)?
-        {
-            return Err(rejected("skill publication custody changed"));
-        }
-        Ok(Some(identity))
-    }
-
-    pub(crate) fn verify_publication(
-        evidence: &Path,
-        parent: &File,
-        target: &File,
-    ) -> Result<Option<DirectoryIdentity>> {
-        Ok(Self::read_publication(evidence, parent, target)?
-            .filter(|identity| !identity.confirmed)
-            .and_then(|identity| identity.displaced))
-    }
-
-    pub(super) fn confirm_exchange(
-        evidence: &Path,
-        parent: &File,
-        target: &File,
-        displaced: &File,
-    ) -> Result<()> {
-        let mut record = Self::read_publication(evidence, parent, target)?
-            .ok_or_else(|| rejected("skill exchange record is absent"))?;
-        if record.displaced != Some(DirectoryIdentity::from_file(displaced)?) {
-            return Err(rejected("skill displaced directory changed"));
-        }
-        record.confirmed = true;
-        Self::write_publication(evidence, &record)
-    }
-
-    fn entry_record(&self, entry: &str) -> PathBuf {
-        self.evidence
-            .with_file_name(format!("{}.json", self.cleanup_name(entry)))
-    }
-
-    pub(super) fn remember_entry(&self, entry: &str, directory: &File) -> Result<()> {
-        let identity = DirectoryIdentity::from_file(directory)?;
-        publish_record(
-            &self.entry_record(entry),
-            &serde_json::to_vec(&identity).expect("serializable directory identity"),
-        )
-    }
-
-    pub(super) fn forget_entry(&self, entry: &str) -> Result<()> {
-        remove_record(&self.entry_record(entry))
-    }
-
-    pub(super) fn copy_location(&self, entry: &str) -> (&File, String) {
-        (&self.private, self.cleanup_name(&format!("copy-{entry}")))
-    }
-
-    fn recorded_entry(&self, entry: &str) -> Result<Option<DirectoryIdentity>> {
-        let record = self.entry_record(entry);
-        let state = tree::directory(record.parent().expect("evidence parent"))?;
-        match fd::read_regular(&state, path_name(&record)?, 128) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|_| rejected("invalid skill entry custody")),
-            Err(error) if error.code == "file_not_found" => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub(super) fn clean_extraction(&self) -> Result<()> {
-        let Some(identity) = self.recorded_entry("extract")? else {
-            return Ok(());
-        };
-        let state = tree::directory(self.evidence.parent().expect("evidence parent"))?;
-        let scratch = self.extraction_name();
-        let isolated = format!("{scratch}-cleanup");
-        isolate(&state, &scratch, &state, &isolated, identity)?;
-        reclaim(&state, &isolated, identity)?;
-        self.forget_entry("extract")
-    }
-
     pub(crate) fn publish(&self, entry: &str, expected: &File, target: &Path) -> Result<()> {
         self.require_current()?;
         if target.parent() != self.path.parent() {
@@ -463,128 +355,6 @@ impl Stage {
         self.require_current()?;
         tree::require_child(&self.parent, target_name, expected)
     }
-
-    pub(crate) fn clean(&self, evidence: &Path) -> Result<()> {
-        let private = &self.private;
-        let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        let cleanup = self.cleanup_name("stage");
-        let pending = path_name(&self.pending)?;
-        let name = path_name(&self.path)?;
-        self.clean_extraction()?;
-        for entry in ["candidate", "previous", "new"] {
-            if let Some(identity) = self.recorded_entry(entry)? {
-                self.clean_entry(entry, identity, |_| true)?;
-                self.forget_entry(entry)?;
-            }
-        }
-        for (parent, candidate) in [(&self.parent, name), (private, pending)] {
-            remove_empty(private, &cleanup, expected)?;
-            if let Some(directory) = open_entry(parent, candidate)? {
-                if DirectoryIdentity::from_file(&directory)? == expected
-                    && fd::names(&directory)?.is_empty()
-                {
-                    isolate(parent, candidate, private, &cleanup, expected)?;
-                    remove_empty(private, &cleanup, expected)?;
-                }
-            }
-        }
-        remove_record(evidence)?;
-        remove_record(&evidence.with_extension("allocate"))
-    }
-
-    fn cleanup_name(&self, kind: &str) -> String {
-        format!(
-            "{}-{:x}-{:x}-{:x}-{kind}",
-            self.pending
-                .file_name()
-                .expect("pending stage name")
-                .to_string_lossy(),
-            self.identity.device,
-            self.identity.inode,
-            self.identity.attempt
-        )
-    }
-
-    pub(super) fn clean_entry(
-        &self,
-        entry: &str,
-        expected: DirectoryIdentity,
-        matches_content: impl Fn(&File) -> bool,
-    ) -> Result<()> {
-        let private = &self.private;
-        let isolated_name = self.cleanup_name(entry);
-        let observed = |parent: &File, name: &str| -> Result<Option<File>> {
-            let Some(directory) = open_entry(parent, name)? else {
-                return Ok(None);
-            };
-            if DirectoryIdentity::from_file(&directory)? == expected && matches_content(&directory)
-            {
-                Ok(Some(directory))
-            } else {
-                Ok(None)
-            }
-        };
-        if let Some(isolated) = observed(private, &isolated_name)? {
-            remove_tree(private, &isolated_name, &isolated, 0)?;
-        }
-        let (_, copy_name) = self.copy_location(entry);
-        if let Some(copy) = observed(private, &copy_name)? {
-            remove_tree(private, &copy_name, &copy, 0)?;
-        }
-        if let Some(stage) = open_entry(&self.parent, path_name(&self.path)?)? {
-            if self.identity.matches(&stage.metadata().map_err(io_error)?)
-                && observed(&stage, entry)?.is_some()
-            {
-                isolate(&stage, entry, private, &isolated_name, expected)?;
-                if let Some(isolated) = observed(private, &isolated_name)? {
-                    remove_tree(private, &isolated_name, &isolated, 0)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn clean_empty(&self, evidence: &Path) -> Result<()> {
-        let cleanup = self.cleanup_name("settled");
-        let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        if self
-            .open()
-            .is_ok_and(|directory| fd::names(&directory).is_ok_and(|entries| entries.is_empty()))
-        {
-            isolate(
-                &self.parent,
-                path_name(&self.path)?,
-                &self.private,
-                &cleanup,
-                expected,
-            )?;
-        }
-        if let Some(directory) = open_entry(&self.private, &cleanup)? {
-            if DirectoryIdentity::from_file(&directory)? != expected {
-                return Err(rejected("skill cleanup isolation is occupied"));
-            }
-            unlink(&self.private, &cleanup, libc::AT_REMOVEDIR)?;
-            self.private.sync_all().map_err(io_error)?;
-            for entry in ["previous", "new"] {
-                self.forget_entry(entry)?;
-            }
-            remove_record(evidence)?;
-            remove_record(&evidence.with_extension("allocate"))?;
-        }
-        Ok(())
-    }
-}
-
-fn remove_empty(parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
-    if let Some(directory) = open_entry(parent, name)? {
-        if DirectoryIdentity::from_file(&directory)? == expected
-            && fd::names(&directory)?.is_empty()
-        {
-            unlink(parent, name, libc::AT_REMOVEDIR)?;
-            parent.sync_all().map_err(io_error)?;
-        }
-    }
-    Ok(())
 }
 
 fn stage_changed() -> RuntimeError {

@@ -4,7 +4,7 @@ const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 const { createDeferredMetadata } = require("./deferred_metadata_runtime.cjs");
 
-const sourceSha256 = "851df1b281bcd6eb8f1c20b3ac8c1fa9d9b1e0235e3d9229b1c8158874a4488e";
+const sourceSha256 = "aa197b21f767760a969b039d12337b071f5d33b19364b6dcc077b32cc987698b";
 const method = `  cmaDeferLoadMetadata(state, generation) {
     this.cmaLoadMetadata ??= (${createDeferredMetadata.toString()})({
       current: (state, generation) => this.goalPublishIsCurrent(state, generation),

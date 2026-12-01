@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "agent_skill_upgrade_cleanup.rs"]
+mod cleanup;
 #[path = "agent_skill_upgrade_preparation.rs"]
 pub(crate) mod preparation;
 #[path = "agent_skill_upgrade_retention.rs"]
@@ -183,9 +185,17 @@ async fn replace(
     let installed = tree::child_directory(&skills, &request.skill.id)
         .map_err(|_| conflict("previous skill destination is not a real directory"))?;
     if tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt) {
-        let pending_exchange = Stage::verify_publication(&reservation_path, &skills, &installed)
-            .map_err(|_| recovery_conflict())?;
-        let proof = load_proof(&evidence, request).ok().flatten();
+        let (published, pending_exchange) =
+            Stage::verify_publication(&reservation_path, &skills, &installed)
+                .map_err(|_| recovery_conflict())?;
+        let proof = match load_proof(&evidence, request) {
+            Ok(proof) => proof,
+            Err(_) if published => None,
+            Err(_) => return Err(recovery_conflict()),
+        };
+        if !published && Stage::has_preparation(&reservation_path)? {
+            return Err(recovery_conflict());
+        }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
             if DirectoryIdentity::from_file(&installed)? != identity {
                 return Err(recovery_conflict());

@@ -115,9 +115,19 @@ fn recover(
     let Some((receipt, target)) = recover_open(&parent, request)? else {
         return Ok(None);
     };
-    let _ = Stage::verify_publication(&Stage::evidence(config, request), &parent, &target)?;
+    verify_replay(&Stage::evidence(config, request), &parent, &target)?;
     require_live_target(&path, &parent, &request.skill.id, &target)?;
     Ok(Some(receipt))
+}
+
+fn verify_replay(evidence: &Path, parent: &File, target: &File) -> Result<()> {
+    let (published, _) = Stage::verify_publication(evidence, parent, target)?;
+    if !published && Stage::has_preparation(evidence)? {
+        return Err(rejected(
+            "prepared skill lacks verified publication evidence",
+        ));
+    }
+    Ok(())
 }
 
 fn recover_open(
@@ -178,7 +188,7 @@ pub(crate) async fn install_guarded(
     let prefix = format!(".cma-skill-{}", request.request_sha256);
     let evidence = Stage::evidence(config, request);
     if let Some((receipt, target)) = recover_open(&installed, request)? {
-        let _ = Stage::verify_publication(&evidence, &installed, &target)?;
+        verify_replay(&evidence, &installed, &target)?;
         if let Ok(Some(stage)) = Stage::read(config, &evidence, &parent, &prefix) {
             let _ = stage.clean(&evidence);
         }

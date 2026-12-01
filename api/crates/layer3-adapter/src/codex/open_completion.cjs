@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 const { createOpenCompletionRuntime } = require("./open_completion_runtime.cjs");
-const sourceSha256 = "0ec255d02b09834b6ef6849bbafffb21e9c31f67ceb1fc69d62c3ca286749acd";
+const sourceSha256 = "659a815a0922f35599042849e8e061844816e2b7ec4562ae48f3515234b9e5d0";
 const method = `  cmaReadOpenCompletion(params) {
     if (params.action === "support") return { supported: true, version: 1, current: true };
     if (params.action === "current") {

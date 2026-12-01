@@ -1,13 +1,13 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, lstatSync, readdirSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { bridgePath } = require("./persist_conversations.cjs");
-const { agentInstructions, method, recording } = require("./agent_instructions.cjs");
+const { agentInstructions, method, recording, publishInstructions } = require("./agent_instructions.cjs");
 const { method: steeringMethod, route: steeringRoute } = require("./turn_steering.cjs");
 const { processRpc } = require("./native_tools_fixture.cjs");
 const { withoutOpenCompletion } = require("./open_completion.cjs");
@@ -86,12 +86,18 @@ function config(directory, provider, origin) {
 function legacyInstructions(installed) {
     const historicalMethod = method
       .replace(/    const operation = process.env.CMA_SLOT_OPERATION[\s\S]*?    const file =/, "    const file =")
-      .replace(/    \(function publishInstructions[\s\S]*?\)\(home, expectedHome, params.systemPrompt, operation, receiver\);/, `    const temporary = path.join(home, ".cma-instructions-" + crypto.randomUUID());
+      .replace(/    this.cmaInstructionStage \?\?= \{\};\n    publication = \(function publishInstructions[\s\S]*?\)\(home, expectedHome, params.systemPrompt, operation, receiver, this.cmaInstructionStage\);/, `    const temporary = path.join(home, ".cma-instructions-" + crypto.randomUUID());
     try {
       fs.writeFileSync(temporary, params.systemPrompt, { flag: "wx", mode: 0o600 });
       fs.renameSync(temporary, file);
     } finally { try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; } }`);
-    const oldMethod = historicalMethod.replace(`    const mcpServers = session.cmaInstructionMcpServers;
+    const historicalReplay = historicalMethod
+      .replace(/    if \(current === desired && this.cmaInstructionHashes\?\.get\(params.sessionId\) === desired\) \{[\s\S]*?return \{ applied: true, sha256: desired, sessionId: params.sessionId \};\n    \}/,
+        '    if (current === desired && this.cmaInstructionHashes?.get(params.sessionId) === desired)\n      return { applied: true, sha256: desired, sessionId: params.sessionId };')
+      .replace("    let publication;\n", "")
+      .replace("    publication.verify();\n", "")
+      .replace("      publication?.close();\n", "");
+    const oldMethod = historicalReplay.replace(`    const mcpServers = session.cmaInstructionMcpServers;
     if (!Array.isArray(mcpServers))
       throw RequestError.invalidRequest("Reload the Agent session before updating instructions");
 `, "").replace("additionalDirectories: session.additionalDirectories, mcpServers\n",
@@ -112,6 +118,32 @@ function legacyInstructions(installed) {
 test("instruction patch refuses unreviewed source", () => {
   assert.throws(() => agentInstructions("unknown"), /Unexpected ACP source/);
   assert.throws(() => legacyInstructions("unknown"), /exact previously deployed bridge bytes/);
+});
+
+test("instruction publication retains verified identities through acknowledgement", () => {
+  const root = mkdtempSync(join(tmpdir(), "cma-instruction-custody-"));
+  const agentHome = join(root, "agent");
+  const operation = "1".padStart(64, "0"), receiver = "11111111-1111-4111-8111-111111111111";
+  const stage = join(agentHome, ".cma-instructions-" + operation + "-" + receiver);
+  const reservation = {};
+  mkdirSync(agentHome);
+  const expected = lstatSync(agentHome, { bigint: true });
+  try {
+    for (const text of ["first", "second"]) {
+      const publication = publishInstructions(agentHome, expected, text, operation, receiver, reservation);
+      try { publication.verify(); } finally { publication.close(); }
+      assert.equal(readFileSync(join(agentHome, "AGENTS.md"), "utf8"), text);
+    }
+    assert.deepEqual(readdirSync(stage), []);
+    const publication = publishInstructions(agentHome, expected, "third", operation, receiver, reservation);
+    try {
+      renameSync(agentHome, join(root, "retained"));
+      mkdirSync(agentHome);
+      writeFileSync(join(agentHome, "AGENTS.md"), "owner content");
+      assert.throws(() => publication.verify(), /publication changed/);
+    } finally { publication.close(); }
+    assert.equal(readFileSync(join(agentHome, "AGENTS.md"), "utf8"), "owner content");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 for (const legacy of [false, true]) test(
