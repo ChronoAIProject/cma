@@ -5,6 +5,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
@@ -230,8 +231,16 @@ async fn apply_startup(
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
         .map_err(invalid)?;
-    next.work.step = AgentWorkStep::None;
-    next.work.lease = None;
+    next.work.settle(at.to_owned());
+    next.hydrate_operation_fence(claim.lease.op_fence);
+    let original_open = OriginalOpenReceipt::from_startup(
+        claim.lease.op_id.clone(),
+        claim.lease.originating_fence(),
+        proof,
+        at.to_owned(),
+    )
+    .ok_or_else(|| invalid("invalid original Agent Open receipt"))?;
+    next.work.original_open = Some(original_open);
     let logs = ready_logs(&current, proof, at)?;
     next.conversation.last_seq = logs[1].seq;
     next.validate_conversation().map_err(invalid)?;

@@ -10,6 +10,7 @@ use layer2_core::sandbox::AgentStatus;
 mod commit_acknowledgement;
 mod snapshot;
 mod startup;
+pub(in crate::store) use startup::startup_ready_proof;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
@@ -79,7 +80,7 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         claim.first_command.as_ref().unwrap().envelope.command_id,
         command_id
     );
-    let proof = startup::startup_ready_proof(&store, &claim).await;
+    let proof = super::startup_ready_proof(&store, &claim).await;
     let at = layer2_core::rfc3339_at(now);
     startup::assert_startup_ready_refusals(&store, &claim, &proof, &at).await;
     let publish = |claim| store.publish_startup_ready(claim, &proof, &at);

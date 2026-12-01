@@ -54,6 +54,8 @@ use super::agent_log_segments::transaction_scope::TransactionScope;
 use publication_log::{final_agent_and_logs, insert_logs};
 #[cfg(test)]
 mod prepared_open_ready_tests;
+#[cfg(test)]
+pub(in crate::store) use prepared_open_ready_tests::startup_ready_proof;
 
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct PublicationReceipt {

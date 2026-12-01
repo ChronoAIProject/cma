@@ -1,7 +1,7 @@
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};
 use crate::sandbox::agent_io::*;
-use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
     AgentStartupPublication, AgentStartupReady, AgentWorkerStore, WorktreeStore,
 };
@@ -25,7 +25,13 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         operation_id: "bootstrap-one".into(),
     };
     parent.status = SandboxStatus::Provisioning;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    parent.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "bootstrap-one".into(),
+        MajorOpKind::ProvisionSandbox,
+        "worker".into(),
+        0,
+    ));
     parent.profile.content.workspace_profiles = vec![reference];
     drop(state);
     let mut request = admission("unused");
@@ -37,6 +43,16 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         crate::profiles::content_digest(&request.origin).unwrap()
     );
     (store, request)
+}
+
+fn assert_waiting_startup(store: &InMemorySandboxStore, agent: &crate::sandbox::Agent) {
+    assert_eq!(agent.status, AgentStatus::Starting);
+    let state = store.lock();
+    let lease = state.agent_startup[&agent.id].lease.as_ref().unwrap();
+    assert_eq!(
+        (lease.op_kind, lease.op_id.as_str(), lease.op_fence),
+        (MajorOpKind::StartAgent, "bootstrap-one", 1)
+    );
 }
 
 #[tokio::test]
@@ -54,17 +70,7 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
             != matches!(right, AgentAdmissionResult::Created(_))
     );
     let creation = left.creation();
-    assert_eq!(creation.agent.status, AgentStatus::Starting);
-    {
-        let state = store.lock();
-        let lease = state.agent_startup[&creation.agent.id]
-            .lease
-            .as_ref()
-            .unwrap();
-        assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
-        assert_eq!(lease.op_id, "bootstrap-one");
-        assert_eq!(lease.op_fence, 1);
-    }
+    assert_waiting_startup(&store, &creation.agent);
     assert!(creation.worktree.base_commit.is_empty());
     assert!(creation.agent.conversation.conversation_id.is_none());
     let parent = store
@@ -400,17 +406,7 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
         state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
-    assert_eq!(creation.agent.status, AgentStatus::Starting);
-    {
-        let state = store.lock();
-        let lease = state.agent_startup[&creation.agent.id]
-            .lease
-            .as_ref()
-            .unwrap();
-        assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
-        assert_eq!(lease.op_id, "bootstrap-one");
-        assert_eq!(lease.op_fence, 1);
-    }
+    assert_waiting_startup(&store, &creation.agent);
     assert!(creation.worktree.base_commit.is_empty());
     let parent = store
         .get_sandbox(&creation.agent.sandbox_id)
@@ -483,41 +479,8 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
     assert!(claimed.failed.is_none());
 }
 
-#[tokio::test]
-async fn trigger_task_reusing_legacy_lifecycle_agent_keeps_task_purpose() {
-    use crate::sandbox::{FirstMessagePurpose, FirstMessageRecord};
-    let store = ready_store(2).await;
-    let mut initial = admission("lifecycle:legacy-operation");
-    initial.origin = AgentOrigin::Lifecycle {
-        operation_id: "legacy-operation".into(),
-    };
-    initial.creation_key = format!(
-        "lifecycle:{}",
-        crate::profiles::content_digest(&initial.origin).unwrap()
-    );
-    let mut agent = created(store.admit_agent(initial).await.unwrap()).agent;
-    let original_origin = agent.origin.clone();
-    let mut task = admission("trigger-task");
-    task.origin = AgentOrigin::Trigger {
-        trigger_id: "trigger".into(),
-        launch_id: "launch".into(),
-    };
-    task.first_message = Some(FirstMessageRecord::new("trigger-task", "Actual task", NOW).unwrap());
-    assert!(task.can_reuse(&agent, &workspace(), true));
-    assert!(task
-        .initialize_reused_agent(&mut agent, false)
-        .unwrap()
-        .is_some());
-    assert_eq!(agent.origin, original_origin);
-    assert_eq!(
-        agent.conversation.first_message.as_ref().unwrap().purpose,
-        Some(FirstMessagePurpose::Task)
-    );
-    assert_eq!(
-        agent.conversation.first_message.as_ref().unwrap().text,
-        "Actual task"
-    );
-}
+#[path = "bootstrap_reuse_tests.rs"]
+mod bootstrap_reuse_tests;
 
 #[path = "replay_principal_tests.rs"]
 mod replay_principal_tests;
