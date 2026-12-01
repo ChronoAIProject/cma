@@ -7,7 +7,9 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
-use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest};
+use layer3_adapter::wire::v4::{
+    PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
+};
 
 pub(super) struct ScopedTimeout<'a> {
     pub(super) operations: &'a dyn ScopedAgentOperations,
@@ -385,10 +387,9 @@ impl AgentOperationClaim {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<QuiescenceProof>, ExecError> {
         let QuiescenceTarget::AgentSlot {
-            runtime_id,
-            boot_id,
             slot,
             authority_fence,
+            ..
         } = &rollback.quiescence_target
         else {
             return Err(ExecError::MismatchedProof);
@@ -417,13 +418,30 @@ impl AgentOperationClaim {
         let Some(reply) = operations.purge_slot(self, request).await? else {
             return Ok(None);
         };
-        if reply.authority_fence != plan.authority_fence
-            || reply.receipt.rt_op_id != key.as_str()
+        Self::verify_purge_reply(rollback, plan.authority_fence, reply).map(Some)
+    }
+
+    pub(in crate::sandbox) fn verify_purge_reply(
+        rollback: &OperationContext,
+        dispatched_fence: u64,
+        reply: PurgeAgentSlotResponse,
+    ) -> Result<QuiescenceProof, ExecError> {
+        let QuiescenceTarget::AgentSlot {
+            runtime_id,
+            boot_id,
+            slot,
+            ..
+        } = &rollback.quiescence_target
+        else {
+            return Err(ExecError::MismatchedProof);
+        };
+        if reply.authority_fence != dispatched_fence
+            || reply.receipt.rt_op_id != rollback.quiescence_key().as_str()
             || reply.receipt.slot.as_str() != slot
         {
             return Err(ExecError::MismatchedProof);
         }
-        Ok(QuiescenceProof::confirm(
+        QuiescenceProof::confirm(
             rollback,
             QuiescenceEvidence::AgentSlot {
                 authority: QuiescenceAuthority {
@@ -438,6 +456,7 @@ impl AgentOperationClaim {
                 authority_fence: reply.authority_fence,
                 surviving_processes: 0,
             },
-        ))
+        )
+        .ok_or(ExecError::MismatchedProof)
     }
 }

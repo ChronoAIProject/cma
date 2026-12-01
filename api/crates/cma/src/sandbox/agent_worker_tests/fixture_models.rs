@@ -1,18 +1,17 @@
 use super::*;
+use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, OperationResource, QuiescenceTarget,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
+use layer3_adapter::wire::v4::{
+    OpenAgentCompleteReceipt, OpenAgentCompleteResponse, PreparedAgentResources,
+    PurgeAgentSlotReceipt, PurgeAgentSlotResponse, WorktreeTarget,
+};
+use layer3_adapter::{AgentSlot, ConversationId};
 
-#[test]
-fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts() {
-    use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
-    use crate::sandbox::worker::fenced_timeout::{
-        OperationContext, OperationResource, QuiescenceTarget,
-    };
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind};
-    use layer3_adapter::wire::v4::{
-        OpenAgentCompleteReceipt, OpenAgentCompleteResponse, PreparedAgentResources, WorktreeTarget,
-    };
-    use layer3_adapter::{AgentSlot, ConversationId};
-
-    let mut claim = AgentOperationClaim {
+fn scoped_start_claim() -> AgentOperationClaim {
+    AgentOperationClaim {
         context: OperationContext {
             sandbox_id: SandboxId("sandbox-fixture".into()),
             resource: OperationResource::Agent("agent-fixture".into()),
@@ -43,7 +42,12 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
             name: "worktree".into(),
         },
         home_identity: "home-fixture".into(),
-    };
+    }
+}
+
+#[test]
+fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts() {
+    let mut claim = scoped_start_claim();
     let key = claim
         .context
         .keys()
@@ -84,6 +88,35 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     );
     replay.receipt.resources.agent_id = AgentSlot::new("another-agent");
     assert!(claim.verify_open_reply(replay).is_err());
+}
+
+#[test]
+fn scoped_worker_requires_exact_purge_receipt_under_newer_authority() {
+    let mut claim = scoped_start_claim();
+    let rollback = &mut claim.context;
+    let reply = PurgeAgentSlotResponse::new(
+        10,
+        PurgeAgentSlotReceipt {
+            rt_op_id: rollback.quiescence_key().as_str().into(),
+            slot: AgentSlot::new("agent-fixture"),
+        },
+    );
+    assert!(AgentOperationClaim::verify_purge_reply(rollback, 10, reply.clone()).is_err());
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    let proof = AgentOperationClaim::verify_purge_reply(rollback, 10, reply.clone()).unwrap();
+    assert!(proof.matches(rollback));
+
+    let old_fence = PurgeAgentSlotResponse::new(9, reply.receipt.clone());
+    assert!(AgentOperationClaim::verify_purge_reply(rollback, 9, old_fence).is_err());
+    let mut foreign_slot = reply.clone();
+    foreign_slot.receipt.slot = AgentSlot::new("another-agent");
+    assert!(AgentOperationClaim::verify_purge_reply(rollback, 10, foreign_slot).is_err());
+    let mut foreign_action = reply;
+    foreign_action.receipt.rt_op_id = "another-action".into();
+    assert!(AgentOperationClaim::verify_purge_reply(rollback, 10, foreign_action).is_err());
+
+    rollback.runtime_generation += 1;
+    assert!(!proof.matches(rollback));
 }
 
 pub(super) const DEPLOYMENT_ID: &str = "lifecycle-test";
