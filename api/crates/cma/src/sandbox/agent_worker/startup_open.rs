@@ -1,66 +1,19 @@
+#![cfg(test)]
+
 use std::future::Future;
 use std::time::{Duration, SystemTime};
 
-use layer2_core::profiles::ModelAccess;
 use layer2_core::sandbox::store::AgentWorkMutation;
 use layer2_core::sandbox::{Agent, AgentLogKind, Sandbox};
-use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
+use layer3_adapter::{ConversationChannel, ConversationUpdate};
 use tokio::sync::mpsc;
 
-use super::support::{
-    adapter_failure, bump_log_sequence, claimed_fence, AgentContext, WorkerFailure,
-};
+use super::support::{adapter_failure, bump_log_sequence, claimed_fence, WorkerFailure};
 use super::AgentWorker;
 
 const UPDATE_BUFFER: usize = 256;
 
 impl AgentWorker {
-    pub(super) async fn attach_retained_startup(
-        &self,
-        agent: &mut Agent,
-        context: &AgentContext,
-        authority_fence: u64,
-        request: &AgentOpenRequest,
-        now: SystemTime,
-    ) -> Result<(ConversationChannel, mpsc::Receiver<ConversationUpdate>), WorkerFailure> {
-        let (updates, receiver) = mpsc::channel(UPDATE_BUFFER);
-        let budget = if context.sandbox.profile.content.model_access == ModelAccess::OwnCredentials
-        {
-            self.config.sign_in_timeout
-        } else {
-            self.config.open_timeout
-        };
-        let conversation_id = agent.work.warm_conversation_id.clone().ok_or_else(|| {
-            WorkerFailure::terminal(
-                "prepared_agent_conversation_missing",
-                "the completed Sandbox transfer must identify its retained conversation",
-            )
-        })?;
-        let attachment = async {
-            let channel = self
-                .dependencies
-                .adapter
-                .reconnect_agent(
-                    &context.runtime,
-                    authority_fence,
-                    request,
-                    &conversation_id,
-                    updates,
-                )
-                .await?;
-            if channel.conversation_id.as_deref() != Some(conversation_id.as_str()) {
-                return Err(layer3_adapter::AdapterError::Rejected(
-                    "retained startup attachment returned a different conversation".into(),
-                ));
-            }
-            Ok(channel)
-        };
-        let opening =
-            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Continuity.scope(attachment);
-        self.await_startup_open(agent, &context.sandbox, receiver, opening, budget, now)
-            .await
-    }
-
     pub(in crate::sandbox) async fn await_startup_open<F>(
         &self,
         agent: &mut Agent,
@@ -75,12 +28,10 @@ impl AgentWorker {
     {
         let started = tokio::time::Instant::now();
         let expires = agent
-            .work
-            .lease
-            .as_ref()
-            .and_then(|lease| layer2_core::seconds_from_rfc3339(&lease.expires_at))
-            .and_then(|seconds| {
-                (SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+            .operation_lease()
+            .and_then(|lease| u64::try_from(lease.lease_until_ms.min(lease.deadline_at_ms)).ok())
+            .and_then(|millis| {
+                (SystemTime::UNIX_EPOCH + Duration::from_millis(millis))
                     .duration_since(now)
                     .ok()
             })
