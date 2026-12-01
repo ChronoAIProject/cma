@@ -232,7 +232,7 @@ pub(super) fn plan(
         || current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.operation_lease().is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
         || !matches_retained_runtime(sandbox, &source.stop.runtime)
         || current.worktree.revision != source.worktree_revision
@@ -263,8 +263,6 @@ pub(super) fn plan(
         .plan_owner_restart(&current.worktree, request.requested_at.clone())
         .map_err(|_| AgentControlStoreError::Conflict)?;
     debug_assert!(interruption.is_none());
-    next.status = AgentStatus::Restarting;
-    next.work.step = layer2_core::sandbox::AgentWorkStep::None;
     next.conversation.runtime_generation = Some(next_incarnation);
     let acceptance = AgentRestartAcceptance {
         operation_id: receipts::operation_id(&request.claim),

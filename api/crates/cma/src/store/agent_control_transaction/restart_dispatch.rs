@@ -1,7 +1,6 @@
 use super::*;
 use crate::store::{
     agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
-    agent_control_receipt::matches_restart_predecessor,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -10,20 +9,19 @@ use crate::store::{
     },
     agents::read_agent,
     sandbox_mongo::record_bson,
-    work_publication::FenceError,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
 };
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::{
-    bson::{Bson, Document, Timestamp},
+    bson::{Document, Timestamp},
     options::ReadConcern,
 };
 
-use super::restart::ACTIVE_RESTART_FIELD;
+use super::restart::{qualified_restart_source, ACTIVE_RESTART_FIELD};
 use super::restart_receipt::decode_recorded_open;
 pub(in crate::store) use super::restart_receipt::load_restart_connection;
 
@@ -39,7 +37,7 @@ pub(in crate::store) async fn load_restart_work(
         .await
         .map_err(driver_domain)?
         .ok_or(SandboxStoreError::NotFound)?;
-    if read_agent(&row)? != *claimed || claimed.work.lease.is_none() {
+    if read_agent(&row)? != *claimed {
         return Err(SandboxStoreError::Conflict);
     }
     read_work(&row, claimed)
@@ -112,22 +110,22 @@ async fn apply(
         .source
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    let lease = current
-        .agent
-        .work
-        .lease
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
+    let lease = &work.lease;
     let stamp = layer2_core::seconds_from_rfc3339(&request.dispatched_at)
         .ok_or(SandboxStoreError::Conflict)?;
-    if layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| expires <= stamp)
+    let stamp_ms = stamp
+        .checked_mul(1_000)
+        .and_then(|milliseconds| i64::try_from(milliseconds).ok())
+        .ok_or(SandboxStoreError::Conflict)?;
+    if lease.phase != OpExecPhase::Executing
+        || lease.lease_until_ms.min(lease.deadline_at_ms) <= stamp_ms
         || layer2_core::seconds_from_rfc3339(&current.agent.updated_at)
             .is_none_or(|updated| stamp < updated)
         || !valid_open(&current.agent, &work.acceptance, &request.open)
         || request.open.options
             != crate::sandbox::runtime_options(&current.agent, &current.sandbox, &current.worktree)
         || current.sandbox.status != SandboxStatus::Active
-        || current.sandbox.lifecycle.operation.is_some()
+        || current.sandbox.operation_lease().is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
         || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
@@ -140,14 +138,6 @@ async fn apply(
     {
         return Err(SandboxStoreError::Conflict.into());
     }
-    scope
-        .fence_ordinary_work(store)
-        .await
-        .map_err(|error| match error {
-            FenceError::Domain(error) => DispatchError::Domain(error),
-            FenceError::Driver(error) => DispatchError::Driver(error),
-        })?;
-
     let marker = work
         .lease
         .effect_keys(current.agent.id.as_str())
@@ -159,6 +149,8 @@ async fn apply(
                     &store.agents,
                     doc! {
                         "_id": current.agent.id.as_str(),
+                        "status": AgentStatus::Restarting.as_str(),
+                        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
                         "$expr": live_restart_expression(),
                     },
                 )
@@ -188,11 +180,10 @@ async fn apply(
             AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess,
         )
     });
-    next.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: request.open.operation_id.clone(),
-        request_sha256: request.open.request_sha256.clone(),
-    });
+    next.work.cleanup_debt.push(AgentCleanupDebt::open(
+        request.open.operation_id.clone(),
+        request.open.request_sha256.clone(),
+    ));
     let mut fields = agent_replacement_fields(&next)?;
     fields.insert(
         DISPATCH_FIELD,
@@ -206,8 +197,6 @@ async fn apply(
     )?;
     let revision =
         signed(current.agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?;
-    let fence =
-        signed(lease.fence, "restart dispatch fence").map_err(SandboxStoreError::Corrupt)?;
     let sequence = signed(next.conversation.last_seq, "Agent log sequence")
         .map_err(SandboxStoreError::Corrupt)?;
     let mut filter = doc! {
@@ -215,9 +204,8 @@ async fn apply(
         "revision": revision,
         "last_seq": sequence,
         "record.conversation.last_seq": sequence,
-        "work_lease_holder": &lease.holder,
-        "work_lease_fence": fence,
-        "work_lease_expires_at": &lease.expires_at,
+        "status": AgentStatus::Restarting.as_str(),
+        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
         DISPATCH_FIELD: {"$exists": false},
@@ -285,42 +273,21 @@ async fn fence_dispatch_owner(
 }
 
 pub(in crate::store) fn live_lease_expression() -> Document {
-    doc! {"$gt": [
-        {"$dateFromString": {
-            "dateString": "$work_lease_expires_at",
-            "onError": Bson::Null,
-            "onNull": Bson::Null,
-        }},
-        "$$NOW",
-    ]}
+    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
 }
 
 pub(in crate::store) fn live_restart_expression() -> Document {
-    let budget = MajorOpKind::RestartAgent.hard_deadline().as_secs() as i64;
-    // Use the stored admission time so a renewed worker lease cannot extend
-    // the Open deadline. This expression also runs on the Ready write.
-    doc! {"$and": [live_lease_expression(), {"$gt": [
-        {"$dateAdd": {
-            "startDate": {"$dateFromString": {
-                "dateString": "$control_restart_active_v1.accepted_at",
-                "onError": Bson::Null,
-                "onNull": Bson::Null,
-            }},
-            "unit": "second",
-            "amount": budget,
-        }},
-        "$$NOW",
-    ]}]}
+    doc! {"$and": [
+        live_lease_expression(),
+        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+    ]}
 }
 
 pub(in crate::store) fn read_work(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
-    if agent.status != AgentStatus::Starting
-        || agent.work.step != AgentWorkStep::RestartConversation
-        || agent.requested_stop_reason.is_some()
-    {
+    if agent.status != AgentStatus::Restarting || agent.requested_stop_reason.is_some() {
         return Err(SandboxStoreError::Conflict);
     }
     read_restart_record(row, agent)
@@ -336,26 +303,10 @@ pub(super) fn read_restart_record(
         row.get(ACTIVE_RESTART_FIELD).ok_or_else(invalid)?.clone(),
     )
     .map_err(|_| invalid())?;
-    let source = acceptance.source.as_ref().ok_or_else(invalid)?;
     let lease: ActiveOpLease =
         mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or_else(invalid)?.clone())
             .map_err(|_| invalid())?;
-    if acceptance.agent_id != agent.id
-        || acceptance.worktree_id != agent.worktree_id
-        || acceptance.revision > agent.revision
-        || source.stop.agent_id != agent.id
-        || source.stop.workspace_id != agent.workspace_id
-        || source.stop.runtime.sandbox_id != agent.sandbox_id
-        || source.stop.operation_id != acceptance.predecessor_stop_operation
-        || lease.op_id != acceptance.operation_id
-        || lease.op_kind != MajorOpKind::RestartAgent
-        || lease.op_fence < lease.originating_fence()
-        || lease.originating_fence() <= source.stop.originating_fence
-        || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
-        || !matches_restart_predecessor(row, &acceptance)
-    {
-        return Err(invalid());
-    }
+    let source = qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
     let dispatched_open: Option<AgentOpenRequest> = row
         .get(DISPATCH_FIELD)
         .map(|value| decode_recorded_open(value, agent, Some(&source.stop.runtime)))
@@ -364,7 +315,7 @@ pub(super) fn read_restart_record(
         Some(open)
             if valid_open(agent, &acceptance, open)
                 && matches!(agent.work.cleanup_debt.as_slice(), [debt]
-                if debt.step == AgentWorkStep::OpenConversation
+                if debt.is_open()
                 && debt.operation_id == open.operation_id && debt.request_sha256 == open.request_sha256)
                 && !agent.work.receipts.iter().any(|receipt| {
                     matches!(
