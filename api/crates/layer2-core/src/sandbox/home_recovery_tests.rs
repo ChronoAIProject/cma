@@ -263,9 +263,17 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
 
 #[test]
 fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
+    const REPLACEMENT_LOST_AT: &str = "2026-09-05T00:30:02Z";
+
     let mut value = lost_pause();
+    let interruption = value.lifecycle.interruption.clone();
+    let operation = value.in_flight_operation().unwrap().clone();
     value.runtime = native().runtime;
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss(&[], false, REPLACEMENT_LOST_AT.into())
+        .unwrap();
+    assert_eq!(value.lifecycle.interruption, interruption);
+    assert_eq!(value.in_flight_operation(), Some(&operation));
     assert!(value
         .retained_home_recovery()
         .unwrap()
@@ -276,7 +284,11 @@ fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
         lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
     }));
     value
-        .record_creation_admission(SandboxReviveCause::AgentCreation, NOW.into(), None)
+        .record_creation_admission(
+            SandboxReviveCause::AgentCreation,
+            REPLACEMENT_LOST_AT.into(),
+            None,
+        )
         .unwrap();
     assert_eq!(value.operation_lease(), original.operation_lease());
     assert!(value
@@ -286,7 +298,7 @@ fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
         .is_none());
     assert_eq!(value.revision, original.revision + 1);
     let replay = value.clone();
-    assert!(!value.cancel_recovery_pause(NOW).unwrap());
+    assert!(!value.cancel_recovery_pause(REPLACEMENT_LOST_AT).unwrap());
     assert_eq!(value, replay);
 }
 

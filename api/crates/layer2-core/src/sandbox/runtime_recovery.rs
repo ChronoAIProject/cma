@@ -80,11 +80,6 @@ impl Sandbox {
             *self = next;
             return Ok(());
         }
-        next.lifecycle.interruption = Some(SandboxInterruption {
-            cause: SandboxInterruptionCause::RuntimeUnavailable,
-            detected_at: at.clone(),
-            memory_limit_mib: self.profile.content.memory_mib,
-        });
         if self.runtime_loss_retains_home() {
             if retain_runtime {
                 // Preserve storage-owning authority until the old incarnation is quiescent.
@@ -103,6 +98,17 @@ impl Sandbox {
                     "the sandbox runtime was lost without a recoverable retained home",
                 )),
             )?;
+        }
+        let continues_operation = self
+            .in_flight_operation()
+            .zip(next.in_flight_operation())
+            .is_some_and(|(previous, recovered)| previous.op_id == recovered.op_id);
+        if !continues_operation || next.lifecycle.interruption.is_none() {
+            next.lifecycle.interruption = Some(SandboxInterruption {
+                cause: SandboxInterruptionCause::RuntimeUnavailable,
+                detected_at: at.clone(),
+                memory_limit_mib: self.profile.content.memory_mib,
+            });
         }
         next.updated_at = at;
         next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
