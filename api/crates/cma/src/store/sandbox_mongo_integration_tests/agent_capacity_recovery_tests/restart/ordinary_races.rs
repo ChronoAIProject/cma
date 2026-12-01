@@ -222,6 +222,7 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
         let after = peer.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(after, observed.await.unwrap());
         assert_eq!(after.status, AgentStatus::Failed);
+        assert!(after.work.is_settled());
         assert_eq!(after.conversation.last_seq, agent.conversation.last_seq);
         assert_eq!(after.revision, agent.revision + 1);
         assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
@@ -251,6 +252,7 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
             let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
             let after = peer.get_agent(&agent.id).await.unwrap().unwrap();
             assert_eq!(after, observed.await.unwrap());
+            assert!(after.work.is_settled());
             assert_eq!(after.conversation.last_seq, agent.conversation.last_seq);
             assert_eq!(after.revision, agent.revision + 1);
             assert_eq!(
