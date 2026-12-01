@@ -169,3 +169,128 @@ pub(crate) async fn assert_publication(
         usize::from(published),
     );
 }
+
+pub(crate) async fn refuse_mismatched_open_pins(
+    agents: &mongodb::Collection<Document>,
+    custody: &super::MongoAgentStartupCustody,
+    claim: &AgentStartupClaim,
+    context: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    payload: &Document,
+    provenance: &Document,
+    current: &(dyn Fn() -> bool + Sync),
+) {
+    use layer2_core::sandbox::store::SandboxStoreError;
+    let filter = doc! {"_id": claim.agent.id.as_str()};
+    let mismatches: [(&str, mongodb::bson::Bson, mongodb::bson::Bson); 6] = [
+        (
+            "startup_open_provenance.runtime.boot_id",
+            "different-boot".into(),
+            provenance.get_document("runtime").unwrap()["boot_id"].clone(),
+        ),
+        (
+            "startup_open_provenance.runtime.generation",
+            99_i64.into(),
+            provenance.get_document("runtime").unwrap()["generation"].clone(),
+        ),
+        (
+            "startup_open_provenance.runtime.home_identity",
+            "different-home".into(),
+            provenance.get_document("runtime").unwrap()["home_identity"].clone(),
+        ),
+        (
+            "startup_open_provenance.workspace_id",
+            "different-workspace".into(),
+            provenance["workspace_id"].clone(),
+        ),
+        (
+            "startup_open_provenance.originating_fence",
+            99_i64.into(),
+            provenance["originating_fence"].clone(),
+        ),
+        (
+            "startup_open_payload.resources.agent_id",
+            "different-slot".into(),
+            payload.get_document("resources").unwrap()["agent_id"].clone(),
+        ),
+    ];
+    for (path, wrong, original) in mismatches {
+        agents
+            .update_one(filter.clone(), doc! {"$set": {(path): wrong}})
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                custody.reserve_startup_purge(claim, context, current).await,
+                Err(SandboxStoreError::Corrupt(_))
+            ),
+            "{path}"
+        );
+        let row = agents.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "starting");
+        assert!(!row.contains_key("startup_purge_reservation"));
+        agents
+            .update_one(filter.clone(), doc! {"$set": {(path): original}})
+            .await
+            .unwrap();
+    }
+    agents
+        .update_one(
+            filter.clone(),
+            doc! {"$unset": {"startup_open_provenance": ""}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        custody.reserve_startup_purge(claim, context, current).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    agents
+        .update_one(
+            filter,
+            doc! {"$set": {"startup_open_provenance": provenance}},
+        )
+        .await
+        .unwrap();
+}
+
+pub(crate) async fn transfer_rollback_custody(
+    client: &Client,
+    agents: &mongodb::Collection<Document>,
+    claim: &mut AgentStartupClaim,
+    context: &mut crate::sandbox::worker::fenced_timeout::OperationContext,
+) {
+    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+
+    let incumbent = claim.lease.clone();
+    let successor = incumbent
+        .reacquire_expired(incumbent.lease_until_ms)
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    crate::store::start_transaction(&mut session).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            agents,
+            &mut session,
+            claim.agent.id.as_str(),
+            mongodb::bson::serialize_to_document(&successor).unwrap(),
+            Document::new(),
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: successor.op_fence
+        }
+    );
+    session.commit_guarded().await.unwrap();
+    claim.lease = successor.clone();
+    context.lease = successor;
+    let QuiescenceTarget::AgentSlot {
+        authority_fence, ..
+    } = &mut context.quiescence_target
+    else {
+        unreachable!()
+    };
+    *authority_fence = context.lease.op_fence;
+}
