@@ -109,7 +109,9 @@ impl AgentAccessWorker {
             // Every effect has its own finite timeout; renew while waiting on IO.
             // Lost leases stop this attempt without borrowing another claim.
             let result = {
-                let work = tokio::time::timeout(Duration::from_secs(60), self.step(&record));
+                // Keep phase state off the worker stack across both wake paths.
+                let step = Box::pin(self.step(&record));
+                let work = tokio::time::timeout(Duration::from_secs(60), step);
                 tokio::pin!(work);
                 let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
                 heartbeat.tick().await;

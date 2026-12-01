@@ -73,11 +73,6 @@ mod usage_billing;
 mod warm_pools;
 mod worker_supervision;
 
-use std::sync::Arc;
-
-pub(crate) use projections::{rest_links, rest_router, REST_LINKS};
-use startup::serve;
-
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -86,6 +81,9 @@ use axum::{
     response::Response,
     Router,
 };
+pub(crate) use projections::{rest_links, rest_router, REST_LINKS};
+use startup::serve;
+use std::sync::Arc;
 use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer},
@@ -93,7 +91,6 @@ use tower_http::{
 use tracing::Level;
 
 pub(crate) const REQUEST_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
-
 const DEFAULT_LOG_FILTER: &str = "info";
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -497,7 +494,6 @@ fn with_request_context(router: Router) -> Router {
 
 #[cfg(test)]
 mod public_signup_abuse_tests;
-
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;

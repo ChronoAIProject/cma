@@ -6,6 +6,7 @@ use cursor_v1::StoredCursorV1;
 #[cfg(test)]
 pub(super) mod compatibility_tests;
 use futures_util::TryStreamExt;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
     bson::{Bson, DateTime},
     options::ReturnDocument,
@@ -157,7 +158,12 @@ impl CaptureStore {
             .as_ref()
             .map_or(Some(1), |v| v.generation.checked_add(1))
             .ok_or_else(corrupt)?;
-        let attempt_id = uuid::Uuid::new_v4().to_string();
+        let claim = DeterministicKeyTree::new(
+            &event.stream_id,
+            &event.event_id,
+            u64::try_from(generation).map_err(|_| corrupt())?,
+        );
+        let attempt_id = payload::billing_id(&claim, "delivery-claim", destination);
         let next = State {
             version: 1,
             destination: destination.into(),

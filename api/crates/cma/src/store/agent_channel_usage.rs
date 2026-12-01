@@ -7,6 +7,9 @@ use super::{
         CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
     },
 };
+use super::{
+    sandbox_events::TransactionEventError, sandbox_usage::checkpoint::fence_runtime_usage,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::{
     sandbox::{
@@ -101,6 +104,20 @@ impl AgentChannelUsageStore for MongoSandboxStore {
         request: ChannelUsageMutation,
     ) -> Result<ChannelUsageEvent, SandboxStoreError> {
         request.validate()?;
+        let generation = if matches!(request.change, ChannelUsageChange::Use { .. }) {
+            let snapshot = self
+                .agent_channel_usage_snapshot(&request.creation.agent_id)
+                .await?;
+            request.require_current(&snapshot.provenance)?;
+            snapshot
+                .provenance
+                .resource
+                .lineage
+                .agent
+                .and_then(|agent| agent.conversation.runtime_generation)
+        } else {
+            None
+        };
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = match begin(self).await {
                 Ok(session) => session,
@@ -109,7 +126,9 @@ impl AgentChannelUsageStore for MongoSandboxStore {
                 Err(error) if known_abort(&error) => continue,
                 Err(_) => return Err(unavailable()),
             };
-            let (event, replay) = match apply(self, &request, &mut session).await {
+            let applied =
+                apply_with_runtime_generation(self, &request, generation, &mut session).await;
+            let (event, replay) = match applied {
                 Ok(result) => result,
                 Err(UsageError::Driver(error)) if is_confirmed_body_retry(&error) => {
                     let _ = session.abort_guarded().await;
@@ -174,16 +193,60 @@ async fn begin(store: &MongoSandboxStore) -> Result<ClientSession, mongodb::erro
     Ok(session)
 }
 
-/// Composes with authorized Bridge transactions so binding and accepted-command
-/// history commits atomically with its actual source action.
+#[cfg(test)]
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     request: &ChannelUsageMutation,
     session: &mut ClientSession,
 ) -> Result<(ChannelUsageEvent, bool), UsageError> {
+    apply_with_runtime_generation(store, request, None, session).await
+}
+
+/// Commit channel usage with the originating transaction and captured generation.
+/// Management mutations have policy and lineage authority in the same session.
+pub(super) async fn apply_with_runtime_generation(
+    store: &MongoSandboxStore,
+    request: &ChannelUsageMutation,
+    captured_generation: Option<u64>,
+    session: &mut ClientSession,
+) -> Result<(ChannelUsageEvent, bool), UsageError> {
     let id = &request.creation.agent_id;
     let current = read_snapshot(store, id, session).await?;
     request.require_current(&current.provenance)?;
+    if let Some(generation) = captured_generation {
+        let lineage = &current.provenance.resource.lineage;
+        let agent = lineage.agent.as_ref().ok_or(SandboxStoreError::NotFound)?;
+        if agent.conversation.runtime_generation != Some(generation)
+            || lineage
+                .sandbox
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation)
+                != Some(generation)
+        {
+            tracing::debug!(agent_id = %id, runtime_generation = generation, "channel usage superseded");
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        for (collection, resource_id) in [
+            (&store.sandboxes, lineage.sandbox.id.as_str()),
+            (&store.agents, id.as_str()),
+        ] {
+            if !fence_runtime_usage(collection, session, resource_id, generation)
+                .await
+                .map_err(|error| match error {
+                    TransactionEventError::Driver(error) => UsageError::Driver(error),
+                    TransactionEventError::Domain(error) => UsageError::Domain(error),
+                })?
+            {
+                tracing::debug!(
+                    resource_id,
+                    runtime_generation = generation,
+                    "channel usage superseded"
+                );
+                return Err(SandboxStoreError::Conflict.into());
+            }
+        }
+    }
     if let Some(row) = store
         .channel_usage_events
         .find_one(doc! {"_id":request.operation_id()})

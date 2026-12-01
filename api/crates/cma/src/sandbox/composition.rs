@@ -6,7 +6,7 @@ use layer2_core::sandbox::{
     AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, SandboxPolicySource, WorkspaceService,
 };
-use layer3_adapter::SandboxAdapter;
+use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 
 use super::{
     agent_scheduler::AgentScheduler,
@@ -14,12 +14,14 @@ use super::{
     agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
-    live_agent_stopper::DurableLiveAgentStopper,
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
     title_scheduler::AgentTitleScheduler,
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
-    worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies},
+    worker::{
+        LiveAgentStopper, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
+        SandboxWorkerDependencies,
+    },
     workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,
@@ -29,6 +31,22 @@ use super::{
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 mod spawn;
+
+struct UnavailableAgentStopper;
+
+#[async_trait::async_trait]
+impl LiveAgentStopper for UnavailableAgentStopper {
+    async fn stop_live_agents(
+        &self,
+        _sandbox: &layer2_core::sandbox::Sandbox,
+        _runtime: Option<&RuntimeHandle>,
+        _operation_id: &str,
+    ) -> Result<(), SandboxDependencyError> {
+        Err(SandboxDependencyError::Security(
+            "Agent stop requires an admitted control operation".into(),
+        ))
+    }
+}
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
@@ -66,7 +84,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
-    pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
     pub confirmed_open_close_enabled: bool,
@@ -175,6 +192,11 @@ impl SandboxLifecycleComposition {
             Arc::clone(&dependencies.policy),
             config.deployment_id.clone(),
         )
+        .with_dispatch_routing(
+            dependencies.routing.clone(),
+            dependencies.store.clone(),
+            config.ownership.is_some(),
+        )
         .with_background_work(crate::background::BackgroundWork::new(
             reconciliation_budget,
             "sandbox_reconciliation",
@@ -186,21 +208,7 @@ impl SandboxLifecycleComposition {
         .with_startup_native_home_hold(config.startup_native_home_hold_enabled)
         .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))
-        .with_released_runtime(config.released.clone())
-        .with_platform_spend(dependencies.store.clone())
-        .with_failed_runtime_recovery(Arc::new(
-            layer2_core::sandbox::SandboxRuntimeUpdateService::with_released(
-                dependencies.store.clone(),
-                config.released.clone(),
-            )
-            .with_unpublished_recovery(Arc::new(
-                super::unpublished_recovery::UnpublishedRuntimeRecovery::new(
-                    dependencies.adapter.clone(),
-                    config.deployment_id.clone(),
-                )
-                .with_refusal_diagnostics(config.log_recovery_refusal_sandbox.clone()),
-            )),
-        ));
+        .with_platform_spend(dependencies.store.clone());
         let reconciliation = if dependencies.pending_homes.enabled() {
             reconciliation.with_pending_homes(dependencies.pending_homes.clone())
         } else {
@@ -317,10 +325,7 @@ impl SandboxLifecycleComposition {
                     dependencies.workspaces,
                     Arc::clone(&workspace_worker),
                 )),
-                agents: Arc::new(DurableLiveAgentStopper::new(
-                    dependencies.store.clone(),
-                    Arc::clone(&registry),
-                )),
+                agents: Arc::new(UnavailableAgentStopper),
                 registry,
                 updates: updates.clone(),
                 operations: dependencies.operations,

@@ -286,4 +286,31 @@ mod tests {
         assert!(routing.snapshot(Instant::now()).is_none());
         assert!(standalone_routing("", "https://example.invalid").is_err());
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn standalone_generation_renews_placement_until_joined_shutdown() {
+        let (router, routing, member) =
+            standalone_routing("fixture-member", "https://example.invalid").unwrap();
+        let original = routing.snapshot(Instant::now()).unwrap();
+        let mut shutdown = ShutdownCoordinator::new();
+        ShardMembership {
+            source: ShardSource::Standalone(member),
+            router,
+            wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
+        }
+        .register(&mut shutdown);
+
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+            tokio::time::advance(LOCAL_CONFIRMATION_INTERVAL).await;
+        }
+        let now = Instant::now();
+        let renewed = routing.snapshot(now).expect("renewed local scope");
+        assert!(now > original.valid_until());
+        assert!(renewed.valid_until() > now);
+        assert_eq!(renewed.placement_revision(), original.placement_revision());
+
+        assert_eq!(shutdown.drain().await, 0);
+        assert!(routing.snapshot(Instant::now()).is_none());
+    }
 }

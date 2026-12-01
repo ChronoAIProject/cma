@@ -1,11 +1,14 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
 use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
 use super::startup_holds::{Admission, ProbePermit};
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::sandbox) enum ScheduleOutcome {
@@ -16,6 +19,39 @@ pub(in crate::sandbox) enum ScheduleOutcome {
 }
 
 impl AgentWorker {
+    pub(crate) async fn due_work_in(
+        &self,
+        _now: SystemTime,
+        limit: u16,
+        scope: &WorkScope<'_>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        if limit == 0 || limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        if scope.buckets.is_empty() {
+            return Ok(Vec::new());
+        }
+        Err(scoped_store_unavailable())
+    }
+
+    pub(in crate::sandbox) async fn run_scheduled_outcome_in(
+        &self,
+        candidate: &ScopedCandidate<AgentId>,
+        _now: SystemTime,
+        attempt: &LifecycleAttempt,
+        routing: &DispatchRouting,
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
+        let current = routing.snapshot(tokio::time::Instant::now());
+        if !current
+            .as_ref()
+            .and_then(|view| view.work_scope())
+            .is_some_and(|scope| scope.accepts(candidate))
+        {
+            return Ok(ScheduleOutcome::Idle);
+        }
+        Err(attempt.store(Origin::Claim, scoped_store_unavailable()))
+    }
+
     /// Keep the startup/cleanup execution state machine behind a boxed boundary
     /// so callers do not inherit its large stack frame during fixture startup.
     #[cfg(test)]
@@ -372,6 +408,10 @@ impl AgentWorker {
         }
         Ok(ScheduleOutcome::Completed)
     }
+}
+
+pub(super) fn scoped_store_unavailable() -> SandboxStoreError {
+    SandboxStoreError::Unavailable("scoped Agent store is unavailable".into())
 }
 
 fn still_due_workspace_wait(agent: &Agent, next_fence: u64, now: &str) -> bool {

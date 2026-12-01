@@ -189,9 +189,9 @@ impl ShardRouter {
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
-        self.published
-            .lock()
-            .expect("shard publication lock")
+        let published = self.published.lock().expect("shard publication lock");
+        let now = now.max(Instant::now());
+        published
             .view
             .as_ref()
             .filter(|view| now < view.valid_until)
@@ -314,48 +314,48 @@ impl DispatchRouting {
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
-        let (coordinator, updates) = match &self.source {
-            DispatchMembership::Coordinator {
-                coordinator,
-                updates,
-            } => (coordinator, updates),
-            DispatchMembership::Standalone => return self.router.snapshot(now.max(Instant::now())),
+        let DispatchMembership::Coordinator {
+            coordinator,
+            updates,
+        } = &self.source
+        else {
+            return self.router.snapshot(now);
         };
-        let (generation, now) = dispatch_generation(updates, now, || coordinator.is_ready())?;
-        // The composition subscriber publishes wakes. A dispatcher must
-        // refuse a replaced generation while that subscriber catches up.
-        self.router.snapshot(now).filter(|view| {
-            view.routing_generation == generation
-                && view
-                    .work_scope()
-                    .is_some_and(|scope| !scope.buckets.is_empty())
-        })
+        let select = |generation, now| {
+            self.router.snapshot(now).filter(|view| {
+                view.routing_generation == generation
+                    && !view.assigned_buckets.is_empty()
+                    && Instant::now() < view.valid_until
+            })
+        };
+        dispatch_current(updates, now, || coordinator.is_ready(), select)
     }
 }
 
-fn dispatch_generation(
+fn dispatch_current<T>(
     updates: &watch::Receiver<MembershipUpdate>,
     now: Instant,
     is_ready: impl FnOnce() -> bool,
-) -> Option<(u64, Instant)> {
+    select: impl FnOnce(u64, Instant) -> Option<T>,
+) -> Option<T> {
     let generation = match &*updates.borrow() {
         MembershipUpdate::Confirmed(sample) => sample.routing_generation,
         MembershipUpdate::Unavailable { .. } => return None,
     };
-    // Heartbeat publishes while holding the member deadline. Drop the watch
-    // guard before checking readiness, then check for intervening publication.
+    // Heartbeat holds the member deadline while publishing. Check readiness without the watch guard.
     if !is_ready() || updates.has_changed().is_err() {
         return None;
     }
+    // Hold the last watch read through selection so membership cannot change before it.
+    let latest = updates.borrow();
     let now = now.max(Instant::now());
-    match &*updates.borrow() {
-        MembershipUpdate::Confirmed(sample)
-            if sample.routing_generation == generation && now < sample.valid_until =>
-        {
-            Some((generation, now))
-        }
-        _ => None,
+    let MembershipUpdate::Confirmed(sample) = &*latest else {
+        return None;
+    };
+    if sample.routing_generation != generation || now >= sample.valid_until {
+        return None;
     }
+    select(generation, now).filter(|_| Instant::now() < sample.valid_until)
 }
 
 impl Published {
