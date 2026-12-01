@@ -179,9 +179,8 @@ mod b5_mongo_contracts {
         use layer2_core::sandbox::store::WorktreeStore;
         use layer2_core::sandbox::{AgentWorkStep, Worktree, WorktreeStatus};
 
-        let (database, _) = mongo().await;
-        let store =
-            crate::store::MongoSandboxStore::open_routed_retirement_fixture(&database).await;
+        let (database, store) =
+            crate::store::MongoSandboxStore::open_routed_retirement_fixture().await;
         let member = store
             .seed_native_retirement_fixture("sbx_unreachable_retire")
             .await;
