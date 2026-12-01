@@ -175,6 +175,57 @@ pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbo
     ));
 }
 
+pub(super) async fn seed_admitted_provisioning_parent(
+    db: &Database,
+    parent: &mut layer2_core::sandbox::Sandbox,
+) {
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        store::{SandboxAdmission, SandboxAdmissionName},
+        SandboxOrigin, SandboxStatus,
+    };
+    use mongodb::bson::{serialize_to_document, DateTime};
+
+    parent.origin = SandboxOrigin::Lifecycle {
+        operation_id: "fixture-profile-bootstrap".into(),
+    };
+    parent.status = SandboxStatus::Provisioning;
+    retain_workspace_fixture_runtime(parent);
+    idle_fixture_sandbox(parent);
+
+    // Start after admission and runtime binding, before the create operation
+    // finishes. Persist the admission identity and numbered lease independently.
+    let admission = SandboxAdmission::new(
+        parent.clone(),
+        SandboxAdmissionName::Exact(parent.name.clone()),
+        4,
+        parent.created_at.clone(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("create:{}", parent.id),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-member".into(),
+        DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    let mut row = crate::store::sandboxes::admitted_sandbox_document(
+        parent,
+        0,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .unwrap();
+    row.extend(doc! {
+        "op_lease": serialize_to_document(&lease).unwrap(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+        "owner_epoch": 1_i64,
+    });
+    parent.hydrate_operation_lease(Some(lease));
+    put(db, "sandboxes", row).await;
+}
+
 pub(super) async fn publish_fixture_workspace_ready(
     store: &crate::store::MongoSandboxStore,
     parent: &layer2_core::sandbox::Sandbox,

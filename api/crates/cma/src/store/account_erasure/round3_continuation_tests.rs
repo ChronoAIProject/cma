@@ -16,7 +16,7 @@ use layer2_core::{
             AgentWorkDiscovery, AgentWorkerStore, SandboxStore, SandboxStoreError,
             StartupWorkFilter, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
-        AgentOrigin, SandboxOrigin, SandboxStatus, WorkspaceOrigin,
+        AgentOrigin, SandboxStatus, WorkspaceOrigin,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorktreeId,
 };
@@ -64,15 +64,8 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     } else {
         "visitor"
     });
-    parent.origin = SandboxOrigin::Lifecycle {
-        operation_id: "fixture-profile-bootstrap".into(),
-    };
     parent.profile = SandboxProfileSnapshot::from(&revision);
-    tests::retain_workspace_fixture_runtime(&mut parent);
-    parent.status = SandboxStatus::Provisioning;
-    tests::idle_fixture_sandbox(&mut parent);
-    parent.validate().unwrap();
-    store.create_sandbox(parent.clone()).await.unwrap();
+    tests::seed_admitted_provisioning_parent(&db, &mut parent).await;
     if organization {
         let policy = ResourcePolicyRecord {
             sandbox_id: parent.id.clone(),
