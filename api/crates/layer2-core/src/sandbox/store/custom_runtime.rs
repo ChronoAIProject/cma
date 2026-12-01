@@ -2,9 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
-use crate::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind, SandboxStatus,
-};
+use crate::sandbox::{Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxStatus};
 
 /// A Paused admission still checks every current child, command and session.
 /// Running admission additionally carries qualified, complete quiet evidence.
@@ -143,10 +141,6 @@ pub fn apply_custom_runtime_migration(
     Err(SandboxStoreError::Unavailable(
         "guarded custom runtime migration admission is unavailable".into(),
     ))
-}
-
-pub(crate) fn valid_label(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
 /// Pure scoped rotation transition, after the adapter's trusted policy and
