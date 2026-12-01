@@ -99,10 +99,29 @@ impl Rollback<'_> {
             message: notice.message,
         };
         let digest = layer2_core::profiles::content_digest(&kind).map_err(invalid)?;
-        let replay = row.get_document(NOTICE).ok().filter(|witness| {
-            witness.get_str("operation_id").ok() == Some(lease.op_id.as_str())
-                && witness.get_str("open_payload_sha256").ok() == Some(open_digest)
-        });
+        let replay = match row.get(NOTICE) {
+            Some(Bson::Document(witness)) => {
+                let operation = witness.get_str("operation_id").map_err(invalid)?;
+                if operation == lease.op_id.as_str() {
+                    let origin = signed(lease.originating_fence(), "Agent originating fence")
+                        .map_err(invalid)?;
+                    let revision = witness.get_i64("revision").map_err(invalid)?;
+                    let prior = witness.get_i64("prior_revision").map_err(invalid)?;
+                    if witness.get_i64("originating_fence").ok() != Some(origin)
+                        || witness.get_str("open_payload_sha256").ok() != Some(open_digest)
+                        || prior.checked_add(1) != Some(revision)
+                        || !u64::try_from(revision).is_ok_and(|value| value <= current.revision)
+                    {
+                        return Err(SandboxStoreError::Conflict.into());
+                    }
+                    Some(witness)
+                } else {
+                    None
+                }
+            }
+            Some(_) => return Err(invalid("Agent sign-in notice is not a document")),
+            None => None,
+        };
         if !matches_notice_agent(store, scope, &row, &current, claim, replay).await? {
             return Ok(Confirmed::Superseded);
         }
