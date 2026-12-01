@@ -17,15 +17,9 @@ async fn claim(
     let claim = claim_startup(store, agent, "worker", now).await.unwrap();
     assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
     assert_eq!(claim.lease.owner_member, "worker");
-    // The memory startup claimant keeps custody in its Startup row. Project
-    // that exact custody onto the aggregate read by the work publisher.
-    let mut current = claim.agent;
-    current.hydrate_operation_lease(Some(claim.lease.clone()));
-    store
-        .lock()
-        .agents
-        .insert(current.id.clone(), current.clone());
-    (current, claim.lease)
+    assert_eq!(claim.agent.operation_lease(), Some(&claim.lease));
+    assert_eq!(claim.agent.operation_fence(), claim.lease.op_fence);
+    (claim.agent, claim.lease)
 }
 
 async fn ordinary(
@@ -110,6 +104,13 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
     let (current, lease, marker, now) = retained_failure(&store, &creation.agent).await;
     let retry = repeat(&current, &marker, &lease, now);
     let history = store.agent_log(&current.id, 0, 10).await.unwrap();
+    let persisted = store.get_agent(&current.id).await.unwrap().unwrap();
+    assert!(persisted.operation_lease().is_none());
+    assert_eq!(persisted.revision, current.revision);
+    assert_eq!(
+        persisted.conversation.last_seq,
+        current.conversation.last_seq
+    );
     assert_eq!(
         retry.mutation.agent.conversation.last_seq,
         current.conversation.last_seq
@@ -166,7 +167,7 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         );
         assert_eq!(
             store.get_agent(&current.id).await.unwrap(),
-            Some(current.clone())
+            Some(persisted.clone())
         );
         assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), history);
     }
@@ -179,9 +180,12 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         .commit_agent_work_repeated_failure(retry.clone(), None)
         .await
         .unwrap();
+    let mut published = retry.mutation.agent.clone();
+    published.hydrate_operation_lease(None);
+    assert_eq!(published.operation_fence(), lease.op_fence);
     assert_eq!(
         store.get_agent(&current.id).await.unwrap(),
-        Some(retry.mutation.agent.clone())
+        Some(published.clone())
     );
     assert_eq!(
         store
@@ -194,6 +198,7 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         store.commit_agent_work_repeated_failure(retry, None).await,
         Err(SandboxStoreError::Conflict)
     );
+    assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(published));
 
     assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), history);
     let next_at = now + ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
