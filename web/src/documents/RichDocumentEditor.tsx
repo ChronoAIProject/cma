@@ -130,6 +130,8 @@ export default function RichDocumentEditor({
             : 'paragraph',
       font: String(context.editor?.getAttributes('documentFont').family ?? 'sans'),
       table: context.editor?.isActive('table') ?? false,
+      undo: context.editor?.can().undo() ?? false,
+      redo: context.editor?.can().redo() ?? false,
     }),
   });
   const insert = (kind: string) => {
@@ -312,10 +314,26 @@ export default function RichDocumentEditor({
                   : []),
               ]}
             />
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().undo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.undo}
+              tabIndex={selected?.undo ? undefined : -1}
+              onClick={() => {
+                if (selected?.undo) editor?.commands.undo();
+              }}
+            >
               Undo
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().redo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.redo}
+              tabIndex={selected?.redo ? undefined : -1}
+              onClick={() => {
+                if (selected?.redo) editor?.commands.redo();
+              }}
+            >
               Redo
             </Button>
           </>
