@@ -1,5 +1,7 @@
 //! Atomic in-memory aggregate/event commits share the persisted store guards.
-use super::super::lifecycle_command::memory_lifecycle_lease;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::super::lifecycle_command::memory_lifecycle_lease_at;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
@@ -14,13 +16,6 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             "invalid retirement timestamp",
         ))?;
         let mut state = self.lock();
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-            .ok_or_else(|| {
-                SandboxStoreError::Unavailable("invalid in-memory store clock".into())
-            })?;
         let current = state
             .sandboxes
             .get(&sandbox.id)
@@ -33,7 +28,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             operator_retirement_operation_id(current),
             MajorOpKind::RetireSandbox,
             "in-memory-operator-retirement".into(),
-            now_ms,
+            store_clock_ms()?,
         )
         .ok_or(SandboxStoreError::Conflict)?;
         let mut next = current.clone();
@@ -59,15 +54,23 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         current: &Sandbox,
         command: &SandboxLifecycleCommand,
     ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
-        let lease = match (&command.kind, current.status) {
-            (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => Some(
-                memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &command.requested_at)?,
-            ),
-            (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => Some(
-                memory_lifecycle_lease(current, MajorOpKind::ReviveSandbox, &command.requested_at)?,
-            ),
+        if current.id != command.sandbox_id || current.owner != command.owner {
+            return Err(SandboxStoreError::NotFound);
+        }
+        let mut state = self.lock();
+        require_current(&state, current)?;
+        let kind = match (&command.kind, current.status) {
+            (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
+                Some(MajorOpKind::PauseSandbox)
+            }
+            (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
+                Some(MajorOpKind::ReviveSandbox)
+            }
             _ => None,
         };
+        let lease = kind
+            .map(|kind| memory_lifecycle_lease_at(current, kind, store_clock_ms()?))
+            .transpose()?;
         let application = apply_sandbox_lifecycle_command(current.clone(), command, lease)?;
         let SandboxLifecycleCommandApplication::Commit {
             expected_revision,
@@ -77,7 +80,8 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         else {
             return Ok(application.result());
         };
-        self.commit_against(
+        self.apply_transaction(
+            &mut state,
             SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
                 released_runtime: None,
@@ -86,7 +90,6 @@ impl SandboxTransactionStore for InMemorySandboxStore {
                 event_at: command.requested_at.clone(),
                 event,
             },
-            Some(current),
         )?;
         Ok(SandboxLifecycleCommandResult::Accepted(
             SandboxLifecycleCommandOutcome {
@@ -100,32 +103,24 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         &self,
         current: &Sandbox,
         _launch_id: &str,
-        requested_at: &str,
+        _requested_at: &str,
     ) -> Result<ActiveOpLease, SandboxStoreError> {
-        memory_lifecycle_lease(current, MajorOpKind::ProvisionSandbox, requested_at)
+        let state = self.lock();
+        require_current(&state, current)?;
+        memory_lifecycle_lease_at(current, MajorOpKind::ProvisionSandbox, store_clock_ms()?)
     }
 
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
-        self.commit_against(transaction, None)
+        self.apply_transaction(&mut self.lock(), transaction)
     }
 }
 
 impl InMemorySandboxStore {
-    fn commit_against(
+    fn apply_transaction(
         &self,
+        state: &mut State,
         transaction: SandboxTransaction,
-        expected_parent: Option<&Sandbox>,
     ) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        if let Some(expected) = expected_parent {
-            let current = state
-                .sandboxes
-                .get(&expected.id)
-                .ok_or(SandboxStoreError::NotFound)?;
-            if current != expected {
-                return Err(SandboxStoreError::Conflict);
-            }
-        }
         let mut candidate = state.clone();
         match transaction {
             SandboxTransaction::CreateWorktreeAndAgent {
@@ -233,6 +228,22 @@ impl InMemorySandboxStore {
     }
 }
 
+fn require_current(state: &State, expected: &Sandbox) -> Result<(), SandboxStoreError> {
+    match state.sandboxes.get(&expected.id) {
+        Some(current) if current == expected => Ok(()),
+        Some(_) => Err(SandboxStoreError::Conflict),
+        None => Err(SandboxStoreError::NotFound),
+    }
+}
+
+fn store_clock_ms() -> Result<i64, SandboxStoreError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .ok_or_else(|| SandboxStoreError::Unavailable("invalid in-memory store clock".into()))
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
@@ -325,3 +336,6 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
     assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
     assert_eq!(store.lock().sandbox_events[&parent.id].len(), 1);
 }
+
+#[cfg(test)]
+mod command_tests;
