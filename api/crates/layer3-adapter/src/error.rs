@@ -37,6 +37,8 @@ pub enum AdapterError {
     NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason),
     #[error("runtime rejected request: {0}")]
     Rejected(String),
+    #[error("runtime discarded Workspace initialization: {}", .0.reason)]
+    InitializeWorkspaceDiscarded(crate::wire::v4::InitializeWorkspaceFailureEvidence),
     /// The admitted identity is intact, but the provider's current spec differs.
     #[error("Sandbox spec differs from its admitted configuration")]
     AdmittedSandboxSpecDrift,
@@ -111,6 +113,7 @@ impl AdapterError {
             held @ Self::RuntimeStartupHold(_) => held,
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
+            discarded @ Self::InitializeWorkspaceDiscarded(_) => discarded,
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
             Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
