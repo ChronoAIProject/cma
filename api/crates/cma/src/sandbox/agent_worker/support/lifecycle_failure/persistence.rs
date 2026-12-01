@@ -196,6 +196,10 @@ impl ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl StartupAttemptPersistence for ScopedTimeout<'_> {
+    fn observe_startup_hold(&self, retry_not_before_ms: i64) {
+        let _ = self.startup_hold.set(retry_not_before_ms);
+    }
+
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError> {
         self.writes.server_time_ms(self.claim).await
     }
@@ -421,6 +425,18 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
+        }
+        if let Some(retry_not_before_ms) = self.startup_hold.get() {
+            return self
+                .writes
+                .custody
+                .schedule_startup_hold(
+                    self.claim,
+                    context,
+                    *retry_not_before_ms,
+                    self.scope_is_current,
+                )
+                .await;
         }
         if ready_at_ms > context.lease.deadline_at_ms {
             return Err(SandboxStoreError::InvalidTransaction(
