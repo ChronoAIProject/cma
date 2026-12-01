@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
@@ -95,9 +95,26 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
+        if lease.phase == OpExecPhase::FencingRollback {
+            return self
+                .handle_failure(
+                    workspace,
+                    WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
+                    now,
+                )
+                .await;
+        }
+        if super::support::workspace_effect_budget(&lease).is_err() {
+            return self
+                .fence_initialization_rollback(workspace, &lease, now)
+                .await;
+        }
         let (parent, runtime) = match self.runtime(&workspace).await {
             Ok(value) => value,
-            Err(error) => {
+            Err(mut error) => {
+                // A previous dispatch may have staged or published the checkout.
+                // Runtime attachment errors carry no settlement evidence.
+                error.retryable = true;
                 return self
                     .handle_failure(
                         workspace,
@@ -108,9 +125,13 @@ impl WorkspaceWorker {
             }
         };
         let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
-        let budget = super::support::workspace_effect_budget(&lease)?;
+        let Ok(budget) = super::support::workspace_effect_budget(&lease) else {
+            return self
+                .fence_initialization_rollback(workspace, &lease, now)
+                .await;
+        };
         layer2_core::sandbox::store::WorkAuthority::current()?;
-        let (reply, observation) = tokio::time::timeout(
+        let Ok((reply, observation)) = tokio::time::timeout(
             budget,
             self.observe_prepare_rpc(
                 self.dependencies
@@ -119,11 +140,11 @@ impl WorkspaceWorker {
             ),
         )
         .await
-        .map_err(|_| {
-            SandboxStoreError::Unavailable(
-                "Workspace initialization deadline elapsed with staging unconfirmed".into(),
-            )
-        })?;
+        else {
+            return self
+                .fence_initialization_rollback(workspace, &lease, now)
+                .await;
+        };
         let reply = match reply {
             Ok(reply) => reply,
             Err(layer3_adapter::AdapterError::StaleFence { .. }) => {
@@ -164,6 +185,24 @@ impl WorkspaceWorker {
             )
             .await?;
         Ok(())
+    }
+
+    async fn fence_initialization_rollback(
+        &self,
+        workspace: Workspace,
+        lease: &ActiveOpLease,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.dependencies
+            .store
+            .fence_expired_workspace_initialization(&workspace, lease)
+            .await?;
+        self.handle_failure(
+            workspace,
+            WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
+            now,
+        )
+        .await
     }
 }
 

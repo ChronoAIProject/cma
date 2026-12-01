@@ -37,6 +37,17 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         Ok(false)
     }
 
+    /// Fence normal completion after the original initialization budget expires.
+    async fn fence_expired_workspace_initialization(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace initialization rollback is unavailable",
+        ))
+    }
+
     /// Publish a verified initialization and its event under the same operation.
     async fn publish_workspace_initialization(
         &self,

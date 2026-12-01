@@ -54,6 +54,15 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         }
     }
 
+    async fn fence_expired_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        WorkAuthority::current()?;
+        super::work_publication::workspace::fence_expired_initialization(self, claimed, lease).await
+    }
+
     async fn publish_workspace_initialization(
         &self,
         claimed: &Workspace,

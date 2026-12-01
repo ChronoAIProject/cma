@@ -130,6 +130,54 @@ pub(in crate::store) async fn commit_effect(
     }
 }
 
+pub(in crate::store) async fn fence_expired_initialization(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<(), SandboxStoreError> {
+    if claimed.status != WorkspaceStatus::Preparing
+        || lease.op_kind != MajorOpKind::CreateWorkspace
+        || lease.phase != OpExecPhase::Executing
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
+    let fence =
+        signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?;
+    let revision =
+        signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?;
+    // The update keeps the resource and operation fences. Server time decides
+    // the deadline so a fast worker clock cannot revoke valid publication.
+    let changed = store
+        .workspaces
+        .update_one(
+            doc! {"$and": [custody, {
+                "_id": claimed.id.as_str(),
+                "revision": revision,
+                "status": "preparing",
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": fence,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.op_kind": "create_workspace",
+                "op_lease.phase": "executing",
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+                "$expr": {"$and": [
+                    {"$eq": [{"$type": "$op_lease.op_fence"}, "long"]},
+                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                ]},
+            }]},
+            doc! {"$set": {"op_lease.phase": "fencing_rollback"}},
+        )
+        .write_concern(mongodb::options::WriteConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    if changed.matched_count != 1 {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
 /// Publish the verified Workspace effect while the runtime and operation
 /// that supplied it still have custody of this Workspace.
 async fn publish_effect(
