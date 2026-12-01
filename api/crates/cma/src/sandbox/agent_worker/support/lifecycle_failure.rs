@@ -348,29 +348,23 @@ impl ScopedTimeout<'_> {
 
     pub(super) async fn open_material(
         &self,
-        context: &OperationContext,
     ) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
         let row = self
             .writes
             .agents
             .find_one(self.filter(StartupTiming::Executing)?)
-            .projection(doc! {"op_lease": 1, "startup_open_payload": 1})
+            .projection(doc! {"startup_open_payload": 1})
             .await
             .map_err(write_unavailable)?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let lease = row
-            .get_document("op_lease")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let originating_fence = match lease.get("admitted_fence") {
-            Some(mongodb::bson::Bson::Int64(value)) => u64::try_from(*value).ok(),
-            Some(mongodb::bson::Bson::Int32(value)) => u64::try_from(*value).ok(),
-            None => Some(context.lease.op_fence),
-            Some(_) => None,
+        let originating_fence = self.claim.lease.originating_fence();
+        if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
+            return Err(SandboxStoreError::Corrupt(
+                "Invalid originating Agent fence".into(),
+            ));
         }
-        .filter(|fence| *fence > 0 && *fence <= context.lease.op_fence)
-        .ok_or_else(|| SandboxStoreError::Corrupt("Invalid originating Agent fence".into()))?;
         let payload = row
             .get("startup_open_payload")
             .cloned()

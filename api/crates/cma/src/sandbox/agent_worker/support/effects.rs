@@ -442,7 +442,7 @@ impl AgentOperationClaim {
         else {
             return Err(PhaseBError::Fatal.into());
         };
-        let Some(material) = persistence.open_material(&self.context).await? else {
+        let Some(material) = persistence.open_material().await? else {
             return Err(AgentOpenError::StaleFence);
         };
         if !scope_is_current() {
