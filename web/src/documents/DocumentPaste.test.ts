@@ -16,6 +16,17 @@ function open(content = '') {
   return editor;
 }
 
+function reopenAfterRepeatedSaves(editor: Editor) {
+  const markdown = editor.getMarkdown();
+  const first = open(markdown);
+  expect(first.getJSON()).toEqual(editor.getJSON());
+  expect(first.getMarkdown()).toBe(markdown);
+  const second = open(first.getMarkdown());
+  expect(second.getJSON()).toEqual(editor.getJSON());
+  expect(second.getMarkdown()).toBe(markdown);
+  return second;
+}
+
 afterEach(() => editors.splice(0).forEach((editor) => editor.destroy()));
 
 it.each(['const value = `delta`', 'quote `one` and \\`two\\`', '``one``'])(
@@ -24,14 +35,14 @@ it.each(['const value = `delta`', 'quote `one` and \\`two\\`', '``one``'])(
     const editor = open();
     editor.view.pasteHTML('<p>Second <code>' + text + '</code> end.</p>', pasteEvent());
     expect(editor.view.dom.querySelector('code')?.textContent).toBe(text);
-    expect(open(editor.getMarkdown()).view.dom.querySelector('code')?.textContent).toBe(text);
+    expect(reopenAfterRepeatedSaves(editor).view.dom.querySelector('code')?.textContent).toBe(text);
   },
 );
 
 it.each(['\n', '\r\n', '\r'])('keeps every paragraph break in pasted text (%j)', (newline) => {
   const editor = open();
   editor.view.pasteText(['first', '', '', 'last', 'end'].join(newline), pasteEvent());
-  for (const instance of [editor, open(editor.getMarkdown())]) {
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
     expect(Array.from(instance.view.dom.querySelectorAll('p'), (p) => p.textContent)).toEqual([
       'first',
       '',
@@ -71,7 +82,7 @@ it('retains column positions and spans in a pasted table after Markdown serializ
       '<tr><td>two<br>with a | pipe</td></tr></table>',
     pasteEvent(),
   );
-  for (const instance of [editor, open(editor.getMarkdown())]) {
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
     const table = instance.view.dom.querySelector('table')!;
     expect(
       Array.from(table.rows, (row) => Array.from(row.cells, (cell) => cell.textContent)),
@@ -90,11 +101,27 @@ it('round-trips a merged table as one block between paragraphs, including multil
       '<tr><td><pre>let a = 1\n\nlet b = 2</pre></td><td>Side</td></tr></table><p>After</p>',
     pasteEvent(),
   );
-  const restored = open(editor.getMarkdown());
-  expect(restored.getJSON()).toEqual(editor.getJSON());
+  const restored = reopenAfterRepeatedSaves(editor);
   expect(restored.state.doc.child(1).child(1).child(0).firstChild?.textContent).toBe(
     'let a = 1\n\nlet b = 2',
   );
+});
+
+it('serializes merged cells through the document schema and preserves literal markup as text', () => {
+  const editor = open();
+  editor.view.pasteHTML(
+    '<table><tr><th colspan="2" data-clipboard-only="fixture">Group</th></tr>' +
+      '<tr><td><strong>Kept</strong> &lt;em&gt;literal&lt;/em&gt;</td><td>Side</td></tr></table>',
+    pasteEvent(),
+  );
+  const markdown = editor.getMarkdown();
+  expect(markdown).toContain('colspan="2"');
+  expect(markdown).toContain('&lt;em&gt;literal&lt;/em&gt;');
+  expect(markdown).not.toContain('data-clipboard-only');
+  const table = reopenAfterRepeatedSaves(editor).view.dom.querySelector('table')!;
+  expect(table.querySelector('strong')?.textContent).toBe('Kept');
+  expect(table.querySelector('em')).toBeNull();
+  expect(table.rows[1]?.cells[0]?.textContent).toBe('Kept <em>literal</em>');
 });
 
 it('continues saving ordinary tables as Markdown with pipes and line breaks', () => {

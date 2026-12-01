@@ -5,10 +5,10 @@ import Image from '@tiptap/extension-image';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
-import { DocumentCodeBlock } from './DocumentCodeBlock';
-import { DocumentLink } from './DocumentLink';
 import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
 import { documentTable } from './DocumentTable';
+import { DocumentCodeBlock } from './DocumentCodeBlock';
+import { DocumentLink } from './DocumentLink';
 
 export function safeDocumentImage(value: string): string | undefined {
   if (
