@@ -440,11 +440,8 @@ fn precheck_agent_recovery(
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
     if sandbox.status == SandboxStatus::Retiring {
-        if matches!(
-            agent.work.step,
-            crate::sandbox::AgentWorkStep::RestartConversation
-                | crate::sandbox::AgentWorkStep::RestartTeardown
-        ) && !request.native_retirement_finality
+        if agent.status == crate::sandbox::AgentStatus::Restarting
+            && !request.native_retirement_finality
             && !non_native_retirement_restart_eligible(sandbox, request)
         {
             return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
@@ -469,12 +466,9 @@ mod tests;
 /// Keep this check in the aggregate transaction as well as before provider I/O.
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent.work.cleanup_debt.iter().all(|debt| {
-        matches!(
-            debt.step,
-            crate::sandbox::AgentWorkStep::AddWorktree
-                | crate::sandbox::AgentWorkStep::MaterializeHome
-                | crate::sandbox::AgentWorkStep::OpenConversation
-        )
-    })
+    agent
+        .work
+        .cleanup_debt
+        .iter()
+        .all(crate::sandbox::AgentCleanupDebt::is_retirement_local)
 }

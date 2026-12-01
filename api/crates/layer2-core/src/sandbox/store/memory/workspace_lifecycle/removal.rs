@@ -179,9 +179,14 @@ pub(super) fn finish_memory_effect(
     at: &str,
     event: SandboxEventKind,
 ) -> Result<Workspace, SandboxStoreError> {
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace.work = crate::sandbox::WorkspaceWorkState {
+        authority_protocol: workspace.work.authority_protocol,
+        prepare_recovery: workspace.work.prepare_recovery.take(),
+        prepare_observations: workspace.work.prepare_observations.take(),
+        execution: workspace.work.execution.take(),
+        next_fence: workspace.work.next_fence,
+        ..crate::sandbox::WorkspaceWorkState::settled(at.to_owned())
+    };
     workspace
         .transition(status, at.to_owned(), failure)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

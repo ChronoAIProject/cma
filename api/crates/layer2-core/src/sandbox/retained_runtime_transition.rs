@@ -120,7 +120,13 @@ impl Sandbox {
             .ok_or_else(invalid)?
             .request = None;
         next.transition(SandboxStatus::Paused, at.clone(), None)?;
-        next.work.schedule(super::SandboxWorkStep::None, at);
+        next.work = super::SandboxWorkState {
+            authority_protocol: next.work.authority_protocol,
+            execution: next.work.execution.take(),
+            prepared_installation_digest: next.work.prepared_installation_digest.take(),
+            next_fence: next.work.next_fence,
+            ..super::SandboxWorkState::settled(at)
+        };
         next.validate()?;
         *self = next;
         Ok(())

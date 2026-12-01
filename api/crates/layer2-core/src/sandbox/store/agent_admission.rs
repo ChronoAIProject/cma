@@ -7,8 +7,8 @@ use crate::RuntimeCapabilities;
 
 use super::SandboxStoreError;
 use crate::sandbox::{
-    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep,
-    ConversationState, FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
+    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
+    FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
 };
 
 #[derive(Debug, Clone)]
@@ -141,13 +141,10 @@ impl AgentAdmission {
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         record.purpose = request.purpose;
-        if agent.status != AgentStatus::Starting {
-            if agent.work.lease.is_some() || agent.work.step != AgentWorkStep::None {
-                return Err(SandboxStoreError::Conflict);
-            }
-            agent
-                .work
-                .schedule(AgentWorkStep::DispatchFirstMessage, self.event_at.clone());
+        if agent.status != AgentStatus::Starting
+            && (agent.work.lease.is_some() || !agent.work.is_settled())
+        {
+            return Err(SandboxStoreError::Conflict);
         }
         agent.conversation.first_message = Some(record);
         agent.conversation.last_seq = agent
@@ -231,7 +228,7 @@ impl AgentAdmission {
             || (workspace.status == crate::sandbox::WorkspaceStatus::Preparing
                 && matches!(self.origin, AgentOrigin::Lifecycle { .. }));
         let base_commit = if pending {
-            // Explicit WaitForWorkspace state: this is absence of a base, never a Git revision.
+            // The admitted StartAgent waits for the parent and its resolved base.
             String::new()
         } else {
             workspace
@@ -277,14 +274,7 @@ impl AgentAdmission {
                 operation: None,
                 queued_messages: Vec::new(),
             },
-            work: AgentWorkState::new(
-                if pending {
-                    AgentWorkStep::WaitForWorkspace
-                } else {
-                    AgentWorkStep::AddWorktree
-                },
-                self.event_at.clone(),
-            ),
+            work: AgentWorkState::settled(self.event_at.clone()),
             failure: None,
             title: self.title.clone(),
             created_at: self.event_at.clone(),
