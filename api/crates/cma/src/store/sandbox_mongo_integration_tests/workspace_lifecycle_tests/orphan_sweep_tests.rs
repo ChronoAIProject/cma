@@ -300,19 +300,37 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     store.defer_orphaned_workspace(&child).await.unwrap();
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(claimed));
 
+    let filter = doc! {"_id": child.id.as_str()};
+    let newer_lease = ActiveOpLease::successor(
+        None,
+        "fixture-replacement-workspace-prepare".into(),
+        MajorOpKind::CreateWorkspace,
+        "peer".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    let mut replacement_custody = workspace_document(&child).unwrap();
+    replacement_custody.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&newer_lease).unwrap(),
+    );
     let mut newer = child.clone();
     newer.status = WorkspaceStatus::Removing;
     newer.work.step = WorkspaceWorkStep::Remove;
-    let filter = doc! {"_id": child.id.as_str()};
-    peer.workspaces
-        .replace_one(filter.clone(), workspace_document(&newer).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(
-        store.defer_orphaned_workspace(&child).await,
-        Ok(OrphanDeferral::Skipped)
-    );
-    assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(newer));
+    for replacement in [replacement_custody, workspace_document(&newer).unwrap()] {
+        peer.workspaces
+            .replace_one(filter.clone(), replacement.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            store.defer_orphaned_workspace(&child).await,
+            Ok(OrphanDeferral::Skipped)
+        );
+        assert_eq!(
+            peer.workspaces.find_one(filter.clone()).await.unwrap(),
+            Some(replacement)
+        );
+    }
     peer.workspaces.delete_one(filter).await.unwrap();
     store.defer_orphaned_workspace(&child).await.unwrap();
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), None);
