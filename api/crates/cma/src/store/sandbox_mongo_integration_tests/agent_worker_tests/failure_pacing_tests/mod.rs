@@ -30,7 +30,7 @@ async fn failure_pacing_survives_restart_and_reduces_complete_scans() {
             if seconds == 60 {
                 store = MongoSandboxStore::open(&client, &name).await.unwrap();
             }
-            match admission(&store, &agent.id, seconds).await {
+            match connection_retry_admission(&store, &agent.id, seconds).await {
                 ConnectionRetryAdmission::Due(observed) => {
                     assert!(record(&store, &observed, seconds, REFUSAL).await);
                     attempts.push(seconds);
@@ -95,11 +95,11 @@ async fn failure_pacing_does_not_starve_first_work_or_expired_fallback() {
     // on the durable clock even after reopening the store.
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(matches!(
-        admission(&reopened, &held.id, 749).await,
+        connection_retry_admission(&reopened, &held.id, 749).await,
         ConnectionRetryAdmission::Held
     ));
     assert!(matches!(
-        admission(&reopened, &held.id, 750).await,
+        connection_retry_admission(&reopened, &held.id, 750).await,
         ConnectionRetryAdmission::Due(_)
     ));
     assert_eq!(reopened.get_agent(&held.id).await.unwrap(), Some(held));
@@ -144,7 +144,7 @@ async fn failure_pacing_class_change_and_missing_hint_keep_ordinary_retries() {
     assert!(!store.clear_connection_retry(&observed).await.unwrap());
     assert!(store.clear_connection_retry(&exact).await.unwrap());
     assert!(matches!(
-        admission(&store, &agent.id, 210).await,
+        connection_retry_admission(&store, &agent.id, 210).await,
         ConnectionRetryAdmission::Due(_)
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
