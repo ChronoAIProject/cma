@@ -579,7 +579,21 @@ fn atomic_release(
     let settled = record(result, subject, Domain::M, Stage::Settled)?;
     let slots = fact_count(&before.facts, "owner_slots")?;
     let release = terminal.facts.get("owner_slot_released")?;
-    let expected = [
+    let admitted = observed.events.get("durable_admitted")?;
+    let FactValue::Bool(startup_children) =
+        witnessed(&observed.facts, "startup_children_admitted", admitted)?
+    else {
+        return Some(false);
+    };
+    let FactValue::Bool(startup_command) =
+        witnessed(&observed.facts, "startup_command_admitted", admitted)?
+    else {
+        return Some(false);
+    };
+    if *startup_command && !*startup_children {
+        return Some(false);
+    }
+    let mut expected = vec![
         ("sandbox_state", state("Failed")),
         ("owner_slots", count(slots)),
         (
@@ -587,6 +601,16 @@ fn atomic_release(
             set_value(&obligations(result, subject, observed)?.ids),
         ),
     ];
+    for (key, admitted) in [
+        ("workspace_state", *startup_children),
+        ("worktree_state", *startup_children),
+        ("agent_state", *startup_children),
+        ("command_state", *startup_command),
+    ] {
+        if admitted || terminal.facts.contains_key(key) {
+            expected.push((key, state(if admitted { "Failed" } else { "absent" })));
+        }
+    }
     let atomic = verdict_result(local_atomic_release(
         before,
         terminal,

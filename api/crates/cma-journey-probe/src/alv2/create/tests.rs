@@ -296,6 +296,58 @@ fn cold_failure_requires_exact_slot_and_physical_settlement() {
         fact.witness = failure.witness.clone();
     }
     assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Pass);
+
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("transaction_duration_ns")
+        .unwrap()
+        .value = state("10000000");
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Fail);
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("transaction_duration_ns")
+        .unwrap()
+        .value = state("1000000");
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("transaction_external_io_count")
+        .unwrap()
+        .value = integer(1);
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Fail);
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("transaction_external_io_count")
+        .unwrap()
+        .value = integer(0);
+
+    let observed = &mut result.sample.subject_observations[0];
+    for key in ["startup_children_admitted", "startup_command_admitted"] {
+        observed.facts.get_mut(key).unwrap().value = FactValue::Bool(true);
+    }
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Blocked);
+    insert_facts(
+        &mut result.reconciliation[terminal_index].facts,
+        &failure,
+        &[
+            ("workspace_state", state("Failed")),
+            ("worktree_state", state("Failed")),
+            ("agent_state", state("Failed")),
+            ("command_state", state("Failed")),
+        ],
+    );
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Pass);
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("command_state")
+        .unwrap()
+        .value = state("Queued");
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Fail);
+    result.reconciliation[terminal_index]
+        .facts
+        .get_mut("command_state")
+        .unwrap()
+        .value = state("Failed");
+
     result.reconciliation[terminal_index]
         .facts
         .get_mut("owner_slots")
@@ -487,6 +539,8 @@ fn admission_observation(attempt: &Attempt, time: u128) -> SubjectObservation {
                 state(attempt.logical_key_sha256.as_ref().unwrap().as_str()),
             ),
             ("originating_fence", integer(1)),
+            ("startup_children_admitted", FactValue::Bool(false)),
+            ("startup_command_admitted", FactValue::Bool(false)),
             ("managed_credential", FactValue::Bool(true)),
             ("original_issuance_ref", state("original-issuance")),
         ],
@@ -598,6 +652,8 @@ fn add_failed_records(result: &mut OperationResult, observed: &SubjectObservatio
                     ("owner_slots", integer(1)),
                     ("owner_limit", integer(2)),
                     ("retiring_homes", integer(0)),
+                    ("transaction_duration_ns", state("1000000")),
+                    ("transaction_external_io_count", integer(0)),
                     ("sandbox_state", state("Failed")),
                     ("terminal_operation_ref", FactValue::Id(subject.clone())),
                     ("terminal_resource_ref", FactValue::Id(subject.clone())),
