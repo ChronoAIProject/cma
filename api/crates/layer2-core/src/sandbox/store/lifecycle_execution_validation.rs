@@ -35,6 +35,13 @@ pub(super) fn lifecycle_sandbox_advanced(
     next: &Sandbox,
     appended_at: &str,
 ) -> bool {
+    let recovery_lease = current.in_flight_operation().filter(|lease| {
+        lease.phase == OpExecPhase::Executing
+            && matches!(
+                lease.op_kind,
+                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+            )
+    });
     let current_recovery = current.lifecycle.unpublished_recovery.as_ref();
     let recorded_quiescence = next
         .lifecycle
@@ -45,10 +52,9 @@ pub(super) fn lifecycle_sandbox_advanced(
             current_recovery.is_some_and(|recovery| recovery.quiescence.as_ref() != Some(*receipt))
         });
     if let Some(receipt) = recorded_quiescence {
-        let Some(lease) = current.in_flight_operation().filter(|lease| {
-            lease.op_kind == MajorOpKind::UpdateSandboxImage
-                && lease.phase == OpExecPhase::Executing
-        }) else {
+        let Some(lease) =
+            recovery_lease.filter(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
+        else {
             return false;
         };
         let mut expected = current.clone();
@@ -61,6 +67,22 @@ pub(super) fn lifecycle_sandbox_advanced(
             )
             .is_ok()
             && expected == *next;
+    }
+
+    if let (Some(lease), Some(source)) = (recovery_lease, current.retained_home_recovery()) {
+        let mut expected = current.clone();
+        if expected
+            .complete_lifecycle_home_verification(
+                source,
+                &lease.owner_member,
+                lease.op_fence,
+                appended_at.into(),
+            )
+            .is_ok()
+            && expected == *next
+        {
+            return true;
+        }
     }
 
     let Some(lease) = current.work.lease.as_ref() else {
@@ -288,8 +310,8 @@ fn verify_checkpoint(
     fence: u64,
     at: &str,
 ) -> Result<(), crate::sandbox::SandboxModelError> {
-    if let Some(source) = expected.retained_home_recovery().cloned() {
-        return expected.complete_lifecycle_home_verification(&source, holder, fence, at.into());
+    if expected.retained_home_recovery().is_some() {
+        return Err(invalid_execution());
     }
     let checkpoint = expected
         .lifecycle
