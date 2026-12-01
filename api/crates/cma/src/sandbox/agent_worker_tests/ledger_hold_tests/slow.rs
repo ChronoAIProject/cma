@@ -123,7 +123,11 @@ async fn ledger_hold_reattaches_the_same_retained_conversation() {
     let candidate = startup.candidate(&agent.id).await;
     assert_eq!(startup.run(&candidate).await, ScheduleOutcome::Completed);
     let ready = h.stored(&agent.id).await;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let authority = startup
         .coordinator
