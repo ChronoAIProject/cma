@@ -205,6 +205,7 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     let child = workspace(&parent, "wks_repaired", "repaired");
     insert(&store, &child).await;
     peer.create_sandbox(parent.clone()).await.unwrap();
+    let original_events = peer.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(
         store.defer_orphaned_workspace(&child).await,
         Ok(OrphanDeferral::ParentPresent)
@@ -233,13 +234,17 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(claimed));
 
     let mut newer = child.clone();
+    newer.status = WorkspaceStatus::Removing;
     newer.work.step = WorkspaceWorkStep::Remove;
     let filter = doc! {"_id": child.id.as_str()};
     peer.workspaces
         .replace_one(filter.clone(), workspace_document(&newer).unwrap())
         .await
         .unwrap();
-    store.defer_orphaned_workspace(&child).await.unwrap();
+    assert_eq!(
+        store.defer_orphaned_workspace(&child).await,
+        Ok(OrphanDeferral::Skipped)
+    );
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(newer));
     peer.workspaces.delete_one(filter).await.unwrap();
     store.defer_orphaned_workspace(&child).await.unwrap();
@@ -272,6 +277,10 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     // A retry of the same uncertain update has the same preimage and cannot advance the schedule.
     peer.defer_orphaned_workspace(&child).await.unwrap();
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(settled));
+    assert_eq!(
+        peer.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        original_events
+    );
     client.database(&name).drop().await.unwrap();
 }
 
