@@ -609,68 +609,126 @@ async fn recovery_retries_a_late_failure_without_undoing_the_recorded_terminal()
 
 #[tokio::test]
 async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
-    use crate::sandbox::agent_worker::same_recovery_claim;
-    for legacy_ready_at in [false, true] {
-        let (h, original, _, _, server) = fixture(64, true, Legacy, false).await;
-        let mut claimed = original.clone();
-        claimed.work.lease = Some(layer2_core::sandbox::AgentWorkLease {
-            holder: "agent-worker".into(),
-            fence: recovery_fence(&original),
-            expires_at: rfc3339_at(h.now + Duration::from_secs(60)),
-        });
-        claimed.revision += 1;
-        h.store
-            .save_agent(original.revision, claimed.clone())
-            .await
-            .unwrap();
-        h.updates
-            .record_update(
-                &original.id,
-                1,
-                &mut AgentMessageAssembly::default(),
-                &ConversationUpdate::TurnEndedForPrompt {
-                    prompt_id: layer3_adapter::PromptIdentity::new(
-                        original.conversation.conversation_id.as_ref().unwrap(),
-                        1,
-                        original.conversation.active_turn.unwrap(),
-                    ),
-                    response: layer3_adapter::PromptResponse::new(
-                        layer3_adapter::TurnStopReason::EndTurn,
-                    ),
-                },
-                rfc3339_at(h.now),
-            )
-            .await
-            .unwrap();
-        let settled = h.stored(&original.id).await;
-        if legacy_ready_at {
-            // Exercise the comparison separately: the memory store refuses
-            // rewriting ready_at on a persisted conversation mutation.
-            claimed.ready_at = None;
-        }
-        assert!(same_recovery_claim(
-            &claimed,
-            &settled,
-            "agent-worker",
+    use crate::sandbox::agent_worker::same_recovery_observation;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let (h, mut original, _, _, server) = fixture(64, true, Legacy, false).await;
+    let turn = original.conversation.active_turn.unwrap();
+    let generation = original.conversation.runtime_generation.unwrap();
+    h.updates
+        .record_update(
+            &original.id,
+            generation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+                layer3_adapter::ContentChunk::new("more retained output".into()),
+            )),
+            rfc3339_at(h.now),
+        )
+        .await
+        .unwrap();
+    let mut progress = h.stored(&original.id).await;
+    assert_eq!(progress.conversation.active_turn, Some(turn));
+    let checkpoint = h
+        .store
+        .agent_message_checkpoint(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(checkpoint
+        .assembly
+        .content
+        .ends_with("more retained output"));
+    assert_eq!(checkpoint.active_turn, Some(turn));
+    assert!(same_recovery_observation(&original, &progress));
+
+    let mut turn_lease = ActiveOpLease::successor(
+        original.operation_lease(),
+        "retained-recovery-turn".into(),
+        MajorOpKind::Turn,
+        "fixture-recovery-worker".into(),
+        i64::try_from(
             h.now
-        ));
-        for case in 0..8 {
-            let mut changed = settled.clone();
-            match case {
-                0 => changed.conversation.settings = Some(changed.settings()),
-                1 => changed.conversation.active_turn = Some(999),
-                2 => changed.work.lease.as_mut().unwrap().fence += 1,
-                3 => changed.conversation.runtime_generation = Some(2),
-                4 => changed.conversation.first_message.as_mut().unwrap().text = "new input".into(),
-                5 => changed.conversation.first_message.as_mut().unwrap().attempt += 1,
-                6 => changed.requested_stop_reason = Some(AgentStopReason::Owner),
-                _ => changed.status = AgentStatus::Stopped,
-            }
-            assert!(
-                !same_recovery_claim(&claimed, &changed, "agent-worker", h.now),
-                "case {case}"
-            );
-        }
-        server.abort();
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    turn_lease.op_fence = original.operation_fence() + 1;
+    original.hydrate_operation_lease(Some(turn_lease.clone()));
+    progress.hydrate_operation_lease(Some(turn_lease.clone()));
+    assert!(same_recovery_observation(&original, &progress));
+
+    let mut renewed = progress.clone();
+    let lease = turn_lease.renew(turn_lease.lease_until_ms - 1).unwrap();
+    renewed.hydrate_operation_lease(Some(lease));
+    assert!(same_recovery_observation(&original, &renewed));
+
+    let cases: [(&str, fn(&mut Agent)); 9] = [
+        ("settings", |agent| {
+            agent.conversation.settings = Some(agent.settings())
+        }),
+        ("turn", |agent| {
+            agent.conversation.active_turn = Some(agent.conversation.active_turn.unwrap() + 1)
+        }),
+        ("runtime generation", |agent| {
+            agent.conversation.runtime_generation =
+                Some(agent.conversation.runtime_generation.unwrap() + 1)
+        }),
+        ("first input", |agent| {
+            agent.conversation.first_message.as_mut().unwrap().text = "new input".into()
+        }),
+        ("first input attempt", |agent| {
+            agent.conversation.first_message.as_mut().unwrap().attempt += 1
+        }),
+        ("stop intent", |agent| {
+            agent.requested_stop_reason = Some(AgentStopReason::Owner)
+        }),
+        ("stopped status", |agent| {
+            agent.status = AgentStatus::Stopped
+        }),
+        ("operation member", |agent| {
+            let mut lease = agent.operation_lease().unwrap().clone();
+            lease.owner_member = "successor".into();
+            agent.hydrate_operation_lease(Some(lease));
+        }),
+        ("operation fence", |agent| {
+            let mut lease = agent.operation_lease().unwrap().clone();
+            lease.op_fence += 1;
+            agent.hydrate_operation_lease(Some(lease));
+        }),
+    ];
+    for (change, mutate) in cases {
+        let mut current = progress.clone();
+        mutate(&mut current);
+        assert!(!same_recovery_observation(&original, &current), "{change}");
     }
+
+    h.updates
+        .record_update(
+            &original.id,
+            generation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEndedForPrompt {
+                prompt_id: PromptIdentity::new(
+                    original.conversation.conversation_id.as_ref().unwrap(),
+                    generation,
+                    turn,
+                ),
+                response: layer3_adapter::PromptResponse::new(
+                    layer3_adapter::TurnStopReason::EndTurn,
+                ),
+            },
+            rfc3339_at(h.now),
+        )
+        .await
+        .unwrap();
+    let settled = h.stored(&original.id).await;
+    assert_eq!(settled.status, AgentStatus::Ready);
+    assert_eq!(settled.conversation.active_turn, None);
+    assert!(!same_recovery_observation(&progress, &settled));
+    assert!(same_recovery_observation(&settled, &settled));
+    server.abort();
 }
