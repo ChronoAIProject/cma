@@ -1607,6 +1607,119 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
+    let fixture = Fixture::open().await;
+    fixture.migrate().await;
+    let retire = origin("sandbox-migrated-home", 8);
+    fixture
+        .put_parent(&retire, "retiring", "retire_sandbox")
+        .await;
+    let proofs = [CREDENTIAL, CHANNEL].map(|kind| RetirementNoEffectProof {
+        evidence_id: "fixture-no-owned-effect".into(),
+        kind,
+        owner_id: retire.owner_id.clone(),
+        sandbox_id: retire.sandbox_id.clone(),
+        op_id: retire.op_id.clone(),
+        origin_fence: retire.op_fence,
+    });
+    fixture
+        .sandboxes()
+        .update_one(
+            doc! {"_id": retire.sandbox_id.as_str()},
+            doc! {"$set": {
+                "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&proofs).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    let key = migration::debt_key(retire.sandbox_id.as_str(), HOME.as_str(), 7);
+    fixture
+        .rows()
+        .insert_one(doc! {
+            "_id": &key, "debt_key": &key, "sandbox_id": retire.sandbox_id.as_str(),
+            "owner_id": retire.owner_id.as_str(), "op_fence": 7_i64, "kind": HOME.as_str(),
+            "shard_id": i32::from(retire.shard_id()), "status": "pending", "payload": {},
+            "attempts": 0_i64, "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
+        })
+        .await
+        .unwrap();
+
+    let groups = ExpectedDebtGroups {
+        credential: no_effect(),
+        channel: no_effect(),
+        home: ExpectedDebtGroup::Debts {
+            debts: vec![DebtRef {
+                key: key.clone(),
+                kind: HOME,
+                origin_fence: 7,
+            }],
+        },
+    };
+    let cases = [
+        (doc! {}, false),
+        (
+            doc! {"legacy_home": {"request": {
+                "sandbox_id": "sandbox-foreign", "volume_id": "fixture-volume",
+            }}},
+            false,
+        ),
+        (
+            doc! {"legacy_runtime": {
+                "runtime_id": "fixture-runtime", "runtime_version": "fixture-image",
+                "provision_generation": 2_i64, "bound_at": "2026-01-01T00:00:00Z",
+            }},
+            true,
+        ),
+        (
+            doc! {"legacy_runtime_provision": {
+                "operation_id": "fixture-provision", "generation": 3_i64,
+            }},
+            true,
+        ),
+    ];
+    for (payload, valid) in cases {
+        fixture.rows().update_one(doc! {"_id": &key}, doc! {
+            "$set": {"status": "pending", "payload": &payload}, "$unset": {"settlement": ""},
+        }).await.unwrap();
+        let candidates = fixture
+            .store
+            .due_in(&[retire.shard_id()], 1, 1)
+            .await
+            .unwrap();
+        let expected = if valid {
+            DebtPayload::MigratedHome(payload)
+        } else {
+            DebtPayload::Invalid(AttemptError::InvalidPayload)
+        };
+        assert_eq!(candidates[0].payload, expected);
+        fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
+            "status": "settled", "settlement": {"at_ms": 2_i64, "evidence_id": "fixture-receipt"},
+        }}).await.unwrap();
+
+        let mut session = fixture.tx().await;
+        let retirement = fixture
+            .store
+            .settled_for_fence(&mut session, &retire, &groups)
+            .await
+            .unwrap();
+        let owner = fixture
+            .store
+            .settled_for_owner(&mut session, &retire.owner_id)
+            .await
+            .unwrap();
+        assert_eq!(retirement.is_closed(), valid);
+        assert_eq!(owner.is_closed(), valid);
+        if !valid {
+            assert_eq!(retirement.unresolved, std::slice::from_ref(&key));
+            assert_eq!(owner.unresolved, std::slice::from_ref(&key));
+        }
+        session.abort_transaction().await.unwrap();
+    }
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_migration_and_producer_rows_share_schema_keys_and_shards() {
     migration_roundtrip().await;
 }
