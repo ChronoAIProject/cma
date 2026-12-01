@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-#[path = "lifecycle/validation.rs"]
 mod validation;
 use sha2::{Digest, Sha256};
 

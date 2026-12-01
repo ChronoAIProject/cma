@@ -53,7 +53,7 @@ pub(in crate::sandbox) fn sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1000,
                 memory_mib: 2048,
-                nyxid_services: vec![ServiceId::new("chrono-llm")],
+                service_scopes: vec![ServiceId::new("chrono-llm")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,

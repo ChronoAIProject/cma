@@ -249,7 +249,7 @@ fn verify_creation_accepts_repository_choice_public_and_private_machine_sandboxe
     assert!(!public_sandbox
         .profile
         .content
-        .nyxid_services
+        .service_scopes
         .iter()
         .any(|service| service.as_str() == "api-github"));
     verify_creation(&public_sandbox, &public_row).unwrap();
@@ -265,7 +265,7 @@ fn verify_creation_accepts_repository_choice_public_and_private_machine_sandboxe
     assert!(private_sandbox
         .profile
         .content
-        .nyxid_services
+        .service_scopes
         .iter()
         .any(|service| service.as_str() == "api-github"));
     verify_creation(&private_sandbox, &private_row).unwrap();

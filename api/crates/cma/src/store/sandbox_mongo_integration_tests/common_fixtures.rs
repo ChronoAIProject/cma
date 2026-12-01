@@ -34,7 +34,7 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,

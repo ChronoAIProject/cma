@@ -17,7 +17,7 @@ pub(super) fn sandbox(id: &SandboxId, owner: SubjectId, stamp: &str) -> Sandbox 
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![ServiceId::new("ornn-api")],
+                service_scopes: vec![ServiceId::new("ornn-api")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,

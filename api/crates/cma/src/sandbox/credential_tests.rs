@@ -311,7 +311,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 1_024,
-                nyxid_services: vec![ServiceId::new("service-a")],
+                service_scopes: vec![ServiceId::new("service-a")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
