@@ -6,7 +6,7 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use super::workspace_removal_tests::{error_code, WorkspaceFixture};
 use crate::config::RuntimeConfig;
@@ -44,7 +44,7 @@ fn begin(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
 fn tombstone(
     fixture: &WorkspaceFixture,
     incarnation: &str,
-    path: &std::path::Path,
+    path: &Path,
 ) -> RetainedDirectoryTombstone {
     RetainedDirectoryTombstone {
         home_identity: fixture.config.home_identity.clone().unwrap(),
@@ -59,21 +59,17 @@ fn restore_request(
     key: char,
     tombstones: Vec<RetainedDirectoryTombstone>,
 ) -> Value {
-    fixture.request(
-        fence,
-        None,
-        serde_json::to_value(RestoreAndReopenBatchPayload {
-            rt_op_id: key.to_string().repeat(64),
-            credential: CredentialPlan {
-                value: "fixture-only".into(),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-            pending_dir_tombstones: tombstones,
-            agents: Vec::new(),
-        })
-        .unwrap(),
-    )
+    let payload = RestoreAndReopenBatchPayload {
+        rt_op_id: key.to_string().repeat(64),
+        credential: CredentialPlan {
+            value: "fixture-only".into(),
+            custody_generation: Some(1),
+            github_route: None,
+        },
+        pending_dir_tombstones: tombstones,
+        agents: Vec::new(),
+    };
+    fixture.request(fence, None, serde_json::to_value(payload).unwrap())
 }
 
 async fn restore(
@@ -368,15 +364,21 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
         }
         if matches!(mode, "staged" | "quarantine-link") {
             assert!(matches!(begin(config), WorkspaceBegin::New(_)));
-            fixture.supervisor().recover_journals().await.unwrap();
-            let WorkspaceBegin::Failed(error) = begin(config) else {
-                panic!("{mode} must settle the exact historical removal as refused");
-            };
+            let error = fixture.supervisor().recover_journals().await.unwrap_err();
+            assert_eq!(error.code, "workspace_cleanup_unconfirmed");
+            assert!(error.retryable && matches!(begin(config), WorkspaceBegin::Started(_)));
             let expected = match mode {
                 "staged" => "workspace_incarnation_ambiguous",
                 _ => "workspace_removal_path_unsafe",
             };
-            assert_eq!(error.code, expected);
+            let cause = crate::workspace_removal_paths::inspect_location(
+                &config.home,
+                "target_id",
+                "target",
+            )
+            .unwrap_err();
+            assert_eq!(cause.code, expected);
+            assert_eq!(error.detail, cause.detail);
             assert_eq!(std::fs::read(&target_sentinel).unwrap(), b"original target");
         } else {
             let (status, body) = fixture
