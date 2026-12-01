@@ -20,8 +20,8 @@ fn fixture() -> SandboxHierarchyRecord {
         native_authority: None,
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-pvc".into(),
-        storage_generation: "fixture-pvc-generation".into(),
+        storage_reference: "fixture-volume".into(),
+        storage_generation: "fixture-volume-generation".into(),
     })
     .unwrap();
     parent.lifecycle.home = Some(Box::new(home));

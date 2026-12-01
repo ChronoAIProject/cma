@@ -442,7 +442,7 @@ impl ProviderBinding {
     }
 
     /// The authenticated binding manager attests the owner kind after verifying
-    /// the creator with NyxID. Persist this evidence with new sandbox admission.
+    /// the creator with the identity service. Persist this evidence with new sandbox admission.
     pub fn sandbox_resource_policy(
         &self,
         sandbox: &crate::sandbox::Sandbox,
