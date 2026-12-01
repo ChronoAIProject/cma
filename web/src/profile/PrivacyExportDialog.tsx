@@ -18,6 +18,8 @@ export function PrivacyExportDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [selected, setSelected] = useState('');
+  const agentSelect = useRef<HTMLSelectElement>(null);
+  const moreAgents = useRef<HTMLButtonElement>(null);
   const download = useRef<AbortController | undefined>(undefined);
   const [downloading, setDownloading] = useState(false);
 
@@ -27,8 +29,18 @@ export function PrivacyExportDialog({
     void client.inventory(owner, cursor, { signal: request.signal }).then(
       (result) => {
         if (request.signal.aborted) return;
-        setPage(result);
-        setSelected(result.agents[0]?.id ?? '');
+        if (cursor === undefined) {
+          setPage(result);
+          setSelected(result.agents[0]?.id ?? '');
+        } else {
+          if (result.next === null && document.activeElement === moreAgents.current) {
+            agentSelect.current?.focus();
+          }
+          setPage((previous) => ({
+            ...result,
+            agents: [...(previous?.agents ?? []), ...result.agents],
+          }));
+        }
         setLoading(false);
       },
       () => {
@@ -54,7 +66,7 @@ export function PrivacyExportDialog({
   );
 
   const startDownload = async () => {
-    if (!selected || download.current) return;
+    if (!selected || loading || download.current) return;
     const operation = new AbortController();
     const deadline = window.setTimeout(() => operation.abort(), 120_000);
     download.current = operation;
@@ -104,10 +116,11 @@ export function PrivacyExportDialog({
       </p>
       {loading && <p role="status">Loading your Agents…</p>}
       {!loading && page?.agents.length === 0 && <p>No Agents to export.</p>}
-      {!loading && page !== undefined && page.agents.length > 0 && (
+      {page !== undefined && page.agents.length > 0 && (
         <label>
           Agent
           <select
+            ref={agentSelect}
             value={selected}
             disabled={downloading}
             onChange={(event) => setSelected(event.target.value)}
@@ -120,10 +133,13 @@ export function PrivacyExportDialog({
           </select>
         </label>
       )}
-      {!loading && page?.next != null && (
+      {page?.next != null && (
         <Button
+          ref={moreAgents}
           disabled={downloading}
+          aria-disabled={loading || undefined}
           onClick={() => {
+            if (loading) return;
             setLoading(true);
             setError(undefined);
             // Each attempt must run, even when it retries the same continuation.
