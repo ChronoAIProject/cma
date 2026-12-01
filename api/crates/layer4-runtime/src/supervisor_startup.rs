@@ -5,6 +5,7 @@ use super::*;
 
 const DEFAULT_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(30);
 const EXTENDED_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(90);
+const DESKTOP_OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
 #[cfg(test)]
 use crate::desktop_process::legacy::DESKTOP_PROBE_INTERVAL;
 
@@ -52,7 +53,11 @@ impl Supervisor {
         writer_boundary: SupervisorBoundary,
     ) -> Result<Arc<Self>> {
         let supervisor = Self::prepare_supervisor(config, writer_boundary).await?;
+        let desktop_started = tokio::time::Instant::now();
         let supervisor = Self::finish_startup(supervisor).await?;
+        if supervisor.desktop_process.is_some() {
+            supervisor.observe_desktop_ready(desktop_started);
+        }
         supervisor.start_workspace_sweeper();
         Ok(supervisor)
     }
@@ -95,6 +100,48 @@ impl Supervisor {
         );
     }
 
+    fn desktop_startup_budget(&self) -> Duration {
+        if self.config.extended_desktop_startup {
+            EXTENDED_DESKTOP_STARTUP_BUDGET
+        } else {
+            DEFAULT_DESKTOP_STARTUP_BUDGET
+        }
+    }
+
+    fn observe_desktop_ready(self: &Arc<Self>, since: tokio::time::Instant) {
+        use crate::desktop_process::DesktopState;
+
+        let handle = Arc::downgrade(self);
+        let boot = self.boot_id().to_owned();
+        let deadline = tokio::time::Instant::now()
+            + self.desktop_startup_budget()
+            + DESKTOP_OBSERVATION_INTERVAL;
+        // Evidence follows the desktop state without holding a supervisor
+        // reference across waits or gating the caller that binds the listener.
+        tokio::spawn(async move {
+            loop {
+                match handle.upgrade().and_then(|runtime| runtime.desktop_state()) {
+                    Some(DesktopState::Ready) => {
+                        tracing::info!(
+                            event = "bootstrap_phase",
+                            phase = "desktop_ready",
+                            boot,
+                            elapsed_ms = since.elapsed().as_millis() as u64,
+                            "initial desktop readiness observed"
+                        );
+                        return;
+                    }
+                    Some(DesktopState::Starting | DesktopState::Restarting)
+                        if tokio::time::Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(DESKTOP_OBSERVATION_INTERVAL).await;
+                    }
+                    _ => return,
+                }
+            }
+        });
+    }
+
     async fn finish_startup_with_probe<Fut>(
         supervisor: Arc<Self>,
         connect: impl FnMut() -> Fut + Send + 'static,
@@ -107,13 +154,10 @@ impl Supervisor {
             return Err(error);
         }
         if supervisor.config.machine_included {
-            let budget = if supervisor.config.extended_desktop_startup {
-                EXTENDED_DESKTOP_STARTUP_BUDGET
-            } else {
-                DEFAULT_DESKTOP_STARTUP_BUDGET
-            };
             if let Some(desktop) = &supervisor.desktop_process {
-                desktop.start_background_with_probe(budget, connect).await;
+                desktop
+                    .start_background_with_probe(supervisor.desktop_startup_budget(), connect)
+                    .await;
             }
         }
         Ok(supervisor)
