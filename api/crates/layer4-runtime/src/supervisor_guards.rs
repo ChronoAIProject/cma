@@ -76,32 +76,6 @@ impl Supervisor {
         Ok(())
     }
 
-    pub(super) async fn ensure_worktree_idle(&self, worktree: &Path) -> Result<()> {
-        if self
-            .agents
-            .read()
-            .await
-            .values()
-            .any(|agent| Path::new(&agent.launch.cwd) == worktree)
-        {
-            return Err(RuntimeError::rejected(
-                "worktree_agent_open",
-                "worktree still has an open agent",
-            ));
-        }
-        if self
-            .mutations
-            .active(ProcessFilter::Worktree(worktree.to_string_lossy().into()))
-            .await?
-        {
-            return Err(RuntimeError::rejected(
-                "worktree_agent_open",
-                "worktree has a durable agent open without a completed close",
-            ));
-        }
-        Ok(())
-    }
-
     pub(super) async fn require_credentialed(&self) -> Result<()> {
         match *self.phase.read().await {
             Phase::Credentialed => Ok(()),
