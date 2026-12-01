@@ -48,7 +48,7 @@ mod ownership_pacing;
 #[cfg(test)]
 mod prepared_open_ready;
 #[cfg(test)]
-mod prepared_replay;
+pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
 mod restart;
 mod restart_teardown;
