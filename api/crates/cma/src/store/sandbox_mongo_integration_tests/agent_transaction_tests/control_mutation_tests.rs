@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -6,6 +7,25 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
     let (client, name) = database("agent_control_stop").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let (_, _, claimed) = claimed_agent_work_fixture(&store, "control_stop").await;
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    let predecessor = ActiveOpLease::successor(
+        None,
+        "fixture-agent-startup".into(),
+        MajorOpKind::StartAgent,
+        "worker".into(),
+        now_ms,
+    )
+    .unwrap();
+    let key = doc! { "_id": claimed.id.as_str() };
+    let changed = store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap() } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
     let request = AgentStopRequest {
         target: AgentControlTarget::from(&claimed),
         reason: AgentStopReason::Owner,
@@ -39,21 +59,23 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
     assert!(replays.iter().all(|replay| replay == &winner));
     assert_eq!(winner.requested_stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(winner.status, AgentStatus::Stopping);
-    assert!(winner.work.lease.is_none());
     assert_eq!(winner.conversation, claimed.conversation);
     assert_eq!(winner.revision, claimed.revision + 1);
-    let key = doc! { "_id": winner.id.as_str() };
     let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
     let sealed = peer.agents.find_one(key.clone()).await.unwrap().unwrap();
-    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+    let lease: ActiveOpLease =
         mongodb::bson::deserialize_from_document(sealed.get_document("op_lease").unwrap().clone())
             .unwrap();
-    assert_eq!(
-        lease.op_kind,
-        layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-    );
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     assert_eq!(lease.lease_until_ms, 0);
-    assert_eq!(lease.op_fence + 1, winner.work.next_fence);
+    assert_eq!(lease.op_fence, predecessor.op_fence + 1);
+    assert_eq!(lease.originating_fence(), lease.op_fence);
+    assert_eq!(
+        lease.deadline_at_ms,
+        now_ms + i64::try_from(MajorOpKind::StopAgent.hard_deadline().as_millis()).unwrap()
+    );
+    assert_eq!(winner.operation_lease(), Some(&lease));
     let receipt = sealed.get_document(STOP_RECEIPT_FIELD).unwrap();
     assert_eq!(receipt.get_str("operation_id").unwrap(), lease.op_id);
     assert_eq!(
