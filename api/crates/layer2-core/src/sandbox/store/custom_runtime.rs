@@ -3,11 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
 use crate::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind,
-    SandboxRotationIdentity, SandboxStatus,
+    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind, SandboxStatus,
 };
-
-const MAX_RETAINED_REQUEST_KEYS: usize = 128;
 
 /// A Paused admission still checks every current child, command and session.
 /// Running admission additionally carries qualified, complete quiet evidence.
@@ -130,12 +127,12 @@ pub fn matching_custom_runtime_replay(
     Ok(false)
 }
 
-/// Pure part of admission. Adapters compare the original activity proof and
-/// fence all source authority before persisting this application atomically.
+/// Resolve an existing operator migration receipt. New image updates require
+/// guarded admission so an accepted request always has a persisted operation.
 #[doc(hidden)]
 pub fn apply_custom_runtime_migration(
     current: &Sandbox,
-    agents: &[Agent],
+    _agents: &[Agent],
     admission: &SandboxCustomRuntimeMigrationAdmission,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     if admission.is_replay(current)? {
@@ -143,110 +140,9 @@ pub fn apply_custom_runtime_migration(
             super::SandboxMaintenanceOutcome::AlreadyScheduled,
         ));
     }
-    let mut basis = admission.basis.clone();
-    basis.validate_at(runtime_migration_now_ms()?)?;
-    if current.revision != admission.expected_current_revision
-        || admission.sandbox_id() != &current.id
-        || basis.identity != crate::sandbox::RuntimeMigrationIdentity::capture(current)?
-        || basis.request_key != admission.migration.request_key
-        || basis.approved_target != admission.migration.target_image
-        || !valid_label(&basis.authority_id)
-        || !valid_label(&basis.policy_id)
-        || crate::seconds_from_rfc3339(&basis.admitted_at).is_none()
-        || current.retained_runtime_binding() != basis.source_runtime.as_ref()
-        || !crate::sandbox::runtime_update_agents_are_idle(agents)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if matches!(basis.clearance, RuntimeMigrationClearance::Paused)
-        && (current.status != SandboxStatus::Paused || admission.restart_failed)
-    {
-        return Err(invalid());
-    }
-    let existing = current.lifecycle.custom_runtime.as_ref();
-    if admission.restart_failed
-        && existing.is_none_or(|state| {
-            state.migration != admission.migration
-                || state.completed_at.is_some()
-                || current
-                    .runtime_update_request()
-                    .is_none_or(|request| request.failure.is_none())
-        })
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    basis.earlier_admissions.clear();
-    if admission.restart_failed {
-        let prior = existing
-            .and_then(|state| state.admission_basis.as_ref())
-            .ok_or_else(invalid)?;
-        basis.earlier_admissions = prior.earlier_admissions.clone();
-        let mut last = (**prior).clone();
-        last.earlier_admissions.clear();
-        basis.earlier_admissions.push(last);
-        if basis.earlier_admissions.len() > 8 {
-            return Err(invalid());
-        }
-    }
-    // History comes only from durable authority, never from the supplied bundle.
-    basis.previous_request_keys = existing
-        .and_then(|state| state.admission_basis.as_ref())
-        .map(|basis| basis.previous_request_keys.clone())
-        .unwrap_or_default();
-    if let Some(state) = existing {
-        if state.migration.request_key != admission.migration.request_key {
-            basis
-                .previous_request_keys
-                .push(state.migration.request_key.clone());
-        }
-    }
-    if basis.previous_request_keys.len() > MAX_RETAINED_REQUEST_KEYS
-        || basis
-            .previous_request_keys
-            .contains(&admission.migration.request_key)
-    {
-        return Err(invalid());
-    }
-    if serde_json::to_vec(&basis).map_err(|_| invalid())?.len() > 4 * 1024 * 1024 {
-        return Err(invalid());
-    }
-    let mut next = current.clone();
-    if !next
-        .request_custom_runtime_migration(
-            admission.migration.clone(),
-            &basis.approved_target,
-            basis.admitted_at.clone(),
-        )
-        .map_err(|_| invalid())?
-    {
-        return Err(invalid());
-    }
-    if !admission.restart_failed {
-        let identity = SandboxRotationIdentity::capture(current, agents).map_err(|_| invalid())?;
-        next.begin_image_rotation(
-            basis.approved_target.clone(),
-            identity,
-            basis.admitted_at.clone(),
-        )
-        .map_err(|_| invalid())?;
-    }
-    // Queue and start are one visible mutation and one CAS, with no stale
-    // clearance waiting in a queue. The model request keeps its original guard.
-    next.revision = current.revision.checked_add(1).ok_or_else(invalid)?;
-    next.lifecycle
-        .custom_runtime
-        .as_mut()
-        .ok_or_else(invalid)?
-        .admission_basis = Some(Box::new(basis));
-    next.validate().map_err(|_| invalid())?;
-    Ok(SandboxMaintenanceApplication::Persist {
-        expected_revision: current.revision,
-        event: SandboxEventKind::StatusChanged {
-            from: current.status,
-            to: next.status,
-        },
-        sandbox: Box::new(next),
-    })
+    Err(SandboxStoreError::Unavailable(
+        "guarded custom runtime migration admission is unavailable".into(),
+    ))
 }
 
 pub(crate) fn valid_label(value: &str) -> bool {
@@ -305,5 +201,72 @@ impl RuntimeMigrationAdmissionBasis {
             proof.validate_at(now_ms)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::custom_runtime::test_support::{custom, queue, request};
+    use crate::sandbox::lifecycle_test_support::NOW;
+    use crate::sandbox::RuntimeMigrationIdentity;
+
+    #[test]
+    fn custom_migration_preserves_exact_replay_without_starting_legacy_rotation() {
+        let current = custom();
+        let migration = request(&current, 'b', "migration");
+        let issued_at = crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000;
+        let admission = SandboxCustomRuntimeMigrationAdmission {
+            expected_current_revision: current.revision,
+            basis: RuntimeMigrationAdmissionBasis {
+                authority_id: "fixture-authority".into(),
+                policy_id: "fixture-policy".into(),
+                request_key: migration.request_key.clone(),
+                identity: RuntimeMigrationIdentity::capture(&current).unwrap(),
+                authority_issued_at_ms: issued_at,
+                authority_expires_at_ms: issued_at + 30_000,
+                approved_target: migration.target_image.clone(),
+                source_runtime: current.retained_runtime_binding().cloned(),
+                clearance: RuntimeMigrationClearance::Paused,
+                admitted_at: NOW.into(),
+                previous_request_keys: Vec::new(),
+                earlier_admissions: Vec::new(),
+            },
+            migration,
+            restart_failed: false,
+        };
+        assert!(matches!(
+            apply_custom_runtime_migration(&current, &[], &admission),
+            Err(SandboxStoreError::Unavailable(_))
+        ));
+        assert!(current.lifecycle.custom_runtime.is_none());
+        assert!(current.lifecycle.operation.is_none());
+
+        let mut historical = current;
+        assert_eq!(
+            queue(&mut historical, 'b', "migration"),
+            admission.migration
+        );
+        historical
+            .lifecycle
+            .custom_runtime
+            .as_mut()
+            .unwrap()
+            .admission_basis = Some(Box::new(admission.basis.clone()));
+        assert!(matches!(
+            apply_custom_runtime_migration(&historical, &[], &admission),
+            Ok(SandboxMaintenanceApplication::Complete(
+                super::super::SandboxMaintenanceOutcome::AlreadyScheduled
+            ))
+        ));
+        let retry = SandboxCustomRuntimeMigrationAdmission {
+            restart_failed: true,
+            ..admission
+        };
+        assert!(matches!(
+            apply_custom_runtime_migration(&historical, &[], &retry),
+            Err(SandboxStoreError::Unavailable(_))
+        ));
+        assert!(historical.lifecycle.operation.is_none());
     }
 }
