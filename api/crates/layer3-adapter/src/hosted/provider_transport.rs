@@ -98,6 +98,8 @@ struct AttachmentOrder {
     // Retained through Purge so a delayed reply cannot republish that slot.
     accepted: Option<(u64, u64)>,
     accepted_fence: u64,
+    // The predecessor retained until a replay acknowledges its fence.
+    invalidated_link: Option<u64>,
     issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
     forgotten_through: Option<u64>,
 }

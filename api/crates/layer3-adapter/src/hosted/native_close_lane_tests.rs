@@ -255,27 +255,7 @@ async fn stop_replay_keeps_a_successor_attachment_usable() {
                 let receipt = ControlResponse::StopAgent(FencedReceipt::new(9, recorded));
                 write_json_reply(&mut stream, &receipt).await;
                 after_replay.await.unwrap();
-                let mut output = vec![0x04];
-                output.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
-                output.extend_from_slice(&4u64.to_be_bytes());
-                output.extend(
-                    serde_json::to_vec(&json!({
-                        "jsonrpc": "2.0", "method": "session/update", "params": {
-                            "sessionId": successor.conversation_id,
-                            "update": {
-                                "sessionUpdate": "agent_message_chunk",
-                                "content": { "type": "text", "text": "after replay" },
-                            },
-                        },
-                    }))
-                    .unwrap(),
-                );
-                socket.send(Message::Binary(output)).await.unwrap();
-                let Message::Binary(ack) = socket.next().await.unwrap().unwrap() else {
-                    panic!("successor did not acknowledge output");
-                };
-                assert_eq!(ack[0], 0x05);
-                assert_eq!(&ack[17..], &4u64.to_be_bytes());
+                send_attachment_update(&mut socket, &successor.conversation_id).await;
             });
 
             let handle = handle();
@@ -340,6 +320,270 @@ async fn stop_replay_keeps_a_successor_attachment_usable() {
         .await
         .unwrap_or_else(|_| panic!("{mode:?} Stop replay timed out"));
     }
+}
+
+#[tokio::test]
+async fn invalidation_replays_retire_the_covered_bridge_and_preserve_a_successor() {
+    for batch_fault in [false, true] {
+        for covering_fence in [10, 11] {
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                live_invalidation_replay(batch_fault, covering_fence),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                panic!("batch fault {batch_fault}, fence {covering_fence} timed out")
+            });
+        }
+    }
+}
+
+async fn live_invalidation_replay(batch_fault: bool, covering_fence: u64) {
+    use super::super::super::open::{attachment_settings, open_fixture, serve_retained_open};
+    use crate::wire::v4::{
+        AgentFault, AgentReopenOutcome, CredentialPlan, PurgeAgentSlotPayload,
+        PurgeAgentSlotReceipt, ReopenAgent, RestoreAndReopenBatchPayload,
+        RestoreAndReopenBatchReceipt,
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = Fixture::start(
+        Mode::Forward(listener.local_addr().unwrap()),
+        NativeRuntimeTransport::KubernetesPortforward,
+    )
+    .await;
+    let token = fixture.endpoint().await.control_token().unwrap().to_owned();
+    let (open, opened) = open_fixture();
+    let slot = opened.receipt.resources.agent_id.clone();
+    let mut invalidation = open.provenance.clone().unwrap();
+    invalidation.originating_fence = 8;
+    invalidation.workspace_id = None;
+    let operation = "d".repeat(64);
+    let cases = [8, 9, covering_fence, 13].map(|fence| {
+        if batch_fault {
+            let request = FencedRequest::new_v4(
+                fence,
+                RestoreAndReopenBatchPayload {
+                    rt_op_id: operation.clone(),
+                    credential: CredentialPlan {
+                        value: crate::RuntimeCredential::new("fixture"),
+                        custody_generation: Some(1),
+                        github_route: None,
+                    },
+                    pending_dir_tombstones: Vec::new(),
+                    agents: vec![ReopenAgent {
+                        agent_id: slot.clone(),
+                        conversation_id: opened.receipt.conversation_id.clone(),
+                        cwd: opened.receipt.resources.worktree_path.clone(),
+                        home: opened.receipt.resources.home.clone(),
+                        launch: open.request.launch.clone(),
+                    }],
+                },
+                invalidation.clone(),
+            );
+            let response = FencedReceipt::new(
+                fence,
+                RestoreAndReopenBatchReceipt {
+                    rt_op_id: operation.clone(),
+                    agents: vec![AgentReopenOutcome::AgentFault(AgentFault {
+                        agent_id: slot.clone(),
+                        code: "fixture_fault".into(),
+                        detail: "fixture".into(),
+                    })],
+                },
+            );
+            (
+                HostedMutation::RestoreAndReopen(request),
+                serde_json::to_value(&response).unwrap(),
+                HostedMutationReceipt::RestoreAndReopen(response),
+            )
+        } else {
+            let request = FencedRequest::new_v4(
+                fence,
+                PurgeAgentSlotPayload {
+                    rt_op_id: operation.clone(),
+                    slot: slot.clone(),
+                    worktree: None,
+                },
+                invalidation.clone(),
+            );
+            let response = FencedReceipt::new(
+                fence,
+                PurgeAgentSlotReceipt {
+                    rt_op_id: operation.clone(),
+                    slot: slot.clone(),
+                },
+            );
+            (
+                HostedMutation::PurgeSlot(request),
+                serde_json::to_value(&response).unwrap(),
+                HostedMutationReceipt::PurgeSlot(response),
+            )
+        }
+    });
+    let mut successor_open = open.clone();
+    successor_open.authority_fence = 12;
+    successor_open
+        .provenance
+        .as_mut()
+        .unwrap()
+        .originating_fence = 12;
+    successor_open.request.rt_op_id = "e".repeat(64);
+    let mut successor_opened = opened.clone();
+    successor_opened.authority_fence = 12;
+    successor_opened.receipt.rt_op_id = successor_open.request.rt_op_id.clone();
+    successor_opened.receipt.resources.branch =
+        format!("cma/worktree-{}", successor_open.request.rt_op_id);
+
+    let replies = std::array::from_fn::<_, 4, _>(|index| cases[index].1.clone());
+    let first = opened.clone();
+    let successor = successor_opened.clone();
+    let (tested, hold_successor) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        use runtime_fixture::serve_response;
+
+        serve_response(&listener, &serde_json::to_value(&first).unwrap()).await;
+        let mut predecessor = serve_retained_open(&listener, &token, &first.receipt).await;
+        serve_response(&listener, &replies[0]).await;
+        serve_response(&listener, &replies[1]).await;
+        send_attachment_update(&mut predecessor, &first.receipt.conversation_id).await;
+        serve_response(&listener, &replies[2]).await;
+        assert!(matches!(
+            predecessor.next().await,
+            Some(Ok(Message::Close(_)))
+        ));
+
+        serve_response(&listener, &serde_json::to_value(&successor).unwrap()).await;
+        let mut successor_link = serve_retained_open(&listener, &token, &successor.receipt).await;
+        serve_response(&listener, &replies[3]).await;
+        send_attachment_update(&mut successor_link, &successor.receipt.conversation_id).await;
+        hold_successor.await.unwrap();
+    });
+
+    let transport = fixture.transport.as_ref();
+    let runtime = handle();
+    transport
+        .bind_runtime(&runtime, "logical-sandbox")
+        .await
+        .unwrap();
+    let key = (runtime.clone(), slot.clone());
+    let conversation = opened.receipt.conversation_id.0.as_ref();
+    let attach = |fence, updates| {
+        transport.attach_agent(
+            &runtime,
+            &slot,
+            fence,
+            conversation,
+            &opened.receipt.resources.worktree_path,
+            attachment_settings(),
+            updates,
+        )
+    };
+    assert_eq!(
+        transport
+            .exchange_mutation(&runtime, &HostedMutation::OpenComplete(open))
+            .await
+            .unwrap(),
+        HostedMutationReceipt::OpenComplete(opened.clone())
+    );
+    let (updates, mut received) = tokio::sync::mpsc::channel(8);
+    let old_channel = attach(10, updates).await.unwrap();
+    let predecessor = transport.state.lock().await.links[&key].clone();
+    assert_eq!(predecessor.authority_fence, Some(10));
+    for cursor in 1..=3 {
+        acknowledge_output(&mut received, cursor).await;
+    }
+    for (request, _, receipt) in &cases[..2] {
+        assert_eq!(
+            &transport
+                .exchange_mutation(&runtime, request)
+                .await
+                .unwrap(),
+            receipt
+        );
+        let state = transport.state.lock().await;
+        assert!(!state.attachment_receipts.contains_key(&key));
+        assert_eq!(state.links[&key].id, predecessor.id);
+        assert!(!predecessor.relay.is_finished());
+    }
+    acknowledge_output(&mut received, 4).await;
+
+    let (request, _, receipt) = &cases[2];
+    assert_eq!(
+        &transport
+            .exchange_mutation(&runtime, request)
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert!(!transport.state.lock().await.links.contains_key(&key));
+    assert!(predecessor
+        .bridge
+        .send(&json!({"jsonrpc":"2.0", "method":"fixture"}))
+        .await
+        .is_err());
+    assert!(received.recv().await.is_none());
+    while !predecessor.reader.is_finished() || !predecessor.relay.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    drop(old_channel);
+
+    assert_eq!(
+        transport
+            .exchange_mutation(&runtime, &HostedMutation::OpenComplete(successor_open))
+            .await
+            .unwrap(),
+        HostedMutationReceipt::OpenComplete(successor_opened)
+    );
+    let (updates, mut received) = tokio::sync::mpsc::channel(8);
+    let successor_channel = attach(12, updates).await.unwrap();
+    let successor = transport.state.lock().await.links[&key].clone();
+    for cursor in 1..=3 {
+        acknowledge_output(&mut received, cursor).await;
+    }
+    let (request, _, receipt) = &cases[3];
+    assert_eq!(
+        &transport
+            .exchange_mutation(&runtime, request)
+            .await
+            .unwrap(),
+        receipt
+    );
+    acknowledge_output(&mut received, 4).await;
+    assert_eq!(transport.state.lock().await.links[&key].id, successor.id);
+    assert!(!successor.relay.is_finished());
+    tested.send(()).unwrap();
+    server.await.unwrap();
+    transport.retire(&runtime).await.unwrap();
+    drop(successor_channel);
+    fixture.drained().await;
+}
+
+async fn send_attachment_update(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    conversation: &crate::ConversationId,
+) {
+    let mut output = vec![0x04];
+    output.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
+    output.extend_from_slice(&4u64.to_be_bytes());
+    output.extend(
+        serde_json::to_vec(&json!({
+            "jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": conversation,
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "after replay" },
+                },
+            },
+        }))
+        .unwrap(),
+    );
+    socket.send(Message::Binary(output)).await.unwrap();
+    let Message::Binary(ack) = socket.next().await.unwrap().unwrap() else {
+        panic!("attachment did not acknowledge output");
+    };
+    assert_eq!(ack[0], 0x05);
+    assert_eq!(&ack[17..], &4u64.to_be_bytes());
 }
 
 async fn write_json_reply(stream: &mut tokio::net::TcpStream, body: &impl serde::Serialize) {

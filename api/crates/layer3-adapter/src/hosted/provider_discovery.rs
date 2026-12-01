@@ -76,8 +76,46 @@ impl TransportState {
         }
         entry.accepted = Some(order);
         entry.accepted_fence = fence;
+        entry.invalidated_link = None;
         entry.issued.retain(|(origin, _, _), _| *origin >= order.0);
         true
+    }
+
+    fn invalidate_attachment(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        order: (u64, u64),
+        fence: u64,
+    ) -> Option<ActiveLink> {
+        let entry = self.attachment_order.get_mut(key).expect("issued order");
+        let invalidated_link = if entry.accepted == Some(order) {
+            if fence <= entry.accepted_fence {
+                return None;
+            }
+            entry.accepted_fence = fence;
+            entry.invalidated_link
+        } else {
+            if !self.accept_attachment_order(key, order, fence) {
+                return None;
+            }
+            self.attachment_receipts.remove(key);
+            self.links.get(key).map(|link| link.id)
+        };
+        self.advance_slot_epoch(key);
+        let entry = self.attachment_order.get_mut(key).expect("accepted order");
+        entry.invalidated_link = None;
+        let link = self
+            .links
+            .get(key)
+            .filter(|link| Some(link.id) == invalidated_link)?;
+        if link
+            .authority_fence
+            .is_some_and(|authority| authority > fence)
+        {
+            entry.invalidated_link = Some(link.id);
+            return None;
+        }
+        self.links.remove(key)
     }
 }
 
@@ -253,31 +291,13 @@ impl ProviderHostedControlTransport {
                 return Ok(());
             }
             let Some((conversation, confirmed_stream)) = attachment else {
-                if current == Some(order) {
-                    if state.attachment_receipts.contains_key(&key) {
-                        return Err(AdapterError::Rejected(
-                            "mutation replay changed an attachment to a fault".into(),
-                        ));
-                    }
-                    if apply {
-                        let accepted = state
-                            .attachment_order
-                            .get_mut(&key)
-                            .expect("accepted order");
-                        if fence > accepted.accepted_fence {
-                            accepted.accepted_fence = fence;
-                            state.advance_slot_epoch(&key);
-                        }
-                    }
-                } else if apply && state.accept_attachment_order(&key, order, fence) {
-                    state.attachment_receipts.remove(&key);
-                    state.advance_slot_epoch(&key);
-                    if state.links.get(&key).is_some_and(|link| {
-                        link.authority_fence
-                            .is_none_or(|authority| authority <= fence)
-                    }) {
-                        closed_links.extend(state.links.remove(&key));
-                    }
+                if current == Some(order) && state.attachment_receipts.contains_key(&key) {
+                    return Err(AdapterError::Rejected(
+                        "mutation replay changed an attachment to a fault".into(),
+                    ));
+                }
+                if apply {
+                    closed_links.extend(state.invalidate_attachment(&key, order, fence));
                 }
                 return Ok(());
             };
