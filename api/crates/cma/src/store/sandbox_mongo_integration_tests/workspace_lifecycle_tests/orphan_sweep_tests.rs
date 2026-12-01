@@ -41,12 +41,12 @@ pub(super) async fn insert(store: &MongoSandboxStore, child: &Workspace) {
 fn removing(parent: &Sandbox, id: &str) -> Workspace {
     let mut child = workspace(parent, id, id);
     child.status = WorkspaceStatus::Removing;
-    child.work.step = WorkspaceWorkStep::Remove;
     child
 }
 
 async fn insert_admitted_removal(store: &MongoSandboxStore, child: &Workspace, admitted_at: i64) {
     // Recreate the rows left when a parent disappears after removal admission.
+    assert_eq!(child.operation_kind(), Some(MajorOpKind::RemoveWorkspace));
     let mut lease = ActiveOpLease::successor(
         None,
         format!("workspace:{}:remove:{}", child.id, child.revision),
@@ -316,7 +316,6 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     );
     let mut newer = child.clone();
     newer.status = WorkspaceStatus::Removing;
-    newer.work.step = WorkspaceWorkStep::Remove;
     for replacement in [replacement_custody, workspace_document(&newer).unwrap()] {
         peer.workspaces
             .replace_one(filter.clone(), replacement.clone())
