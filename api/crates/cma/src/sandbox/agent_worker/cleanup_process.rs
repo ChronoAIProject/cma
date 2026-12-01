@@ -9,13 +9,14 @@ impl AgentWorker {
         crate::sandbox::worker::fenced_timeout::Outcome,
         crate::sandbox::worker::fenced_timeout::ExecError,
     > {
+        use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
             ExecError, OperationResource, Outcome, QuiescenceTarget,
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         use layer3_adapter::wire::v4::{
-            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity,
+            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
         use layer3_adapter::wire::FencedRequest;
 
@@ -32,6 +33,7 @@ impl AgentWorker {
             || agent.sandbox_id != operation.sandbox_id
             || agent.workspace_id != claim.workspace_id
             || agent.worktree_id != claim.worktree_id
+            || agent.status != claim.status
         {
             return Ok(Outcome::Superseded);
         }
@@ -82,21 +84,35 @@ impl AgentWorker {
         let context = self.context(&agent).await.map_err(|failure| {
             layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
         })?;
-        if context.sandbox.runtime.as_ref().is_none_or(|binding| {
-            &binding.runtime_id != runtime_id
-                || binding.boot_id.as_ref() != Some(boot_id)
-                || binding.provision_generation != Some(operation.runtime_generation)
-        }) || context
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_ref()
-            != Some(&claim.home_identity)
+        if context.workspace.name != claim.worktree.workspace
+            || context.worktree.name != claim.worktree.name
+            || context.worktree.agent_id.as_ref() != Some(&agent.id)
+            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
+                &binding.runtime_id != runtime_id
+                    || binding.boot_id.as_ref() != Some(boot_id)
+                    || binding.provision_generation != Some(operation.runtime_generation)
+            })
+            || context
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .and_then(|home| home.identity().ok())
+                .as_ref()
+                != Some(&claim.home_identity)
         {
             return Ok(Outcome::Superseded);
+        }
+        use layer2_core::sandbox::SandboxStatus;
+        if !matches!(
+            (lease.op_kind, context.sandbox.status),
+            (
+                MajorOpKind::StopAgent,
+                SandboxStatus::Active | SandboxStatus::Provisioning
+            ) | (MajorOpKind::DeleteAgent, SandboxStatus::Active)
+        ) {
+            return Ok(Outcome::AwaitingQuiescence);
         }
 
         let started = std::time::SystemTime::now();
@@ -118,27 +134,55 @@ impl AgentWorker {
             lease.op_fence,
         );
         let timeout = std::time::Duration::from_millis(remaining_ms);
+        let provenance = MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: agent.sandbox_id.to_string(),
+                generation: operation.runtime_generation,
+                home_identity: claim.home_identity.clone(),
+                boot_id: boot_id.clone(),
+            },
+            workspace_id: Some(agent.workspace_id.to_string()),
+        };
         let terminal = match lease.op_kind {
             MajorOpKind::StopAgent => {
-                let reply =
-                    tokio::time::timeout(timeout, self.dispatch_owner_stop(&agent, lease)).await;
-                let (ack, parents) = match reply {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(failure)) if failure.class == "stale_fence" => {
+                let request = FencedRequest::new_v4(
+                    lease.op_fence,
+                    StopAgentPayload {
+                        rt_op_id: lease
+                            .effect_keys(id.as_str())
+                            .supervisor_operation_key("stop_agent")
+                            .to_string(),
+                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
+                    },
+                    provenance,
+                );
+                let reply = match tokio::time::timeout(
+                    timeout,
+                    self.dependencies
+                        .adapter
+                        .stop_agent(&context.runtime, &request),
+                )
+                .await
+                {
+                    Ok(Ok(reply)) => reply,
+                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
                     }
-                    Ok(Err(failure)) => {
-                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, class = failure.class, "Stop acknowledgement is pending");
+                    Ok(Err(error)) => {
+                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, class = cleanup_failure(error).class(), "Stop acknowledgement is pending");
                         return Ok(Outcome::RetryScheduled);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
+                let ack = DurableAgentControlReceipt::stop(&request, reply)
+                    .map_err(|_| ExecError::MismatchedProof)?;
                 store
                     .settle_scoped_owner_stop(
                         &agent,
                         lease,
                         &ack,
-                        &parents,
+                        &context.publication_parents(),
                         layer2_core::now_rfc3339(),
                     )
                     .await?
@@ -154,16 +198,7 @@ impl AgentWorker {
                         slot: layer3_adapter::AgentSlot::new(id.as_str()),
                         worktree: Some(claim.worktree.clone()),
                     },
-                    MutationProvenance {
-                        originating_fence: lease.originating_fence(),
-                        runtime: RuntimeIdentity {
-                            sandbox_id: agent.sandbox_id.to_string(),
-                            generation: operation.runtime_generation,
-                            home_identity: claim.home_identity.clone(),
-                            boot_id: boot_id.clone(),
-                        },
-                        workspace_id: Some(agent.workspace_id.to_string()),
-                    },
+                    provenance,
                 );
                 let response = match tokio::time::timeout(
                     timeout,
@@ -178,7 +213,7 @@ impl AgentWorker {
                         return Ok(Outcome::StaleFence)
                     }
                     Ok(Err(error)) => {
-                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, error = %cleanup_failure(error).class, "Delete acknowledgement is pending");
+                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, class = cleanup_failure(error).class(), "Delete acknowledgement is pending");
                         return Ok(Outcome::RetryScheduled);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),

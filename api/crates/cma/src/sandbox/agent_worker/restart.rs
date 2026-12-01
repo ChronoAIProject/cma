@@ -212,7 +212,7 @@ impl AgentWorker {
                 "expected Restart acknowledgement".into(),
             ));
         };
-        let conversation = response.receipt.reopened.conversation_id.as_str();
+        let conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
         let identity = HostedAttachmentIdentity {
             runtime: context.runtime.clone(),
             slot: response.receipt.reopened.agent_id.clone(),
