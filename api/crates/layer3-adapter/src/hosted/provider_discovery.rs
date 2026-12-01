@@ -364,10 +364,19 @@ impl ProviderHostedControlTransport {
         let (mut identity, pinned_stream) = {
             let state = self.state.lock().await;
             let cached = state.attachment_receipts.get(key);
-            let accepted = state
-                .attachment_order
-                .get(key)
-                .and_then(|slot| slot.accepted);
+            let order = state.attachment_order.get(key);
+            let accepted = order.and_then(|slot| slot.accepted);
+            let superseded = supplied_identity.as_ref().is_some_and(|supplied| {
+                order.is_some_and(|slot| {
+                    slot.issued
+                        .iter()
+                        .any(|((origin, boot, operation), sequence)| {
+                            boot == &supplied.boot_id
+                                && operation == &supplied.rt_op_id
+                                && accepted.is_some_and(|current| (*origin, *sequence) < current)
+                        })
+                })
+            });
             match cached {
                 Some(cached)
                     if cached.identity.conversation_id.0.as_ref() == conversation_id
@@ -394,9 +403,10 @@ impl ProviderHostedControlTransport {
                     (Some(selected), Some(Arc::clone(&cached.stream)))
                 }
                 Some(cached)
-                    if supplied_identity.as_ref().is_some_and(|supplied| {
-                        supplied.authority_fence > cached.identity.authority_fence
-                    }) =>
+                    if !superseded
+                        && supplied_identity.as_ref().is_some_and(|supplied| {
+                            supplied.authority_fence > cached.identity.authority_fence
+                        }) =>
                 {
                     (supplied_identity, None)
                 }
