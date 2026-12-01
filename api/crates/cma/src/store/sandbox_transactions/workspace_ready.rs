@@ -12,8 +12,11 @@ pub(super) async fn check_parent(
         return Ok(());
     }
     if current.status != WorkspaceStatus::Preparing
+        || current.id != next.id
         || current.owner != next.owner
         || current.sandbox_id != next.sandbox_id
+        || current.origin != next.origin
+        || current.profile != next.profile
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -25,12 +28,12 @@ pub(super) async fn check_parent(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let parent = read_sandbox(&document).map_err(ApplyError::Domain)?;
-    if parent.owner != current.owner
-        || !matches!(
-            parent.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-    {
+    let eligible = match parent.status {
+        SandboxStatus::Active => true,
+        SandboxStatus::Provisioning => current.profile_bootstrap_is_ready(&parent),
+        _ => false,
+    };
+    if parent.owner != current.owner || !eligible {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     // The Ready event updates this same Sandbox's event head in this transaction.
