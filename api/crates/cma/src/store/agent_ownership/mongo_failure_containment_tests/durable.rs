@@ -29,10 +29,12 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
         let a = manager(ownership.clone(), "member-a", pacing, 2).await;
         let b = manager(ownership.clone(), "member-b", pacing, 2).await;
         let membership = ownership.membership().await.unwrap();
-        let preferred = layer2_core::agent_ownership::candidates(&agent.id, &membership, None)
-            .unwrap()[0]
-            .instance_id
-            .clone();
+        let preferred =
+            crate::agent_manager::shard_router::preferred_member(&agent.sandbox_id, &membership)
+                .unwrap()
+                .unwrap()
+                .instance_id
+                .clone();
         let coordinator = if a.instance_id == preferred { &a } else { &b };
         let peer = if a.instance_id == preferred { &b } else { &a };
         store.agent_manager_instance = Some(preferred);

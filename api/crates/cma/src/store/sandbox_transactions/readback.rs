@@ -49,7 +49,7 @@ pub(super) async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival, origin_recorded, retirement_due),
+            Receipt::SaveSandbox(event, revival, origin_recorded),
         ) => {
             let stored = store
                 .sandboxes
@@ -65,9 +65,6 @@ pub(super) async fn reconcile(
             if *origin_recorded {
                 expected.to_mut().lifecycle.runtime_image_origin =
                     Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
-            }
-            if let Some(wake) = retirement_due {
-                wake.apply(expected.to_mut());
             }
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?

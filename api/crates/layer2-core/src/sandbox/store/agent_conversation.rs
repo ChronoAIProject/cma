@@ -124,7 +124,8 @@ pub fn validate_agent_conversation_admission(
         };
     };
     let parent = parent.ok_or(SandboxStoreError::Conflict)?;
-    if !admission
+    let queued_recovery = queued_dispatch_recovery(current, parent, mutation);
+    if !(admission || queued_recovery)
         || parent.id != current.sandbox_id
         || parent.owner != current.owner
         || parent.id != mutation.agent.sandbox_id
@@ -138,7 +139,9 @@ pub fn validate_agent_conversation_admission(
     // Recheck inside the dispatch transaction, even if a caller observed an
     // active parent before lifecycle work started. Legacy lifecycle queues do
     // not carry a common command claim and retain their existing admission.
-    if mutation.command_claim.is_some() && parent.status != SandboxStatus::Active {
+    if (mutation.command_claim.is_some() || queued_recovery)
+        && parent.status != SandboxStatus::Active
+    {
         return Err(SandboxStoreError::Conflict);
     }
     if *guard != SandboxMutationGuard::capture(parent)
@@ -156,6 +159,41 @@ pub fn validate_agent_conversation_admission(
     parent
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn queued_dispatch_recovery(
+    current: &Agent,
+    parent: &Sandbox,
+    mutation: &AgentConversationMutation,
+) -> bool {
+    use crate::sandbox::QueuedMessageState;
+
+    let Some(message) = current
+        .conversation
+        .queued_messages
+        .iter()
+        .find(|message| message.state != QueuedMessageState::Delivered)
+    else {
+        return false;
+    };
+    let Ok((mut expected, log)) = super::super::agent_operation_queue::propose_stale_queue_recovery(
+        parent,
+        current,
+        message.sequence,
+        &mutation.appended_at,
+    ) else {
+        return false;
+    };
+    let (Some(revision), Some(last_seq)) = (
+        current.revision.checked_add(1),
+        current.conversation.last_seq.checked_add(1),
+    ) else {
+        return false;
+    };
+    expected.revision = revision;
+    expected.updated_at.clone_from(&mutation.appended_at);
+    expected.conversation.last_seq = last_seq;
+    mutation.agent == expected && mutation.agent_logs.as_slice() == [log]
 }
 
 fn admits_input(current: &Agent, mutation: &AgentConversationMutation) -> bool {
