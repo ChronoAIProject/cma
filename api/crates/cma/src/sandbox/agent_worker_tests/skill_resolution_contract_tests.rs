@@ -5,7 +5,7 @@ use layer2_core::{Authorization, Caller, Capability};
 
 #[path = "skill_resolution_contract_tests/fixture.rs"]
 mod fixture;
-use fixture::{operations, ready, reference, reply};
+use fixture::{operations, ready, ready_with_ownership, reference, reply};
 
 async fn assert_conversation(harness: &Harness, original: &Agent, state: &Agent, events: u64) {
     let mut expected = original.conversation.clone();
