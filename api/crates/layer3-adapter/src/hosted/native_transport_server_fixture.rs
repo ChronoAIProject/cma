@@ -440,11 +440,19 @@ fn persistent_response(request: &str) -> String {
 }
 
 pub(super) async fn serve_response(listener: &tokio::net::TcpListener, reply: &serde_json::Value) {
+    serve_response_with_status(listener, "200 OK", reply).await;
+}
+
+pub(super) async fn serve_response_with_status(
+    listener: &tokio::net::TcpListener,
+    status: &str,
+    reply: &serde_json::Value,
+) {
     let (mut stream, _) = listener.accept().await.unwrap();
     read_request(&mut stream).await.unwrap();
     let body = serde_json::to_vec(reply).unwrap();
     let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(headers.as_bytes()).await.unwrap();

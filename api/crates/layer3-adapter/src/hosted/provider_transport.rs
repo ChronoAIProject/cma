@@ -98,8 +98,13 @@ struct AttachmentOrder {
     // Retained through Purge so a delayed reply cannot republish that slot.
     accepted: Option<(u64, u64)>,
     accepted_fence: u64,
-    issued: BTreeMap<(u64, String, String), u64>,
+    issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
     forgotten_through: Option<u64>,
+}
+
+struct IssuedAttachmentOrder {
+    sequence: u64,
+    retried: bool,
 }
 
 #[derive(Clone)]

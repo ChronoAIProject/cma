@@ -286,14 +286,18 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
 
 #[tokio::test]
 async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_output() {
-    use super::runtime_fixture::{assert_acknowledged_cursor, serve_response};
+    use super::super::super::discovery::ATTACHMENT_OPERATION_HISTORY;
+    use super::runtime_fixture::{
+        assert_acknowledged_cursor, serve_response, serve_response_with_status,
+    };
     use crate::hosted::hosted_control_transport::with_mutation_home;
     use crate::hosted::provider_http::serve_retained_attachment;
     use crate::wire::v4::{
-        ControlResponse, CredentialPlan, PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt,
+        ControlResponse, CredentialPlan, MutationRefusal, PrepareAgentResourcesPayload,
+        PrepareAgentResourcesReceipt, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
     };
 
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fixture = Fixture::start(
             Mode::Forward(listener.local_addr().unwrap()),
@@ -351,20 +355,33 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             .home
             .insert_str(0, "/foreign");
         let mut successor = prepare.clone();
+        successor.authority_fence = 8;
         successor.request.rt_op_id = "e".repeat(64);
         let mut successor_receipt = conflicting.clone();
+        successor_receipt.authority_fence = successor.authority_fence;
         successor_receipt.receipt.rt_op_id = successor.request.rt_op_id.clone();
         let responses = [
             wrap(prepared.clone()),
             wrap(conflicting),
             wrap(foreign_worktree),
             serde_json::to_value(foreign_home).unwrap(),
-            wrap(successor_receipt.clone()),
         ];
         let mut successor_open = opened.receipt.clone();
         successor_open.rt_op_id = successor.request.rt_op_id.clone();
         let delayed_receipt = HostedMutationReceipt::PrepareResources(prepared.clone());
         let first = opened.receipt.clone();
+        let purge = PurgeAgentSlotPayload {
+            rt_op_id: "f".repeat(64),
+            slot: first.resources.agent_id.clone(),
+            worktree: None,
+        };
+        let purged = FencedReceipt::new(
+            8,
+            PurgeAgentSlotReceipt {
+                rt_op_id: purge.rt_op_id.clone(),
+                slot: purge.slot.clone(),
+            },
+        );
         let server = tokio::spawn(async move {
             serve_response(&listener, &wrap(prepared)).await;
             let first_socket =
@@ -372,6 +389,12 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             for reply in responses {
                 serve_response(&listener, &reply).await;
             }
+            let stale =
+                serde_json::to_value(MutationRefusal::StaleFence { current_fence: 8 }).unwrap();
+            for _ in 0..=ATTACHMENT_OPERATION_HISTORY {
+                serve_response_with_status(&listener, "409 Conflict", &stale).await;
+            }
+            serve_response(&listener, &wrap(successor_receipt.clone())).await;
             let next = serve_retained_attachment(
                 &listener,
                 &token,
@@ -380,6 +403,7 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
                 true,
             )
             .await;
+            serve_response(&listener, &serde_json::to_value(purged).unwrap()).await;
             (first_socket, next)
         });
         let transport = fixture.transport.as_ref();
@@ -397,18 +421,18 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         };
         let provenance = prepare.provenance.clone().unwrap();
         let operation = prepare.request.rt_op_id.clone();
-        let prepared_mutation = HostedMutation::PrepareResources(prepare);
+        let prepared_mutation = HostedMutation::PrepareResources(prepare.clone());
         let invalid_home = HostedMutation::OpenComplete(open);
         let successor = HostedMutation::PrepareResources(successor);
         exchange(&prepared_mutation).await.unwrap();
         let key = (handle.clone(), opened.receipt.resources.agent_id.clone());
         let conversation = opened.receipt.conversation_id.0.as_ref();
         let cwd = &opened.receipt.resources.worktree_path;
-        let attach = |updates| {
+        let attach = |fence, updates| {
             transport.attach_agent(
                 &handle,
                 &key.1,
-                7,
+                fence,
                 conversation,
                 cwd,
                 super::super::super::open::attachment_settings(),
@@ -416,7 +440,7 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             )
         };
         let (updates, mut received) = tokio::sync::mpsc::channel(8);
-        let original = attach(updates).await.unwrap();
+        let original = attach(7, updates).await.unwrap();
         for cursor in 1..=3 {
             assert_acknowledged_cursor(&mut received, stream, cursor).await;
         }
@@ -448,43 +472,53 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             ));
             assert_eq!(*progress.borrow(), 3);
         }
+        for attempt in 0..=ATTACHMENT_OPERATION_HISTORY {
+            let mut refused = prepare.clone();
+            refused.request.rt_op_id = format!("{attempt:064x}");
+            // All attempts have the same origin as the accepted attachment.
+            // The typed refusal proves these requests never reached admission.
+            assert!(matches!(
+                exchange(&HostedMutation::PrepareResources(refused)).await,
+                Err(AdapterError::StaleFence { current_fence: 8 })
+            ));
+        }
         let before_attach = transport
             .attachment_mutation(&handle, &prepared_mutation, &provenance, &operation)
-            .await;
+            .await
+            .unwrap();
         let after_attach = transport
             .attachment_mutation(&handle, &prepared_mutation, &provenance, &operation)
-            .await;
+            .await
+            .unwrap();
         exchange(&successor).await.unwrap();
         transport
-            .remember_attachment_receipts(
-                &handle,
-                &provenance,
-                before_attach,
-                &delayed_receipt,
-                None,
-            )
+            .remember_attachment_receipts(&handle, &provenance, before_attach, &delayed_receipt)
             .await
             .unwrap();
         let (updates, mut received) = tokio::sync::mpsc::channel(8);
-        let replacement = attach(updates).await.unwrap();
+        let replacement = attach(8, updates).await.unwrap();
         for cursor in 1..=3 {
             assert_acknowledged_cursor(&mut received, uuid::Uuid::from_u128(2), cursor).await;
         }
         transport
-            .remember_attachment_receipts(
-                &handle,
-                &provenance,
-                after_attach,
-                &delayed_receipt,
-                None,
-            )
+            .remember_attachment_receipts(&handle, &provenance, after_attach, &delayed_receipt)
             .await
             .unwrap();
         let (identity, _) = transport
-            .attachment_identity(&key, 7, conversation)
+            .attachment_identity(&key, 8, conversation)
             .await
             .unwrap();
         assert_eq!(identity.unwrap().stream_id, Some(uuid::Uuid::from_u128(2)));
+        let purge = HostedMutation::PurgeSlot(FencedRequest::new_v4(8, purge, provenance));
+        assert!(matches!(
+            exchange(&purge).await.unwrap(),
+            HostedMutationReceipt::PurgeSlot(_)
+        ));
+        assert!(transport
+            .attachment_identity(&key, 8, conversation)
+            .await
+            .is_err());
+        assert!(!transport.state.lock().await.links.contains_key(&key));
         let sockets = server.await.unwrap();
         transport.retire(&handle).await.unwrap();
         drop((sockets, original, replacement));

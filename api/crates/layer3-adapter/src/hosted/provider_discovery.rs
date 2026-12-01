@@ -6,34 +6,44 @@ pub(super) struct AttachmentMutation {
     issued: BTreeMap<AgentSlot, (u64, u64)>,
 }
 
-const ATTACHMENT_OPERATION_HISTORY: usize = 128;
+pub(super) const ATTACHMENT_OPERATION_HISTORY: usize = 128;
 
 impl AttachmentOrder {
+    fn can_issue(&self, key: &(u64, String, String)) -> bool {
+        let origin = key.0;
+        self.accepted.is_some_and(|accepted| origin < accepted.0)
+            || self.issued.contains_key(key)
+            || (self
+                .forgotten_through
+                .is_none_or(|evicted| origin > evicted)
+                && (self.issued.len() < ATTACHMENT_OPERATION_HISTORY
+                    || self.eviction_candidate(origin).is_some()))
+    }
+
+    fn eviction_candidate(&self, origin: u64) -> Option<&(u64, String, String)> {
+        self.issued
+            .iter()
+            .filter(|(key, issued)| {
+                key.0 < origin && self.accepted != Some((key.0, issued.sequence))
+            })
+            .min_by_key(|(key, issued)| (key.0, issued.sequence))
+            .map(|(key, _)| key)
+    }
+
     fn issue(&mut self, key: (u64, String, String), sequence: u64) -> Option<u64> {
         let origin = key.0;
         if self.accepted.is_some_and(|accepted| origin < accepted.0) {
+            // The accepted origin already orders this historical operation.
             return None;
         }
-        if let Some(issued) = self.issued.get(&key) {
-            return Some(*issued);
-        }
-        if self
-            .forgotten_through
-            .is_some_and(|forgotten| origin <= forgotten)
-        {
-            // An opaque operation ID may be a retry whose order was evicted.
-            return None;
+        if let Some(issued) = self.issued.get_mut(&key) {
+            issued.retried = true;
+            return Some(issued.sequence);
         }
         if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
-            let (oldest, _) = self
-                .issued
-                .iter()
-                .filter(|((origin, _, _), sequence)| self.accepted != Some((*origin, **sequence)))
-                .min_by_key(|((origin, _, _), sequence)| (*origin, **sequence))
-                .expect("bounded history contains an unaccepted entry");
-            if oldest.0 > origin {
-                return None;
-            }
+            let oldest = self
+                .eviction_candidate(origin)
+                .expect("admitted history has room");
             let oldest = oldest.clone();
             self.forgotten_through = Some(
                 self.forgotten_through
@@ -41,7 +51,13 @@ impl AttachmentOrder {
             );
             self.issued.remove(&oldest);
         }
-        self.issued.insert(key, sequence);
+        self.issued.insert(
+            key,
+            IssuedAttachmentOrder {
+                sequence,
+                retried: false,
+            },
+        );
         Some(sequence)
     }
 }
@@ -118,7 +134,7 @@ impl ProviderHostedControlTransport {
         mutation: &HostedMutation,
         provenance: &crate::wire::v4::MutationProvenance,
         operation: &str,
-    ) -> AttachmentMutation {
+    ) -> crate::Result<AttachmentMutation> {
         let slots: Vec<_> = match mutation {
             HostedMutation::OpenComplete(_)
             | HostedMutation::PrepareResources(_)
@@ -136,6 +152,22 @@ impl ProviderHostedControlTransport {
         let epoch = state.runtime_epochs.get(handle).copied();
         let mut issued = BTreeMap::new();
         let origin = provenance.originating_fence;
+        let operation_key = (
+            origin,
+            provenance.runtime.boot_id.clone(),
+            operation.to_owned(),
+        );
+        if slots.iter().any(|slot| {
+            state
+                .attachment_order
+                .get(&(handle.clone(), (*slot).clone()))
+                .is_some_and(|order| !order.can_issue(&operation_key))
+        }) {
+            return Err(AdapterError::Rejected(
+                "attachment mutation history cannot order this operation at its originating fence"
+                    .into(),
+            ));
+        }
         for slot in slots {
             state.next_attachment_mutation += 1;
             let next = state.next_attachment_mutation;
@@ -143,16 +175,51 @@ impl ProviderHostedControlTransport {
                 .attachment_order
                 .entry((handle.clone(), slot.clone()))
                 .or_default();
-            let key = (
-                origin,
-                provenance.runtime.boot_id.clone(),
-                operation.to_owned(),
-            );
-            if let Some(sequence) = order.issue(key, next) {
+            if let Some(sequence) = order.issue(operation_key.clone(), next) {
                 issued.insert(slot.clone(), (origin, sequence));
             }
         }
-        AttachmentMutation { epoch, issued }
+        Ok(AttachmentMutation { epoch, issued })
+    }
+
+    pub(super) async fn forget_unadmitted_attachment(
+        &self,
+        handle: &RuntimeHandle,
+        provenance: &crate::wire::v4::MutationProvenance,
+        operation: &str,
+        stamp: &AttachmentMutation,
+    ) {
+        let mut state = self.state.lock().await;
+        if state.runtime_epochs.get(handle).copied() != stamp.epoch {
+            return;
+        }
+        let operation_key = (
+            provenance.originating_fence,
+            provenance.runtime.boot_id.clone(),
+            operation.to_owned(),
+        );
+        for (slot, order) in &stamp.issued {
+            if let std::collections::btree_map::Entry::Occupied(mut slot) =
+                state.attachment_order.entry((handle.clone(), slot.clone()))
+            {
+                let entry = slot.get_mut();
+                // A concurrent retry may have received a reply or caused the effect.
+                if entry.accepted != Some(*order)
+                    && entry
+                        .issued
+                        .get(&operation_key)
+                        .is_some_and(|issued| !issued.retried && issued.sequence == order.1)
+                {
+                    entry.issued.remove(&operation_key);
+                }
+                if entry.issued.is_empty()
+                    && entry.accepted.is_none()
+                    && entry.forgotten_through.is_none()
+                {
+                    slot.remove();
+                }
+            }
+        }
     }
 
     pub(super) async fn remember_attachment_receipts(
@@ -161,7 +228,6 @@ impl ProviderHostedControlTransport {
         provenance: &crate::wire::v4::MutationProvenance,
         stamp: AttachmentMutation,
         receipt: &HostedMutationReceipt,
-        close_target: Option<((RuntimeHandle, AgentSlot), LinkStamp)>,
     ) -> crate::Result<()> {
         use crate::wire::v4::AgentReopenOutcome;
 
@@ -169,28 +235,11 @@ impl ProviderHostedControlTransport {
         if state.runtime_epochs.get(handle).copied() != stamp.epoch {
             return Ok(());
         }
-        if let HostedMutationReceipt::PurgeSlot(reply) = receipt {
-            let slot = &reply.receipt.slot;
-            let key = (handle.clone(), slot.clone());
-            if let Some(order) = stamp.issued.get(slot).copied() {
-                if state.accept_attachment_order(&key, order, reply.authority_fence) {
-                    let link = close_target
-                        .and_then(|(target, link_stamp)| state.take_link_at(&target, link_stamp));
-                    state.attachment_receipts.remove(&key);
-                    state.advance_slot_epoch(&key);
-                    drop(state);
-                    if let Some(link) = link {
-                        link.stop().await;
-                    }
-                }
-            }
-            return Ok(());
-        }
+        let mut closed_links = Vec::new();
         let mut record = |slot: &AgentSlot,
-                          conversation: &crate::ConversationId,
                           operation: &str,
                           fence,
-                          confirmed_stream: Option<uuid::Uuid>,
+                          attachment: Option<(&crate::ConversationId, Option<uuid::Uuid>)>,
                           apply: bool| {
             let Some(order) = stamp.issued.get(slot).copied() else {
                 return Ok(());
@@ -203,6 +252,35 @@ impl ProviderHostedControlTransport {
             if current.is_some_and(|current| current > order) {
                 return Ok(());
             }
+            let Some((conversation, confirmed_stream)) = attachment else {
+                if current == Some(order) {
+                    if state.attachment_receipts.contains_key(&key) {
+                        return Err(AdapterError::Rejected(
+                            "mutation replay changed an attachment to a fault".into(),
+                        ));
+                    }
+                    if apply {
+                        let accepted = state
+                            .attachment_order
+                            .get_mut(&key)
+                            .expect("accepted order");
+                        if fence > accepted.accepted_fence {
+                            accepted.accepted_fence = fence;
+                            state.advance_slot_epoch(&key);
+                        }
+                    }
+                } else if apply && state.accept_attachment_order(&key, order, fence) {
+                    state.attachment_receipts.remove(&key);
+                    state.advance_slot_epoch(&key);
+                    if state.links.get(&key).is_some_and(|link| {
+                        link.authority_fence
+                            .is_none_or(|authority| authority <= fence)
+                    }) {
+                        closed_links.extend(state.links.remove(&key));
+                    }
+                }
+                return Ok(());
+            };
             let previous = state.attachment_receipts.get_mut(&key);
             if let Some(previous) = previous.filter(|previous| {
                 previous.identity.boot_id == provenance.runtime.boot_id
@@ -271,23 +349,30 @@ impl ProviderHostedControlTransport {
         match receipt {
             HostedMutationReceipt::OpenComplete(reply) => record(
                 &reply.receipt.resources.agent_id,
-                &reply.receipt.conversation_id,
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
-                None,
+                Some((&reply.receipt.conversation_id, None)),
                 true,
             )?,
             HostedMutationReceipt::PrepareResources(reply) => record(
                 &reply.receipt.resources.agent_id,
-                &reply.receipt.conversation_id,
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
-                Some(reply.receipt.output_stream_id),
+                Some((
+                    &reply.receipt.conversation_id,
+                    Some(reply.receipt.output_stream_id),
+                )),
                 true,
             )?,
             HostedMutationReceipt::Restart(reply) => record(
                 &reply.receipt.reopened.agent_id,
-                &reply.receipt.reopened.conversation_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                Some((&reply.receipt.reopened.conversation_id, None)),
+                true,
+            )?,
+            HostedMutationReceipt::PurgeSlot(reply) => record(
+                &reply.receipt.slot,
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
                 None,
@@ -296,20 +381,27 @@ impl ProviderHostedControlTransport {
             HostedMutationReceipt::RestoreAndReopen(reply) => {
                 for apply in [false, true] {
                     for outcome in &reply.receipt.agents {
-                        if let AgentReopenOutcome::Reopened(agent) = outcome {
-                            record(
-                                &agent.agent_id,
-                                &agent.conversation_id,
-                                &reply.receipt.rt_op_id,
-                                reply.authority_fence,
-                                None,
-                                apply,
-                            )?;
-                        }
+                        let (slot, attachment) = match outcome {
+                            AgentReopenOutcome::Reopened(agent) => {
+                                (&agent.agent_id, Some((&agent.conversation_id, None)))
+                            }
+                            AgentReopenOutcome::AgentFault(fault) => (&fault.agent_id, None),
+                        };
+                        record(
+                            slot,
+                            &reply.receipt.rt_op_id,
+                            reply.authority_fence,
+                            attachment,
+                            apply,
+                        )?;
                     }
                 }
             }
             _ => {}
+        }
+        drop(state);
+        for link in closed_links {
+            link.stop().await;
         }
         Ok(())
     }
@@ -407,20 +499,58 @@ impl ProviderHostedControlTransport {
 mod tests {
     use super::*;
 
-    #[test]
-    fn same_fence_churn_keeps_bounded_attachment_order() {
+    #[tokio::test]
+    async fn same_fence_history_refuses_ambiguity_and_reserves_newer_origins() {
         let mut order = AttachmentOrder::default();
-        let key = |origin, operation| (origin, "boot".to_owned(), format!("{operation:064x}"));
+        let (mut open, _) = super::super::open::open_fixture();
+        let provenance = open.provenance.as_ref().unwrap();
+        let key = |origin, operation| {
+            (
+                origin,
+                provenance.runtime.boot_id.clone(),
+                format!("{operation:064x}"),
+            )
+        };
         order.accepted = Some((7, 1));
         assert_eq!(order.issue(key(7, 1), 1), Some(1));
-        for sequence in 2..=2 * ATTACHMENT_OPERATION_HISTORY as u64 {
-            order.issue(key(7, sequence), sequence);
-            assert!(order.issued.len() <= ATTACHMENT_OPERATION_HISTORY);
+        for sequence in 2..=ATTACHMENT_OPERATION_HISTORY as u64 {
+            assert!(order.can_issue(&key(7, sequence)));
+            assert_eq!(order.issue(key(7, sequence), sequence), Some(sequence));
         }
-        assert_eq!(order.forgotten_through, Some(7));
-        assert_eq!(order.issue(key(7, 2), 300), None);
+        assert!(!order.can_issue(&key(7, 300)));
+        assert!(order.can_issue(&key(7, 1)));
         assert_eq!(order.issue(key(7, 1), 301), Some(1));
+        assert!(order.can_issue(&key(8, 302)));
         assert_eq!(order.issue(key(8, 302), 302), Some(302));
+        assert_eq!(order.forgotten_through, Some(7));
+        assert!(!order.can_issue(&key(7, 2)));
         assert_eq!(order.issued.len(), ATTACHMENT_OPERATION_HISTORY);
+
+        let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let transport =
+            ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+                format!("http://{}", provider.local_addr().unwrap()),
+                "fixture",
+            ))
+            .unwrap();
+        let handle = RuntimeHandle::new("runtime-1");
+        transport
+            .bind_runtime(&handle, &provenance.runtime.sandbox_id)
+            .await
+            .unwrap();
+        transport.state.lock().await.attachment_order.insert(
+            (handle.clone(), open.request.resources.agent_id.clone()),
+            order,
+        );
+        open.request.rt_op_id = format!("{:064x}", 300);
+        assert!(
+            matches!(transport.mutate(&handle, &HostedMutation::OpenComplete(open)).await,
+            Err(AdapterError::Rejected(message)) if message.contains("attachment mutation history"))
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), provider.accept())
+                .await
+                .is_err()
+        );
     }
 }
