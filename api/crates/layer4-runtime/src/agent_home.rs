@@ -22,6 +22,7 @@ enum PlannedKind {
     Skill,
 }
 
+#[cfg(test)]
 pub(crate) async fn materialize(
     config: &RuntimeConfig,
     client: &reqwest::Client,
@@ -67,6 +68,7 @@ impl StagedHome {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn stage_home(
     config: &RuntimeConfig,
     client: &reqwest::Client,
@@ -164,6 +166,7 @@ fn recover_materialization(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn remove(config: &RuntimeConfig, agent_id: &str) -> Result<bool> {
     safe_component(agent_id, "agent id")?;
     let home = config.agent_home(agent_id);
@@ -187,16 +190,6 @@ pub(crate) fn remove(config: &RuntimeConfig, agent_id: &str) -> Result<bool> {
         let _ = crate::fs_durability::remove_dir(parent);
     }
     Ok(true)
-}
-
-pub(crate) fn preflight_remove(config: &RuntimeConfig, agent_id: &str) -> Result<()> {
-    safe_component(agent_id, "agent id")?;
-    let home = config.agent_home(agent_id);
-    let parent = home.parent().expect("an agent home has a parent");
-    if existing_parents_are_directories(&config.home, parent)? {
-        real_directory_or_absent(&home, "agent home")?;
-    }
-    Ok(())
 }
 
 fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>> {
@@ -440,6 +433,7 @@ pub(crate) fn adoption_stage_path(
     }
 }
 
+#[cfg(test)]
 fn real_directory_or_absent(path: &Path, label: &str) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
@@ -464,10 +458,12 @@ fn home_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeErr
     move |error| RuntimeError::unavailable("agent_home_io_failed", format!("{operation}: {error}"))
 }
 
+#[cfg(test)]
 struct Cleanup {
     path: Option<PathBuf>,
 }
 
+#[cfg(test)]
 impl Cleanup {
     fn new(path: PathBuf) -> Self {
         Self { path: Some(path) }
@@ -478,6 +474,7 @@ impl Cleanup {
     }
 }
 
+#[cfg(test)]
 impl Drop for Cleanup {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {

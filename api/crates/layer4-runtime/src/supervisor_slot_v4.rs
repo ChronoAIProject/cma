@@ -23,6 +23,7 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
+#[cfg(target_os = "linux")]
 const REAP_TIMEOUT: Duration = Duration::from_millis(800);
 
 pub(in crate::supervisor) struct SlotProcess {

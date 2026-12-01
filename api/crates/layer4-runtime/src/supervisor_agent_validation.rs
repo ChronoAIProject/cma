@@ -183,7 +183,7 @@ impl Supervisor {
             && interrupted_git_registration(&self.config, &binding.worktree, &stage, &operation)?
                 .is_none()
         {
-            crate::worktree::stage_resource(
+            let staged = crate::worktree::stage_resource(
                 &self.config.home,
                 self.config.allow_local_git,
                 &binding.worktree,
@@ -192,6 +192,13 @@ impl Supervisor {
                 stage.clone(),
             )
             .await?;
+            let expected = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
+            if staged.path != stage
+                || staged.base_commit != base
+                || staged.branch != expected.branch
+            {
+                return Err(invalid_slot_record());
+            }
         }
         if let Err(error) =
             inspect_staged_worktree(&self.config, &binding.worktree, &stage, &operation, &base)

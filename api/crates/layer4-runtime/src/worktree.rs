@@ -1,13 +1,16 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use layer3_adapter::{wire::v4::WorktreeTarget, WorktreeReceipt, WorktreeRef, WorktreeRequest};
+use layer3_adapter::wire::v4::WorktreeTarget;
+#[cfg(test)]
+use layer3_adapter::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
 
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 use crate::workspace_source::resolve_commit;
 
+#[cfg(test)]
 pub(crate) async fn add(
     home: &Path,
     allow_local_git: bool,
@@ -190,6 +193,7 @@ async fn preflight_resource(
     Ok(base_commit)
 }
 
+#[cfg(test)]
 pub(crate) async fn inspect_add(
     home: &Path,
     allow_local_git: bool,
@@ -285,6 +289,7 @@ async fn cleanup_failed_add(git: &GitRunner, repository: &Path, path: &Path, bra
         .await;
 }
 
+#[cfg(test)]
 pub(crate) async fn remove(
     home: &Path,
     allow_local_git: bool,
@@ -339,16 +344,19 @@ pub(crate) async fn remove(
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_add_request(request: &WorktreeRequest) -> Result<()> {
     let expected = format!("worktree:{}:{}:add:v1", request.workspace, request.name);
     validate_operation(request.has_valid_sha256(), &request.operation_id, &expected)
 }
 
+#[cfg(test)]
 fn validate_remove_request(request: &WorktreeRef) -> Result<()> {
     let expected = format!("worktree:{}:{}:remove:v1", request.workspace, request.name);
     validate_operation(request.has_valid_sha256(), &request.operation_id, &expected)
 }
 
+#[cfg(test)]
 fn validate_operation(digest_matches: bool, operation: &str, expected: &str) -> Result<()> {
     if !digest_matches || operation != expected || operation.len() > 256 {
         return Err(RuntimeError::rejected(
@@ -431,6 +439,7 @@ pub(crate) fn real_directory_or_absent(path: &Path) -> Result<bool> {
     }
 }
 
+#[cfg(test)]
 async fn symbolic_branch(git: &GitRunner, path: &Path) -> Result<String> {
     git.checked(
         path,
