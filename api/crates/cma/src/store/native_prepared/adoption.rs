@@ -374,7 +374,7 @@ pub(super) fn workspace_completion(
         || !sandbox.credential.delivered
         || !matches!(
             sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
         || sandbox.lifecycle.operation.is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
