@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use crate::{config::Config, store::MongoStores};
 
-pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String> {
+pub(super) async fn connect(
+    config: &Config,
+    worker_holder: &str,
+) -> Result<Arc<MongoStores>, String> {
     // The one released-default authority, shared by every consumer of new work
     // and by every store copy handed out while the stores open.
     let released: Arc<dyn layer3_adapter::ReleasedRuntimeSource> =
@@ -117,7 +120,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             (*stores.sandbox_model)
                 .clone()
                 .enable_agent_ownership_with_admission(
-                    uuid::Uuid::new_v4().to_string(),
+                    worker_holder.to_owned(),
                     config.features.am_member_write_admission,
                 )
                 .await

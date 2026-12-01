@@ -14,7 +14,13 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        let stores = stores::connect(config).await?;
+        let incarnation = uuid::Uuid::new_v4();
+        let worker_holder = if config.agent_manager_replicas.is_some() {
+            incarnation.to_string()
+        } else {
+            format!("{}:{incarnation}", config.deployment_id)
+        };
+        let stores = stores::connect(config, &worker_holder).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -28,6 +34,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                worker_holder,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )

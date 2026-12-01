@@ -4,6 +4,7 @@ impl ControlPlaneComposition {
     pub(super) async fn assemble(
         config: &Config,
         stores: Arc<MongoStores>,
+        worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         let creation_outcomes = creation_outcomes::open(config, &stores).await?;
@@ -69,11 +70,6 @@ impl ControlPlaneComposition {
         let ownership = agent_manager
             .as_ref()
             .map(|manager| manager.coordinator.clone());
-        let worker_holder = stores
-            .sandbox_model
-            .agent_manager_instance()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4()));
         let agent_manager::ShardRouting {
             dispatch: routing,
             membership: shard_membership,
@@ -340,7 +336,7 @@ impl ControlPlaneComposition {
             sandbox_policy,
             broker,
             resource_access.clone(),
-            worker_holder,
+            worker_holder.clone(),
             access::ToolServices {
                 ownership,
                 cancel_wake,
@@ -444,6 +440,7 @@ impl ControlPlaneComposition {
             usage,
             usage_metrics,
         } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
