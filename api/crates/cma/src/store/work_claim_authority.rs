@@ -1,5 +1,6 @@
 //! Server-time eligibility for the existing Sandbox/Workspace work projections.
 
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
@@ -82,14 +83,30 @@ pub(super) fn sandbox_claim(
             let phase = mongodb::bson::serialize_to_bson(&lease.phase)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             let fence = i64::try_from(lease.op_fence).map_err(|_| SandboxStoreError::Conflict)?;
-            doc! {"$expr":{"$and":[
-                {"$eq":["$op_lease.op_id",{"$literal":&lease.op_id}]},
-                {"$eq":["$op_lease.op_kind",{"$literal":kind}]},
-                {"$eq":["$op_lease.op_fence",fence]},
-                {"$in":[{"$type":"$op_lease.op_fence"},["int","long"]]},
-                {"$eq":["$op_lease.owner_member",{"$literal":&lease.owner_member}]},
-                {"$eq":["$op_lease.phase",{"$literal":phase}]},
-            ]}}
+            let mut conditions = vec![
+                doc! {"$eq":["$op_lease.op_id",{"$literal":&lease.op_id}]},
+                doc! {"$eq":["$op_lease.op_kind",{"$literal":kind}]},
+                doc! {"$eq":["$op_lease.op_fence",fence]},
+                doc! {"$in":[{"$type":"$op_lease.op_fence"},["int","long"]]},
+                doc! {"$eq":["$op_lease.owner_member",{"$literal":&lease.owner_member}]},
+                doc! {"$eq":["$op_lease.phase",{"$literal":phase}]},
+            ];
+            // Settled operations retain their identity for later ordinary work.
+            // Only an in-flight operation supplies numbered write custody.
+            if claimed.in_flight_operation().is_some() {
+                conditions.extend([
+                    doc! {"$in":[{"$type":"$op_lease.lease_until_ms"},["int","long"]]},
+                    doc! {"$gt":["$op_lease.lease_until_ms",{"$toLong":"$$NOW"}]},
+                ]);
+                if lease.phase == OpExecPhase::Executing {
+                    conditions.extend([
+                        doc! {"$in":[{"$type":"$op_lease.deadline_at_ms"},["int","long"]]},
+                        doc! {"$eq":["$op_lease.deadline_at_ms",lease.deadline_at_ms]},
+                        doc! {"$gt":["$op_lease.deadline_at_ms",{"$toLong":"$$NOW"}]},
+                    ]);
+                }
+            }
+            doc! {"$expr":{"$and":conditions}}
         }
         None => doc! {"$expr":{"$eq":[{"$ifNull":["$op_lease",Bson::Null]},Bson::Null]}},
     };

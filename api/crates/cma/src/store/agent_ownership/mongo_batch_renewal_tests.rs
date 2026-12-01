@@ -894,3 +894,208 @@ fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn retained_revive_publication_requires_live_numbered_custody_and_deadline() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+    use crate::store::sandboxes::sandbox_replacement_fields;
+    use crate::store::work_claim_authority::sandbox_claim;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::{
+        SandboxEventStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+        SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
+    };
+    use layer2_core::sandbox::{RetainedRuntimeTransitionRequest, SandboxEventKind, SandboxStatus};
+    use layer3_adapter::RetainedStartupPolicyPredecessor;
+
+    let (client, name, store) = database().await;
+    let now = store
+        .sandbox_phases("paused")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let at = layer2_core::now_rfc3339();
+    let auxiliary_expiry = layer2_core::rfc3339_at(
+        std::time::UNIX_EPOCH
+            + std::time::Duration::from_millis((now + 120_000).try_into().unwrap()),
+    );
+
+    for (label, lease_until_ms, deadline_at_ms, should_apply) in [
+        ("expired-custody", now - 1, now + 90_000, false),
+        ("elapsed-deadline", now + 60_000, now - 1, false),
+        ("live", now + 60_000, now + 90_000, true),
+    ] {
+        let mut current = store
+            .seed_retained_paused_sandbox(&format!("sbx-{label}"))
+            .await;
+        let home = current
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        let source = current.retained_runtime_binding().unwrap().clone();
+        let request = RetainedRuntimeTransitionRequest {
+            sandbox_id: current.id.clone(),
+            owner: current.owner.clone(),
+            expected_revision: current.revision,
+            grant_id: "custody-fixture-grant".into(),
+            policy_revision: 1,
+            predecessor: RetainedStartupPolicyPredecessor {
+                uid: home
+                    .receipt
+                    .native_authority
+                    .as_ref()
+                    .unwrap()
+                    .sandbox_uid
+                    .clone(),
+                resource_version: "1".into(),
+                request_sha256: "a".repeat(64),
+                home_identity: home.identity().unwrap(),
+                image: source.runtime_version.clone(),
+                generation: source.provision_generation.unwrap(),
+                journal_recovery: false,
+            },
+            target_image: source.runtime_version.clone(),
+            target_config_digest: format!("sha256:{}", "b".repeat(64)),
+            journal_recovery: true,
+        };
+        let mut lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            format!("revive-{label}"),
+            MajorOpKind::ReviveSandbox,
+            INSTANCE.into(),
+            now,
+        )
+        .unwrap();
+        let transition = current
+            .begin_retained_runtime_transition(request, &[], at.clone(), lease.clone())
+            .unwrap();
+        current
+            .reserve_lifecycle_runtime_generation(
+                transition.successor_generation,
+                &lease.owner_member,
+                lease.op_fence,
+                at.clone(),
+            )
+            .unwrap();
+        current
+            .work
+            .claim(INSTANCE.into(), &at, auxiliary_expiry.clone())
+            .unwrap();
+        lease.lease_until_ms = lease_until_ms;
+        lease.deadline_at_ms = deadline_at_ms;
+        current.hydrate_operation_lease(Some(lease.clone()));
+
+        let mut fields = sandbox_replacement_fields(&current).unwrap();
+        fields.extend(doc! {
+            "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+            "pending_followup_update": current.pending_followup_update().unwrap(),
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(current.id.as_str())),
+            "owner_epoch": 1_i64,
+            "runtime_generation": i64::try_from(transition.successor_generation).unwrap(),
+        });
+        let id = doc! {"_id": current.id.as_str()};
+        assert_eq!(
+            store
+                .sandboxes
+                .update_one(id.clone(), doc! {"$set": fields})
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        assert_eq!(
+            store.get_sandbox(&current.id).await.unwrap(),
+            Some(current.clone())
+        );
+        let before = store.sandboxes.find_one(id.clone()).await.unwrap().unwrap();
+        let events_before = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+        let usage_before = store.sandbox_usage.find_one(id.clone()).await.unwrap();
+        let usage_event_filter = doc! {"sandbox_id": current.id.as_str()};
+        let usage_events_before = store
+            .sandbox_usage_events
+            .count_documents(usage_event_filter.clone())
+            .await
+            .unwrap();
+        let mut next = current.clone();
+        let mut replacement = source;
+        replacement.boot_id = Some("c".repeat(32));
+        replacement.provision_generation = Some(transition.successor_generation);
+        replacement.bound_at = at.clone();
+        next.publish_same_image_revival(&lease, replacement, at.clone())
+            .unwrap();
+        let events = vec![
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Active,
+            },
+            SandboxEventKind::Revived,
+        ];
+        let result = store
+            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(&current),
+                sandbox: next.clone(),
+                agents: vec![],
+                agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
+                appended_at: at.clone(),
+                events: events.clone(),
+            })
+            .await;
+
+        let stored_events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+        if should_apply {
+            assert_eq!(result, Ok(()), "{label}");
+            assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
+            assert_eq!(
+                stored_events[events_before.len()..]
+                    .iter()
+                    .map(|event| &event.kind)
+                    .collect::<Vec<_>>(),
+                events.iter().collect::<Vec<_>>(),
+            );
+        } else {
+            assert_eq!(result, Err(SandboxStoreError::Conflict), "{label}");
+            assert_eq!(
+                store.sandboxes.find_one(id.clone()).await.unwrap(),
+                Some(before),
+                "{label}"
+            );
+            assert_eq!(stored_events, events_before, "{label}");
+            assert_eq!(
+                store.sandbox_usage.find_one(id.clone()).await.unwrap(),
+                usage_before,
+                "{label}",
+            );
+            assert_eq!(
+                store
+                    .sandbox_usage_events
+                    .count_documents(usage_event_filter)
+                    .await
+                    .unwrap(),
+                usage_events_before,
+                "{label}",
+            );
+            if label == "elapsed-deadline" {
+                lease.phase = OpExecPhase::FencingRollback;
+                current.hydrate_operation_lease(Some(lease.clone()));
+                store.sandboxes.update_one(id, doc! {
+                    "$set":{"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()},
+                }).await.unwrap();
+                assert!(
+                    store
+                        .sandboxes
+                        .find_one(sandbox_claim(&current).unwrap())
+                        .await
+                        .unwrap()
+                        .is_some(),
+                    "a live rollback claim remains usable past the original execution deadline",
+                );
+            }
+        }
+    }
+
+    client.database(&name).drop().await.unwrap();
+}
