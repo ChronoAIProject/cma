@@ -98,6 +98,30 @@ impl MongoSandboxStore {
             if !matches_startup(&row, owner, &agent, &attachment, claim, proof)? {
                 return Ok(None);
             }
+            if let Some(command) = &claim.first_command {
+                let fence = i64::try_from(claim.lease.op_fence).map_err(|_| invalid())?;
+                let key = claim
+                    .lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("open_agent_complete");
+                let released = self
+                    .agent_commands
+                    .find_one(doc! {
+                        "_id": command.envelope.command_id.as_str(),
+                        "agent_id": agent.id.as_str(),
+                        "startup_operation.op_id": &claim.lease.op_id,
+                        "startup_operation.admission_key": key.as_str(),
+                        "startup_release_fence": fence,
+                        "status": {"$exists": true, "$ne": "pending_startup"},
+                    })
+                    .projection(doc! {"_id": 1})
+                    .session(&mut session)
+                    .await
+                    .map_err(unavailable)?;
+                if released.is_none() {
+                    return Ok(None);
+                }
+            }
         }
         let Some(sandbox) = self
             .sandboxes
@@ -196,6 +220,8 @@ fn matches_startup(
         || agent.workspace_id != claim.workspace.id
         || agent.worktree_id != claim.worktree.id
         || agent.sandbox_id != claim.sandbox.id
+        || claim.receiver_epoch != Some(owner.epoch)
+        || claim.lease.owner_member != owner.instance_id
         || attachment.rt_op_id != proof.effect_key
         || attachment.authority_fence != proof.authority_fence
         || attachment.conversation_id != proof.conversation_id
@@ -211,6 +237,7 @@ fn matches_startup(
         return Ok(false);
     };
     if generation(lease, "op_fence") != Some(claim.lease.op_fence)
+        || lease.contains_key("op_id")
         || generation(settled, "op_fence") != Some(claim.lease.op_fence)
         || settled.get_str("operation_id").ok() != Some(claim.lease.op_id.as_str())
     {
@@ -229,11 +256,19 @@ fn matches_startup(
     let first_command: Option<AdmissionReceipt> =
         bson::deserialize_from_bson(witness.get("first_command").ok_or_else(invalid)?.clone())
             .map_err(|_| invalid())?;
+    let first_command_hold: Option<String> = bson::deserialize_from_bson(
+        witness
+            .get("first_command_hold")
+            .ok_or_else(invalid)?
+            .clone(),
+    )
+    .map_err(|_| invalid())?;
     Ok(
         witness.get_str("operation_id").ok() == Some(claim.lease.op_id.as_str())
             && witness.get_str("owner_member").ok() == Some(owner.instance_id.as_str())
             && generation(witness, "receiver_epoch") == Some(owner.epoch)
             && first_command == claim.first_command
+            && first_command_hold == claim.first_command_hold
             && stored_proof == *proof,
     )
 }
