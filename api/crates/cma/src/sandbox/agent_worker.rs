@@ -287,7 +287,7 @@ pub(crate) struct AgentWorker {
 }
 
 struct RegisteredAgentOperations {
-    effects: Arc<dyn ScopedAgentOperations>,
+    effects: ScopedAgentOperations,
     startup_writes: AgentStartupWrites,
     codex_config: layer3_adapter::codex::CodexConfig,
 }
@@ -327,7 +327,7 @@ impl AgentWorker {
     )]
     pub(crate) fn install_scoped_operations(
         &self,
-        effects: Arc<dyn ScopedAgentOperations>,
+        effects: ScopedAgentOperations,
         startup_writes: AgentStartupWrites,
         codex_config: layer3_adapter::codex::CodexConfig,
     ) -> Result<(), SandboxStoreError> {

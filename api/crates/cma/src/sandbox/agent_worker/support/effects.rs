@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     sync::{
         atomic::{AtomicBool, Ordering},
-        OnceLock,
+        Arc, OnceLock,
     },
     time::{Duration, SystemTime},
 };
@@ -104,10 +104,10 @@ impl VerifiedAgentOpen {
     }
 }
 
-/// The durable store owns guarded writes. The receiver operations use the
-/// authenticated target in the claim and run outside MongoDB transactions.
+/// The control worker owns discovery and execution of the winning Stop,
+/// Restart or Delete. Startup discovery and execution stay in AgentWorker.
 #[async_trait::async_trait]
-pub(crate) trait ScopedAgentOperations: Send + Sync {
+pub(crate) trait ScopedAgentControls: Send + Sync {
     async fn due_control_in(
         &self,
         scope: &WorkScope<'_>,
@@ -115,19 +115,6 @@ pub(crate) trait ScopedAgentOperations: Send + Sync {
         limit: u16,
         receiver_holds: &BTreeSet<AgentId>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError>;
-
-    async fn reconcile_in(
-        &self,
-        scope: &WorkScope<'_>,
-        now: SystemTime,
-    ) -> Result<usize, SandboxStoreError>;
-
-    async fn reconcile_slice_in(
-        &self,
-        scope: &WorkScope<'_>,
-        now: SystemTime,
-        sweep: &mut ConnectionSweep,
-    ) -> Result<bool, SandboxStoreError>;
 
     async fn claim_control_in(
         &self,
@@ -142,12 +129,23 @@ pub(crate) trait ScopedAgentOperations: Send + Sync {
         claim: &AgentOperationClaim,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 
-    /// After R1, confirm current custody and reserve newer receiver authority.
-    async fn purge_plan(
+    async fn run_control(&self, claim: &AgentOperationClaim) -> Result<Outcome, ExecError>;
+}
+
+#[async_trait::async_trait]
+pub(crate) trait ScopedAgentConnections: Send + Sync {
+    async fn reconcile_in(
         &self,
-        claim: &AgentOperationClaim,
-        rollback: &OperationContext,
-    ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError>;
+
+    async fn reconcile_slice_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError>;
 
     /// Attach the committed conversation and wake its original command.
     async fn attach_ready(
@@ -155,8 +153,11 @@ pub(crate) trait ScopedAgentOperations: Send + Sync {
         claim: &AgentOperationClaim,
         receipt: &AgentStartupReady,
     ) -> Result<(), SandboxStoreError>;
+}
 
-    async fn run_control(&self, claim: &AgentOperationClaim) -> Result<Outcome, ExecError>;
+pub(crate) struct ScopedAgentOperations {
+    pub(crate) controls: Arc<dyn ScopedAgentControls>,
+    pub(crate) connections: Arc<dyn ScopedAgentConnections>,
 }
 
 impl AgentOperationClaim {
@@ -221,7 +222,7 @@ impl AgentOperationClaim {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Outcome, ExecError> {
         let context = &self.context;
-        let operations = registered.effects.as_ref();
+        let operations = &registered.effects;
         let store = worker.dependencies.store.as_ref();
         match (context.lease.op_kind, self.status) {
             (MajorOpKind::StartAgent, AgentStatus::Starting)
@@ -239,7 +240,7 @@ impl AgentOperationClaim {
             return Ok(Outcome::Superseded);
         }
         if context.lease.op_kind != MajorOpKind::StartAgent {
-            match operations.confirm_claim(self).await? {
+            match operations.controls.confirm_claim(self).await? {
                 Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
                 Confirmed::StaleFence => return Ok(Outcome::StaleFence),
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
@@ -247,7 +248,7 @@ impl AgentOperationClaim {
             if !scope_is_current() {
                 return Ok(Outcome::Superseded);
             }
-            return operations.run_control(self).await;
+            return operations.controls.run_control(self).await;
         }
         let startup = self
             .startup
@@ -314,7 +315,7 @@ impl AgentOperationClaim {
             },
             async |rollback| {
                 rolling_back.store(true, Ordering::Release);
-                self.purge(worker, operations, rollback, &may_act).await
+                self.purge(worker, &persistence, rollback).await
             },
             async |receipt: VerifiedAgentOpen| {
                 if !scope_is_current() {
@@ -406,7 +407,10 @@ impl AgentOperationClaim {
             .get()
             .filter(|_| scope_is_current() && outcome == Outcome::Published)
         {
-            operations.attach_ready(self, receipt.proof()).await?;
+            operations
+                .connections
+                .attach_ready(self, receipt.proof())
+                .await?;
         }
         Ok(outcome)
     }

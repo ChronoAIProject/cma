@@ -52,7 +52,8 @@ mod lifecycle_mongo {
     use super::*;
     use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::agent_worker::support::effects::{
-        AgentOperationClaim, AgentPurgePlan, ScopedAgentOperations,
+        AgentOperationClaim, AgentPurgePlan, ScopedAgentConnections, ScopedAgentControls,
+        ScopedAgentOperations,
     };
     use crate::sandbox::agent_worker::support::lifecycle_failure::{
         AgentStartupWriteCustody, AgentStartupWrites, StartupTiming,
@@ -82,7 +83,7 @@ mod lifecycle_mongo {
     }
 
     #[async_trait::async_trait]
-    impl ScopedAgentOperations for StartupEffects {
+    impl ScopedAgentControls for StartupEffects {
         async fn due_control_in(
             &self,
             scope: &WorkScope<'_>,
@@ -106,23 +107,6 @@ mod lifecycle_mongo {
                 .collect())
         }
 
-        async fn reconcile_in(
-            &self,
-            _: &WorkScope<'_>,
-            _: SystemTime,
-        ) -> Result<usize, SandboxStoreError> {
-            Ok(0)
-        }
-
-        async fn reconcile_slice_in(
-            &self,
-            _: &WorkScope<'_>,
-            _: SystemTime,
-            _: &mut ConnectionSweep,
-        ) -> Result<bool, SandboxStoreError> {
-            Ok(true)
-        }
-
         async fn claim_control_in(
             &self,
             _: &WorkScope<'_>,
@@ -140,12 +124,28 @@ mod lifecycle_mongo {
             panic!("the scenario has no control claim")
         }
 
-        async fn purge_plan(
+        async fn run_control(&self, _: &AgentOperationClaim) -> Result<Outcome, ExecError> {
+            panic!("the scenario has no control operation")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ScopedAgentConnections for StartupEffects {
+        async fn reconcile_in(
             &self,
-            _: &AgentOperationClaim,
-            _: &OperationContext,
-        ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
-            panic!("reply loss must neither initiate rollback nor purge the opened slot")
+            _: &WorkScope<'_>,
+            _: SystemTime,
+        ) -> Result<usize, SandboxStoreError> {
+            Ok(0)
+        }
+
+        async fn reconcile_slice_in(
+            &self,
+            _: &WorkScope<'_>,
+            _: SystemTime,
+            _: &mut ConnectionSweep,
+        ) -> Result<bool, SandboxStoreError> {
+            Ok(true)
         }
 
         async fn attach_ready(
@@ -156,14 +156,19 @@ mod lifecycle_mongo {
             self.ready.lock().unwrap().push(receipt.clone());
             Ok(())
         }
-
-        async fn run_control(&self, _: &AgentOperationClaim) -> Result<Outcome, ExecError> {
-            panic!("the scenario has no control operation")
-        }
     }
 
     #[async_trait::async_trait]
     impl AgentStartupWriteCustody for StartupEffects {
+        async fn reserve_startup_purge(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
+            panic!("reply loss must neither initiate rollback nor purge the opened slot")
+        }
+
         async fn publish_failed_startup(
             &self,
             _: &AgentStartupClaim,
@@ -238,7 +243,10 @@ mod lifecycle_mongo {
             );
             worker
                 .install_scoped_operations(
-                    effects.clone(),
+                    ScopedAgentOperations {
+                        controls: effects.clone(),
+                        connections: effects.clone(),
+                    },
                     AgentStartupWrites::new(client, agents, effects.clone(), ownership),
                     layer3_adapter::codex::CodexConfig::default(),
                 )

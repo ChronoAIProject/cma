@@ -132,6 +132,7 @@ impl AgentWorker {
         if control_limit > 0 {
             let controls = operations
                 .effects
+                .controls
                 .due_control_in(scope, now, control_limit, &holds)
                 .await?;
             if controls.len() > usize::from(control_limit)
@@ -235,6 +236,7 @@ impl AgentWorker {
                     ),
                     None if scope_is_current() => operations
                         .effects
+                        .controls
                         .claim_control_in(&scope, candidate, now, attempt.workspace_wait_revision())
                         .await
                         .map_err(|error| attempt.store(Origin::Claim, error))?,

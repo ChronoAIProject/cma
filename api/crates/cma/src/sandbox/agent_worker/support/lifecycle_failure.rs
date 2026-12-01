@@ -1,7 +1,7 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use std::time::Duration;
 
-use super::effects::{AgentOperationClaim, ScopedAgentOperations};
+use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
@@ -28,6 +28,15 @@ use mongodb::{Client, ClientSession, Collection};
 /// Store-owned publication of an Agent startup failure proved by the receiver.
 #[async_trait::async_trait]
 pub(crate) trait AgentStartupWriteCustody: Send + Sync {
+    /// Confirm R1 under the same claim and reserve newer receiver authority
+    /// for this operation's deterministic purge.
+    async fn reserve_startup_purge(
+        &self,
+        claim: &AgentStartupClaim,
+        rollback: &OperationContext,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
+
     /// Own the transaction and resolve its outcome before reporting settlement.
     async fn publish_failed_startup(
         &self,
@@ -913,9 +922,8 @@ impl AgentOperationClaim {
     pub(super) async fn purge(
         &self,
         worker: &AgentWorker,
-        operations: &dyn ScopedAgentOperations,
+        persistence: &ScopedTimeout<'_>,
         rollback: &OperationContext,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<QuiescenceProof>, ExecError> {
         let QuiescenceTarget::AgentSlot {
             slot,
@@ -925,7 +933,16 @@ impl AgentOperationClaim {
         else {
             return Err(ExecError::MismatchedProof);
         };
-        let Some(plan) = operations.purge_plan(self, rollback).await? else {
+        let scope_is_current = persistence.scope_is_current;
+        if !scope_is_current() {
+            return Ok(None);
+        }
+        let Some(plan) = persistence
+            .writes
+            .custody
+            .reserve_startup_purge(persistence.claim, rollback, scope_is_current)
+            .await?
+        else {
             return Ok(None);
         };
         if !scope_is_current() {
