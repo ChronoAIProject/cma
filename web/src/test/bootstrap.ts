@@ -13,8 +13,6 @@ export const BOOTSTRAP_AGENT: AgentDetail = {
   firstMessage: { state: 'queued', queuedAt: AGENT_DETAIL.createdAt },
 };
 
-export function bootstrapSandbox(
-  status: 'provisioning' | 'installing' = 'provisioning',
-): SandboxDetail {
-  return { ...sandboxFixture(status), owner: 'alice', runtimeVersion: undefined };
+export function bootstrapSandbox(): SandboxDetail {
+  return { ...sandboxFixture('provisioning'), owner: 'alice', runtimeVersion: undefined };
 }
