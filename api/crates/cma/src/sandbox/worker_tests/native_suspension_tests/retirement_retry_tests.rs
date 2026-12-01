@@ -1,5 +1,363 @@
 use super::*;
 
+pub(super) async fn mongo() -> (mongodb::Database, crate::store::MongoSandboxStore) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!("cma_b5_{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::store::MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    (database, store)
+}
+
+pub(super) async fn exercise_retirement_commit_uncertainty() {
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
+    use mongodb::bson::{doc, Document};
+    use mongodb::options::ClientOptions;
+    use mongodb::Client;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("the B5 contract requires a disposable failpoint replica set");
+    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+    for committed in [false, true] {
+        let name = format!("b5_commit_{}", uuid::Uuid::new_v4().simple());
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(name.clone());
+        let client = Client::with_options(options).unwrap();
+        let database = client.database(&name);
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let sandbox = Fixture::new().await.harness.create().await;
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+        let parents = database.collection::<Document>("sandboxes");
+        let parent = doc! { "_id": sandbox.id.as_str() };
+        let before = parents.find_one(parent.clone()).await.unwrap().unwrap();
+        let mut fault = doc! { "failCommands": ["commitTransaction"], "appName": &name };
+        if committed {
+            fault.insert(
+                "writeConcernError",
+                doc! {"code": 50_i32, "codeName": "MaxTimeMSExpired", "errmsg": "fixture lost commit acknowledgement"},
+            );
+        } else {
+            fault.insert("errorCode", 50_i32);
+            fault.insert("errorLabels", vec!["UnknownTransactionCommitResult"]);
+        }
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": { "times": 5_i32 }, "data": fault,
+            })
+            .await
+            .unwrap();
+        let request = RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: "fixture-ambiguous-retire",
+            member: "fixture-member",
+            now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+        };
+        let mut wakes = Vec::new();
+        let result = store
+            .seal_retirement_with_wake(&request, |id, seal| wakes.push((id.clone(), seal.clone())))
+            .await;
+        admin
+            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+            .await
+            .unwrap();
+
+        if committed {
+            let RetirementOutcome::Sealed(receipt) = result.unwrap() else {
+                panic!("majority read must confirm the fresh seal");
+            };
+            assert_eq!(
+                wakes,
+                vec![(
+                    sandbox.id.clone(),
+                    RetirementOutcome::Sealed(receipt.clone())
+                )],
+            );
+            let replayed = RetirementOutcome::Replayed(receipt.clone());
+            assert_eq!(
+                store
+                    .seal_retirement_with_wake(&request, |id, seal| {
+                        wakes.push((id.clone(), seal.clone()))
+                    })
+                    .await
+                    .unwrap(),
+                replayed,
+            );
+            assert_eq!(wakes.len(), 2);
+            assert_eq!(wakes[1], (sandbox.id.clone(), replayed.clone()));
+
+            let reviewed = ReviewedRetirementReceipt {
+                batch_sha256: "a".repeat(64),
+                member_sha256: "b".repeat(64),
+                guard_sha256: "c".repeat(64),
+                sandbox_id: sandbox.id.clone(),
+                accepted_revision: sandbox.revision + 1,
+                event_sequence: 1,
+            };
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&reviewed))
+                    .await
+                    .unwrap(),
+                None,
+            );
+            parents.update_one(parent, doc! { "$set": {
+                "reviewed_retirement_v1": mongodb::bson::serialize_to_document(&reviewed).unwrap(),
+            }}).await.unwrap();
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&reviewed))
+                    .await
+                    .unwrap(),
+                Some(replayed.clone()),
+            );
+            let mut another_batch = reviewed.clone();
+            another_batch.batch_sha256 = "d".repeat(64);
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&another_batch))
+                    .await
+                    .unwrap(),
+                None,
+            );
+            let target = RetireTarget {
+                sandbox_id: &sandbox.id,
+                owner: &sandbox.owner,
+                op_id: &receipt.op_id,
+                write_fence: receipt.op_fence,
+            };
+            assert!(matches!(
+                store
+                    .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
+                    .await
+                    .unwrap(),
+                RetirementPublication::Retired { .. }
+            ));
+            assert!(matches!(
+                store
+                    .seal_retirement_with_wake(&request, |_, _| panic!("terminal seal woke outbox"))
+                    .await
+                    .unwrap(),
+                RetirementOutcome::Retired { .. }
+            ));
+            assert!(matches!(
+                store
+                    .confirm_retirement_seal(replayed, Some(&reviewed))
+                    .await
+                    .unwrap(),
+                Some(RetirementOutcome::Retired { .. })
+            ));
+        } else {
+            assert!(result.is_err());
+            assert!(wakes.is_empty());
+            assert_eq!(parents.find_one(parent).await.unwrap().unwrap(), before);
+        }
+        database.drop().await.unwrap();
+    }
+}
+
+pub(super) async fn exercise_distinct_home_finality() {
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
+    use crate::store::outbox_debts::{
+        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality, HomeReleaseTarget,
+    };
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
+    use layer2_core::sandbox_shard_id;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
+
+    use mongodb::bson::doc;
+    let client = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let database = client.database(&format!(
+        "b5_distinct_homes_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let store = MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    let mut sandbox = Fixture::new().await.harness.create().await;
+    let make_home = |reference: &str| {
+        let mut home = SandboxHome::reserve(
+            &sandbox.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 1,
+                template_name: "fixture-template".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.request.scope =
+            Some(HomeVolumeScope::from_authority("fixture-store", &["fixture-scope"]).unwrap());
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: reference.into(),
+            storage_generation: "fixture-generation".into(),
+        })
+        .unwrap();
+        Box::new(home)
+    };
+    let old = make_home("fixture-superseded");
+    let policy = doc! {"mode": "native_vct_full_home_v2", "storage_class": "fixture-storage", "capacity_gib": 1};
+    let reservation: layer3_adapter::agent_sandbox::NativePoolClaimRequest =
+        mongodb::bson::deserialize_from_document(doc! {
+            "home": {"sandbox_id": sandbox.id.as_str(), "volume_id": "fixture-current", "policy": &policy},
+            "runtime_generation": 1_i64,
+            "pool": {
+                "name": "fixture-pool", "uid": "pool-uid", "template_name": "fixture-template",
+                "template_uid": "template-uid", "config_sha256": "c".repeat(64),
+                "spec": {"image": {"uri": format!("example.invalid/runtime@sha256:{}", "a".repeat(64)),
+                    "labels": {
+                        "dev.chrono.cma.runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                        "dev.chrono.cma.runtime-bootstrap": layer3_adapter::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL,
+                        "dev.chrono.cma.home-layout": layer3_adapter::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
+                    }}, "cpu_millis": 1, "memory_mib": 1, "home": &policy},
+                "pod_policy": {"service_account": "fixture-runtime", "image_pull_secrets": []},
+            },
+        }).unwrap();
+    sandbox.lifecycle.home = Some(Box::new(SandboxHome {
+        request: reservation.home.clone(),
+        receipt: None,
+        released: false,
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: reservation,
+            claim: None,
+            cleanup: None,
+            cleaned: false,
+        })),
+    }));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox
+        .lifecycle
+        .superseded_homes
+        .push(SandboxSupersededHome {
+            restore_id: "fixture-restore".into(),
+            home_identity: old.attachment().unwrap().identity().unwrap(),
+            home: old,
+            source_generation: 1,
+            superseded_at: sandbox.created_at.clone(),
+        });
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    let server_time = || async {
+        database
+            .run_command(doc! { "hello": 1 })
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+            .timestamp_millis()
+    };
+    let admitted_at = server_time().await;
+    let request = RetireRequest {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: "fixture-retire",
+        member: "fixture-member",
+        now_ms: admitted_at,
+    };
+    let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
+        panic!("expected a seal for two distinct original homes");
+    };
+    let writer = store.outbox_debts();
+    let mut due = writer
+        .due_in(&[sandbox_shard_id(sandbox.id.as_str())], admitted_at, 10)
+        .await
+        .unwrap();
+    assert_eq!(due.len(), 1);
+    let candidate = due.pop().unwrap();
+    let DebtPayload::HomeGroup(targets) = &candidate.payload else {
+        panic!("expected one shared debt with both original home targets");
+    };
+    assert_eq!(targets.len(), 2);
+    assert!(targets
+        .iter()
+        .any(|target| matches!(target, HomeReleaseTarget::Confirmed(_))));
+    assert!(targets
+        .iter()
+        .any(|target| matches!(target, HomeReleaseTarget::Reservation(_))));
+    let finality: Vec<_> = targets
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, target)| {
+            let observed = match &target {
+                HomeReleaseTarget::Confirmed(_) => None,
+                HomeReleaseTarget::Reservation(cleanup) => Some(cleanup.as_ref().clone()),
+            };
+            HomeReleaseFinality {
+                target,
+                evidence_id: format!("fixture-home-absence-{index}"),
+                observed,
+            }
+        })
+        .collect();
+    let claimed_at = server_time().await;
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(
+            &candidate,
+            "fixture-worker",
+            claimed_at,
+            claimed_at + 60_000,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected a payable home debt");
+    };
+    let target = RetireTarget {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert!(writer
+        .finish_claim(
+            &claim,
+            AttemptResult::HomeGroupSettled {
+                finality: finality[..1].to_vec()
+            },
+            claimed_at
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        store
+            .publish_retirement(&target, claimed_at, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    writer
+        .finish_claim(
+            &claim,
+            AttemptResult::HomeGroupSettled { finality },
+            claimed_at,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .publish_retirement(&target, claimed_at, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    database.drop().await.unwrap();
+}
+
 #[tokio::test]
 async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adopting_a_new_process()
 {

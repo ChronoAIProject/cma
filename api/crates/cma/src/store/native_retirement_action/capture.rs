@@ -1,325 +1,494 @@
-//! Exact, bounded observation slots on the parent retirement document.
-use super::{Agent, RuntimeBinding, Sandbox, SandboxStoreError, FIELD};
-use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
-use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
-use layer2_core::sandbox::{AgentStopReason, AgentWorkLease, SandboxStatus, SandboxWorkStep};
-use layer2_core::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use layer3_adapter::owner_protocol::TransportOwner;
-use layer3_adapter::receiver_failure::{ChallengeRefusal, RetirementReceiver};
-use mongodb::bson::{self, Document};
-use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use uuid::Uuid;
+//! Inventory captured in the same session as the retirement seal.
+use super::transaction::child_error as invalid;
+use super::{debt_writer_error, MongoSandboxStore, SandboxStoreError};
+use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
+use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use layer2_core::sandbox::Sandbox;
+use layer2_core::CompensationDebtKind;
+use mongodb::{
+    bson::{self, doc, Bson, Document},
+    ClientSession,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-const CAPTURE: &str = "native_retirement_capture_v1";
-const MAX_BYTES: usize = 256 * 1024;
-const MAX_RECEIVER_ID_BYTES: usize = 512;
-// Reserve the runtime, the two Pod identities, the owner tuple and BSON overhead.
-const OBSERVATION_RESERVE: usize = 2 * 1024;
+use crate::store::outbox_debts::{
+    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
+    HomeReleaseTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
+};
 
-mod consumption;
-mod transactions;
-pub(crate) use consumption::{CapturedRetirementObservation, RetirementCaptureConsumer};
-const CONFLICT: SandboxStoreError = SandboxStoreError::Conflict;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CaptureRecord {
-    parent: ParentBinding,
-    slots: Vec<Slot>,
+/// Inventory is read after fencing the parent, in the session that disables
+/// the corresponding local authorities. Earlier obligations keep their keys.
+#[derive(Default)]
+pub(in crate::store) struct RetirementInventory {
+    pub credential: Vec<CredentialTarget>,
+    pub mint_guard: Option<GuardRef>,
+    pub channels: Vec<UnbindTarget>,
+    pub home: Vec<HomeReleaseTarget>,
+    pub prior_credential: Vec<DebtRef>,
+    pub prior_channel: Vec<DebtRef>,
+    pub prior_home: Vec<DebtRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ParentBinding {
-    sandbox: SandboxId,
-    owner: SubjectId,
-    runtime: RuntimeBinding,
-    home_identity: String,
+struct DebtPlan<'a> {
+    origin: &'a Origin,
+    intents: Vec<PendingIntent>,
+    no_effect: Vec<RetirementNoEffectProof>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChildLineage {
-    agent: AgentId,
-    workspace: WorkspaceId,
-    worktree: WorktreeId,
-    runtime_generation: u64,
-    stop_reason: AgentStopReason,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Slot {
-    offer_id: Uuid,
-    child: ChildLineage,
-    state: CaptureState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
-enum CaptureState {
-    Offered,
-    Bound {
-        attempt: BoundAttempt,
-    },
-    Observed {
-        attempt: BoundAttempt,
-        receiver: RetirementReceiver,
-        refusal: ChallengeRefusal,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BoundAttempt {
-    id: Uuid,
-    child_revision: u64,
-    claim: AgentWorkLease,
-    owner: TransportOwner,
-}
-
-/// A historical capability for one admitted slot and attempt.
-pub(crate) struct BoundCapture {
-    parent: ParentBinding,
-    offer_id: Uuid,
-    child: ChildLineage,
-    attempt: BoundAttempt,
-}
-
-impl BoundCapture {
-    pub(crate) fn capture<F: std::future::Future>(
-        &self,
-        future: F,
-    ) -> (
-        layer3_adapter::receiver_failure::ReceiverFailureCapture,
-        impl std::future::Future<Output = F::Output> + use<F>,
-    ) {
-        layer3_adapter::receiver_failure::capture_attempt(self.attempt.id, future)
-    }
-}
-
-impl ParentBinding {
-    fn from_parent(parent: &Sandbox) -> Result<Self, SandboxStoreError> {
-        if parent.status != SandboxStatus::Retiring
-            || parent.work.step != SandboxWorkStep::StopAgents
-        {
-            return Err(CONFLICT);
-        }
-        let runtime = parent
-            .runtime
-            .as_ref()
-            .filter(|runtime| runtime.runtime_id.starts_with("agent-sandbox:"))
-            .ok_or(CONFLICT)?;
-        let home = parent
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(CONFLICT)?;
-        home.validate_for(parent.id.as_str())
-            .map_err(|_| CONFLICT)?;
-        Ok(Self {
-            sandbox: parent.id.clone(),
-            owner: parent.owner.clone(),
-            runtime: runtime.clone(),
-            home_identity: home.identity().map_err(|_| CONFLICT)?,
-        })
-    }
-}
-
-impl ChildLineage {
-    fn from_child(parent: &Sandbox, child: &Agent) -> Result<Self, SandboxStoreError> {
-        if child.sandbox_id != parent.id || child.owner != parent.owner || !child.status.is_live() {
-            return Err(CONFLICT);
-        }
-        Ok(Self {
-            agent: child.id.clone(),
-            workspace: child.workspace_id.clone(),
-            worktree: child.worktree_id.clone(),
-            runtime_generation: child
-                .conversation
-                .runtime_generation
-                .filter(|generation| *generation > 0)
-                .ok_or(CONFLICT)?,
-            stop_reason: child
-                .requested_stop_reason
-                .clone()
-                .unwrap_or(AgentStopReason::SandboxRetired),
-        })
-    }
-}
-
-// The caller will compare-and-set this value under the current parent claim.
-pub(super) fn prepare_offer(
-    row: &Document,
-    parent: &Sandbox,
-    child: &Agent,
-) -> Result<Document, SandboxStoreError> {
-    if row.contains_key(FIELD) || row.contains_key(LEDGER_MAINTENANCE_FIELD) {
-        return Err(CONFLICT);
-    }
-    let parent_identity = ParentBinding::from_parent(parent)?;
-    let revision = child.revision;
-    let work = &child.work;
-    let child = ChildLineage::from_child(parent, child)?;
-    let mut record = match row.get(CAPTURE) {
-        None => CaptureRecord {
-            parent: parent_identity,
-            slots: Vec::new(),
-        },
-        Some(bson::Bson::Document(document)) => {
-            let record = CaptureRecord::decode(document)?;
-            if record.parent != parent_identity {
-                return Err(CONFLICT);
+pub(in crate::store) fn validate_expected_debts(
+    origin: &Origin,
+    expected: &ExpectedDebtGroups,
+) -> Result<(), RetirementApplyError> {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
+    for (kind, group) in [
+        (CredentialRevoke, &expected.credential),
+        (ChannelUnbind, &expected.channel),
+        (HomeStorageRelease, &expected.home),
+    ] {
+        let admitted_key = origin.debt_key(kind);
+        let valid = match group {
+            ExpectedDebtGroup::NoEffect { evidence_id } => {
+                evidence_id == &no_effect_id(origin, kind)
             }
-            record
+            ExpectedDebtGroup::Debts { debts } => {
+                let keys: BTreeSet<_> = debts.iter().map(|debt| &debt.key).collect();
+                !debts.is_empty()
+                    && keys.len() == debts.len()
+                    && debts.iter().all(|debt| {
+                        debt.kind == kind
+                            && (debt.key != admitted_key || debt.origin_fence == origin.op_fence)
+                    })
+            }
+        };
+        if !valid {
+            return Err(invalid(
+                "retirement expected debts disagree with the admitted operation",
+            ));
         }
-        Some(_) => return Err(invalid_capture()),
-    };
-    if let Some(existing) = record
-        .slots
-        .iter_mut()
-        .find(|slot| slot.child.agent == child.agent)
+    }
+    Ok(())
+}
+
+fn no_effect_id(origin: &Origin, kind: CompensationDebtKind) -> String {
+    origin
+        .key_tree()
+        .compensation_effect_key(kind, "no_effect", origin.owner_id.as_str())
+        .as_str()
+        .to_owned()
+}
+
+impl DebtPlan<'_> {
+    fn group(
+        &mut self,
+        kind: CompensationDebtKind,
+        pending: Option<PendingIntent>,
+        mut earlier: Vec<DebtRef>,
+    ) -> ExpectedDebtGroup {
+        let key = self.origin.debt_key(kind);
+        if let Some(intent) = pending {
+            self.intents.push(intent);
+            earlier.push(DebtRef {
+                key,
+                kind,
+                origin_fence: self.origin.op_fence,
+            });
+        } else if earlier.is_empty() {
+            let evidence_id = no_effect_id(self.origin, kind);
+            self.no_effect.push(RetirementNoEffectProof {
+                evidence_id: evidence_id.clone(),
+                kind,
+                owner_id: self.origin.owner_id.clone(),
+                sandbox_id: self.origin.sandbox_id.clone(),
+                op_id: self.origin.op_id.clone(),
+                origin_fence: self.origin.op_fence,
+            });
+            return ExpectedDebtGroup::NoEffect { evidence_id };
+        }
+        earlier.sort_unstable_by(|left, right| left.key.cmp(&right.key));
+        earlier.dedup();
+        ExpectedDebtGroup::Debts { debts: earlier }
+    }
+}
+
+impl RetirementInventory {
+    pub(in crate::store) async fn write_debts(
+        self,
+        store: &MongoSandboxStore,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        now_ms: i64,
+    ) -> Result<(ExpectedDebtGroups, Vec<RetirementNoEffectProof>), RetirementApplyError> {
+        use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
+        let writer = store.outbox_debts();
+        let mut plan = DebtPlan {
+            origin,
+            intents: Vec::with_capacity(3),
+            no_effect: Vec::new(),
+        };
+        let mut credential_refs = self.prior_credential;
+        let credential_intent = if let Some(guard) = self.mint_guard {
+            credential_refs.extend(
+                writer
+                    .transfer_mint_guard(tx, &guard, origin, &self.credential, now_ms)
+                    .await
+                    .map_err(debt_writer_error)?
+                    .debts,
+            );
+            None
+        } else {
+            (!self.credential.is_empty())
+                .then_some(PendingIntent::CredentialRevoke(self.credential))
+        };
+        let expected = ExpectedDebtGroups {
+            credential: plan.group(CredentialRevoke, credential_intent, credential_refs),
+            channel: plan.group(
+                ChannelUnbind,
+                (!self.channels.is_empty()).then_some(PendingIntent::ChannelUnbind(self.channels)),
+                self.prior_channel,
+            ),
+            home: plan.group(
+                HomeStorageRelease,
+                crate::sandbox::native_retire::retirement_home_intent(self.home),
+                self.prior_home,
+            ),
+        };
+        writer
+            .upsert_pending(tx, origin, &plan.intents, now_ms)
+            .await
+            .map_err(debt_writer_error)?;
+        Ok((expected, plan.no_effect))
+    }
+}
+
+pub(super) async fn retirement_inventory(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    parent: &Document,
+    retire: &Origin,
+) -> Result<RetirementInventory, RetirementApplyError> {
+    use crate::store::outbox_debts::DebtResource;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
+    let sandbox: Sandbox = decode(parent, "record")?;
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let mut inventory = RetirementInventory::default();
+    let mut historical = super::transaction::HistoricalObligations::default();
+    // Only a debt from the original lease-less U4 release identifies the
+    // exact historical inventory. Its key IDs carry no provider identity.
+    let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
+        && sandbox.status == layer2_core::sandbox::SandboxStatus::Failed
+        && parent
+            .get("op_lease")
+            .is_none_or(|lease| *lease == Bson::Null))
+    .then(|| sandbox.work.next_fence.checked_sub(1))
+    .flatten();
+
+    let mut earlier = database
+        .collection::<Document>("outbox_debts")
+        .find(doc! {
+            "sandbox_id": retire.sandbox_id.as_str(),
+            "owner_id": retire.owner_id.as_str(),
+        })
+        .session(&mut *tx)
+        .await
+        .map_err(RetirementApplyError::Driver)?;
+    while let Some(row) = earlier
+        .next(&mut *tx)
+        .await
+        .transpose()
+        .map_err(RetirementApplyError::Driver)?
     {
-        let same_claim = match &existing.state {
-            CaptureState::Offered => true,
-            CaptureState::Bound { attempt } | CaptureState::Observed { attempt, .. } => {
-                attempt.child_revision == revision
-                    && work.owns(&attempt.claim.holder, attempt.claim.fence)
+        let kind: CompensationDebtKind = decode(&row, "kind")?;
+        let reference =
+            super::transaction::inherited_reference(store, tx, &row, retire, kind).await?;
+        let fence = reference.origin_fence;
+        let key = &reference.key;
+        if kind == CredentialRevoke
+            && row
+                .get_document("payload")
+                .is_ok_and(|p| p.contains_key("mint_op_id"))
+            && row.get_str("resource_id").ok() == Some(retire.sandbox_id.as_str())
+        {
+            let predecessor_op = row.get_str("op_id").map_err(invalid)?;
+            let current: Option<ActiveOpLease> = parent
+                .get("op_lease")
+                .filter(|value| **value != Bson::Null)
+                .cloned()
+                .map(bson::deserialize_from_bson)
+                .transpose()
+                .map_err(invalid)?;
+            let write_fence = current
+                .as_ref()
+                .filter(|lease| {
+                    lease.op_id == predecessor_op
+                        && matches!(
+                            lease.op_kind,
+                            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+                        )
+                })
+                .map_or(fence, |lease| lease.op_fence);
+            let origin = Origin {
+                resource: DebtResource::Sandbox(retire.sandbox_id.clone()),
+                sandbox_id: retire.sandbox_id.clone(),
+                owner_id: retire.owner_id.clone(),
+                op_id: predecessor_op.into(),
+                op_fence: fence,
+                write_fence,
+            };
+            let mint_key = origin.key_tree().credential_issuance_key();
+            if origin.debt_key(CredentialRevoke) != *key
+                || row
+                    .get_document("payload")
+                    .map_err(invalid)?
+                    .get_str("mint_op_id")
+                    .ok()
+                    != Some(mint_key.as_str())
+                || inventory.mint_guard.is_some()
+            {
+                return Err(invalid("retirement predecessor mint authority conflicts"));
             }
-        };
-        if existing.child != child {
-            return Err(CONFLICT);
+            inventory.mint_guard = Some(GuardRef {
+                origin,
+                debt_key: key.to_owned(),
+                mint_key,
+            });
+            continue;
         }
-        if !same_claim {
-            *existing = new_offer(child);
+        historical.record(&row, kind, migrated_release == Some(fence))?;
+        match kind {
+            CredentialRevoke => inventory.prior_credential.push(reference),
+            ChannelUnbind => inventory.prior_channel.push(reference),
+            HomeStorageRelease => inventory.prior_home.push(reference),
         }
-        return record.encode();
-    }
-    if record.slots.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
-        return Err(CONFLICT);
-    }
-    record.slots.push(new_offer(child));
-    record.encode()
-}
-
-fn new_offer(child: ChildLineage) -> Slot {
-    Slot {
-        offer_id: Uuid::new_v4(),
-        child,
-        state: CaptureState::Offered,
-    }
-}
-
-impl CaptureRecord {
-    fn encode(&self) -> Result<Document, SandboxStoreError> {
-        self.validate()?;
-        let document = bson::serialize_to_document(self).map_err(|_| invalid_capture())?;
-        if !size_allowed(&document)? || !self.has_observation_capacity(&document)? {
-            return Err(CONFLICT);
-        }
-        Ok(document)
     }
 
-    fn decode(document: &Document) -> Result<Self, SandboxStoreError> {
-        if !size_allowed(document)? {
-            return Err(invalid_capture());
-        }
-        let record: Self =
-            bson::deserialize_from_document(document.clone()).map_err(|_| invalid_capture())?;
-        record.validate()?;
-        if !record.has_observation_capacity(document)? {
-            return Err(invalid_capture());
-        }
-        Ok(record)
-    }
-
-    fn has_observation_capacity(&self, document: &Document) -> Result<bool, SandboxStoreError> {
-        let bound = self
-            .slots
-            .iter()
-            .filter(|slot| matches!(slot.state, CaptureState::Bound { .. }))
-            .count();
-        Ok(encoded_size(document)? + bound * OBSERVATION_RESERVE <= MAX_BYTES)
-    }
-
-    fn validate(&self) -> Result<(), SandboxStoreError> {
-        let mut children = HashSet::new();
-        let mut offers = HashSet::new();
-        if self.slots.is_empty()
-            || self.slots.len() > MAX_SANDBOX_LIFECYCLE_AGENTS
-            || !self.slots.iter().all(|slot| {
-                children.insert(&slot.child.agent)
-                    && offers.insert(slot.offer_id)
-                    && slot.valid_for(&self.parent)
-            })
+    let mut issuance_authority = None;
+    if let Some(row) = database
+        .collection::<Document>("sandbox_credential_issuance")
+        .find_one(doc! { "_id": retire.sandbox_id.as_str() })
+        .session(&mut *tx)
+        .await
+        .map_err(RetirementApplyError::Driver)?
+    {
+        let issuance: CredentialIssuance = decode(&row, "record")?;
+        if issuance.owner != retire.owner_id
+            || issuance.sandbox_id != retire.sandbox_id
+            || !sandbox.credential.source.is_managed()
         {
-            return Err(invalid_capture());
+            return Err(invalid(
+                "retirement credential issuance disagrees with its recorded custody",
+            ));
         }
-        Ok(())
-    }
-}
-
-impl Slot {
-    fn valid_for(&self, parent: &ParentBinding) -> bool {
-        if self.offer_id.is_nil()
-            || self.child.runtime_generation == 0
-            || [
-                self.child.agent.as_str(),
-                self.child.workspace.as_str(),
-                self.child.worktree.as_str(),
-            ]
-            .iter()
-            .any(|id| id.trim().is_empty())
-        {
-            return false;
-        }
-        let attempt = match &self.state {
-            CaptureState::Offered => return true,
-            CaptureState::Bound { attempt } => attempt,
-            CaptureState::Observed {
-                attempt, receiver, ..
+        match issuance.identity {
+            IssuanceIdentity::Prepared {
+                provider_identity: issuer,
+                request_digest,
             } => {
-                if receiver.runtime.as_str() != parent.runtime.runtime_id
-                    || receiver.owner != attempt.owner
-                    || receiver.runtime.as_str().len() > MAX_RECEIVER_ID_BYTES
-                    || receiver.pod.uid.is_empty()
-                    || receiver.pod.uid.len() > MAX_RECEIVER_ID_BYTES
-                    || receiver
-                        .pod
-                        .container_id
-                        .as_deref()
-                        .is_none_or(|id| id.is_empty() || id.len() > MAX_RECEIVER_ID_BYTES)
-                    || receiver.pod.restart_count.is_none_or(|count| count < 0)
-                {
-                    return false;
+                issuance_authority = Some((issuance.generation, issuer.clone()));
+                let mint = CredentialTarget::Mint {
+                    mint_op_id: issuance.operation_id,
+                    provider_identity: issuer,
+                    request_digest,
+                };
+                if !historical.credential.contains(&mint) {
+                    inventory.credential.push(mint);
                 }
-                attempt
             }
-        };
-        !attempt.id.is_nil()
-            && attempt.child_revision > 0
-            && attempt.claim.fence > 0
-            && !attempt.claim.holder.trim().is_empty()
-            && layer2_core::seconds_from_rfc3339(&attempt.claim.expires_at).is_some()
-            && attempt.owner.agent_id == self.child.agent.as_str()
-            && attempt.owner.validate().is_ok()
+            IssuanceIdentity::LegacyUnobserved if !historical.unobserved_mint => {
+                return Err(invalid("unobserved historical mint has no migration debt"));
+            }
+            IssuanceIdentity::LegacyUnobserved => {}
+        }
     }
+    let mut keys: BTreeSet<_> = sandbox
+        .credential
+        .current
+        .iter()
+        .chain(&sandbox.credential.pending)
+        .map(|authority| {
+            (
+                authority.provider_key_id.clone(),
+                Some(authority.generation),
+            )
+        })
+        .chain(
+            sandbox
+                .credential
+                .revoke_debt
+                .iter()
+                .map(|debt| (debt.provider_key_id.clone(), None)),
+        )
+        .filter(|_| sandbox.credential.source.is_managed())
+        .collect();
+    if sandbox.credential.source.is_managed() {
+        for name in [
+            crate::store::sandbox_credentials::SANDBOX_CREDENTIALS,
+            crate::store::sandbox_credentials::SANDBOX_CREDENTIAL_REVOCATIONS,
+        ] {
+            let mut rows = database
+                .collection::<Document>(name)
+                .find(doc! { "sandbox_id": retire.sandbox_id.as_str() })
+                .projection(doc! { "owner": 1, "provider_key_id": 1, "generation": 1 })
+                .session(&mut *tx)
+                .await
+                .map_err(RetirementApplyError::Driver)?;
+            while let Some(row) = rows
+                .next(&mut *tx)
+                .await
+                .transpose()
+                .map_err(RetirementApplyError::Driver)?
+            {
+                if row.get_str("owner").ok() != Some(retire.owner_id.as_str()) {
+                    return Err(invalid("retirement credential custody crosses owner"));
+                }
+                let generation = row
+                    .contains_key("generation")
+                    .then(|| super::transaction::positive_integer(&row, "generation"))
+                    .transpose()?;
+                keys.insert((
+                    row.get_str("provider_key_id").map_err(invalid)?.into(),
+                    generation,
+                ));
+            }
+        }
+    }
+    let mut generations_by_key = BTreeMap::new();
+    for (key, _) in keys.iter().filter(|(_, generation)| generation.is_some()) {
+        *generations_by_key.entry(key.as_str()).or_insert(0) += 1;
+    }
+    for (key, generation) in &keys {
+        let generation_count = generations_by_key.get(key.as_str()).copied().unwrap_or(0);
+        if generation.is_none() && generation_count == 1 {
+            continue;
+        }
+        let Some((_, issuer)) = issuance_authority
+            .as_ref()
+            .filter(|(issued, _)| *generation == Some(*issued))
+        else {
+            if historical.covers_credential_key(key, *generation, generation_count) {
+                continue;
+            }
+            return Err(invalid(
+                "managed key has no exact original issuer authority",
+            ));
+        };
+        let target = CredentialTarget::Key {
+            provider_identity: issuer.clone(),
+            provider_key_id: key.clone(),
+        };
+        if !historical.credential.contains(&target) {
+            inventory.credential.push(target);
+        }
+    }
+    inventory.home = historical.unpaid_homes(&sandbox)?;
+    Ok(inventory)
 }
 
-fn size_allowed(document: &Document) -> Result<bool, SandboxStoreError> {
-    Ok(encoded_size(document)? <= MAX_BYTES)
+fn decode<T: serde::de::DeserializeOwned>(
+    row: &Document,
+    field: &str,
+) -> Result<T, RetirementApplyError> {
+    bson::deserialize_from_bson(
+        row.get(field)
+            .cloned()
+            .ok_or_else(|| invalid(format!("missing retirement field {field}")))?,
+    )
+    .map_err(invalid)
 }
 
-fn encoded_size(document: &Document) -> Result<usize, SandboxStoreError> {
-    bson::serialize_to_vec(document)
-        .map(|bytes| bytes.len())
-        .map_err(|_| invalid_capture())
-}
+pub(super) async fn close_agents(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    origin: &Origin,
+    at: &str,
+    lease: &Document,
+) -> Result<(), RetirementApplyError> {
+    use crate::store::agent_commands::records::{
+        CommandCutoff, CommandSettlementTarget, Interrupted,
+    };
+    use crate::store::agents::read_agent;
+    use crate::store::sandbox_events::append_in_transaction;
+    use layer2_core::sandbox::SandboxEventKind;
 
-fn invalid_capture() -> SandboxStoreError {
-    SandboxStoreError::Corrupt("native retirement capture is invalid".into())
+    let mut agents = store
+        .agents
+        .find(doc! {
+            "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
+        })
+        .session(&mut *tx)
+        .await
+        .map_err(RetirementApplyError::Driver)?;
+    while let Some(row) = agents
+        .next(&mut *tx)
+        .await
+        .transpose()
+        .map_err(RetirementApplyError::Driver)?
+    {
+        let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
+        super::transaction::child_status_fields(&row, origin, "deleted")?;
+        let (mut next, mut logs) = crate::sandbox::native_retire::terminal_agent(&current, at)
+            .map_err(RetirementApplyError::Domain)?;
+        crate::store::agent_conversation_store::checkpoint::finish_published_text(
+            &row, &current, &mut next, &mut logs,
+        )
+        .map_err(RetirementApplyError::Domain)?;
+        let prepared = super::prepare_terminal_log(store, tx, &row, &current, &next, &logs).await?;
+        let mut fields = crate::store::agents::agent_replacement_fields(&next)
+            .map_err(RetirementApplyError::Domain)?;
+        fields.insert(
+            "last_seq",
+            i64::try_from(next.conversation.last_seq).map_err(invalid)?,
+        );
+        fields.insert("agent_log_integrity_v1", prepared.integrity);
+        let fence = super::transaction::preempt_resource(
+            &store.agents,
+            tx,
+            current.id.as_str(),
+            lease,
+            doc! { "$set": fields },
+        )
+        .await?;
+        store
+            .agent_log
+            .clone_with_type::<bson::RawDocumentBuf>()
+            .insert_many(prepared.documents)
+            .ordered(true)
+            .session(&mut *tx)
+            .await
+            .map_err(RetirementApplyError::Driver)?;
+        store
+            .settle_unfinished(
+                tx,
+                CommandSettlementTarget {
+                    previous_agent: &current,
+                    op_id: &origin.op_id,
+                    op_fence: fence,
+                },
+                CommandCutoff {
+                    event_cursor: next.conversation.last_seq,
+                    at,
+                },
+                Interrupted,
+            )
+            .await
+            .map_err(|error| match error {
+                crate::store::agent_commands::ApplyError::Driver(error) => {
+                    RetirementApplyError::Driver(error)
+                }
+                crate::store::agent_commands::ApplyError::Domain(error) => invalid(error),
+            })?;
+        append_in_transaction(
+            store,
+            tx,
+            &origin.sandbox_id,
+            at.into(),
+            SandboxEventKind::AgentDeleted {
+                agent_id: current.id,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
