@@ -1,3 +1,4 @@
+mod alv2;
 mod config;
 mod fixture;
 mod ledger;
@@ -28,6 +29,9 @@ async fn main() -> std::process::ExitCode {
 
 async fn run() -> Result<(), &'static str> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = alv2::dispatch(&args) {
+        return result;
+    }
     let [command, config, rest @ ..] = args.as_slice() else {
         return Err("usage: cma-journey-probe <serve|init|export> CONFIG [FROM_UNIX UNTIL_UNIX] or fixture LOOPBACK_ADDRESS");
     };
