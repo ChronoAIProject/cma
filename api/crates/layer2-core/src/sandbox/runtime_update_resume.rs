@@ -50,7 +50,7 @@ impl Sandbox {
         at: String,
     ) -> Result<Option<SandboxEventKind>, SandboxModelError> {
         if self.status != SandboxStatus::Paused {
-            return self.record_creation_admission(cause, at);
+            return self.record_creation_admission(cause, at, None);
         }
         if !matches!(
             cause,

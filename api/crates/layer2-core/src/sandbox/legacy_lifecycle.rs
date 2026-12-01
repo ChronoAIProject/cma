@@ -313,6 +313,9 @@ impl SandboxLifecycleState {
         if let Some(capture) = &self.background_checkpoint {
             capture.validate(sandbox)?;
         }
+        let numbered_revive = self.operation.is_none()
+            && sandbox.status == SandboxStatus::Reviving
+            && sandbox.in_flight_operation().is_some();
         if let Some(recovery) = &self.home_recovery {
             recovery.validate_for(sandbox)?;
             let operation_allows_home = matches!(
@@ -322,8 +325,8 @@ impl SandboxLifecycleState {
                         | SandboxLifecycleOperation::Revive { .. }
                         | SandboxLifecycleOperation::ImageRotation { .. }
                 )
-            ) || (sandbox.status == SandboxStatus::Paused
-                && self.operation.is_none());
+            ) || numbered_revive
+                || (sandbox.status == SandboxStatus::Paused && self.operation.is_none());
             if !operation_allows_home
                 || (recovery.resume_pause.is_some()
                     && !matches!(
@@ -376,13 +379,13 @@ impl SandboxLifecycleState {
         {
             return Err(invalid_lifecycle());
         }
+        let requires_operation = matches!(
+            sandbox.status,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
+        );
         match &self.operation {
             Some(operation) => self.validate_operation(sandbox, operation)?,
-            None if matches!(
-                sandbox.status,
-                SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
-            ) =>
-            {
+            None if requires_operation && !(numbered_revive && self.home_recovery.is_some()) => {
                 return Err(invalid_lifecycle());
             }
             None => {}

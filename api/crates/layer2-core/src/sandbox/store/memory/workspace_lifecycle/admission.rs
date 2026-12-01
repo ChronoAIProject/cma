@@ -70,13 +70,27 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
 
         let mut candidate = state.clone();
         if admission.kind != WorkspaceAdmissionKind::SandboxProfile {
+            let revive_lease = if sandbox.status == SandboxStatus::Paused {
+                Some(
+                    ActiveOpLease::successor(
+                        sandbox.operation_lease(),
+                        format!("{}:revision:{}", sandbox.id, sandbox.revision),
+                        MajorOpKind::ReviveSandbox,
+                        "in-memory".into(),
+                        workspace_clock_ms()?,
+                    )
+                    .ok_or(SandboxStoreError::Conflict)?,
+                )
+            } else {
+                None
+            };
             let mut next_sandbox = sandbox.clone();
             let cause = match admission.kind {
                 WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
                 _ => SandboxReviveCause::WorkspaceCreation,
             };
             let event = next_sandbox
-                .record_creation_admission(cause, admission.event_at.clone())
+                .record_creation_admission(cause, admission.event_at.clone(), revive_lease)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
                 .sandboxes
