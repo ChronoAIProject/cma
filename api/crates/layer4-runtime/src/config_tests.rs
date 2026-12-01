@@ -142,7 +142,7 @@ fn assigned_storage_keeps_foreign_installation_journals_rejected() {
         sandbox_id: "another-sandbox".into(),
         ..config.clone()
     };
-    let request = layer3_adapter::InstallRequest::new("foreign-install", vec![]);
+    let request = crate::install::InstallIntent::new("foreign-install", vec![]);
     let record = crate::install_state::InstallRecord::started(&foreign, &request);
     assert!(crate::install_state::write_initial(&foreign, &record).unwrap());
     let path = temporary.join("cma-checkpoints/runtime-state/install-v2.json");
