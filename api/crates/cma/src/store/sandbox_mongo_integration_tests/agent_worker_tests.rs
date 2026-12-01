@@ -35,7 +35,7 @@ fn recovery_time() -> std::time::SystemTime {
     UNIX_EPOCH + Duration::from_secs(layer2_core::seconds_from_rfc3339(MINUTE).unwrap())
 }
 
-fn agent_with_due_skill(id: &str, ready_at: &str) -> Agent {
+async fn seed_agent_with_due_skill(store: &MongoSandboxStore, id: &str, ready_at: &str) -> Agent {
     let mut agent = agent_for_worker(id, ready_at);
     agent.status = AgentStatus::Ready;
     agent.ready_at = Some(NOW.into());
@@ -52,6 +52,13 @@ fn agent_with_due_skill(id: &str, ready_at: &str) -> Agent {
     });
     agent.work.live_skills.push(skill);
     agent.validate_conversation().unwrap();
+    // Seed the persisted result of owner skill admission. Agent creation
+    // refuses records that already have installation history.
+    store
+        .agents
+        .insert_one(super::super::agents::agent_document(&agent).unwrap())
+        .await
+        .unwrap();
     agent
 }
 
@@ -201,14 +208,11 @@ async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
         .create_sandbox(sandbox("sbx_agent_worker"))
         .await
         .unwrap();
-    let first = agent_with_due_skill("agt_a_due", NOW);
-    let held = agent_with_due_skill("agt_b_held", BEFORE);
-    let future = agent_with_due_skill("agt_c_future", MINUTE);
-    let expired = agent_with_due_skill("agt_m_expired", BEFORE);
-    let last = agent_with_due_skill("agt_z_due", BEFORE);
-    for agent in [&last, &expired, &future, &held, &first] {
-        store.create_agent(agent.clone()).await.unwrap();
-    }
+    let last = seed_agent_with_due_skill(&store, "agt_z_due", BEFORE).await;
+    let expired = seed_agent_with_due_skill(&store, "agt_m_expired", BEFORE).await;
+    let future = seed_agent_with_due_skill(&store, "agt_c_future", MINUTE).await;
+    let held = seed_agent_with_due_skill(&store, "agt_b_held", BEFORE).await;
+    let first = seed_agent_with_due_skill(&store, "agt_a_due", NOW).await;
     let held_claim = store
         .claim_agent_work(&held.id, "worker-a", BEFORE.into(), MINUTE.into())
         .await
@@ -289,12 +293,11 @@ async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
         .create_sandbox(sandbox("sbx_agent_worker"))
         .await
         .unwrap();
-    let agent = agent_with_due_skill("agt_stale_holder", NOW);
+    let agent = seed_agent_with_due_skill(&store, "agt_stale_holder", NOW).await;
     let (mut worktree, _) = worktree_and_agent(&agent.sandbox_id);
     worktree.id = agent.worktree_id.clone();
     worktree.agent_id = Some(agent.id.clone());
     store.create_worktree(worktree).await.unwrap();
-    store.create_agent(agent.clone()).await.unwrap();
     let stale = store
         .claim_agent_work(&agent.id, "worker-a", NOW.into(), MINUTE.into())
         .await
