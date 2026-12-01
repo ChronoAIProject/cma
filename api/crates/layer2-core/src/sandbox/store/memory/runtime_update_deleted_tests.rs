@@ -1,46 +1,21 @@
 use super::*;
-use crate::sandbox::lifecycle::MajorOpKind;
-use crate::sandbox::runtime_update_lifecycle_tests::successor;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::runtime_update_lifecycle_tests::{pause, provision, successor};
 use crate::sandbox::store::{
     AgentMessageCheckpoint, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
-    SandboxLifecycleMutation, SandboxMutationGuard, SandboxWorkerStore, WorktreeStore,
+    SandboxLifecycleMutation, SandboxMutationGuard, WorktreeStore,
 };
 use crate::sandbox::{
-    AgentMessageAssembly, AgentOperationIntent, AgentOperationRecord, AgentStopReason,
-    AgentUpdateOutcome, RuntimeBinding, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxModelError, SandboxPausePhase, Worktree, WorktreeStatus,
+    runtime_update_agents_are_idle, AgentMessageAssembly, AgentOperationIntent,
+    AgentOperationRecord, AgentStopReason, AgentUpdateOutcome, Worktree, WorktreeStatus,
 };
-
-const HOLDER: &str = "deleted-history-update";
-const END: &str = "2026-09-05T01:00:00Z";
 
 #[tokio::test]
 async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home() {
     let store = InMemorySandboxStore::default();
     let mut sandbox = crate::sandbox::runtime_update_test_support::native();
-    let pause = successor(&sandbox, MajorOpKind::PauseSandbox);
-    sandbox
-        .begin_pause(NOW.into(), Some("Paused by you.".into()), pause)
-        .unwrap();
-    // This fixture exercises the retained phase-based history reader.
-    sandbox
-        .lifecycle
-        .start_pause(&sandbox.id, NOW.into(), Some("Paused by you.".into()))
-        .unwrap();
-    for phase in 0..4 {
-        let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-        match phase {
-            0 => sandbox.complete_lifecycle_persistent_pause(HOLDER, fence, NOW.into()),
-            1 => sandbox.complete_lifecycle_agent_pause(HOLDER, fence, NOW.into()),
-            2 => sandbox.complete_lifecycle_runtime_suspension(HOLDER, fence, NOW.into()),
-            _ => sandbox.publish_lifecycle_paused(HOLDER, fence, NOW.into()),
-        }
-        .unwrap();
-    }
-    sandbox.validate().unwrap();
-    sandbox
-        .request_runtime_update(TARGET_IMAGE.into(), true, NOW.into())
-        .unwrap();
+    pause(&mut sandbox);
+    let original_binding = sandbox.retained_runtime_binding().unwrap().clone();
     sandbox.revision = 1;
     store.create_sandbox(sandbox.clone()).await.unwrap();
 
@@ -117,95 +92,135 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
             .agent_message_checkpoints
             .insert(deleted.id.clone(), checkpoint.clone());
     }
-    assert_eq!(
-        store
-            .schedule_image_rotation(rotation_request(&sandbox.id, TARGET_IMAGE))
-            .await
-            .unwrap(),
-        SandboxMaintenanceOutcome::Scheduled
-    );
-    let admitted = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    assert_eq!(admitted.status, SandboxStatus::Rotating);
-    assert_eq!(admitted.lifecycle.home, sandbox.lifecycle.home);
-    assert_eq!(
-        admitted.retained_runtime_binding(),
-        sandbox.retained_runtime_binding()
-    );
-    assert!(admitted
-        .retained_home_recovery()
-        .unwrap()
-        .resume_pause
-        .is_some());
-    let Some(SandboxLifecycleOperation::ImageRotation { identity, .. }) =
-        &admitted.lifecycle.operation
-    else {
-        panic!("rotation not admitted")
-    };
-    assert!(
-        identity.agents.is_empty(),
-        "Deleted Agents are never reopened"
-    );
-    let source = admitted.retained_home_recovery().unwrap().clone();
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_home_verification(&source, HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.reserve_lifecycle_runtime_generation(2, HOLDER, f, NOW.into())
-            .map(|_| ())
-    })
-    .await;
-    let binding = RuntimeBinding {
-        runtime_id: sandbox
-            .retained_runtime_binding()
-            .unwrap()
-            .runtime_id
-            .clone(),
-        runtime_version: TARGET_IMAGE.into(),
+    let mut reviving = sandbox.clone();
+    let revive = successor(&reviving, MajorOpKind::ReviveSandbox);
+    reviving
+        .begin_revive_with_followup_update(TARGET_IMAGE.into(), NOW.into(), revive.clone())
+        .unwrap();
+    assert_eq!(reviving.pending_followup_update(), Some(TARGET_IMAGE));
+    assert!(reviving.admitted_runtime_update_target().is_none());
+    assert_eq!(reviving.retained_runtime_binding(), Some(&original_binding));
+    assert_eq!(reviving.lifecycle.home, sandbox.lifecycle.home);
+    assert!(runtime_update_agents_are_idle(std::slice::from_ref(
+        &deleted
+    )));
+    store
+        .save_sandbox(sandbox.revision, reviving.clone())
+        .await
+        .unwrap();
+
+    let mut reserved = reviving.clone();
+    let generation = reserved
+        .reserve_lifecycle_runtime_generation(2, &revive.owner_member, revive.op_fence, NOW.into())
+        .unwrap();
+    assert_eq!(reserved.in_flight_operation(), Some(&revive));
+    assert_eq!(reserved.retained_runtime_binding(), Some(&original_binding));
+    store
+        .save_sandbox(reviving.revision, reserved.clone())
+        .await
+        .unwrap();
+    let rebound = crate::sandbox::RuntimeBinding {
         boot_id: Some("c".repeat(32)),
-        provision_generation: Some(2),
+        provision_generation: Some(generation),
         bound_at: NOW.into(),
+        ..original_binding.clone()
     };
-    progress(&store, &sandbox.id, |v, f| {
-        v.bind_lifecycle_runtime(binding, HOLDER, f, NOW.into())
-    })
+    let mut active = reserved.clone();
+    let mut wrong_image = rebound.clone();
+    wrong_image.runtime_version = TARGET_IMAGE.into();
+    assert!(active
+        .publish_same_image_revival(&revive, wrong_image, NOW.into())
+        .is_err());
+    assert_eq!(active, reserved);
+    active
+        .publish_same_image_revival(&revive, rebound.clone(), NOW.into())
+        .unwrap();
+    assert_eq!(active.runtime.as_ref(), Some(&rebound));
+    publish(
+        &store,
+        &reserved,
+        active.clone(),
+        Some(SandboxEventKind::Revived),
+    )
     .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_credential_delivery(HOLDER, f, NOW.into())
-    })
+
+    let active_revision = active.revision;
+    assert!(active
+        .request_runtime_update(TARGET_IMAGE.into(), false, NOW.into())
+        .unwrap());
+    store
+        .save_sandbox(active_revision, active.clone())
+        .await
+        .unwrap();
+    let mut updating = active.clone();
+    let update = successor(&updating, MajorOpKind::UpdateSandboxImage);
+    updating
+        .begin_image_rotation(TARGET_IMAGE.into(), NOW.into(), update.clone())
+        .unwrap();
+    assert_eq!(updating.in_flight_operation(), Some(&update));
+    assert_eq!(update.phase, OpExecPhase::Executing);
+    assert_ne!(update.op_id, revive.op_id);
+    assert!(update.op_fence > revive.op_fence);
+    assert_eq!(
+        updating.admitted_runtime_update_target(),
+        Some(TARGET_IMAGE)
+    );
+    assert!(updating.pending_followup_update().is_none());
+    assert_eq!(
+        updating.lifecycle.rollback_image.as_deref(),
+        Some(original_binding.runtime_version.as_str())
+    );
+    store
+        .save_sandbox(active.revision, updating.clone())
+        .await
+        .unwrap();
+
+    let mut updated = updating.clone();
+    provision(&mut updated);
+    let request = updated
+        .lifecycle
+        .runtime_update
+        .as_mut()
+        .unwrap()
+        .request
+        .as_mut()
+        .unwrap();
+    assert!(!request.automatic);
+    request.completed_at = Some(NOW.into());
+    updated.lifecycle.rollback_image = None;
+    updated.lifecycle.home_recovery = None;
+    updated
+        .transition(SandboxStatus::Active, NOW.into(), None)
+        .unwrap();
+    publish(
+        &store,
+        &updating,
+        updated.clone(),
+        Some(SandboxEventKind::Rotated {
+            runtime_version: TARGET_IMAGE.into(),
+        }),
+    )
     .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_conversation_reopen(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_queued_message_delivery(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.publish_lifecycle_active(END.into(), HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_agent_pause(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.complete_lifecycle_runtime_suspension(HOLDER, f, NOW.into())
-    })
-    .await;
-    progress(&store, &sandbox.id, |v, f| {
-        v.publish_lifecycle_paused(HOLDER, f, NOW.into())
-    })
-    .await;
+
+    let mut pausing = updated.clone();
+    let pause = successor(&pausing, MajorOpKind::PauseSandbox);
+    pausing
+        .begin_pause(
+            NOW.into(),
+            sandbox.lifecycle.paused_notice.clone(),
+            pause.clone(),
+        )
+        .unwrap();
+    store
+        .save_sandbox(updated.revision, pausing.clone())
+        .await
+        .unwrap();
+    let mut paused = pausing.clone();
+    paused
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, NOW.into())
+        .unwrap();
+    publish(&store, &pausing, paused, None).await;
+
     let next = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
     assert_eq!(next.status, SandboxStatus::Paused);
     assert_eq!(next.lifecycle.home, sandbox.lifecycle.home);
@@ -238,55 +253,49 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     assert_eq!(state.agent_logs.get(&deleted.id), Some(&history));
 }
 
-async fn progress(
+async fn publish(
     store: &InMemorySandboxStore,
-    id: &SandboxId,
-    apply: impl FnOnce(&mut Sandbox, u64) -> Result<(), SandboxModelError>,
+    current: &Sandbox,
+    next: Sandbox,
+    event: Option<SandboxEventKind>,
 ) {
-    let current = store
-        .claim_sandbox_work(id, HOLDER, NOW.into(), END.into())
-        .await
-        .unwrap()
+    let mut readback: Sandbox =
+        serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
+    readback.hydrate_operation_lease(next.operation_lease().cloned());
+    readback
+        .hydrate_pending_followup_update(next.pending_followup_update().map(str::to_owned))
         .unwrap();
-    let mut next = current.clone();
-    apply(&mut next, current.work.lease.as_ref().unwrap().fence).unwrap();
-    // Round-trip every durable phase to cover control-plane restarts.
-    let next: Sandbox = serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
-    let agent_phase = matches!(
-        current.lifecycle.operation,
-        Some(
-            SandboxLifecycleOperation::Pause {
-                phase: SandboxPausePhase::PauseAgents,
-                ..
-            } | SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::PauseAgents
-                    | SandboxImageRotationPhase::ConversationReopen
-                    | SandboxImageRotationPhase::QueuedMessageDelivery,
-                ..
-            }
-        )
-    );
-    let events = if current.status != next.status {
-        vec![SandboxEventKind::StatusChanged {
-            from: current.status,
-            to: next.status,
-        }]
+    assert_eq!(readback, next);
+
+    let agent_scope = if next.status == SandboxStatus::Active {
+        SandboxLifecycleAgentScope::AllLive
     } else {
-        Vec::new()
+        SandboxLifecycleAgentScope::Touched
     };
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&current),
-            sandbox: next,
-            agents: vec![],
-            agent_scope: if agent_phase {
-                SandboxLifecycleAgentScope::AllLive
-            } else {
-                SandboxLifecycleAgentScope::Touched
-            },
-            appended_at: NOW.into(),
-            events,
-        })
-        .await
-        .unwrap();
+    let events = std::iter::once(SandboxEventKind::StatusChanged {
+        from: current.status,
+        to: next.status,
+    })
+    .chain(event)
+    .collect();
+    let mutation = SandboxLifecycleMutation {
+        guard: SandboxMutationGuard::capture(current),
+        sandbox: readback,
+        agents: vec![],
+        agent_scope,
+        appended_at: NOW.into(),
+        events,
+    };
+    let mut stale = mutation.clone();
+    stale.guard.op_lease.as_mut().unwrap().op_fence += 1;
+    assert_eq!(
+        store.commit_sandbox_lifecycle(stale).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&current.id).await.unwrap().as_ref(),
+        Some(current)
+    );
+    store.commit_sandbox_lifecycle(mutation).await.unwrap();
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
 }
