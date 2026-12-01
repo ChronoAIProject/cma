@@ -78,7 +78,7 @@ impl SuggestionWorker {
             || agent.owner != sandbox.owner
             || authority_digest(&agent, &sandbox) != work.authority
             || sandbox.status != SandboxStatus::Active
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox.in_flight_operation().is_some()
             || sandbox.profile.content.model_access == ModelAccess::OwnCredentials
             || sandbox.runtime.as_ref().is_none_or(|binding| {
                 binding.provision_generation.is_none()

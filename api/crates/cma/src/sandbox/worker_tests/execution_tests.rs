@@ -222,7 +222,7 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
         .await
         .unwrap()
         .unwrap();
-    assert!(current.work.is_settled());
+    assert!(current.work_is_settled());
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = Some(ProvisioningExecution::default());

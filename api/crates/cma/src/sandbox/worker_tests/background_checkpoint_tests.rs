@@ -411,9 +411,7 @@ async fn background_export_pause_cancels_and_removes_consumer_before_derived_dis
     }
     let current = harness.stored(&active.id).await;
     let mut pausing = current.clone();
-    pausing
-        .begin_pause(rfc3339_at(now + Duration::from_secs(5)), None)
-        .unwrap();
+    begin_export_source_pause(&mut pausing, now + Duration::from_secs(5));
     harness
         .store
         .save_sandbox(current.revision, pausing)
@@ -436,6 +434,24 @@ async fn background_export_pause_cancels_and_removes_consumer_before_derived_dis
         ["remove_job:1", "remove_view:1", "remove_snapshot:1"]
     );
     assert_eq!(current.next_checkpoint_epoch().unwrap(), 2);
+}
+
+pub(super) fn begin_export_source_pause(sandbox: &mut Sandbox, at: SystemTime) {
+    let at_ms = i64::try_from(
+        at.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "fixture-export-source-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-export-manager".into(),
+        at_ms,
+    )
+    .unwrap();
+    sandbox.begin_pause(rfc3339_at(at), None, lease).unwrap();
 }
 
 #[tokio::test]

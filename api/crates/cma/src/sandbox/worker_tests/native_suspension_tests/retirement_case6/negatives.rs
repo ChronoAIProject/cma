@@ -6,19 +6,18 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
     };
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
-    use crate::sandbox::worker_tests::native_suspension_tests::retirement_retry_tests::confirmed_home;
+    use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::{
+        retirement_fixture_lease, seed_retained_retirement_predecessor,
+    };
     use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
     use crate::store::MongoSandboxStore;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::SandboxStore;
-    use layer2_core::sandbox::{
-        SandboxLifecycleAction, SandboxLifecycleResult, SandboxRotationIdentity, TypedFailure,
-    };
-    use mongodb::bson::{doc, DateTime, Document};
+    use layer2_core::sandbox::{SandboxLifecycleAction, SandboxLifecycleResult, TypedFailure};
+    use mongodb::bson::DateTime;
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let fixture = Fixture::new().await;
-    let rows = database.collection::<Document>("sandboxes");
     let cases = [
         (
             SandboxStatus::Provisioning,
@@ -42,71 +41,48 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         let mut source = fixture.harness.create().await;
         source.name = format!("fixture matrix {index}");
         let at = source.created_at.clone();
-        if status != SandboxStatus::Provisioning {
-            source.status = SandboxStatus::Active;
-            settle_fixture_sandbox_work(at.clone(), &mut source);
-        }
+        let now = SystemTime::now();
+        let now_ms = DateTime::now().timestamp_millis();
+        let admitted_at_ms = i64::try_from(seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
+        let member = "fixture-matrix-predecessor";
         match status {
-            SandboxStatus::Pausing => source.begin_pause(at, None).unwrap(),
-            SandboxStatus::Paused | SandboxStatus::Reviving => {
-                source.lifecycle.home = Some(confirmed_home(&source.id, "fixture-matrix-home"));
-                source.lifecycle.runtime_generation_high_water = 1;
-                source.begin_pause(at.clone(), None).unwrap();
-                source
-                    .transition(SandboxStatus::Paused, at.clone(), None)
-                    .unwrap();
-                source.lifecycle.operation = None;
-                settle_fixture_sandbox_work(at.clone(), &mut source);
-                if status == SandboxStatus::Reviving {
-                    source
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, at)
-                        .unwrap();
-                }
+            SandboxStatus::Pausing
+            | SandboxStatus::Paused
+            | SandboxStatus::Reviving
+            | SandboxStatus::Rotating => {
+                seed_retained_retirement_predecessor(&mut source, status, member, admitted_at_ms);
             }
-            SandboxStatus::Rotating => {
-                let identity = SandboxRotationIdentity::capture(&source, &[]).unwrap();
+            SandboxStatus::Provisioning => {
+                let lease =
+                    retirement_fixture_lease(&source, kind.unwrap(), member, admitted_at_ms);
+                source.hydrate_operation_lease(Some(lease));
+            }
+            SandboxStatus::Active => {
+                source.status = status;
+                settle_fixture_sandbox_work(at, &mut source);
+            }
+            SandboxStatus::Failed => {
                 source
-                    .begin_image_rotation(runtime_image(), identity, at)
+                    .transition(
+                        status,
+                        at,
+                        Some(TypedFailure {
+                            class: "provisioning_failed".into(),
+                            detail: "synthetic retained failure".into(),
+                        }),
+                    )
                     .unwrap();
             }
-            SandboxStatus::Failed => source
-                .transition(
-                    status,
-                    at,
-                    Some(TypedFailure {
-                        class: "provisioning_failed".into(),
-                        detail: "synthetic retained failure".into(),
-                    }),
-                )
-                .unwrap(),
-            _ => {}
+            _ => unreachable!(),
         }
+        let lease = source.operation_lease().cloned();
+        assert_eq!(
+            source.in_flight_operation().map(|lease| lease.op_kind),
+            kind
+        );
         source.revision = 1;
         source.validate().unwrap();
         store.create_sandbox(source.clone()).await.unwrap();
-        let now = SystemTime::now();
-        let now_ms = DateTime::now().timestamp_millis();
-        let lease = kind.map(|kind| {
-            ActiveOpLease::successor(
-                None,
-                format!("fixture-predecessor-{index}"),
-                kind,
-                "fixture-matrix-predecessor".into(),
-                now_ms,
-            )
-            .unwrap()
-        });
-        let filter = doc! { "_id": source.id.as_str() };
-        if let Some(lease) = &lease {
-            rows.update_one(
-                filter.clone(),
-                doc! {
-                    "$set": { "op_lease": mongodb::bson::serialize_to_document(lease).unwrap() }
-                },
-            )
-            .await
-            .unwrap();
-        }
         let current = store.get_sandbox(&source.id).await.unwrap().unwrap();
         assert_eq!(current.status, status);
         let has_action = |parent: &Sandbox, owner| {

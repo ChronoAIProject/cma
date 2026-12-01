@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_tests::lease;
+use crate::sandbox::runtime_update_lifecycle_tests::image;
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use crate::sandbox::{
@@ -334,51 +336,59 @@ async fn seed_transition(store: &InMemorySandboxStore, kind: MajorOpKind) -> (Sa
     let mut sandbox = native();
     let mut agent = test_agent(AgentStatus::Ready, None);
     agent.sandbox_id = sandbox.id.clone();
-    let successor = |sandbox: &Sandbox| {
-        let operation = sandbox.lifecycle.operation.as_ref().unwrap();
-        let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-        ActiveOpLease::successor(
-            sandbox.operation_lease(),
-            operation.authority().operation_id.clone(),
-            kind,
-            "fixture-member".into(),
-            now_ms,
-        )
-        .unwrap()
+    sandbox.updated_at = NOW.into();
+    sandbox.last_activity_at = NOW.into();
+    let agent_generation = agent.conversation.runtime_generation.unwrap();
+    let source_generation = if kind == MajorOpKind::ReviveSandbox {
+        agent_generation - 1
+    } else {
+        agent_generation
     };
-    // The assembly's validator still requires a lifecycle operation alongside the numbered lease.
-    match kind {
+    sandbox.lifecycle.runtime_generation_high_water = source_generation;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(source_generation);
+    let admitted = match kind {
         MajorOpKind::ReviveSandbox => {
-            sandbox.status = SandboxStatus::Paused;
+            let pause = lease(
+                sandbox.operation_lease(),
+                "queue-pause",
+                MajorOpKind::PauseSandbox,
+                NOW,
+            );
+            sandbox.begin_pause(NOW.into(), None, pause).unwrap();
             sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-            let cause = SandboxReviveCause::AgentMessage;
             sandbox
-                .lifecycle
-                .start_revive(&sandbox.id, NOW.into(), cause)
+                .transition(SandboxStatus::Paused, NOW.into(), None)
                 .unwrap();
-            let lease = successor(&sandbox);
-            sandbox.begin_revive(cause, NOW.into(), lease).unwrap();
+            sandbox.validate().unwrap();
+            let admitted = lease(sandbox.operation_lease(), "queue-revive", kind, NOW);
+            sandbox
+                .begin_revive(
+                    SandboxReviveCause::AgentMessage,
+                    NOW.into(),
+                    admitted.clone(),
+                )
+                .unwrap();
+            admitted
         }
         MajorOpKind::UpdateSandboxImage => {
-            let target = crate::sandbox::runtime_update_lifecycle_tests::image('b');
-            let identity =
-                SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(&agent)).unwrap();
+            let target = image('b');
+            SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(&agent)).unwrap();
             assert!(sandbox
                 .request_runtime_update(target.clone(), false, NOW.into())
                 .unwrap());
+            let admitted = lease(sandbox.operation_lease(), "queue-update", kind, NOW);
             sandbox
-                .lifecycle
-                .start_image_rotation(&sandbox.id, NOW.into(), target.clone(), identity)
+                .begin_image_rotation(target, NOW.into(), admitted.clone())
                 .unwrap();
-            let lease = successor(&sandbox);
-            sandbox
-                .begin_image_rotation(target, NOW.into(), lease)
-                .unwrap();
+            admitted
         }
         _ => panic!("queue fixture does not cover {kind:?}"),
-    }
-    assert_eq!(sandbox.in_flight_operation().unwrap().op_kind, kind);
+    };
+    assert_eq!(admitted.op_kind, kind);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(sandbox.in_flight_operation(), Some(&admitted));
     sandbox.revision = 1;
+    sandbox.validate().unwrap();
     store.create_sandbox(sandbox.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
     (sandbox, agent)
