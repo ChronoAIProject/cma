@@ -439,5 +439,32 @@ fn persistent_response(request: &str) -> String {
     serde_json::to_string(&response).unwrap()
 }
 
+pub(super) async fn serve_response(listener: &tokio::net::TcpListener, reply: &serde_json::Value) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    read_request(&mut stream).await.unwrap();
+    let body = serde_json::to_vec(reply).unwrap();
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.write_all(&body).await.unwrap();
+    stream.shutdown().await.unwrap();
+}
+
+pub(super) async fn assert_acknowledged_cursor(
+    received: &mut tokio::sync::mpsc::Receiver<crate::ConversationUpdate>,
+    stream: uuid::Uuid,
+    cursor: u64,
+) {
+    let crate::ConversationUpdate::RuntimeOutput { receipt, .. } = received.recv().await.unwrap()
+    else {
+        panic!("expected retained output");
+    };
+    assert_eq!(receipt.source.stream_id, stream.to_string());
+    assert_eq!(receipt.source.cursor, cursor);
+    receipt.acknowledge().await.unwrap();
+}
+
 #[path = "provider_ownership_native_tests.rs"]
 mod ownership_failures;

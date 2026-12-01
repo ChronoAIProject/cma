@@ -286,7 +286,7 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
 
 #[tokio::test]
 async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_output() {
-    use super::cases::{assert_acknowledged_cursor, serve_response};
+    use super::runtime_fixture::{assert_acknowledged_cursor, serve_response};
     use crate::hosted::hosted_control_transport::with_mutation_home;
     use crate::hosted::provider_http::serve_retained_attachment;
     use crate::wire::v4::{
