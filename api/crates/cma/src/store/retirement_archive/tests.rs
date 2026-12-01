@@ -4,10 +4,19 @@ use crate::retirement_archive::{
     tests::{qualify, request, Custody, Temp},
     verify,
 };
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::store::outbox_debts::{
+    AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality, WriteDisposition,
+};
+use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
-use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, SandboxHome};
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::SandboxHome;
+use layer2_core::{sandbox_shard_id, OutboxStatus, SandboxId};
 use layer3_adapter::{permanent_custody::PermanentCustody, HomeVolumePolicy, HomeVolumeReceipt};
+use std::time::Duration;
 
 #[path = "backup_compatibility_tests.rs"]
 mod backup_compatibility_tests;
@@ -42,10 +51,6 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     let mut request = request(&temp);
     request.sandbox_id = "sbx_retirement_fixture".into();
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(&request.sandbox_id);
-    sandbox
-        .begin_retirement(layer2_core::now_rfc3339())
-        .unwrap();
-    request.expected_revision = sandbox.revision;
     let mut home = SandboxHome::reserve(
         &sandbox.id,
         HomeVolumePolicy {
@@ -67,46 +72,113 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     .unwrap();
     request.home_identity = home.attachment().unwrap().identity().unwrap();
     sandbox.lifecycle.home = Some(Box::new(home));
-    sandbox.validate().unwrap();
-    let mut source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
-    let lease = ActiveOpLease::successor(
-        None,
-        request.operation_id.clone(),
-        MajorOpKind::RetireSandbox,
-        "fixture-manager".into(),
-        1_000,
-    )
-    .unwrap();
-    source.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_document(&lease).unwrap(),
-    );
-    source.insert("owner_slot_released", true);
-    let event = crate::store::sandbox_events::event_document(&SandboxEvent {
-        sandbox_id: sandbox.id,
-        seq: 1,
-        appended_at: layer2_core::now_rfc3339(),
-        kind: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Active,
-            to: SandboxStatus::Retiring,
-        },
-    })
-    .unwrap();
+    let ordinary = MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    ordinary.create_sandbox(sandbox.clone()).await.unwrap();
+    let now_ms = ordinary
+        .sandbox_phases(SandboxStatus::Retiring.as_str())
+        .server_time_ms()
+        .await
+        .unwrap();
+    let sealed = ordinary
+        .seal_retirement_with_wake(
+            &RetireRequest {
+                sandbox_id: &sandbox.id,
+                owner: &sandbox.owner,
+                op_id: &request.operation_id,
+                member: "fixture-manager",
+                now_ms,
+            },
+            |_, _| (),
+        )
+        .await
+        .unwrap();
+    let RetirementOutcome::Sealed(receipt) = sealed else {
+        panic!("expected a fresh retirement seal");
+    };
+    let store = ArchiveStore { client, database };
+    let source = store.inspect(&request.sandbox_id).await.unwrap();
+    let parent = read_sandbox(&source).unwrap();
+    assert_eq!(parent.operation_lease().unwrap().op_fence, receipt.op_fence);
+    request.expected_revision = parent.revision;
+    let event = store
+        .database
+        .collection::<Document>("sandbox_events")
+        .find_one(doc! {
+            "sandbox_id": &request.sandbox_id,
+            "record.kind.type": "status_changed",
+            "record.kind.to": "retiring",
+        })
+        .await
+        .unwrap()
+        .unwrap();
     request.source_sha256 = digest(&mongodb::bson::serialize_to_vec(&source).unwrap());
     request.retirement_intent_sha256 = digest(&mongodb::bson::serialize_to_vec(&event).unwrap());
     qualify(&temp, &mut request);
     let bytes = serde_json::to_vec(&request).unwrap();
-    database
-        .collection::<Document>("sandboxes")
-        .insert_one(source)
+    (temp, store, request, bytes)
+}
+
+async fn settle_fixture_debts(store: &MongoSandboxStore, sandbox_id: &SandboxId) -> i64 {
+    let now = store
+        .sandbox_phases(SandboxStatus::Retiring.as_str())
+        .server_time_ms()
         .await
         .unwrap();
-    database
-        .collection::<Document>("sandbox_events")
-        .insert_one(event)
+    let debts = store.outbox_debts();
+    let mut home_settled = false;
+    for debt in debts
+        .due_in(&[sandbox_shard_id(sandbox_id.as_str())], now, 8)
         .await
-        .unwrap();
-    (temp, ArchiveStore { client, database }, request, bytes)
+        .unwrap()
+    {
+        assert_eq!(debt.sandbox_id, sandbox_id.as_str());
+        let settlement = match &debt.payload {
+            DebtPayload::HomeGroup(targets) => {
+                home_settled = true;
+                AttemptResult::HomeGroupSettled {
+                    finality: targets
+                        .iter()
+                        .cloned()
+                        .map(|target| HomeReleaseFinality {
+                            target,
+                            evidence_id: "fixture-home-absence".into(),
+                            observed: None,
+                        })
+                        .collect(),
+                }
+            }
+            DebtPayload::Credentials(_) => AttemptResult::Settled {
+                evidence_id: "fixture-credential-revocation".into(),
+            },
+            other => panic!("unexpected retirement debt {other:?}"),
+        };
+        let ClaimOutcome::Claimed(claim) = debts
+            .claim_in(&debt, "fixture-retirement-worker", now, now + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("expected exact retirement debt custody");
+        };
+        assert_eq!(
+            debts.finish_claim(&claim, settlement, now).await.unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled)
+        );
+    }
+    assert!(home_settled);
+    now
+}
+
+fn retirement_target(parent: &Sandbox) -> RetireTarget<'_> {
+    let lease: &ActiveOpLease = parent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+    RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &lease.op_id,
+        write_fence: lease.op_fence,
+    }
 }
 
 pub(in crate::store) async fn verify_legal_consent_census(admin: &Database, runtime: &Database) {
@@ -166,16 +238,14 @@ async fn durable_hold_refuses_stale_workers_saves_and_unverified_completion() {
         .save_sandbox(parent.revision, bypass)
         .await
         .is_err());
-    assert!(ordinary
-        .claim_sandbox_work(
-            &parent.id,
-            "fixture",
-            layer2_core::now_rfc3339(),
-            "2099-01-01T00:00:00Z".into()
-        )
-        .await
-        .unwrap()
-        .is_none());
+    let now_ms = settle_fixture_debts(&ordinary, &parent.id).await;
+    assert_eq!(
+        ordinary
+            .publish_retirement(&retirement_target(&parent), now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
     assert!(ordinary
         .purge_sandbox(&parent.id, parent.revision, "2099-01-01T00:00:00Z")
         .await
@@ -296,15 +366,17 @@ async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_re
     .unwrap();
     assert_eq!(verification.files, 6);
     assert!(verification.documents >= 5);
+    let verification_bytes = serde_json::to_vec(&verification).unwrap();
     let restore = custody
-        .retain(
-            &request.operation_id,
-            serde_json::to_vec(&verification).unwrap(),
-        )
+        .retain(&request.operation_id, verification_bytes.clone())
         .await
         .unwrap();
     store
         .retain_restore(&request, &bytes, &restore)
+        .await
+        .unwrap();
+    store
+        .retain_verification_evidence(&request, &bytes, &verification_bytes)
         .await
         .unwrap();
     let receipt = RetirementArchiveReceipt {
@@ -330,22 +402,29 @@ async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_re
             .await
             .unwrap();
     let parent = read_sandbox(&completed).unwrap();
-    let resumed = ordinary
-        .claim_sandbox_work(
-            &parent.id,
-            "fixture",
-            layer2_core::now_rfc3339(),
-            "2099-01-01T00:00:00Z".into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(resumed.status, SandboxStatus::Retiring);
-    assert!(resumed.allows_retirement_credential_recovery());
+    let now_ms = settle_fixture_debts(&ordinary, &parent.id).await;
+    let target = retirement_target(&parent);
+    let stale = RetireTarget {
+        write_fence: target.write_fence + 1,
+        ..retirement_target(&parent)
+    };
     assert_eq!(
-        resumed.work.lease.as_ref().unwrap().fence,
-        parent.work.next_fence
+        ordinary
+            .publish_retirement(&stale, now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::StaleFence
     );
+    assert!(matches!(
+        ordinary
+            .publish_retirement(&target, now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    let resumed = ordinary.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(resumed.status, SandboxStatus::Retired);
+    assert_eq!(resumed.operation_lease(), parent.operation_lease());
     assert_eq!(
         resumed.lifecycle.retirement_archive,
         parent.lifecycle.retirement_archive
