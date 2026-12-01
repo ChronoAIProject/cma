@@ -327,17 +327,15 @@ mod tests {
         ));
         assert_fenced(&retiring_missing_claim, &target, "missing_claim");
 
-        // Provisioning & Installing with `home.native_pool == None` MUST stay fenced (`no_native_pool`).
-        for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-            let mut pre_select = active_sandbox("pre-select");
-            pre_select.status = status;
-            pre_select.runtime = None;
-            assert!(matches!(
-                owned_home(&pre_select, &target, &image).unwrap(),
-                Owned::Blocked
-            ));
-            assert_fenced(&pre_select, &target, "no_native_pool");
-        }
+        // Provisioning with `home.native_pool == None` must stay fenced (`no_native_pool`).
+        let mut pre_select = active_sandbox("pre-select");
+        pre_select.status = SandboxStatus::Provisioning;
+        pre_select.runtime = None;
+        assert!(matches!(
+            owned_home(&pre_select, &target, &image).unwrap(),
+            Owned::Blocked
+        ));
+        assert_fenced(&pre_select, &target, "no_native_pool");
 
         // Remaining bounded subreasons:
         let mut unassigned = base.clone();

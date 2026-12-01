@@ -306,7 +306,6 @@ fn pre_selection_terminal_native_vct_unblocks_only_when_provably_unclaimed() {
 
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
@@ -371,11 +370,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
         Owned::Blocked
     ));
 
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Reviving,
-    ] {
+    for status in [SandboxStatus::Provisioning, SandboxStatus::Reviving] {
         let mut sbx = active_sandbox("non-settled-failed-update");
         sbx.status = status;
         sbx.runtime = None;

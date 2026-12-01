@@ -228,21 +228,19 @@ async fn fenced_deferrals_persist_exact_subreason_in_mongo_and_surface_on_view()
     )
     .await;
 
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut pre_select = active_sandbox("pre-select-fenced");
-        pre_select.status = status;
-        pre_select.runtime = None;
-        assert_sandbox_defers(
-            &db,
-            &store,
-            &old.id,
-            &image,
-            &pre_select,
-            "no_native_pool",
-            |_| {},
-        )
-        .await;
-    }
+    let mut pre_select = active_sandbox("pre-select-fenced");
+    pre_select.status = SandboxStatus::Provisioning;
+    pre_select.runtime = None;
+    assert_sandbox_defers(
+        &db,
+        &store,
+        &old.id,
+        &image,
+        &pre_select,
+        "no_native_pool",
+        |_| {},
+    )
+    .await;
 
     let mut unassigned = base.clone();
     unassigned.status = SandboxStatus::Failed;

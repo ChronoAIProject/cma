@@ -153,16 +153,14 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
     ));
 
     // Unsafe non-native cases MUST remain blocked fail-closed:
-    // 1. Provisioning / Installing (could still be selecting a native pool).
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut in_flight = active_sandbox("in-flight");
-        in_flight.status = status;
-        in_flight.runtime = None;
-        assert!(matches!(
-            owned_home(&in_flight, &target, &image).unwrap(),
-            Owned::Blocked
-        ));
-    }
+    // 1. Provisioning can still select a native pool.
+    let mut in_flight = active_sandbox("in-flight");
+    in_flight.status = SandboxStatus::Provisioning;
+    in_flight.runtime = None;
+    assert!(matches!(
+        owned_home(&in_flight, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
 
     // 2. Reviving ephemeral Sandbox (restore.rs can allocate a native home).
     let mut reviving = active_sandbox("reviving-ephemeral");

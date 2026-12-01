@@ -25,12 +25,9 @@ pub(super) fn owned_home(
     // An incomplete initial allocation can have selected this pool without yet
     // recording its Claim. Until its home records the selected pool, its durable
     // Sandbox blocks every retirement. Once recorded, it blocks only that pool
-    // (below): a single stuck installation must not keep every obsolete pool's
+    // (below): a single stuck provisioning operation must not keep every obsolete pool's
     // spare capacity running.
-    if matches!(
-        sandbox.status,
-        SandboxStatus::Provisioning | SandboxStatus::Installing
-    ) && home.is_none_or(|h| h.native_pool.is_none())
+    if sandbox.status == SandboxStatus::Provisioning && home.is_none_or(|h| h.native_pool.is_none())
     {
         return Ok(Owned::Blocked);
     }
@@ -270,10 +267,7 @@ fn is_parked_failed_runtime_update(
         || sandbox.lifecycle.home_restore.is_some()
         || sandbox.work.step != layer2_core::sandbox::SandboxWorkStep::None
         || sandbox.work.lease.is_some()
-        || matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Installing
-        )
+        || sandbox.status == SandboxStatus::Provisioning
     {
         return false;
     }

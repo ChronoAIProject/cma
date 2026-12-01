@@ -189,11 +189,7 @@ fn same_image_desktop_retirement_distinguishes_selected_and_unresolved_homes() {
 #[test]
 fn drain_requires_completed_original_attachment_not_a_claim_reservation() {
     let (sandbox, target, _) = upgraded();
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Reviving,
-    ] {
+    for status in [SandboxStatus::Provisioning, SandboxStatus::Reviving] {
         let mut pending = sandbox.clone();
         pending.status = status;
         assert!(settled_native_home(&pending, &target).unwrap().is_none());
@@ -350,32 +346,30 @@ fn incomplete_allocation_blocks_every_pool_only_until_it_records_its_pool() {
     binding.spec.image.uri = other.plan.spec.image.uri.clone();
     binding.uid = "other-pool-uid".into();
     binding.name = "other-pool".into();
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut pending = sandbox.clone();
-        pending.status = status;
-        // Its recorded pool stays protected, but another pool may now retire.
-        assert!(matches!(
-            owned_home(&pending, &target, &image).unwrap(),
-            Owned::Blocked
-        ));
-        assert!(matches!(
-            owned_home(&pending, &other, &image).unwrap(),
-            Owned::Unrelated
-        ));
-        // Before the pool is recorded, the selection may still be in flight.
-        let mut unrecorded = pending.clone();
-        unrecorded.lifecycle.home.as_mut().unwrap().native_pool = None;
-        assert!(matches!(
-            owned_home(&unrecorded, &other, &image).unwrap(),
-            Owned::Blocked
-        ));
-        let mut homeless = pending.clone();
-        homeless.lifecycle.home = None;
-        assert!(matches!(
-            owned_home(&homeless, &other, &image).unwrap(),
-            Owned::Blocked
-        ));
-    }
+    let mut pending = sandbox.clone();
+    pending.status = SandboxStatus::Provisioning;
+    // Its recorded pool stays protected, but another pool may now retire.
+    assert!(matches!(
+        owned_home(&pending, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
+    assert!(matches!(
+        owned_home(&pending, &other, &image).unwrap(),
+        Owned::Unrelated
+    ));
+    // Before the pool is recorded, the selection may still be in flight.
+    let mut unrecorded = pending.clone();
+    unrecorded.lifecycle.home.as_mut().unwrap().native_pool = None;
+    assert!(matches!(
+        owned_home(&unrecorded, &other, &image).unwrap(),
+        Owned::Blocked
+    ));
+    let mut homeless = pending.clone();
+    homeless.lifecycle.home = None;
+    assert!(matches!(
+        owned_home(&homeless, &other, &image).unwrap(),
+        Owned::Blocked
+    ));
 }
 
 #[test]
