@@ -246,7 +246,7 @@ async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_throug
         backend.open_agent_complete_observations().len(),
         opens_before
     );
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     assert_eq!(
         ready.conversation.conversation_id.as_deref(),
         Some(conversation.as_str())
