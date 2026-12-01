@@ -3,7 +3,7 @@ use layer2_core::resource_access::{CallerContext, CredentialSource};
 use super::*;
 
 impl AuthState {
-    pub(super) async fn read_control_receipt_authority(
+    pub(super) async fn read_receipt_authority(
         &self,
         context: &CallerContext,
         credential: &str,

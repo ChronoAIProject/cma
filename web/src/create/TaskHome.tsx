@@ -62,6 +62,7 @@ function TaskHomeContent({
   client,
   viewerId,
   workspaceId,
+  workspaceLabel,
   sandboxId,
   canCreateSandbox,
   onCreated,
@@ -112,6 +113,9 @@ function TaskHomeContent({
   );
   const { supported, repositorySupported } = useTaskCreationSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
+  const contextLabel = workspaceId
+    ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
+    : `Sandbox ${sandboxId}`;
   const capacityUnavailable =
     !contextual && (!capacity.value || Boolean(capacity.error) || capacity.value.available === 0);
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
@@ -208,7 +212,7 @@ function TaskHomeContent({
       titleId={titleId}
       home={home}
       contextual={contextual}
-      contextLabel={workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
+      contextLabel={contextLabel}
       template={draft.template}
       submitted={Boolean(intent)}
       onNavigate={home?.onNavigate ?? onCreated}
@@ -240,11 +244,7 @@ function TaskHomeContent({
           onCreated={(receipt) => onCreated({ kind: 'agent', agentId: receipt.id })}
         />
       ) : null}
-      {workspaceId || sandboxId ? (
-        <p className="task-home__context">
-          Creating in {workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
-        </p>
-      ) : null}
+      {contextual ? <p className="task-home__context">Creating in {contextLabel}</p> : null}
       {templateDraft.feedback}
       {!intent ? (
         <form
@@ -382,6 +382,7 @@ function TaskHomeContent({
       ) : null}
       <TaskCreationStatus
         titleId={titleId}
+        focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
         draft={<PreparationDraft draft={preparationDraft} />}

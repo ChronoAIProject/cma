@@ -284,7 +284,17 @@ export function DocumentRegistry({
         <Alert
           tone="error"
           actions={
-            <Button size="sm" onClick={() => setReload((value) => value + 1)}>
+            <Button
+              size="sm"
+              onClick={({ currentTarget }) => {
+                if (currentTarget.ownerDocument.activeElement === currentTarget) {
+                  searchInput.current?.focus();
+                }
+                setError(undefined);
+                setLoading(true);
+                setReload((value) => value + 1);
+              }}
+            >
               Retry
             </Button>
           }
@@ -345,6 +355,18 @@ export function DocumentRegistry({
           <IconListPenOutline16 size={24} />
           <strong>{empty.title}</strong>
           <p>{empty.description}</p>
+          {normalizedQuery ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                searchInput.current?.focus();
+                setQuery('');
+                resetList();
+              }}
+            >
+              Clear search
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {next ? (
