@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
 async fn create_installs_before_credential_then_builds_workspaces_in_order() {
@@ -8,6 +9,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         Duration::from_secs(60),
     )
     .await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
     let active = harness
@@ -25,11 +27,20 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap()
         .is_some());
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.commands == ["apt-get update", "apt-get install -y git"]));
-    assert!(matches!(&requests[1].1, RequestFrame::Credential(frame)
-        if frame.value.expose() == "one-time-secret-1"));
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(handle, bootstrap)] = bootstraps.as_slice() else {
+        panic!("expected one bootstrap for the created runtime");
+    };
+    assert_eq!(handle.as_str(), active.runtime.as_ref().unwrap().runtime_id);
+    assert_eq!(
+        bootstrap.request.install.commands,
+        ["apt-get update", "apt-get install -y git"]
+    );
+    assert_eq!(
+        bootstrap.request.credential.value.expose(),
+        "one-time-secret-1"
+    );
+    assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     assert_eq!(
         harness.actions.snapshot(),
         [
@@ -105,6 +116,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
 #[tokio::test]
 async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -169,29 +181,27 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
         .await
         .unwrap()
         .is_some());
-    let requests = harness.backend.requests().await;
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::Restore(_))));
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(handle, HostedMutation::RestoreAndReopen(restore))] = requests.as_slice() else {
+        panic!("expected one combined restore and reopen request");
+    };
+    assert_eq!(
+        handle.as_str(),
+        revived.runtime.as_ref().unwrap().runtime_id
+    );
+    assert!(restore.request.agents.is_empty());
 }
 
 #[tokio::test]
 async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_again() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
     let old_runtime = active.runtime.as_ref().unwrap().runtime_id.clone();
-    let before = harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-        .count();
+    let before = harness.backend.bootstrap_requests().len();
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let identity = SandboxRotationIdentity::capture(&active, &[]).unwrap();
     let expected_revision = active.revision;
@@ -220,22 +230,21 @@ async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_a
     assert_eq!(rotated.lifecycle.rotation.rotations, 1);
     assert_ne!(rotated.runtime.as_ref().unwrap().runtime_id, old_runtime);
     assert_eq!(rotated.runtime.as_ref().unwrap().runtime_version, target);
-    let requests = harness.backend.requests().await;
+    assert_eq!(harness.backend.bootstrap_requests().len(), before);
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(handle, HostedMutation::RestoreAndReopen(_))] = requests.as_slice() else {
+        panic!("expected one restore for the successor runtime");
+    };
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        before
+        handle.as_str(),
+        rotated.runtime.as_ref().unwrap().runtime_id
     );
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
 }
 
 #[tokio::test]
 async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -268,15 +277,15 @@ async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
     assert!(failed.runtime.is_none());
     assert!(!harness
         .backend
-        .requests()
-        .await
+        .workspace_recovery_requests()
         .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
+        .any(|(_, request)| matches!(request, HostedMutation::RestoreAndReopen(_))));
 }
 
 #[tokio::test]
 async fn restarted_worker_reattaches_before_install_with_a_fence_independent_identity() {
     let harness = Harness::new(vec!["touch installed".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     harness.run(&created.id, now).await;
@@ -314,8 +323,17 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
         installed.runtime.as_ref().unwrap().runtime_id,
         expected_runtime
     );
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.operation_id == format!("sandbox-install-v1:{}", created.id)
-            && request.commands == ["touch installed"]));
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(handle, bootstrap)] = bootstraps.as_slice() else {
+        panic!("expected one bootstrap after reattachment");
+    };
+    assert_eq!(handle.as_str(), expected_runtime);
+    assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
+    let provenance = bootstrap.provenance.as_ref().unwrap();
+    assert_eq!(provenance.runtime.sandbox_id, created.id.as_str());
+    assert_eq!(provenance.runtime.generation, 1);
+    assert_eq!(
+        provenance.runtime.boot_id,
+        installing.runtime.unwrap().boot_id.unwrap()
+    );
 }

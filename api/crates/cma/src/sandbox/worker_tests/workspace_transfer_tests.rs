@@ -10,6 +10,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     Workspace, WorkspaceOrigin, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
 };
+use layer3_adapter::hosted::HostedMutation;
 
 #[path = "workspace_transfer_tests/mongo_publication.rs"]
 mod mongo_publication;
@@ -127,6 +128,7 @@ async fn workspace_transfer_publishes_once_after_one_inspection_without_replays(
     let (pools, parent, workspace, completed, now) = owned(&harness).await;
     let claimed = claim(&harness, &workspace, "transfer", now).await;
     let before = harness.backend.requests().await.len();
+    harness.backend.record_workspace_recovery_requests();
     worker(&harness, pools.clone(), "transfer")
         .complete_prepared(&claimed, &parent, completed.clone(), now)
         .await
@@ -152,10 +154,11 @@ async fn workspace_transfer_publishes_once_after_one_inspection_without_replays(
             .count(),
         1
     );
-    assert!(!requests[before..].iter().any(|(_, r)| matches!(
-        r,
-        RequestFrame::PrepareWorkspace(_) | RequestFrame::WorkspaceSetup(_)
-    )));
+    assert!(!harness
+        .backend
+        .workspace_recovery_requests()
+        .iter()
+        .any(|(_, request)| matches!(request, HostedMutation::InitializeWorkspace(_))));
     // A process restart sees the persisted terminal work state and does no further work.
     let restarted = worker(&harness, pools, "restarted");
     assert!(!restarted.run_one(&workspace.id, now).await.unwrap());

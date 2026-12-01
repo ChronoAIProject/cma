@@ -260,6 +260,9 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
 
 #[tokio::test]
 async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_absence() {
+    use layer2_core::sandbox::AgentCleanupDebt;
+    use layer3_adapter::WorktreeRequest;
+
     for (remove_runtime, released_home, wrong_evidence) in [
         (true, true, None),
         (false, true, None),
@@ -268,18 +271,33 @@ async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_
         (true, true, Some("digest")),
     ] {
         let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let admitted = harness.admit("retired-first-worktree", Vec::new()).await;
-        harness.backend.fail_next(
-            WireOperation::AddWorktree,
-            "runtime_mutation_outcome_unknown",
-            "worktree addition left partial Git state",
+        let mut failed = harness.admit("retired-first-worktree", Vec::new()).await;
+        let mut worktree = harness
+            .store
+            .get_worktree(&failed.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = WorktreeRequest::new(
+            format!(
+                "worktree:{}:{}:add:v1",
+                harness.workspace.name, worktree.name
+            ),
+            harness.workspace.name.clone(),
+            worktree.name.clone(),
+            worktree.base_commit.clone(),
         );
-        harness.run(&admitted.id, harness.now).await;
-        let mut failed = harness.stored(&admitted.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
-        assert!(
-            matches!(failed.work.cleanup_debt.as_slice(), [debt] if debt.step == AgentWorkStep::AddWorktree)
-        );
+        // Model an old Failed row whose Worktree mutation had an uncertain result.
+        let agent_revision = failed.revision;
+        failed
+            .transition(AgentStatus::Failed, rfc3339_at(harness.now), None)
+            .unwrap();
+        failed.work.step = AgentWorkStep::None;
+        failed.work.cleanup_debt.push(AgentCleanupDebt {
+            step: AgentWorkStep::AddWorktree,
+            operation_id: request.operation_id,
+            request_sha256: request.request_sha256,
+        });
         if let Some(field) = wrong_evidence {
             let debt = &mut failed.work.cleanup_debt[0];
             match field {
@@ -287,14 +305,19 @@ async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_
                 "digest" => debt.request_sha256 = "b".repeat(64),
                 _ => unreachable!(),
             }
-            let revision = failed.revision;
-            failed.revision += 1;
-            harness
-                .store
-                .save_agent(revision, failed.clone())
-                .await
-                .unwrap();
         }
+        let worktree_revision = worktree.revision;
+        worktree.transition(WorktreeStatus::Failed).unwrap();
+        harness
+            .store
+            .save_worktree(worktree_revision, worktree)
+            .await
+            .unwrap();
+        harness
+            .store
+            .save_agent(agent_revision, failed.clone())
+            .await
+            .unwrap();
         completed_retirement(&harness, remove_runtime, released_home).await;
         let before = harness.backend.requests().await.len();
         let at = harness.now + Duration::from_secs(11);

@@ -1,3 +1,4 @@
+use super::ledger_hold_tests::{observe_receiver, ReceiverEffect};
 use super::*;
 
 #[tokio::test(start_paused = true)]
@@ -112,7 +113,8 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
 
 #[tokio::test]
 async fn failed_open_settles_the_undispatched_first_message_and_retains_creation_replay() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness);
     let agent = harness
         .admit_with_first_message("failed-open", vec![], Some("Wait for input"))
         .await;
@@ -122,9 +124,10 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
         harness.stored(&agent.id).await.work.step,
         AgentWorkStep::OpenConversation
     );
-    harness
-        .backend
-        .fail_next(WireOperation::OpenAgent, "request_rejected", "open refused");
+    receiver.refuse(
+        ReceiverEffect::Open,
+        AdapterError::Rejected("open refused".into()),
+    );
     harness.run(&agent.id, harness.now).await;
     let failed = harness.stored(&agent.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
@@ -186,13 +189,14 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
 
 #[tokio::test]
 async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness);
     let agent = harness
         .admit_with_first_message("retry-open", vec![], Some("Wait for input"))
         .await;
     harness.run(&agent.id, harness.now).await;
     harness.run(&agent.id, harness.now).await;
-    harness.backend.lose_next_response(WireOperation::OpenAgent);
+    receiver.lose_reply(ReceiverEffect::Open);
     harness.run(&agent.id, harness.now).await;
     let retrying = harness.stored(&agent.id).await;
     assert_eq!(retrying.status, AgentStatus::Starting);

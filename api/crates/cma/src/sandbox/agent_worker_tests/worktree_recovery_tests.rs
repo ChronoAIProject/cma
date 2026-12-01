@@ -1,14 +1,19 @@
+use super::ledger_hold_tests::{observe_receiver, ReceiverEffect};
 use super::*;
 use layer2_core::{Authorization, Caller, Capability};
+use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
 async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_startup() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness);
     let original = harness.admit("worktree-recovery", vec![]).await;
-    harness.backend.fail_next(
-        WireOperation::AddWorktree,
-        "runtime_mutation_outcome_unknown",
-        "worktree addition left partial or mismatched Git state; explicit recovery is required",
+    receiver.refuse(
+        ReceiverEffect::Open,
+        AdapterError::Rejected(
+            "worktree addition left partial or mismatched Git state; explicit recovery is required"
+                .into(),
+        ),
     );
     harness.run(&original.id, harness.now).await;
     let failed = harness.stored(&original.id).await;
@@ -62,21 +67,20 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
     assert_eq!(retained.branch, original_worktree.branch);
     let logs = harness.store.agent_log(&ready.id, 0, 100).await.unwrap();
     assert_eq!(&logs[..old_logs.len()], &old_logs);
-    let requests = harness.backend.requests().await;
+    let requests = receiver.mutations();
     let additions = requests
         .iter()
-        .filter_map(|(_, request)| match request {
-            layer3_adapter::wire::RequestFrame::AddWorktree(value) => {
-                Some(value.request.name.as_str())
+        .filter_map(|request| match request {
+            HostedMutation::OpenComplete(value) => {
+                Some(value.request.resources.worktree.name.as_str())
             }
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(additions, ["wt-1", "wt-2"]);
-    assert!(!requests.iter().any(|(_, request)| matches!(
-        request,
-        layer3_adapter::wire::RequestFrame::RemoveWorktree(_)
-    )));
+    assert!(!requests
+        .iter()
+        .any(|request| matches!(request, HostedMutation::PurgeSlot(_))));
 }
 
 #[tokio::test]

@@ -8,6 +8,10 @@ use axum::{
 use layer2_core::{
     Authorization, Capability, OperationClaim, OperationReservation, OperationStore, StoreError,
 };
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
+    MutationProvenance, RuntimeIdentity, WorkspacePlan,
+};
 use tower::ServiceExt;
 
 struct Operations;
@@ -57,36 +61,72 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
         let admitted = harness.admit("public-missing-runtime", Vec::new()).await;
         let ready = harness.drive_ready(&admitted.id).await;
         let unrelated_id = SandboxId::generate();
-        let unrelated = sandbox(&unrelated_id, ready.owner.clone(), &rfc3339_at(harness.now));
-        let unrelated_runtime = harness
-            .adapter
+        let mut unrelated = sandbox(&unrelated_id, ready.owner.clone(), &rfc3339_at(harness.now));
+        let unrelated_adapter = super::super::skill_home::attach(
+            CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default()),
+            &mut unrelated,
+        );
+        let unrelated_runtime = unrelated_adapter
             .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
                 1,
                 sandbox_spec(&unrelated),
             ))
             .await
             .unwrap();
-        harness
-            .adapter
-            .run_install(
+        let status = unrelated_adapter
+            .runtime_status(&unrelated_runtime)
+            .await
+            .unwrap();
+        let rt_op_id =
+            layer2_core::DeterministicKeyTree::new(unrelated_id.as_str(), "fixture-bootstrap", 1)
+                .supervisor_operation_key("bootstrap_runtime");
+        unrelated_adapter
+            .bootstrap_runtime(
                 &unrelated_runtime,
-                &InstallRequest::new("unrelated-install", Vec::new()),
+                &BootstrapRuntimeRequest::new_v4(
+                    1,
+                    BootstrapRuntimePayload {
+                        rt_op_id: rt_op_id.to_string(),
+                        credential: CredentialPlan {
+                            value: layer3_adapter::RuntimeCredential::new(
+                                "unrelated-fixture-authority",
+                            ),
+                            custody_generation: Some(1),
+                            github_route: None,
+                        },
+                        install: CommandPlan {
+                            commands: Vec::new(),
+                            timeout_seconds: 10,
+                            total_timeout_seconds: 10,
+                            output_limit_bytes: 1024,
+                        },
+                        default_workspace: WorkspacePlan {
+                            workspace_id: WorkspaceId::generate().to_string(),
+                            name: "unrelated".into(),
+                            source: AdapterWorkspaceSource::Init,
+                            clone_depth: 1,
+                            repository_connection_id: None,
+                        },
+                    },
+                    MutationProvenance {
+                        originating_fence: 1,
+                        runtime: RuntimeIdentity {
+                            sandbox_id: status.sandbox_id,
+                            generation: status.generation,
+                            home_identity: status.home_identity,
+                            boot_id: status.boot_id,
+                        },
+                        workspace_id: None,
+                    },
+                ),
             )
             .await
             .unwrap();
-        harness
-            .adapter
-            .deliver_credential(
-                &unrelated_runtime,
-                CredentialFrame {
-                    operation_id: "unrelated-credential".into(),
-                    value: RuntimeCredential::new("unrelated-fixture-authority"),
-                    custody_generation: Some(1),
-                    github_route: None,
-                },
-            )
+        let bootstrapped = unrelated_adapter
+            .runtime_status(&unrelated_runtime)
             .await
             .unwrap();
+        assert!(bootstrapped.installation_ready);
         let unrelated_before = harness
             .adapter
             .runtime_inventory()

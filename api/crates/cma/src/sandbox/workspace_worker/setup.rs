@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn initialize_receipt_must_match_the_claimed_incarnation() {
         let (request, receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
-        let accepts = |receipt| {
+        let accepts = |receipt: &InitializeWorkspaceResponse| {
             validates_initialization(
                 "wks_test",
                 "project",
@@ -387,7 +387,7 @@ mod tests {
             url: "https://github.com/example/project".into(),
             reference: None,
         });
-        let accepts = |receipt| {
+        let accepts = |receipt: &InitializeWorkspaceResponse| {
             validates_initialization(
                 "wks_test",
                 "project",

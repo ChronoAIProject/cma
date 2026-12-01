@@ -1,4 +1,5 @@
 use super::super::lifecycle_failure::{CauseClass, DetailCode, LifecycleAttempt, Origin, Phase};
+use super::ledger_hold_tests::{observe_receiver, ReceiverEffect};
 use super::*;
 use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
@@ -147,18 +148,22 @@ async fn real_stop_and_delete_intents_bypass_the_background_cooldown_without_los
 #[tokio::test]
 async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_work() {
     for enabled in [false, true] {
-        let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let receiver = observe_receiver(&mut h);
         let agent = h.admit("failed-agent-handoff", vec![]).await;
         h.run(&agent.id, h.now).await;
         h.run(&agent.id, h.now).await;
-        h.backend
-            .fail_next(WireOperation::OpenAgent, "request_rejected", "open refused");
+        receiver.refuse(
+            ReceiverEffect::Open,
+            AdapterError::Rejected("open refused".into()),
+        );
         h.run(&agent.id, h.now).await;
         let failed = h.stored(&agent.id).await;
         assert_eq!(failed.status, AgentStatus::Failed);
         assert_eq!(failed.work.step, AgentWorkStep::None);
         let (worker, coordinator) = runner(&h, &agent.id, enabled, false).await;
         let before = h.backend.requests().await.len();
+        let mutations_before = receiver.mutations().len();
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
         let initial = attempt.terminated(false);
         let failure = worker
@@ -187,6 +192,7 @@ async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_wo
         );
         assert_eq!(h.stored(&agent.id).await, failed);
         assert_eq!(h.backend.requests().await.len(), before);
+        assert_eq!(receiver.mutations().len(), mutations_before);
         assert!(coordinator.store.owner(&agent.id).await.unwrap().is_some());
     }
 }

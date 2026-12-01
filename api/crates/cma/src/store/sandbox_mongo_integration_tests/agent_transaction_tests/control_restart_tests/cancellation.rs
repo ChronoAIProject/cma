@@ -15,8 +15,8 @@ pub(super) async fn exercise_dispatched_teardown(
     now: SystemTime,
 ) {
     use layer2_core::sandbox::store::{
-        AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentWorkPublicationLineage,
-        AgentWorkPublicationParents,
+        AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentStopReceipt,
+        AgentWorkPublicationLineage, AgentWorkPublicationParents,
     };
     let stop = AgentStopRequest {
         target: AgentControlTarget::from(&armed.claimed),
@@ -53,8 +53,10 @@ pub(super) async fn exercise_dispatched_teardown(
     let teardown = store.agent_restart_teardown(&claimed).await.unwrap();
     assert_eq!(teardown.open, armed.open);
     assert_eq!(&teardown.acceptance, acceptance);
-    let lease = claimed.work.lease.as_ref().unwrap();
-    assert!(lease.fence > armed.claimed.work.lease.as_ref().unwrap().fence);
+    assert!(
+        claimed.work.lease.as_ref().unwrap().fence
+            > armed.claimed.work.lease.as_ref().unwrap().fence
+    );
     let sandbox = store
         .get_sandbox(&claimed.sandbox_id)
         .await
@@ -70,11 +72,20 @@ pub(super) async fn exercise_dispatched_teardown(
         .await
         .unwrap()
         .unwrap();
-    let acknowledgement = teardown.fence(lease.fence, worktree.path, false);
+    let source = acceptance.source.as_ref().unwrap();
+    let acknowledgement = AgentStopReceipt {
+        agent_id: claimed.id.clone(),
+        workspace_id: claimed.workspace_id.clone(),
+        runtime: source.stop.runtime.clone(),
+        operation_id: teardown.operation_id.clone(),
+        originating_fence: teardown.lease.originating_fence(),
+        completed_at: armed.dispatched_at.clone(),
+    };
+    let acknowledged_at = acknowledgement.completed_at.clone();
     let publication = AgentRestartTeardownPublication {
         claimed: claimed.clone(),
         teardown,
-        proof: AgentRestartTeardownProof::RuntimeFence(Box::new(acknowledgement)),
+        proof: AgentRestartTeardownProof::Stopped(Box::new(acknowledgement)),
         parents: AgentWorkPublicationParents {
             sandbox_revision: sandbox.revision,
             workspace_revision: workspace.revision,
@@ -84,8 +95,8 @@ pub(super) async fn exercise_dispatched_teardown(
         published_at: armed.dispatched_at,
     };
     let mut incorrect = publication.clone();
-    if let AgentRestartTeardownProof::RuntimeFence(fence) = &mut incorrect.proof {
-        fence.predecessor.runtime.boot_id = "b".repeat(32);
+    if let AgentRestartTeardownProof::Stopped(fence) = &mut incorrect.proof {
+        fence.runtime.boot_id = "b".repeat(32);
     }
     assert_eq!(
         store.publish_agent_restart_teardown(incorrect).await,
@@ -100,15 +111,18 @@ pub(super) async fn exercise_dispatched_teardown(
         .unwrap();
     let restored = store.get_agent(&claimed.id).await.unwrap().unwrap();
     assert_eq!(restored.status, AgentStatus::Stopped);
-    assert_eq!(restored.stopped_at, stopped.stopped_at);
+    assert_eq!(
+        restored.stopped_at.as_deref(),
+        Some(acknowledged_at.as_str())
+    );
     assert_eq!(restored.conversation, stopped.conversation);
-    assert_eq!(restored.work.receipts, stopped.work.receipts);
+    assert_eq!(restored.work.receipts, claimed.work.receipts);
     assert!(restored.work.cleanup_debt.is_empty());
     assert_eq!(
         store.publish_agent_restart_teardown(publication).await,
         Err(SandboxStoreError::Conflict)
     );
-    let mut replay = request(&restored, &acceptance.source, "dispatch", [1; 32]);
+    let mut replay = request(&restored, source, "dispatch", [1; 32]);
     replay.observed_process = None;
     assert_eq!(
         &store.schedule_agent_restart(replay).await.unwrap(),
@@ -173,12 +187,11 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
         .await
         .unwrap()
         .unwrap();
-    let mut open = AgentOpenRequest::new(
+    let open = AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
         crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
         Some(source.conversation_id.clone()),
     );
-    open.restart_runtime = Some(source.runtime.clone());
     let delayed_dispatch = AgentRestartDispatch {
         claimed: claimed.clone(),
         work,

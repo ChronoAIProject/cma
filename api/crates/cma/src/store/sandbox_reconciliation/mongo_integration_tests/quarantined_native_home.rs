@@ -12,15 +12,10 @@ use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
     NativePoolConfiguration, NativePoolControl, NativePoolSpec, NativePoolStatus,
 };
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::HostedBackend;
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
-};
-use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, InventoryCursor, Result, RuntimeHandle,
-    RuntimeObservation,
-};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{InventoryCursor, Result, RuntimeHandle, RuntimeObservation};
 
 struct Provider {
     claims: Arc<Mutex<Vec<NativePoolClaim>>>,
@@ -94,16 +89,6 @@ impl HostedBackend for Provider {
     }
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("the fixture has no live process")
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("startup does not open Agents")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("the fixture has no live process")
