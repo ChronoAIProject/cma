@@ -461,17 +461,6 @@ impl AgentWorker {
             }
         }
         let (store, scope) = connection_scope;
-        self.attach_scoped_candidate(store, scope, candidate, counts)
-            .await
-    }
-
-    async fn attach_scoped_candidate(
-        &self,
-        store: &MongoSandboxStore,
-        scope: &WorkScope<'_>,
-        candidate: AgentConnectionRecoveryCandidate,
-        counts: &mut ReconcileCounts,
-    ) -> Result<(), SandboxStoreError> {
         let candidate = ScopedCandidate {
             shard_id: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
             sandbox_id: candidate.sandbox_id.clone(),
