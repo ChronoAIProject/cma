@@ -2,6 +2,7 @@
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
@@ -35,13 +36,26 @@ impl ProviderHostedControlTransport {
         let attachment = self
             .attachment_mutation(handle, mutation, provenance, operation_id)
             .await?;
-        let receipt = match self.mutation_receipt(handle, mutation, provenance).await {
-            Err(error @ AdapterError::StaleFence { current_fence }) if current_fence > fence => {
-                self.forget_unadmitted_attachment(handle, provenance, operation_id, &attachment)
+        let dispatch_started = AtomicBool::new(false);
+        let receipt = match self
+            .mutation_receipt(handle, mutation, provenance, &dispatch_started)
+            .await
+        {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if !dispatch_started.load(Ordering::Relaxed)
+                    || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
+                {
+                    self.forget_unadmitted_attachment(
+                        handle,
+                        provenance,
+                        operation_id,
+                        &attachment,
+                    )
                     .await;
+                }
                 return Err(error);
             }
-            result => result?,
         };
         control_correlation::validate_mutation_home(handle, mutation, &receipt)?;
         if matches!(mutation, HostedMutation::OpenComplete(_)) {
@@ -64,14 +78,17 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         mutation: &HostedMutation,
         provenance: &crate::wire::v4::MutationProvenance,
+        dispatch_started: &AtomicBool,
     ) -> crate::Result<HostedMutationReceipt> {
         if let Some(router) = &self.owner_router {
             if let Some(request) = mutation.control_request() {
+                dispatch_started.store(true, Ordering::Relaxed);
                 if let Some(response) = router.route_v4(handle, &request).await {
                     let receipt = HostedMutationReceipt::from(response?);
                     control_correlation::validate_mutation(mutation, &receipt)?;
                     return Ok(receipt);
                 }
+                dispatch_started.store(false, Ordering::Relaxed);
             }
         }
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
@@ -96,7 +113,10 @@ impl ProviderHostedControlTransport {
                 &endpoint,
                 receiver.as_ref(),
                 authority.as_ref().and(slot),
-                || self.mutation_http(&endpoint, url, body, mutation),
+                || {
+                    dispatch_started.store(true, Ordering::Relaxed);
+                    self.mutation_http(&endpoint, url, body, mutation)
+                },
             )
             .await?;
         decode_mutation(&endpoint, mutation, status, &bytes)

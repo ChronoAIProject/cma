@@ -236,7 +236,7 @@ impl AttachmentOrder {
             .filter(|(key, issued)| {
                 key.0 < origin
                     && self.accepted != Some((key.0, issued.sequence))
-                    && !issued.pending_invalidation
+                    && issued.active.strong_count() == 0
                     && !issued.invalidates_link
             })
             .min_by_key(|(key, issued)| (key.0, issued.sequence))
@@ -247,8 +247,7 @@ impl AttachmentOrder {
         &mut self,
         key: (u64, String, String),
         sequence: u64,
-        invalidation: bool,
-    ) -> Option<u64> {
+    ) -> Option<(u64, Arc<()>)> {
         let origin = key.0;
         if self.accepted.is_some_and(|accepted| origin < accepted.0) {
             // The accepted origin already orders this historical operation.
@@ -256,8 +255,9 @@ impl AttachmentOrder {
         }
         if let Some(issued) = self.issued.get_mut(&key) {
             issued.retried = true;
-            issued.pending_invalidation |= invalidation;
-            return Some(issued.sequence);
+            let active = issued.active.upgrade().unwrap_or_else(|| Arc::new(()));
+            issued.active = Arc::downgrade(&active);
+            return Some((issued.sequence, active));
         }
         if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
             let oldest = self
@@ -270,16 +270,17 @@ impl AttachmentOrder {
             );
             self.issued.remove(&oldest);
         }
+        let active = Arc::new(());
         self.issued.insert(
             key,
             IssuedAttachmentOrder {
                 sequence,
                 retried: false,
-                pending_invalidation: invalidation,
+                active: Arc::downgrade(&active),
                 invalidates_link: false,
             },
         );
-        Some(sequence)
+        Some((sequence, active))
     }
 
     pub(super) fn clear_invalidated_link(&mut self) {
@@ -350,9 +351,6 @@ impl TransportState {
                         .expect("reserved invalidation order")
                         .invalidates_link = true;
                 }
-            }
-            if let Some(issued) = entry.issued.get_mut(operation) {
-                issued.pending_invalidation = false;
             }
         }
         self.take_covered_invalidated_link(key, fence, (!current).then_some(operation))

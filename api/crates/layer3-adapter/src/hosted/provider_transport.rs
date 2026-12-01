@@ -106,7 +106,7 @@ struct AttachmentOrder {
 struct IssuedAttachmentOrder {
     sequence: u64,
     retried: bool,
-    pending_invalidation: bool,
+    active: std::sync::Weak<()>,
     invalidates_link: bool,
 }
 

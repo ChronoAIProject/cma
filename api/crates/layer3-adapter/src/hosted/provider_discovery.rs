@@ -5,6 +5,7 @@ use crate::hosted::{HostedMutation, HostedMutationReceipt};
 pub(super) struct AttachmentMutation {
     epoch: Option<u64>,
     issued: BTreeMap<AgentSlot, (u64, u64)>,
+    _active: Vec<Arc<()>>,
 }
 
 impl ProviderHostedControlTransport {
@@ -74,13 +75,10 @@ impl ProviderHostedControlTransport {
                 .collect(),
             _ => Vec::new(),
         };
-        let invalidation = matches!(
-            mutation,
-            HostedMutation::PurgeSlot(_) | HostedMutation::RestoreAndReopen(_)
-        );
         let mut state = self.state.lock().await;
         let epoch = state.runtime_epochs.get(handle).copied();
         let mut issued = BTreeMap::new();
+        let mut active = Vec::new();
         let origin = provenance.originating_fence;
         let operation_key = (
             origin,
@@ -105,11 +103,16 @@ impl ProviderHostedControlTransport {
                 .attachment_order
                 .entry((handle.clone(), slot.clone()))
                 .or_default();
-            if let Some(sequence) = order.issue(operation_key.clone(), next, invalidation) {
+            if let Some((sequence, reservation)) = order.issue(operation_key.clone(), next) {
                 issued.insert(slot.clone(), (origin, sequence));
+                active.push(reservation);
             }
         }
-        Ok(AttachmentMutation { epoch, issued })
+        Ok(AttachmentMutation {
+            epoch,
+            issued,
+            _active: active,
+        })
     }
 
     pub(super) async fn forget_unadmitted_attachment(
@@ -201,15 +204,6 @@ impl ProviderHostedControlTransport {
                 }
                 return Ok(());
             };
-            if apply {
-                if let Some(issued) = state
-                    .attachment_order
-                    .get_mut(&key)
-                    .and_then(|entry| entry.issued.get_mut(&operation_key))
-                {
-                    issued.pending_invalidation = false;
-                }
-            }
             let Some(order) = order else {
                 return Ok(());
             };
@@ -427,70 +421,5 @@ impl ProviderHostedControlTransport {
             }
         }
         Ok((identity, pinned_stream))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::binding::ATTACHMENT_OPERATION_HISTORY;
-    use super::*;
-    use crate::hosted::HostedControlTransport;
-
-    #[tokio::test]
-    async fn same_fence_history_refuses_ambiguity_and_reserves_newer_origins() {
-        let mut order = AttachmentOrder::default();
-        let (mut open, _) = super::super::open::open_fixture();
-        let provenance = open.provenance.as_ref().unwrap();
-        let key = |origin, operation| {
-            (
-                origin,
-                provenance.runtime.boot_id.clone(),
-                format!("{operation:064x}"),
-            )
-        };
-        order.accepted = Some((7, 1));
-        assert_eq!(order.issue(key(7, 1), 1, false), Some(1));
-        for sequence in 2..=ATTACHMENT_OPERATION_HISTORY as u64 {
-            assert!(order.can_issue(&key(7, sequence)));
-            assert_eq!(
-                order.issue(key(7, sequence), sequence, false),
-                Some(sequence)
-            );
-        }
-        assert!(!order.can_issue(&key(7, 300)));
-        assert!(order.can_issue(&key(7, 1)));
-        assert_eq!(order.issue(key(7, 1), 301, false), Some(1));
-        assert!(order.can_issue(&key(8, 302)));
-        assert_eq!(order.issue(key(8, 302), 302, false), Some(302));
-        assert_eq!(order.forgotten_through, Some(7));
-        assert!(!order.can_issue(&key(7, 2)));
-        assert_eq!(order.issued.len(), ATTACHMENT_OPERATION_HISTORY);
-
-        let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let transport =
-            ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
-                format!("http://{}", provider.local_addr().unwrap()),
-                "fixture",
-            ))
-            .unwrap();
-        let handle = RuntimeHandle::new("runtime-1");
-        transport
-            .bind_runtime(&handle, &provenance.runtime.sandbox_id)
-            .await
-            .unwrap();
-        transport.state.lock().await.attachment_order.insert(
-            (handle.clone(), open.request.resources.agent_id.clone()),
-            order,
-        );
-        open.request.rt_op_id = format!("{:064x}", 300);
-        assert!(
-            matches!(transport.mutate(&handle, &HostedMutation::OpenComplete(open)).await,
-            Err(AdapterError::Rejected(message)) if message.contains("attachment mutation history"))
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_millis(50), provider.accept())
-                .await
-                .is_err()
-        );
     }
 }
