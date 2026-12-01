@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 
 fn authority() -> WorkAuthority {
     let now = "2026-11-14T00:00:00Z";
-    let mut work = WorkspaceWorkState::pending(now.into());
+    let mut work = WorkspaceWorkState::new(now.into());
     work.claim("original".into(), now, "2026-11-14T00:00:15Z".into())
         .unwrap();
     WorkAuthority::new(

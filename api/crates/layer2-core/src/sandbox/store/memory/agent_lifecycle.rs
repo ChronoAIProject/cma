@@ -2,12 +2,10 @@ use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::store::{
-    apply_agent_connection_recovery, apply_agent_sign_in,
-    validate_agent_cleanup_capacity_log_with_retry, validate_agent_work_mutation_with_sandbox,
-    AgentAdmission, AgentConnectionRecoveryApplication, AgentConnectionRecoveryCandidate,
-    AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest, AgentStartupClaim,
-    AgentStartupPublication, AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery,
-    AgentWorkMutation, AgentWorkerStore, PendingAgentWork,
+    apply_agent_sign_in, validate_agent_cleanup_capacity_log_with_retry,
+    validate_agent_work_mutation_with_sandbox, AgentAdmission, AgentConnectionRecoveryCandidate,
+    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, AgentWorkClaimError,
+    AgentWorkDiscovery, AgentWorkMutation, AgentWorkerStore, PendingAgentWork,
 };
 use crate::sandbox::{AgentStatus, WorkspaceStatus};
 
@@ -311,25 +309,6 @@ impl AgentWorkerStore for InMemorySandboxStore {
         })
     }
 
-    async fn schedule_agent_connection_recovery_in(
-        &self,
-        scope: &WorkScope<'_>,
-        candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        if !scope.accepts(candidate) || candidate.sandbox_id != candidate.id.sandbox_id {
-            return Ok(AgentConnectionRecoveryOutcome::Superseded);
-        }
-        self.schedule_connection_recovery(request, Some(&candidate.id))
-    }
-
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.schedule_connection_recovery(request, None)
-    }
-
     async fn due_agent_work_filtered(
         &self,
         now: &str,
@@ -441,30 +420,6 @@ impl AgentWorkerStore for InMemorySandboxStore {
 }
 
 impl InMemorySandboxStore {
-    fn schedule_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-        observed: Option<&AgentConnectionRecoveryCandidate>,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        let mut state = self.lock();
-        let current = state
-            .agents
-            .get(&request.agent_id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        if observed.is_some_and(|candidate| {
-            AgentConnectionRecoveryCandidate::from_agent(current).as_ref() != Some(candidate)
-        }) {
-            return Ok(AgentConnectionRecoveryOutcome::Superseded);
-        }
-        match apply_agent_connection_recovery(current, &request)? {
-            AgentConnectionRecoveryApplication::Persist(agent) => {
-                state.agents.insert(agent.id.clone(), *agent);
-                Ok(AgentConnectionRecoveryOutcome::Scheduled)
-            }
-            AgentConnectionRecoveryApplication::Complete(outcome) => Ok(outcome),
-        }
-    }
-
     fn commit_work(
         &self,
         mutation: AgentWorkMutation,
