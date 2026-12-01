@@ -39,15 +39,13 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
-    let mut waiting = h.stored(&agent.id).await;
-    waiting.work.ready_at = rfc3339_at(h.now + Duration::from_secs(2));
-    waiting.revision += 1;
-    h.store
-        .save_agent(agent.revision, waiting.clone())
-        .await
-        .unwrap();
-    let due = SystemTime::UNIX_EPOCH
+    let waiting = h.stored(&agent.id).await;
+    let original = h.store.startup_lease_for_test(&agent.id).unwrap();
+    let ready_at = SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&waiting.work.ready_at).unwrap());
+    let lease_due = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(original.lease_until_ms).unwrap());
+    let due = ready_at.max(lease_due);
     assert!(discover_startup(h, &agent, due).await.is_empty());
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -75,8 +73,11 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.lease.op_id, OPERATION);
-    assert_eq!(claim.lease.originating_fence(), 1);
+    assert_eq!(claim.lease.op_id, original.op_id);
+    assert_eq!(
+        claim.lease.originating_fence(),
+        original.originating_fence()
+    );
     assert_eq!(
         h.store.startup_custody(&claim, None).await.unwrap(),
         Some(claim.lease.clone())
