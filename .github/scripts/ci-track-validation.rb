@@ -6,6 +6,7 @@ require_relative 'key-provider-ci-contract'
 require_relative 'ci-track-security-validation'
 require_relative 'ci-track-build-validation'
 require_relative 'ci-track-mongo-harness'
+require_relative 'ci-track-pr-image-validation'
 
 def require_check(value, message)
   raise message unless value
@@ -237,8 +238,9 @@ def validate(documents, actions)
   verification = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'verification-' || ''"
   require_check(ci['concurrency'] == {
     'group' => "ci-${{ github.workflow }}-${{ #{verification} }}${{ github.ref }}",
+    'queue' => 'single',
     'cancel-in-progress' => "${{ github.ref != 'refs/heads/develop' }}"},
-    'CI must protect active develop runs and isolate verification from pushes')
+    'CI must protect active develop runs, keep one pending run, and isolate verification from pushes')
   jobs = ci.fetch('jobs')
   verification_ref = "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop'"
   require_check(%w[changes repo].all? { |name| jobs.fetch(name)['if'] == verification_ref },
@@ -286,16 +288,12 @@ def validate(documents, actions)
       require_check(track_jobs.fetch('rust-test-build')['if'] == archive_condition,
         'each Rust product archive must be built in its own selected workflow')
     end
-    if track == 'am'
-      %w[runtime-images omarchy].each do |key|
-        require_check(track_jobs.fetch(key).fetch('if') == "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'",
-          'Agent Manager must validate runtime images for changes to either Rust product')
-      end
-    end
+    check_pr_image_validation(track, track_jobs, gate)
   end
   select_workflow = documents.fetch('ci-track-selection')
   require_check(select_workflow.fetch('jobs').fetch('changes') == jobs.fetch('changes').reject { |key, _| key == 'if' },
     'pull requests and post-merge CI must use identical selection')
+  check_pr_image_output(select_workflow)
   two_am = documents.fetch('ci-two-am')
   two_am_permissions = {'contents' => 'read', 'actions' => 'read'}
   require_check(two_am['permissions'] == two_am_permissions &&

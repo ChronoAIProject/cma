@@ -9,6 +9,15 @@ const workflow = readFileSync(
 );
 const suites = [
   {
+    name: "Local Artifacts and Settings focus contracts",
+    id: "artifacts_settings_focus",
+    timeoutMinutes: 5,
+    config: "artifacts-settings-focus",
+    evidence: "CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR",
+    directory: "cma-artifacts-settings-focus",
+    files: ["artifacts-settings-focus"],
+  },
+  {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
     timeoutMinutes: 8,
@@ -163,6 +172,8 @@ const documentFiles = [
   "documents-unsaved.check.ts",
   "documents-legacy-history.check.ts",
   "documents-creation.check.ts",
+  "documents-image-insertion.check.ts",
+  "documents-outline.check.ts",
   "documents-quota.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;

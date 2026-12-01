@@ -32,7 +32,10 @@ jobs:
     name: "4.3 Web image"
     needs:
       - "changes"
-    if: "needs.changes.outputs.web == 'true'"
+    if: >-
+      (needs.changes.outputs.web == 'true') &&
+      !(vars.CMA_PR_SKIP_UNCHANGED_IMAGES == 'true' &&
+      needs.changes.outputs.pr_image_candidate == 'mongo-validation-only')
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"web\"]"
@@ -52,4 +55,5 @@ jobs:
         name: "Validate track result"
         env:
           NEEDS: "${{ toJSON(needs) }}"
+          PR_IMAGE_SKIP_ENABLED: "${{ vars.CMA_PR_SKIP_UNCHANGED_IMAGES }}"
         run: "python3 -B .github/scripts/ci_tracks/gate.py web --split"
