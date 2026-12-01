@@ -455,7 +455,7 @@ mod delivery;
 pub(in crate::sandbox::worker_tests) mod composed;
 
 #[cfg(unix)]
-mod process_crash;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod process_crash;
 
 mod controls;
 mod reachable_close;

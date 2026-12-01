@@ -8,9 +8,28 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn open_mana
     Arc<crate::store::MongoSandboxStore>,
     Arc<crate::agent_manager::AgentManager>,
 ) {
+    register_manager(
+        database,
+        member,
+        relay,
+        layer2_core::agent_ownership::MaintenancePolicy::ContainFailures,
+        crate::agent_lifecycle::LifecycleDrain::fixture(1),
+    )
+    .await
+}
+
+pub(super) async fn register_manager(
+    database: &mongodb::Database,
+    member: &str,
+    relay: String,
+    policy: layer2_core::agent_ownership::MaintenancePolicy,
+    lifecycle: crate::agent_lifecycle::LifecycleDrain,
+) -> (
+    Arc<crate::store::MongoSandboxStore>,
+    Arc<crate::agent_manager::AgentManager>,
+) {
     use crate::agent_manager::AgentManager;
     use crate::store::MongoSandboxStore;
-    use layer2_core::agent_ownership::MaintenancePolicy;
 
     let store = Arc::new(
         MongoSandboxStore::open(database.client(), database.name())
@@ -26,13 +45,11 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn open_mana
         relay,
         4,
         false,
-        MaintenancePolicy::ContainFailures,
+        policy,
     )
     .await
     .unwrap();
-    manager
-        .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
-        .unwrap();
+    manager.register_lifecycle(lifecycle).unwrap();
     manager.activate().await.unwrap();
     (store, manager)
 }

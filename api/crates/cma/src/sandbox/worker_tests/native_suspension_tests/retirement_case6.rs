@@ -15,6 +15,7 @@ pub(super) use preclose::mongo::composed::{
 pub(crate) use preclose::mongo::composed::{
     restart_retirement_capture_fixture, restart_retirement_fixture,
 };
+pub(super) use preclose::mongo::process_crash::exercise_process_loss;
 mod receiver_tests;
 pub(super) mod records;
 mod support;
