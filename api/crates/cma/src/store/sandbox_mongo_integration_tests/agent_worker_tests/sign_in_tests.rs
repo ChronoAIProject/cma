@@ -1,6 +1,9 @@
-use super::super::*;
+use super::publication_tests::{ensure_startup_runtime, prepare_startup_ready};
+use super::*;
 use crate::store::agent_worker_reconcile::reconcile_publication;
 use crate::store::agent_worker_transaction::PublicationReceipt;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::AgentStartupPublication;
 use layer2_core::sandbox::{AgentCleanupDebt, SandboxSignInState};
 
 #[tokio::test]
@@ -8,37 +11,37 @@ use layer2_core::sandbox::{AgentCleanupDebt, SandboxSignInState};
 async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let (client, name) = database("agent_startup_sign_in").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (mut parent, mut worktree, claimed) = claimed_agent_work_fixture(&store, "sign_in").await;
+    let mut claim = claim_startup_fixture(&store, "sign_in").await;
+    let mut parent = claim.sandbox.clone();
+    ensure_startup_runtime(&store, &mut parent).await;
     let expected = parent.revision;
     parent.profile.content.model_access = ModelAccess::OwnCredentials;
     parent.credential.sign_in = SandboxSignInState::Complete;
     parent.revision += 1;
     store.save_sandbox(expected, parent.clone()).await.unwrap();
-    let mut current = ready_publication_claim(claimed, "conversation-sign-in");
-    current.work.step = AgentWorkStep::OpenConversation;
+    let at = layer2_core::now_rfc3339();
+    let mut current = claim.agent.clone();
+    let open = claim
+        .lease
+        .effect_keys(current.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
     current.work.resolved_skills = Some(vec![]);
     current
         .work
-        .receipts
-        .retain(|receipt| receipt.step != AgentWorkStep::OpenConversation);
-    current.conversation.conversation_id = None;
-    current.conversation.runtime_generation = None;
-    current.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", current.id),
-        request_sha256: "a".repeat(64),
-    });
+        .cleanup_debt
+        .push(AgentCleanupDebt::open(open.to_string(), "a".repeat(64)));
     replace_agent_fixture(&store, &current).await;
     let mut next = current.clone();
     next.revision += 1;
+    next.updated_at.clone_from(&at);
     next.conversation.last_seq += 1;
     let notice = AgentWorkMutation {
         expected_agent_revision: current.revision,
-        holder: "worker".into(),
-        fence: current.work.lease.as_ref().unwrap().fence,
+        holder: claim.lease.owner_member.clone(),
+        fence: claim.lease.op_fence,
         agent: next.clone(),
         worktree: None,
-        appended_at: NOW.into(),
+        appended_at: at.clone(),
         sandbox_event: None,
         agent_logs: vec![AgentLogKind::SignInRequired {
             url: "https://login.example.test/device".into(),
@@ -86,15 +89,16 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let previous_notice_seq = next.conversation.last_seq;
     let previous_revision = next.revision;
     next.revision += 1;
+    next.updated_at.clone_from(&at);
     next.conversation.last_seq += 1;
     store
         .commit_agent_work(AgentWorkMutation {
             expected_agent_revision: previous_revision,
-            holder: "worker".into(),
-            fence: next.work.lease.as_ref().unwrap().fence,
+            holder: claim.lease.owner_member.clone(),
+            fence: claim.lease.op_fence,
             agent: next.clone(),
             worktree: None,
-            appended_at: NOW.into(),
+            appended_at: at.clone(),
             sandbox_event: None,
             agent_logs: vec![AgentLogKind::SignInRequired {
                 url: "https://login.example.test/device".into(),
@@ -124,7 +128,10 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
         .await
         .unwrap());
     let mut pause_candidate = waiting.clone();
-    pause_candidate.begin_pause(NOW.into(), None).unwrap();
+    let pause_lease = operation_lease(waiting.id.as_str(), MajorOpKind::PauseSandbox, &at);
+    pause_candidate
+        .begin_pause(at.clone(), None, pause_lease)
+        .unwrap();
     let pause_error = store
         .sandboxes
         .update_one(
@@ -147,58 +154,29 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
         store.get_agent(&current.id).await.unwrap(),
         Some(next.clone())
     );
-    let mut opened = ready_publication_claim(next, "conversation-sign-in");
-    opened.work.cleanup_debt.clear();
-    replace_agent_fixture(&store, &opened).await;
-    let fence = opened.work.lease.as_ref().unwrap().fence;
-    let mut ready = opened.clone();
-    ready
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
+    claim.agent = next;
+    claim.sandbox = waiting.clone();
+    let proof = prepare_startup_ready(&store, &claim, "conversation-sign-in").await;
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    let ready = store.get_agent(&claim.agent.id).await.unwrap().unwrap();
+    let worktree = store
+        .get_worktree(&claim.worktree.id)
+        .await
+        .unwrap()
         .unwrap();
-    ready
-        .transition(AgentStatus::Ready, NOW.into(), None)
-        .unwrap();
-    ready.conversation.last_seq += 2;
-    let worktree_revision = worktree.revision;
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    let mutation = AgentWorkMutation {
-        expected_agent_revision: opened.revision,
-        holder: "worker".into(),
-        fence,
-        agent: ready.clone(),
-        worktree: Some(VersionedWorktree {
-            expected_revision: worktree_revision,
-            worktree: worktree.clone(),
-        }),
-        appended_at: NOW.into(),
-        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: ready.id.clone(),
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        }),
-        agent_logs: vec![
-            AgentLogKind::ConversationOpened {
-                conversation_id: "conversation-sign-in".into(),
-                runtime_generation: 1,
-            },
-            AgentLogKind::StatusChanged {
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            },
-        ],
-    };
-    store.commit_agent_work(mutation).await.unwrap();
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(worktree.status, WorktreeStatus::Ready);
     let completed = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(completed.credential.sign_in, SandboxSignInState::Complete);
     assert_eq!(completed.revision, waiting.revision + 1);
     let logs = store
-        .agent_log(&ready.id, opened.conversation.last_seq, 10)
+        .agent_log(&ready.id, claim.agent.conversation.last_seq, 10)
         .await
         .unwrap();
     let event = store
