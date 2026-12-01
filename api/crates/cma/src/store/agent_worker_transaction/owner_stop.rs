@@ -63,14 +63,15 @@ impl MongoSandboxStore {
         parents: &AgentWorkPublicationParents,
         completed_at: String,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::agent_control_lineage::{
-            fence_control_lineage, load_control_snapshot, LineageError,
+            fence_control_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
         };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
-            store::{AgentControlTarget, AgentWorkPublicationLineage},
+            store::{AgentControlTarget, AgentRuntimeLineage, AgentWorkPublicationLineage},
             AgentStatus, AgentStopReason,
         };
 
@@ -81,6 +82,12 @@ impl MongoSandboxStore {
             || agent.conversation.active_turn.is_some()
             || parents.lineage != AgentWorkPublicationLineage::Authorized
         {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let DurableAgentControlReceipt::Stop { provenance, .. } = acknowledgement else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str() {
             return Err(SandboxStoreError::Conflict);
         }
         let mut tx = self
@@ -113,6 +120,15 @@ impl MongoSandboxStore {
             || current.sandbox.revision != parents.sandbox_revision
             || current.workspace.revision != parents.workspace_revision
             || current.worktree.revision != parents.worktree_revision
+            || !matches_retained_runtime(
+                &current.sandbox,
+                &AgentRuntimeLineage {
+                    sandbox_id: agent.sandbox_id.clone(),
+                    generation: provenance.runtime.generation,
+                    boot_id: provenance.runtime.boot_id.clone(),
+                    home_identity: provenance.runtime.home_identity.clone(),
+                },
+            )
         {
             return Ok(TransitionOutcome::Superseded);
         }
