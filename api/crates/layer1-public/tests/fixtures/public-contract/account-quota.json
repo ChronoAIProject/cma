@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "account-quota-personal",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_owner",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "sandboxes": {
+            "limit": 4,
+            "used": 3,
+            "available": 1,
+            "observed_at": "2026-01-01T12:00:00Z"
+          },
+          "daily_model_budget": {
+            "status": "active",
+            "limit_units": 1750,
+            "available_units": 950,
+            "reset_at": "2026-01-02T00:00:00Z"
+          },
+          "request_rates": {
+            "default_per_minute": 75,
+            "create_per_minute": 8,
+            "input_per_minute": 55,
+            "response_input_tier": true
+          }
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "account-quota-other-personal",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_other",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "sandboxes": null,
+          "daily_model_budget": {
+            "status": "inactive"
+          },
+          "request_rates": {
+            "default_per_minute": 75,
+            "create_per_minute": 8,
+            "input_per_minute": 55,
+            "response_input_tier": true
+          }
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "account-quota-foreign-authority",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_mismatched",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-quota-requires-owner-session",
+          "title": "account quota requires owner session",
+          "status": 403,
+          "detail": "Account quota requires a verified personal sign-in.",
+          "code": "account_quota_requires_owner_session"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "account-quota-nonhuman",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_nonhuman",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-quota-requires-owner-session",
+          "title": "account quota requires owner session",
+          "status": 403,
+          "detail": "Account quota requires a verified personal sign-in.",
+          "code": "account_quota_requires_owner_session"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "account-quota-binding",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_binding",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-quota-requires-owner-session",
+          "title": "account quota requires owner session",
+          "status": 403,
+          "detail": "Account quota requires a verified personal sign-in.",
+          "code": "account_quota_requires_owner_session"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "account-quota-anonymous",
+      "operation": "GET /api/v1/account/quota",
+      "scenario": "account_quota_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/account/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    }
+  ]
+}

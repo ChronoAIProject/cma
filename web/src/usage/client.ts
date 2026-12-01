@@ -7,6 +7,7 @@ import type { MetricsClient } from './metrics/model';
 /** Account usage deliberately exposes only owner-scoped SDK operations. */
 export interface UsageClient {
   readonly readMeasuredUsage: ReadMeasuredUsage;
+  readonly accountQuotas?: Cma['accountQuotas'];
   readonly usageMetrics: MetricsClient;
   readonly usage: Pick<Cma['usage'], 'events'>;
   readonly agents: {
@@ -45,6 +46,7 @@ function agentName(agent: Pick<Agent, 'id' | 'title' | 'owner_title' | 'runtime_
 export function createUsageClient(client: Cma): UsageClient {
   return {
     readMeasuredUsage: measuredUsageReader(client.auth),
+    accountQuotas: client.accountQuotas,
     usageMetrics: client.usageMetrics,
     usage: client.usage,
     agents: {

@@ -1,4 +1,5 @@
 [
+  {"operation":"GET /api/v1/account/quota","positive":"account-quota-personal","negative":"account-quota-foreign-authority","proof":"contract"},
   {"operation":"DELETE /api/v1/agents/{id}","positive":"agent-delete","negative":"agent-delete-not-stopped-denied","proof":"probe"},
   {"operation":"DELETE /api/v1/agents/{id}/browser","positive":"browser-delete-success","negative":"browser-delete-foreign","proof":"contract"},
   {"operation":"DELETE /api/v1/agents/{id}/files","positive":"filesystem-directory-delete","negative":"filesystem-delete-foreign","proof":"contract"},

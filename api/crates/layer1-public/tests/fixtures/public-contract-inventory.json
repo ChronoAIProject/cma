@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 350,
+  "openapi_operations": 351,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -4409,6 +4409,14 @@
         "account_deletion_requires_owner_session",
         "account_deletion_not_found",
         "store_failed"
+      ]
+    },
+    "GET /api/v1/account/quota": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/account_quota.rs# Read personal quota for the verified account only.",
+      "required_problems": [
+        "not_authenticated",
+        "account_quota_requires_owner_session"
       ]
     },
     "POST /api/v1/admin/admission/pending-homes/reconcile": {

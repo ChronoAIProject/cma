@@ -56,6 +56,7 @@ const restOnlyOperations = new Set([
 ]);
 const dispatch: Record<string, Dispatch> = {
   'GET /api/v1/account/deletion': ({ client, options }) => client.accountDeletion.status(options),
+  'GET /api/v1/account/quota': ({ client, options }) => client.accountQuotas.read(options),
   'POST /api/v1/account/deletion': ({ client, body, command }) =>
     client.accountDeletion.request(body, command),
   'GET /api/v1/account/legal-consent': ({ client, options }) => client.legalConsent.status(options),

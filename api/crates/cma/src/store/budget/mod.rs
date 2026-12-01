@@ -6,6 +6,7 @@ use layer2_core::sandbox::{
     store::{AgentConversationMutation, SandboxStoreError},
     Agent, AgentLogKind,
 };
+use layer2_core::SubjectId;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
 mod counters;
+mod daily_read;
 pub(crate) mod inventory;
 mod parent_view;
 mod period;
@@ -148,7 +150,11 @@ async fn owner_budget(
 }
 
 fn owner_key(agent: &Agent) -> String {
-    format!("owner:{}", agent.owner.as_str())
+    owner_budget_key(&agent.owner)
+}
+
+fn owner_budget_key(owner: &SubjectId) -> String {
+    format!("owner:{}", owner.as_str())
 }
 pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
     format!("turn:{}:{turn}", agent.id.as_str())
