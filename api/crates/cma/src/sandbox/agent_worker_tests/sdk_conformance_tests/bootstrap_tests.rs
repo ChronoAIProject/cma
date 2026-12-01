@@ -37,7 +37,7 @@ impl BootstrapHarness {
 
 impl<S: FixtureStore> BootstrapHarness<S> {
     async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
-        let original = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let original = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let mut ready_parent = original
             .store
             .get_sandbox(&original.workspace.sandbox_id)
@@ -58,6 +58,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         let mut parent = ready_parent.clone();
         parent.status = SandboxStatus::Provisioning;
         parent.runtime = None;
+        parent.lifecycle.home = None;
         parent.credential.current = None;
         parent.credential.delivered = false;
         parent.lifecycle.runtime_generation_high_water = 0;
