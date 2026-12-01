@@ -1,5 +1,5 @@
 //! Post-commit scheduler hints for the current shard owner.
-use super::{authentication::Authentication, peer_client, Relay, PROOF};
+use super::{authentication::Authentication, peer_client, Relay, WorkKind, PROOF};
 use crate::agent_lifecycle::LifecycleDrain;
 use crate::agent_manager::shard_router::DispatchRouting;
 use axum::{
@@ -31,14 +31,6 @@ const MAX_PENDING: usize = 128;
 const MAX_PER_PEER: usize = 16;
 const MAX_CONCURRENT: usize = 8;
 const INBOUND_LIMIT: usize = 16;
-
-#[derive(Clone, Copy)]
-pub(crate) enum WorkKind {
-    Sandbox = 0,
-    Workspace = 1,
-    Agent = 2,
-    Outbox = 3,
-}
 
 impl WorkKind {
     const ALL: [Self; 4] = [Self::Sandbox, Self::Workspace, Self::Agent, Self::Outbox];
