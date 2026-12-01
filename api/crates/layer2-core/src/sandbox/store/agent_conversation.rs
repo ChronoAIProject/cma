@@ -72,23 +72,21 @@ pub fn validate_agent_conversation_admission(
         return Err(SandboxStoreError::Conflict);
     }
     if skill_admission
-        && (!matches!(
-            parent.map(|p| p.status),
-            Some(SandboxStatus::Active | SandboxStatus::CredentialRotating)
-        ) || mutation.agent_logs
-            != vec![AgentLogKind::SkillInstallationChanged {
-                skill_id: mutation
-                    .agent
-                    .work
-                    .live_skills
-                    .last()
-                    .expect("validated")
-                    .reference
-                    .id
-                    .as_str()
-                    .into(),
-                status: crate::sandbox::AgentSkillInstallStatus::Pending,
-            }])
+        && (parent.is_none_or(|parent| parent.status != SandboxStatus::Active)
+            || mutation.agent_logs
+                != vec![AgentLogKind::SkillInstallationChanged {
+                    skill_id: mutation
+                        .agent
+                        .work
+                        .live_skills
+                        .last()
+                        .expect("validated")
+                        .reference
+                        .id
+                        .as_str()
+                        .into(),
+                    status: crate::sandbox::AgentSkillInstallStatus::Pending,
+                }])
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -140,19 +138,13 @@ pub fn validate_agent_conversation_admission(
     // Recheck inside the dispatch transaction, even if a caller observed an
     // active parent before lifecycle work started. Legacy lifecycle queues do
     // not carry a common command claim and retain their existing admission.
-    if mutation.command_claim.is_some()
-        && !matches!(
-            parent.status,
-            SandboxStatus::Active | SandboxStatus::CredentialRotating
-        )
-    {
+    if mutation.command_claim.is_some() && parent.status != SandboxStatus::Active {
         return Err(SandboxStoreError::Conflict);
     }
     if *guard != SandboxMutationGuard::capture(parent)
         || !matches!(
             parent.status,
             SandboxStatus::Active
-                | SandboxStatus::CredentialRotating
                 | SandboxStatus::Pausing
                 | SandboxStatus::Paused
                 | SandboxStatus::Reviving
