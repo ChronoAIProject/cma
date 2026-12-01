@@ -291,7 +291,7 @@ impl SandboxWorker {
             .read_retained_revive_inputs(ctx)
             .await
             .map_err(|_| retry())?
-            .ok_or(PhaseBError::Fatal)?;
+            .ok_or(PhaseBError::CustodyLost)?;
         let sandbox = &inputs.sandbox;
         let source = sandbox
             .lifecycle
@@ -440,7 +440,7 @@ impl SandboxWorker {
             .get_sandbox(&ctx.sandbox_id)
             .await
             .map_err(|_| wait())?
-            .ok_or(PhaseBError::Fatal)?;
+            .ok_or(PhaseBError::CustodyLost)?;
         let receipt = self
             .suspend_admitted_sandbox(store, &sandbox, ctx)
             .await
