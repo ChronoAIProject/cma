@@ -97,7 +97,7 @@ async fn an_exited_desktop_rotates_the_token_and_a_live_replacement_is_drained_o
                 initial,
                 move || {
                     count.fetch_add(1, Ordering::SeqCst);
-                    Ok(serving_process(&second_ready, None, false))
+                    std::future::ready(Ok(Some(serving_process(&second_ready, None, false))))
                 },
                 None,
             )
@@ -143,4 +143,72 @@ async fn an_exited_desktop_rotates_the_token_and_a_live_replacement_is_drained_o
     assert!(!replacement.active());
     assert_eq!(*observed_identity.borrow(), None);
     assert_eq!(launches.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_delayed_replacement_leaves_runtime_responsive_and_yields_to_shutdown() {
+    let root = TestDirectory::new();
+    let trigger = root.0.join("exit");
+    let ready = root.0.join("ready");
+    std::fs::write(&ready, b"").unwrap();
+    let initial = serving_process(&ready, Some(&trigger), false);
+    let (entered, preparing) = oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let (observed, outcome) = oneshot::channel();
+    let mut initial = Some(initial);
+    let mut replacement = Some((entered, held, observed));
+    let supervisor = Supervision::new(RuntimeConfig::for_test(root.0.clone()));
+    supervisor
+        .start_with(SHORT_STARTUP_LIMIT, move |gate| {
+            let initial = initial.take();
+            let replacement = if initial.is_none() {
+                replacement.take()
+            } else {
+                None
+            };
+            async move {
+                if let Some(child) = initial {
+                    return Ok(Some(child));
+                }
+                let (entered, held, observed) = replacement.expect("one replacement attempt");
+                gate.submit(move |gate| {
+                    entered.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(5)).unwrap();
+                    let mut command = Command::new("/bin/sleep");
+                    command.arg("120");
+                    let result = DesktopProcess::spawn_with_gate(command, true, gate);
+                    observed.send(matches!(result, Ok(None))).unwrap();
+                    result
+                })
+                .await
+                .unwrap()
+            }
+        })
+        .await;
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), supervisor.wait_initial_ready())
+            .await
+            .unwrap()
+    );
+    let old = supervisor.generation().unwrap();
+    std::fs::write(trigger, b"").unwrap();
+    tokio::time::timeout(Duration::from_secs(4), preparing)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!old.active());
+    assert_eq!(supervisor.status(), DesktopState::Restarting);
+    // A timer and shutdown both run on the only async worker while launch
+    // preparation is held in the blocking pool.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let mut shutdown = std::pin::pin!(supervisor.shutdown());
+    crate::desktop_process::tests::poll_shutdown(&mut shutdown).await;
+    assert!(*supervisor.shutdown.borrow());
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), shutdown)
+        .await
+        .unwrap();
+    assert!(outcome.await.unwrap());
+    assert_eq!(supervisor.live_process_identity(), None);
 }

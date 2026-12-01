@@ -81,19 +81,21 @@ async fn repeated_replacement_failures_leave_the_desktop_terminal() {
             .run(
                 initial,
                 || {
-                    launches += 1;
-                    assert_eq!(unsafe { libc::kill(launcher_pid, 0) }, -1);
-                    assert_eq!(
-                        std::io::Error::last_os_error().raw_os_error(),
-                        Some(libc::ESRCH)
-                    );
-                    if let Some(first_attempt) = first_attempt.take() {
-                        first_attempt.send(()).unwrap();
-                    }
-                    Err(crate::failure::RuntimeError::unavailable(
-                        "desktop_start_failed",
-                        "fixture launch failure",
-                    ))
+                    std::future::ready({
+                        launches += 1;
+                        assert_eq!(unsafe { libc::kill(launcher_pid, 0) }, -1);
+                        assert_eq!(
+                            std::io::Error::last_os_error().raw_os_error(),
+                            Some(libc::ESRCH)
+                        );
+                        if let Some(first_attempt) = first_attempt.take() {
+                            first_attempt.send(()).unwrap();
+                        }
+                        Err(crate::failure::RuntimeError::unavailable(
+                            "desktop_start_failed",
+                            "fixture launch failure",
+                        ))
+                    })
                 },
                 None,
             )
@@ -136,7 +138,7 @@ async fn exit_before_initial_readiness_does_not_start_recovery() {
         Duration::from_secs(2),
         driver.run(
             fixture_process(command),
-            || panic!("exit before initial readiness cannot authorize launch"),
+            || async { panic!("exit before initial readiness cannot authorize launch") },
             Some(first_ready),
         ),
     )
@@ -164,7 +166,7 @@ async fn an_unproved_cleanup_fences_the_desktop_without_launching_a_replacement(
         driver
             .run(
                 initial,
-                || panic!("unproved cleanup cannot authorize launch"),
+                || async { panic!("unproved cleanup cannot authorize launch") },
                 None,
             )
             .await;

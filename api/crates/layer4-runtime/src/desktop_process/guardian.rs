@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use super::{DesktopLaunch, GENERATION_DIR_ENV, TOKEN_FILE_ENV};
+use crate::config::RuntimeConfig;
+
 pub(crate) const COMMAND: &str = "--desktop-generation-guardian";
 pub(super) const STOPPED: u8 = 1;
 pub(super) const REAPED: u8 = 2;
@@ -150,5 +153,69 @@ async fn reap_descendants() -> Result<(), String> {
             }
         }
         tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+pub(super) struct GenerationDirectory {
+    pub(super) path: std::path::PathBuf,
+    pub(super) token_map: std::sync::Arc<std::fs::File>,
+}
+
+impl GenerationDirectory {
+    pub(super) fn create() -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        let path = std::path::Path::new("/tmp")
+            .join(format!("cma-desktop-{}", uuid::Uuid::new_v4().simple()));
+        let token_map = std::sync::Arc::new(super::transport::token_map::create()?);
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self { path, token_map })
+    }
+}
+
+impl Drop for GenerationDirectory {
+    fn drop(&mut self) {
+        for result in [
+            std::fs::remove_file(self.path.join("token-ready")),
+            std::fs::remove_file(self.path.join("display.sock")),
+            std::fs::remove_file(self.path.join("rfb.sock")),
+            std::fs::remove_file(self.path.join("omarchy-ready")),
+            std::fs::remove_dir(&self.path),
+        ] {
+            match result {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!(%error, "could not remove desktop generation files");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl super::DesktopProcess {
+    pub(super) fn start_guarded(
+        config: &RuntimeConfig,
+        launch: &DesktopLaunch,
+    ) -> std::io::Result<Option<Self>> {
+        let files = GenerationDirectory::create()?;
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg(COMMAND)
+            .env_clear()
+            .envs(&config.install_env)
+            .env(GENERATION_DIR_ENV, &files.path)
+            .env(
+                TOKEN_FILE_ENV,
+                super::transport::token_map::endpoint(&files.token_map),
+            )
+            .current_dir(&config.home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        Ok(
+            Self::spawn_with_gate(command, false, launch)?.map(|mut process| {
+                process.guard_files = Some(files);
+                process
+            }),
+        )
     }
 }
