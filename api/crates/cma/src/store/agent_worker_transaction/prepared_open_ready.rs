@@ -291,9 +291,11 @@ pub(in crate::store) async fn verify_startup_source(
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
         ]},
     };
-    // Compare the durable Agent fields here. The operation check below
-    // independently allows a renewal to extend the writer's lease expiry.
-    if record_bson(&current).map_err(invalid)? != record_bson(&claim.agent).map_err(invalid)?
+    // Numbered operation custody permits renewals independently of Agent writes.
+    if !crate::store::agent_log_segments::startup_failure::matches_startup_record(
+        &row, &current, claim,
+    )
+    .map_err(invalid)?
         || current.requested_stop_reason.is_some()
         || store
             .agents
@@ -392,7 +394,7 @@ pub(super) fn startup_write_filter(
     Ok(doc! {
         "_id": claim.agent.id.as_str(),
         "status": "starting",
-        "revision": i64::try_from(claim.agent.revision).map_err(invalid)?,
+        "revision": row.get("revision").ok_or_else(|| invalid("missing Agent revision"))?,
         "op_lease": row.get_document("op_lease").map_err(invalid)?,
         "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
         "$expr": {"$and": [

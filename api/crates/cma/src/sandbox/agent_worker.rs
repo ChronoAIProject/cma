@@ -37,8 +37,7 @@ pub(in crate::sandbox) mod connection_output;
 mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
-#[cfg(test)]
-pub(super) use connection_recovery_progress::same_recovery_claim;
+pub(super) use connection_recovery_progress::same_recovery_observation;
 mod create_completion;
 mod inspection_park;
 mod ledger_retry;
@@ -57,7 +56,6 @@ pub(crate) use reconcile::ConnectionSweep;
 mod startup;
 mod startup_hold_work;
 mod startup_holds;
-mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;

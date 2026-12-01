@@ -67,8 +67,10 @@ async fn read_or_renew_startup(
         return Ok(None);
     };
     let current = read_agent(&row).map_err(invalid_startup_custody)?;
-    if record_bson(&current).map_err(invalid_startup_custody)?
-        != record_bson(&claim.agent).map_err(invalid_startup_custody)?
+    if !crate::store::agent_log_segments::startup_failure::matches_startup_record(
+        &row, &current, claim,
+    )
+    .map_err(invalid_startup_custody)?
     {
         return Ok(None);
     }

@@ -317,6 +317,16 @@ pub trait SandboxAdapter: Send + Sync {
         Err(unsupported("workspace removal is unavailable"))
     }
 
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported(
+            "pre-Ready Open notices are unavailable".into(),
+        ))
+    }
+
     async fn open_agent_complete(
         &self,
         _handle: &RuntimeHandle,
