@@ -44,6 +44,8 @@ mod recovery;
 mod startup;
 #[path = "supervisor_status.rs"]
 mod status;
+#[path = "supervisor_workspace_effects.rs"]
+mod workspace_effects;
 #[path = "supervisor_workspace_reconciliation.rs"]
 mod workspace_reconciliation;
 
@@ -118,6 +120,10 @@ impl Supervisor {
 impl Supervisor {
     pub(crate) fn boot_id(&self) -> &str {
         &self.boot_id
+    }
+
+    pub(crate) fn has_retained_home(&self) -> bool {
+        self.config.home_identity.is_some()
     }
 
     pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
