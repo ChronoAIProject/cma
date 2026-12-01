@@ -18,18 +18,9 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
     step(&mut value, |v, f| {
         v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
     });
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
-    value
-        .park_failed_runtime_update(
-            TypedFailure {
-                class: "runtime_update_failed".into(),
-                detail: "reopen failed".into(),
-            },
-            HOLDER,
-            fence,
-            NOW.into(),
-        )
-        .unwrap();
+    step(&mut value, |v, f| {
+        v.retry_lifecycle(NOW.into(), HOLDER, f, NOW.into())
+    });
     assert!(value.unpublished_recovery_candidate());
     let original = value.clone();
     let snapshot = SandboxUnpublishedRecoverySnapshot {
@@ -86,18 +77,14 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
         recovered.runtime_update_request().unwrap().started_at,
         original.runtime_update_request().unwrap().started_at
     );
-    let fence = recovered
-        .work
-        .claim(HOLDER.into(), RECOVERY_AT, END.into())
-        .unwrap();
+    let recovery = recovered.in_flight_operation().unwrap().clone();
     recovered
         .park_failed_runtime_update(
             TypedFailure {
                 class: "runtime_update_failed".into(),
                 detail: "fixture".into(),
             },
-            HOLDER,
-            fence,
+            &recovery,
             RECOVERY_AT.into(),
         )
         .unwrap();
@@ -110,11 +97,21 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
             false,
         )
         .unwrap();
-        assert_eq!(observed.state, SandboxLifecycleResultState::Failed);
-        assert_eq!(observed.code, Some("runtime_update_parked"));
+        let overdue = elapsed >= LIFECYCLE_RESULT_SECONDS;
+        let expected = if overdue {
+            SandboxLifecycleResultState::RecoverablePending
+        } else {
+            SandboxLifecycleResultState::InProgress
+        };
+        assert_eq!(observed.state, expected);
+        assert_eq!(observed.code, overdue.then_some("runtime_update_stalled"));
+        assert_eq!(
+            observed.operation_id.as_deref(),
+            Some(recovery.op_id.as_str())
+        );
         assert_eq!(observed.started_at.as_deref(), Some(RECOVERY_AT));
-        assert!(!observed.continuing);
-        assert_eq!(observed.retry_after_seconds, None);
+        assert!(observed.continuing);
+        assert_eq!(observed.retry_after_seconds, Some(5));
     }
     let mut mismatched = recovered.clone();
     mismatched
