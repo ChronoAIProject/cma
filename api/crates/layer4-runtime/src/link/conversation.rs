@@ -7,6 +7,9 @@ use axum::extract::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt as _, StreamExt as _};
+use layer3_adapter::{agent_capacity_recovery::RetainedOutputBoundary, AgentSlot, ConversationId};
+use serde::Serialize;
+use uuid::Uuid;
 
 use super::protocol_failure;
 use crate::bridge::{Bridge, Outbound, MAX_FRAME_BYTES};
@@ -19,6 +22,27 @@ use crate::supervisor::Supervisor;
 pub(super) struct ConversationQuery {
     output_ack: Option<String>,
     capacity_recovery_challenge: Option<String>,
+    boot_id: Option<String>,
+    rt_op_id: Option<String>,
+    conversation_id: Option<ConversationId>,
+    stream_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReattachedOutput {
+    boundary: RetainedOutputBoundary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acknowledged_payload_sha256: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationReady<'a> {
+    #[serde(flatten)]
+    ready: Ready<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reattached_output: Option<ReattachedOutput>,
 }
 
 pub(super) async fn conversation(
@@ -44,7 +68,66 @@ pub(super) async fn conversation(
             false,
         );
     };
+    let requests_ack = query.output_ack.as_deref() == Some("1");
+    let reattached_output = match (&query.boot_id, &query.rt_op_id, &query.conversation_id) {
+        (Some(boot), Some(operation), Some(conversation))
+            if boot == supervisor.boot_id()
+                && requests_ack
+                && query.capacity_recovery_challenge.is_none() =>
+        {
+            let slot = AgentSlot::new(agent_id.clone());
+            let Some(launch_operation) = supervisor
+                .slot_attachment_launch_key(&slot, operation)
+                .await
+            else {
+                return reattachment_failure("operation has no confirmed attachment for this slot");
+            };
+            match bridge
+                .reattach_output(
+                    &launch_operation,
+                    &slot,
+                    conversation,
+                    query.stream_id,
+                    &authority,
+                )
+                .await
+            {
+                Ok(evidence)
+                    if query.stream_id.is_none() && evidence.boundary.acknowledged_through > 0 =>
+                {
+                    return reattachment_failure(
+                        "reattachment after an acknowledgement requires the retained stream ID",
+                    );
+                }
+                Ok(evidence) => Some(ReattachedOutput {
+                    boundary: evidence.boundary,
+                    acknowledged_payload_sha256: evidence
+                        .acknowledged_payload_sha256
+                        .map(|digest| crate::command::hex(&digest)),
+                }),
+                Err(error) => return reattachment_failure(error.to_string()),
+            }
+        }
+        // Capacity recovery has its own single-use proof bound to the live bridge.
+        // An unindexed runtime cannot accept a v4 mutation or produce a v4 receipt.
+        (None, None, None)
+            if query.stream_id.is_none()
+                && (query.capacity_recovery_challenge.is_some() && requests_ack
+                    || !supervisor.has_retained_home()) =>
+        {
+            None
+        }
+        _ => {
+            return reattachment_failure(
+                "attachment requires the selected boot, mutation receipt and acknowledged output",
+            );
+        }
+    };
     if let Some(challenge) = query.capacity_recovery_challenge.as_deref() {
+        let _permit = match authority.permit().await {
+            Ok(permit) => permit,
+            Err(error) => return super::runtime_failure(error),
+        };
         if !bridge.consume_capacity_recovery(challenge).await {
             return protocol_failure(
                 StatusCode::CONFLICT,
@@ -54,24 +137,39 @@ pub(super) async fn conversation(
             );
         }
     }
-    let acknowledge_output =
-        match bridge.select_output_acknowledgement(query.output_ack.as_deref() == Some("1")) {
-            Ok(acknowledge_output) => acknowledge_output,
-            Err(()) => {
-                return protocol_failure(
-                    StatusCode::CONFLICT,
-                    "output_acknowledgement_required",
-                    "this agent conversation requires durable output acknowledgement",
-                    false,
-                );
-            }
-        };
+    let acknowledge_output = match bridge.select_output_acknowledgement(requests_ack) {
+        Ok(acknowledge_output) => acknowledge_output,
+        Err(()) => {
+            return protocol_failure(
+                StatusCode::CONFLICT,
+                "output_acknowledgement_required",
+                "this agent conversation requires durable output acknowledgement",
+                false,
+            );
+        }
+    };
     ws.max_message_size(MAX_FRAME_BYTES + 1 + lanes::OUTPUT_IDENTITY_BYTES)
         .max_frame_size(MAX_FRAME_BYTES + 1 + lanes::OUTPUT_IDENTITY_BYTES)
         .on_upgrade(move |socket| {
-            relay_conversation(socket, bridge, agent_id, acknowledge_output, authority)
+            relay_conversation(
+                socket,
+                bridge,
+                agent_id,
+                acknowledge_output,
+                authority,
+                reattached_output,
+            )
         })
         .into_response()
+}
+
+fn reattachment_failure(detail: impl Into<String>) -> Response {
+    protocol_failure(
+        StatusCode::CONFLICT,
+        "output_reattachment_refused",
+        detail,
+        false,
+    )
 }
 
 async fn relay_conversation(
@@ -80,6 +178,7 @@ async fn relay_conversation(
     agent_id: String,
     acknowledge_output: bool,
     authority: OwnerSession,
+    reattached_output: Option<ReattachedOutput>,
 ) {
     // Subscribe before the first snapshot; cursor filtering makes notifications
     // observed on both sides of a snapshot harmless.
@@ -91,7 +190,13 @@ async fn relay_conversation(
         Ready::agent(&agent_id)
     }
     .with_owner(authority.owner());
-    let ready = match serde_json::to_string(&ready) {
+    let acknowledged_through = reattached_output
+        .as_ref()
+        .map_or(0, |evidence| evidence.boundary.acknowledged_through);
+    let ready = match serde_json::to_string(&ConversationReady {
+        ready,
+        reattached_output,
+    }) {
         Ok(ready) => ready,
         Err(error) => {
             tracing::error!(%error, %agent_id, "conversation ready frame could not be encoded");
@@ -114,7 +219,15 @@ async fn relay_conversation(
     let output_authority = authority.clone();
     let mut output = tokio::spawn(async move {
         if let Some(live) = reliable_live {
-            pump_reliable_output(sink, live, output_bridge, &agent_id, output_authority).await;
+            pump_reliable_output(
+                sink,
+                live,
+                output_bridge,
+                &agent_id,
+                output_authority,
+                acknowledged_through,
+            )
+            .await;
         } else if let Some(mut live) = legacy_live {
             pump_output(sink, &mut live, output_bridge, &agent_id, output_authority).await;
         }
@@ -180,8 +293,8 @@ async fn pump_reliable_output(
     bridge: Arc<Bridge>,
     agent_id: &str,
     authority: OwnerSession,
+    mut sent_cursor: u64,
 ) {
-    let mut sent_cursor = 0;
     loop {
         let snapshot = match bridge.retained_output.snapshot(sent_cursor).await {
             Ok(snapshot) => snapshot,
@@ -292,4 +405,70 @@ fn outbound(said: Outbound) -> Message {
 fn gap(frames: usize) -> Message {
     let payload = serde_json::json!({ "frames": frames }).to_string();
     Message::Binary(lanes::frame(lanes::CONVERSATION_GAP, payload.as_bytes()).into())
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use sha2::{Digest as _, Sha256};
+    use tokio_tungstenite::{
+        tungstenite::Message as ClientMessage, MaybeTlsStream, WebSocketStream,
+    };
+
+    type ClientSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+    pub(in crate::link) async fn next(socket: &mut ClientSocket) -> ClientMessage {
+        tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())
+            .await
+            .expect("conversation message deadline")
+            .unwrap()
+            .unwrap()
+    }
+
+    pub(in crate::link) async fn ready(socket: &mut ClientSocket) -> Value {
+        serde_json::from_str(&next(socket).await.into_text().unwrap()).unwrap()
+    }
+
+    pub(in crate::link) async fn acknowledge_prefix(
+        socket: &mut ClientSocket,
+        stream: Uuid,
+        conversation: &ConversationId,
+    ) -> (String, ClientMessage) {
+        let prompt = |sequence| {
+            let id = layer3_adapter::PromptIdentity::new(&conversation.0, 1, sequence);
+            let value = json!({
+                "jsonrpc":"2.0", "id":id.as_str(), "method":"session/prompt",
+                "params":{"sessionId":conversation,"prompt":[]}
+            });
+            ClientMessage::Binary(lanes::frame(
+                lanes::CONVERSATION,
+                value.to_string().as_bytes(),
+            ))
+        };
+        socket.send(prompt(1)).await.unwrap();
+        let prefix = next(socket).await.into_data();
+        assert_eq!(prefix[0], lanes::ACKNOWLEDGED_CONVERSATION);
+        assert_eq!(
+            lanes::output_acknowledgement(&prefix[1..25]),
+            Some((stream, 1))
+        );
+        let terminal = next(socket).await;
+
+        let mut ack = lanes::acknowledged_frame(stream, 1, b"");
+        ack[0] = lanes::OUTPUT_ACKNOWLEDGEMENT;
+        socket.send(ClientMessage::Binary(ack)).await.unwrap();
+        // The second prompt shares the input lane with the ACK, so its first
+        // output proves the ACK was processed before the ownership transfer.
+        socket.send(prompt(2)).await.unwrap();
+        let after_ack = next(socket).await.into_data();
+        assert_eq!(
+            lanes::output_acknowledgement(&after_ack[1..25]),
+            Some((stream, 3))
+        );
+        (
+            crate::command::hex(&Sha256::digest(&prefix[25..])),
+            terminal,
+        )
+    }
 }
