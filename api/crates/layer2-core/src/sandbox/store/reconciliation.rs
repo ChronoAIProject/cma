@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 
+use crate::agent_ownership::WorkScope;
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
@@ -113,12 +114,25 @@ pub trait SandboxReconciliationStore: SandboxStore {
         Ok(false)
     }
 
-    /// Page every Sandbox, regardless of owner or lifecycle state, by stable ID.
-    /// Cursors are exclusive. Runtime reclaim requires reaching the end of this scan.
+    /// Page global authority by stable ID. This scan is reserved for global
+    /// proof and must run under the current leader claim.
     async fn sandbox_runtime_authority(
         &self,
         page: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError>;
+
+    /// Discover retained rows in the current placement before applying the
+    /// exclusive page cursor. The caller must discard cursors and candidates
+    /// when the placement revision changes. A local page grants no global proof.
+    async fn sandbox_runtime_authority_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "scoped runtime authority is unavailable".into(),
+        ))
+    }
 
     /// Fence the observed Sandbox revision and runtime, read every Agent and exact
     /// log head, and atomically publish recovery plus the resulting logs/events.
