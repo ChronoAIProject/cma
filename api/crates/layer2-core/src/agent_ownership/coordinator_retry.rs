@@ -102,16 +102,31 @@ impl OwnershipCoordinator {
             {
                 return Err(OwnershipError::Stale);
             }
+            self.publish_membership(now, &membership, until)?;
             *deadline = until;
         }
         let owned = self.owned().await;
-        let renewals = stream::iter(owned.clone())
-            .map(|authority| async move {
-                self.renew_owned_with_episode(&authority, now, membership.now_ms, proof)
+        let heartbeat = heartbeat::RenewalHeartbeat {
+            started: now,
+            member_deadline: until,
+            membership,
+        };
+        let renewals = async {
+            if self.batch_maintenance {
+                self.renew_all(&owned, &heartbeat, proof).await
+            } else {
+                let now_ms = heartbeat.membership.now_ms;
+                stream::iter(owned.clone())
+                    .map(|authority| async move {
+                        self.renew_owned_with_episode(&authority, now, now_ms, proof)
+                            .await
+                    })
+                    .buffer_unordered(4)
+                    .try_collect::<Vec<_>>()
                     .await
-            })
-            .buffer_unordered(4)
-            .try_collect::<Vec<_>>();
+                    .map(|_| ())
+            }
+        };
         tokio::select! {
             biased;
             _ = lifecycle.wait_for(|state| *state != super::Lifecycle::Serving) => return self.stopped_step(),
@@ -119,7 +134,7 @@ impl OwnershipCoordinator {
                 result.map_err(|_| OwnershipError::Stale)??;
             }
         }
-        let hints = self.handoff_hints(owned, &membership)?;
+        let hints = self.handoff_hints(owned, &heartbeat.membership)?;
         {
             let deadline = self.member_deadline.lock().unwrap();
             if *deadline <= Instant::now() || self.is_draining() || *self.failed.borrow() {
@@ -146,7 +161,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    fn validate_heartbeat(
+    pub(super) fn validate_heartbeat(
         &self,
         started: Instant,
         membership: &Membership,
@@ -176,14 +191,7 @@ impl OwnershipCoordinator {
             if !authority.is_current() {
                 continue;
             }
-            if candidates(
-                &authority.token.agent_id,
-                membership,
-                Some(&self.instance_id),
-            )?
-            .first()
-            .is_some_and(|member| member.instance_id != self.instance_id)
-            {
+            if self.handoff_preferred_elsewhere(&authority, membership)? {
                 hints.push(authority);
                 if hints.len() == 4 {
                     break;

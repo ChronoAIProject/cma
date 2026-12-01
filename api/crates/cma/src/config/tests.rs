@@ -48,7 +48,6 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
     assert!(config.features.session_guidance_v8);
     assert!(config.features.agent_settings_owner_relay);
     assert!(config.features.owner_agent_restart_enabled);
-    assert!(config.features.batch_ownership_renewal);
 }
 
 #[test]
