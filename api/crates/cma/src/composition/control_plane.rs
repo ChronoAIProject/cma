@@ -138,8 +138,9 @@ impl ControlPlaneComposition {
             routes::runtime_canaries(config, inline_lifecycle.clone())?.merge(
                 routes::retained_runtime_transitions(config, &stores, adapter.clone())?,
             );
+        let lifecycle_drain = inline_lifecycle.drain_handle();
         if let Some(manager) = &agent_manager {
-            manager.register_lifecycle(inline_lifecycle.drain_handle())?;
+            manager.register_lifecycle(lifecycle_drain.clone())?;
         }
         let projections = projections
             .with_lifecycle(inline_lifecycle.clone())

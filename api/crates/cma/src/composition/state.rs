@@ -74,9 +74,6 @@ impl ControlPlaneComposition {
             membership.register(shutdown);
         }
         if let Some(dispatcher) = self.creation_dispatcher.take() {
-            if self.agent_manager.is_none() {
-                shutdown.register_lifecycle(dispatcher.drain_handle());
-            }
             dispatcher.resume_pending();
         }
     }
