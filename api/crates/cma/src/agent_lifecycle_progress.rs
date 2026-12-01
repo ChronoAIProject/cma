@@ -225,15 +225,6 @@ fn preparation_diagnostic(
     entry: &AgentLogEntry,
     operation_updated_ms: i64,
 ) -> Option<String> {
-    if !matches!(
-        entry.kind,
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Failed,
-        }
-    ) {
-        return None;
-    }
     let failure = agent.failure.as_ref()?;
     let occurred = layer2_core::seconds_from_rfc3339(&entry.appended_at)?;
     if agent.status != AgentStatus::Failed
@@ -244,6 +235,31 @@ fn preparation_diagnostic(
         || agent.updated_at != entry.appended_at
         || occurred > u64::try_from(operation_updated_ms).ok()? / 1000
     {
+        return None;
+    }
+    if let Some((stage, recorded_failure)) = entry.kind.initial_preparation_failure() {
+        if failure != recorded_failure {
+            return None;
+        }
+        let category = match failure.class.as_str() {
+            "agent_runtime_rejected" => "agent_runtime_rejected",
+            "agent_runtime_unsupported" => "agent_runtime_unsupported",
+            "agent_runtime_unavailable" => "agent_runtime_unavailable",
+            "agent_runtime_contract_mismatch" => "agent_runtime_contract_mismatch",
+            _ => "agent_preparation_failed",
+        };
+        return Some(format!(
+            "{category}: Agent preparation failed while {}.",
+            stage.action()
+        ));
+    }
+    if !matches!(
+        entry.kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Failed,
+        }
+    ) {
         return None;
     }
     let diagnostic = match failure.class.as_str() {
