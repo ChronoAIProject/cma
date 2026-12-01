@@ -241,8 +241,20 @@ impl AgentWorkerStore for InMemorySandboxStore {
             })
             .filter(|agent| filter.startup.includes(agent))
             .filter(|agent| {
-                !(filter.receiver_holds.contains(&agent.id)
-                    && crate::sandbox::AgentWorkStep::RECEIVER_PACED.contains(&agent.work.step))
+                let waits_for_receiver = match agent.status {
+                    AgentStatus::Starting => agent.requested_stop_reason.is_none(),
+                    AgentStatus::Ready => {
+                        agent.requested_stop_reason.is_none()
+                            && (agent.work.pending_skill().is_some()
+                                || agent
+                                    .conversation
+                                    .first_message
+                                    .as_ref()
+                                    .is_some_and(|first| !first.is_terminal()))
+                    }
+                    _ => false,
+                };
+                !(filter.receiver_holds.contains(&agent.id) && waits_for_receiver)
             })
             .filter(|agent| {
                 !filter
