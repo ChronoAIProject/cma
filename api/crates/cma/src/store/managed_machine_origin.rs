@@ -6,7 +6,7 @@ use layer2_core::profiles::{
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
     RepositoryCredentialRequirement, Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin,
-    SandboxStatus, SandboxStoreError, SandboxWorkStep,
+    SandboxStatus, SandboxStoreError,
 };
 use mongodb::{bson::doc, ClientSession};
 
@@ -102,10 +102,7 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
         || sandbox.lifecycle.runtime_migration_admission.is_some()
         || sandbox.lifecycle.operation.is_some()
         || sandbox.work.lease.is_some()
-        || !matches!(
-            sandbox.work.step,
-            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-        )
+        || sandbox.operation_lease().is_some()
     {
         return None;
     }

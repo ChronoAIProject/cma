@@ -1,12 +1,12 @@
 use super::*;
 use crate::store::native_cold_pool_retirements::tests::binding;
 use crate::store::native_warm_pools::MongoNativeWarmPools;
-use crate::store::sandbox_mongo_integration_tests::{sandbox, work_lease_deadline};
+use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use crate::warm_pools::PoolTargetStore;
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxStore, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
 };
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxOrigin};
 use std::sync::Arc;
 
 #[path = "allocation_retry_tests.rs"]
@@ -33,13 +33,13 @@ fn allocation(binding: &NativePoolBinding) -> NativePoolAllocation<'_> {
 }
 
 async fn claim_provisioning(store: &crate::store::MongoSandboxStore) -> Sandbox {
-    let mut sandbox = sandbox("sbx_pool_admission");
-    sandbox.status = SandboxStatus::Provisioning;
-    sandbox.credential.key_generation = 0;
-    sandbox.credential.delivered = false;
-    sandbox.credential.current = None;
+    let mut sandbox = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+        "sbx_pool_admission",
+        "fixture-launch",
+    );
+    sandbox.origin = SandboxOrigin::Manual;
+    sandbox.work.ready_at = layer2_core::now_rfc3339();
     let now = layer2_core::now_rfc3339();
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone());
     let id = sandbox.id.clone();
     store.create_sandbox(sandbox).await.unwrap();
     store
