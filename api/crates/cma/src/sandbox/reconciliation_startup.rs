@@ -162,7 +162,7 @@ impl SandboxReconciler {
     }
 }
 
-fn scope_is_current(
+pub(super) fn scope_is_current(
     routing: &DispatchRouting,
     scope: &WorkScope<'_>,
     shutdown: &watch::Receiver<bool>,
@@ -214,8 +214,13 @@ fn validate_page(
 
 #[cfg(test)]
 mod b6b_mongo_contracts {
-    use super::super::binding_holds::observation::{BindingObservation, Publication};
+    use super::super::binding_holds::observation::{
+        BindingObservation, MongoBindingPublisher, Publication,
+    };
+    use super::{DispatchRouting, ScopedBindingStore};
+    use crate::store::agent_ownership::MongoAgentOwnership;
     use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+    use layer2_core::agent_ownership::{Member, OwnershipStore, PROTOCOL_VERSION};
     use layer2_core::sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind},
         store::SandboxStore,
@@ -226,6 +231,10 @@ mod b6b_mongo_contracts {
     use mongodb::bson::{self, doc, Document};
     use mongodb::Client;
     use std::time::SystemTime;
+    use tokio::{
+        sync::{watch, Notify},
+        time::Instant,
+    };
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -333,6 +342,33 @@ mod b6b_mongo_contracts {
         let select = doc! {"_id": old.id.as_str()};
         let db = client.database(&name);
         let sandboxes = db.collection::<Document>("sandboxes");
+        let ownership = MongoAgentOwnership::open(&client, &name).await.unwrap();
+        ownership
+            .register(Member {
+                instance_id: "fixture-member".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 16,
+            })
+            .await
+            .unwrap();
+        let members = db.collection("cma_agent_manager_members");
+        let routing = DispatchRouting::fixture();
+        let view = routing.snapshot(Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        let (_shutdown, signal) = watch::channel(false);
+        let wake = Notify::new();
+        let publisher = MongoBindingPublisher {
+            client: &client,
+            sandboxes: &sandboxes,
+            members: &members,
+            routing: &routing,
+            shutdown: &signal,
+            sandbox_admitted: &wake,
+        };
         sandboxes
             .update_one(
                 select.clone(),
@@ -378,16 +414,14 @@ mod b6b_mongo_contracts {
             status: &old_boot,
             observed_at: SystemTime::now(),
         };
-        let mut session = client.start_session().await.unwrap();
-        crate::store::start_transaction(&mut session).await.unwrap();
         assert_eq!(
-            observation
-                .publish_in(&sandboxes, &mut session)
+            publisher
+                .publish_binding(&scope, observation)
                 .await
                 .unwrap(),
             Publication::StaleFence
         );
-        session.abort_transaction().await.unwrap();
+        assert!(futures_util::FutureExt::now_or_never(wake.notified()).is_none());
         assert_eq!(
             store.get_sandbox(&current.id).await.unwrap(),
             Some(current.clone())
@@ -406,15 +440,13 @@ mod b6b_mongo_contracts {
             status: &current_boot,
             observed_at: SystemTime::now(),
         };
-        crate::store::start_transaction(&mut session).await.unwrap();
         assert_eq!(
-            observation
-                .publish_in(&sandboxes, &mut session)
+            publisher
+                .publish_binding(&scope, observation)
                 .await
                 .unwrap(),
             Publication::Published
         );
-        session.commit_transaction().await.unwrap();
         let row = store.get_sandbox(&current.id).await.unwrap().unwrap();
         assert_eq!(row.lifecycle.home, current.lifecycle.home);
         let runtime = row.runtime.unwrap();
@@ -428,6 +460,12 @@ mod b6b_mongo_contracts {
             published.get_document("op_lease"),
             committed.get_document("op_lease")
         );
+        let member = members
+            .find_one(doc! { "_id": "fixture-member" })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(member.get_i64("effect_revision").unwrap(), 1);
         db.drop().await.unwrap();
     }
 }
