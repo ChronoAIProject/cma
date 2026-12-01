@@ -1,0 +1,407 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "document-quota-ready",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "ready",
+          "max_document_bytes": 1048576,
+          "deletion_available": true,
+          "document_count": {
+            "used": 2,
+            "limit": 100
+          },
+          "retained_bytes": {
+            "used": 7,
+            "limit": 1073741824
+          },
+          "retained_objects": {
+            "used": 3,
+            "limit": 32768
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-other-account",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-other",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "ready",
+          "max_document_bytes": 1048576,
+          "deletion_available": true,
+          "document_count": {
+            "used": 1,
+            "limit": 100
+          },
+          "retained_bytes": {
+            "used": 2,
+            "limit": 1073741824
+          },
+          "retained_objects": {
+            "used": 1,
+            "limit": 32768
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-disabled",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_owner",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "disabled",
+          "max_document_bytes": 1048576,
+          "deletion_available": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-not-ready",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-not-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "not_ready",
+          "max_document_bytes": 1048576,
+          "deletion_available": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-reclaim-pending",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-pending",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=doc_fefd3b02dfed5d519c9a7759ebb8148f",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "ready",
+          "max_document_bytes": 1048576,
+          "deletion_available": true,
+          "document_count": {
+            "used": 2,
+            "limit": 100
+          },
+          "retained_bytes": {
+            "used": 7,
+            "limit": 1073741824
+          },
+          "retained_objects": {
+            "used": 3,
+            "limit": 32768
+          },
+          "reclaim_state": "pending"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-reclaim-released",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-released",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=doc_fefd3b02dfed5d519c9a7759ebb8148f",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "state": "ready",
+          "max_document_bytes": 1048576,
+          "deletion_available": true,
+          "document_count": {
+            "used": 1,
+            "limit": 100
+          },
+          "retained_bytes": {
+            "used": 3,
+            "limit": 1073741824
+          },
+          "retained_objects": {
+            "used": 2,
+            "limit": 32768
+          },
+          "reclaim_state": "released"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-invalid-id",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=invalid",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_document_request",
+          "title": "invalid_document_request",
+          "status": 400,
+          "detail": "Document request is invalid",
+          "code": "invalid_document_request"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-anonymous",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-owner-erasing",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_owner-erasing",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account_deletion_in_progress",
+          "title": "account_deletion_in_progress",
+          "status": 403,
+          "detail": "account deletion is in progress",
+          "code": "account_deletion_in_progress"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-foreign-deletion",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-foreign",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=doc_fefd3b02dfed5d519c9a7759ebb8148f",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/document_not_found",
+          "title": "document_not_found",
+          "status": 404,
+          "detail": "Document is unavailable to this caller",
+          "code": "document_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-live-document",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=doc_fefd3b02dfed5d519c9a7759ebb8148f",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/document_not_found",
+          "title": "document_not_found",
+          "status": 404,
+          "detail": "Document is unavailable to this caller",
+          "code": "document_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-unknown-deletion",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota?deleted_document_id=doc_ffffffffffffffffffffffffffffffff",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/document_not_found",
+          "title": "document_not_found",
+          "status": 404,
+          "detail": "Document is unavailable to this caller",
+          "code": "document_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "document-quota-unavailable",
+      "operation": "GET /api/v1/documents/quota",
+      "scenario": "document_quota-unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/documents/quota",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/document_unavailable",
+          "title": "document_unavailable",
+          "status": 503,
+          "detail": "Document storage is unavailable",
+          "code": "document_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

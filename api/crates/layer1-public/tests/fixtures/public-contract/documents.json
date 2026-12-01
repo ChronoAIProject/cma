@@ -1170,7 +1170,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -2152,7 +2155,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -2607,7 +2613,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -3237,7 +3246,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -3693,7 +3705,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -4349,7 +4364,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
@@ -4804,7 +4822,10 @@
           "title": "document_capacity",
           "status": 429,
           "detail": "Document capacity reached",
-          "code": "document_capacity"
+          "code": "document_capacity",
+          "limit_reasons": [
+            "other"
+          ]
         },
         "bodyKind": "json"
       },
