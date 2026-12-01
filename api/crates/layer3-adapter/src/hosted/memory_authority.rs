@@ -163,7 +163,10 @@ impl MutationLedger {
             }
             let successor_allowed =
                 matches!(scope, MutationScope::Runtime)
-                    && matches!(action, "bootstrap" | "restore_and_reopen_batch")
+                    && matches!(
+                        action,
+                        "bootstrap" | "bootstrap_prepared_runtime" | "restore_and_reopen_batch"
+                    )
                     && authority_fence > scope_ledger.current_fence
                     && cached.receiver.as_ref().zip(receiver.as_ref()).is_some_and(
                         |(prior, next)| {
@@ -193,7 +196,6 @@ impl MutationLedger {
             scope_ledger.origins.insert(action, originating_fence);
         }
         tracing::debug!(action, authority_fence, "admitted runtime mutation");
-
         if action == "remove_workspace" {
             scope_ledger.descendants_blocked = true;
             scope_ledger.descendant_barrier += 1;

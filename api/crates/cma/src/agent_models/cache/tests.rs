@@ -10,7 +10,7 @@ use std::sync::{
 fn sandbox() -> Sandbox {
     let mut value = crate::store::agent_access_fixtures::sandbox("models-cache");
     value.credential.reaches = vec![ServiceId("chrono-llm-public".into())];
-    value.profile.content.nyxid_services = value.credential.reaches.clone();
+    value.profile.content.service_scopes = value.credential.reaches.clone();
     value
 }
 fn models() -> Vec<AgentModelView> {

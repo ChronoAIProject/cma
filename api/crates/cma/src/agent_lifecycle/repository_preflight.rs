@@ -354,8 +354,8 @@ impl InlineAgentLifecycle {
             None,
         )?;
         let github = layer2_core::ServiceId::new(GITHUB_SERVICE);
-        if !content.nyxid_services.contains(&github) {
-            content.nyxid_services.push(github);
+        if !content.service_scopes.contains(&github) {
+            content.service_scopes.push(github);
         }
         let profile = self
             .repository_connection_profile(caller, input, content)

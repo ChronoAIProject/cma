@@ -13,7 +13,7 @@ use super::store::SandboxStoreError;
 use super::{
     Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
     SandboxEventKind, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxReviveCause,
-    SandboxRevivePhase, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceWorkStep,
+    SandboxRevivePhase, SandboxStatus, SandboxWorkStep, Workspace,
 };
 use crate::{seconds_from_rfc3339, AgentId, SandboxId};
 
@@ -353,10 +353,8 @@ impl SandboxUnpublishedRecoverySnapshot {
             if !workspace_ids.insert(&workspace.id)
                 || workspace.sandbox_id != self.sandbox.id
                 || workspace.owner != self.sandbox.owner
-                || workspace.work.lease.is_some()
-                || (workspace.work.step.is_pending()
-                    && !(self.agents.is_empty()
-                        && workspace.work.step == WorkspaceWorkStep::Prepare))
+                || !(workspace.work.is_settled()
+                    || (self.agents.is_empty() && workspace.work.is_unclaimed_initial_prepare()))
             {
                 return Err(refused());
             }
@@ -402,7 +400,7 @@ impl SandboxUnpublishedRecoveryProof {
             || (snapshot
                 .workspaces
                 .iter()
-                .any(|workspace| workspace.work.step.is_pending())
+                .any(|workspace| !workspace.work.is_settled())
                 && !self.runtime_process_absent)
         {
             return Err(refused());
