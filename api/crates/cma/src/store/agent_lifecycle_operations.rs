@@ -353,6 +353,7 @@ impl MongoAgentLifecycleStore {
                     "updated_at": "$$NOW",
                     "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
                     "lease_token": { "$concat": ["claim:", &holder, ":", { "$toString": "$op_lease.op_fence" }] },
+                    "connection": Bson::Null,
                     "retry_at": Bson::Null,
                 },
             },

@@ -45,6 +45,7 @@ pub(crate) async fn settle_connected_fixture(
     );
     let claimed = operations.claim_connection_wait(id).await.unwrap().unwrap();
     assert_eq!(claimed.sandbox_id.as_deref(), Some("sbx_replay_fixture"));
+    assert!(claimed.connection.is_none());
     assert!(operations
         .claim_connection_wait(id)
         .await
