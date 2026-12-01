@@ -53,6 +53,7 @@ export default defineConfig({
     'agent-recovery-consistency.check.ts',
     'agent-navigation-focus.check.ts',
     'file-preview.check.ts',
+    'file-delete-focus.check.ts',
     'file-rename.check.ts',
     'file-upload-recovery.check.ts',
   ],

@@ -1,10 +1,19 @@
-import { useImperativeHandle, useRef, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useRef, type Ref } from 'react';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16, IconPlusOutline16, IconPaperclipOutline16 } from '../../ui/icons';
 import { fileBlockLabel, type FileBlockReason } from './fileAccessState';
 
 export interface FileToolbarFocus {
-  focusAfterDismiss(): void;
+  focusAfterDismiss(whileBusy?: boolean): void;
+}
+
+export function useFileToolbarFocus() {
+  const toolbar = useRef<FileToolbarFocus>(null);
+  const restoreFocus = useCallback(
+    (whileBusy?: boolean) => toolbar.current?.focusAfterDismiss(whileBusy),
+    [],
+  );
+  return { toolbar, restoreFocus };
 }
 
 export function FileToolbar({
@@ -34,9 +43,9 @@ export function FileToolbar({
   useImperativeHandle(
     ref,
     () => ({
-      focusAfterDismiss() {
+      focusAfterDismiss(whileBusy = false) {
         const button = refresh.current;
-        (button && !button.disabled ? button : showHidden.current)?.focus();
+        (!whileBusy && button && !button.disabled ? button : showHidden.current)?.focus();
       },
     }),
     [],

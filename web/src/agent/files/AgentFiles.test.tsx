@@ -169,6 +169,7 @@ it('copies the selected absolute path without writing file contents', async () =
   expect(client.remove).not.toHaveBeenCalled();
 });
 it('confirms draft discard and deletion inline without nested dialogs', async () => {
+  const user = userEvent.setup();
   const { onClose, client } = fixture();
   await userEvent.click(await screen.findByRole('button', { name: 'hello.txt' }));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of hello.txt' }), {
@@ -179,12 +180,23 @@ it('confirms draft discard and deletion inline without nested dialogs', async ()
   expect(screen.getByRole('alert')).toHaveTextContent('Discard');
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Delete file' }));
+  const remove = screen.getByRole('button', { name: 'Delete file' });
+  remove.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.keyboard('{Enter}');
+  expect(remove).toHaveFocus();
   expect(client.remove).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await user.keyboard('{Enter}');
+  await user.tab();
+  await user.keyboard('{Enter}');
   await waitFor(() =>
     expect(client.remove).toHaveBeenCalledWith('agent-one', file.path, false, expect.any(Object)),
   );
+  expect(screen.getByRole('checkbox', { name: 'Show hidden' })).toHaveFocus();
 });
 it('creates folders with create-only intent', async () => {
   const { client } = fixture();

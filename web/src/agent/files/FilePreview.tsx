@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from 'react';
+import { useRef, useState, type MouseEventHandler, type Ref } from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -70,7 +70,7 @@ export function FilePreview({
   readonly onSave: () => void;
   readonly onReload: () => void;
   readonly onDownload: () => void;
-  readonly onDelete: () => void;
+  readonly onDelete: MouseEventHandler<HTMLButtonElement>;
   readonly onRename?: (file: AgentFileEntry, name: string) => void;
   readonly selectedNameRef?: Ref<HTMLElement>;
   readonly hideHeader?: boolean;

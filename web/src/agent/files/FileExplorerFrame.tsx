@@ -1,10 +1,17 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type MouseEventHandler, type ReactNode } from 'react';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
 import { FilePath } from './FilePaths';
 import { absoluteFilePath } from './filePath';
+import type { AgentFileEntry } from '../../api/agentFiles';
+
+export interface FileConfirmation {
+  readonly text: string;
+  readonly trigger?: HTMLButtonElement;
+  readonly action: (currentFile?: AgentFileEntry) => void;
+}
 
 export function FileExplorerFrame({
   panel,
@@ -93,28 +100,37 @@ export function FileExplorerAlerts({
   notice,
   downloading,
   confirm,
+  selected,
   restoreFocus,
   onDismissError,
   onDismissNotice,
-  onCancel,
-  onConfirm,
+  onCloseConfirmation,
 }: {
   readonly error?: string;
   readonly renameRefreshFailed: boolean;
   readonly notice?: string;
   readonly downloading: boolean;
-  readonly confirm?: string;
-  readonly restoreFocus: () => void;
+  readonly confirm?: FileConfirmation;
+  readonly selected?: AgentFileEntry;
+  readonly restoreFocus: (whileBusy?: boolean) => void;
   readonly onDismissError: () => void;
   readonly onDismissNotice: () => void;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
+  readonly onCloseConfirmation: () => void;
 }) {
   const dismiss = (close: () => void) => {
     // Move focus before the active Dismiss button is removed.
     restoreFocus();
     close();
   };
+  const confirmationRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node === null) return;
+      return () => {
+        if (node.contains(node.ownerDocument.activeElement)) restoreFocus(true);
+      };
+    },
+    [restoreFocus],
+  );
   return (
     <>
       {error ? (
@@ -147,19 +163,37 @@ export function FileExplorerAlerts({
       {downloading ? <p role="status">Downloading file…</p> : null}
       {confirm ? (
         <Alert
+          ref={confirmationRef}
           tone="warning"
           actions={
             <>
-              <Button size="sm" onClick={onCancel}>
+              <Button
+                size="sm"
+                autoFocus={confirm.trigger !== undefined}
+                onClick={() => {
+                  const trigger = confirm.trigger;
+                  if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+                  else restoreFocus();
+                  onCloseConfirmation();
+                }}
+              >
                 Cancel
               </Button>
-              <Button size="sm" variant="danger" onClick={onConfirm}>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  if (confirm.trigger) restoreFocus(true);
+                  onCloseConfirmation();
+                  confirm.action(selected);
+                }}
+              >
                 Confirm
               </Button>
             </>
           }
         >
-          {confirm}
+          {confirm.text}
         </Alert>
       ) : null}
     </>
@@ -205,7 +239,7 @@ export function FileLocation({
   readonly directory: string;
   readonly canDelete: boolean;
   readonly busy: boolean;
-  readonly onDelete: () => void;
+  readonly onDelete: MouseEventHandler<HTMLButtonElement>;
 }) {
   return (
     <footer className="agent-files__location">

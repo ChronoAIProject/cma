@@ -97,6 +97,7 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "file-delete-focus.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
