@@ -1,12 +1,12 @@
 use super::*;
-use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture;
 use mongodb::bson::{doc, Document};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_uses_one_fresh_inspection_and_real_handshake_through_connection() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let fixture = Fixture::new(mongodb::Client::with_uri_str(uri).await.unwrap()).await;
+    let fixture =
+        ScopedStartupFixture::new(mongodb::Client::with_uri_str(uri).await.unwrap()).await;
     let agent = fixture.admit("retained-open-handshake", None).await;
     let lease = fixture.admitted_lease(&agent.id).await;
     let key = lease
