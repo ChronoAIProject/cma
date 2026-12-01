@@ -1,0 +1,483 @@
+//! Admit destructive Agent controls and seal the command lane in one transaction.
+
+use super::*;
+use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
+use crate::store::agent_log_integrity::AppendCapacity;
+use crate::store::agent_log_segments::{
+    publication::{self, PublicationIdentity},
+    transaction_scope::TransactionScope,
+    writer_commit::{AggregateUpdate, PublicationInput},
+};
+use crate::store::sandbox_mongo::record_bson;
+use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use layer2_core::sandbox::{
+    lifecycle::{
+        admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
+    },
+    AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageDelivery, FirstMessageFailure,
+};
+use mongodb::bson::{Bson, Document};
+
+pub(super) async fn schedule(
+    store: &MongoSandboxStore,
+    request: ControlRequest,
+) -> Result<AgentControlResult, AgentControlStoreError> {
+    let operation = ControlOperation::new(request);
+    let target = operation.request.target();
+    let _writer = store
+        .agent_writes
+        .lock_until(
+            &target.agent_id,
+            tokio::time::Instant::now() + CONTROL_WRITER_WAIT,
+        )
+        .await
+        .ok_or_else(|| {
+            AgentControlStoreError::Unavailable("timed out waiting for the Agent writer".into())
+        })?;
+    for attempt in 0..CONTROL_ATTEMPTS {
+        super::super::contention::backoff(attempt).await;
+        let mut tx = store.client.start_session().await.map_err(unavailable)?;
+        let scope = match TransactionScope::start(&mut tx).await {
+            Ok(scope) => scope,
+            Err(error) if is_transient(&error) => continue,
+            Err(error) => return Err(unavailable(error)),
+        };
+        let (result, recorded) = match admit_control(store, &operation, scope).await {
+            Ok(result) => result,
+            Err(error) => {
+                tx.abort_guarded().await.map_err(unavailable)?;
+                match error {
+                    ApplyError::Driver(error) if is_transient(&error) => continue,
+                    ApplyError::Driver(error) => return Err(unavailable(error)),
+                    ApplyError::Domain(error) => return Err(error),
+                }
+            }
+        };
+        match commit_transaction(&mut tx).await {
+            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Retry(_) => continue,
+            CommitOutcome::Unknown(_) if matches!(result, AgentControlResult::Existing(_)) => {
+                continue
+            }
+            CommitOutcome::Unknown(error) => {
+                let operation_time = tx.operation_time().ok_or_else(|| unknown_control(&error))?;
+                let store = store.clone();
+                return wait_for_reconciliation("Agent control admission", async move {
+                    reconcile_control(
+                        &store,
+                        &operation,
+                        result.agent(),
+                        recorded.as_ref(),
+                        operation_time,
+                        error,
+                    )
+                    .await
+                })
+                .await
+                .map_err(AgentControlStoreError::Unavailable);
+            }
+            CommitOutcome::Failed(error) => return Err(unavailable(error)),
+        }
+    }
+    Err(AgentControlStoreError::Conflict)
+}
+
+async fn admit_control(
+    store: &MongoSandboxStore,
+    operation: &ControlOperation,
+    mut scope: TransactionScope<'_>,
+) -> Result<
+    (
+        AgentControlResult,
+        Option<restart_publication::RecordedRestart>,
+    ),
+    ApplyError,
+> {
+    let target = operation.request.target();
+    let current = scope.control_snapshot(store, target).await?;
+    let status = current.agent.status;
+    let (kind, request_at, intent, reason) = match &operation.request {
+        ControlRequest::Stop(request) => (
+            MajorOpKind::StopAgent,
+            &request.requested_at,
+            AdmissionRequest::StopAgent(status),
+            Some(&request.reason),
+        ),
+        ControlRequest::Delete(request) => (
+            MajorOpKind::DeleteAgent,
+            &request.requested_at,
+            AdmissionRequest::DeleteAgent(status),
+            None,
+        ),
+    };
+    let decision = admit(AdmissionState::new(current.sandbox.status), intent);
+    if decision == AdmissionDecision::Idempotent {
+        if kind == MajorOpKind::DeleteAgent {
+            return Ok((AgentControlResult::Existing(current.agent), None));
+        }
+        let recorded_reason = current
+            .agent
+            .requested_stop_reason
+            .as_ref()
+            .or(current.agent.stop_reason.as_ref());
+        return if recorded_reason == reason {
+            Ok((AgentControlResult::Existing(current.agent), None))
+        } else {
+            Err(ApplyError::Domain(
+                AgentControlStoreError::StopReasonConflict,
+            ))
+        };
+    }
+    if !matches!(
+        decision,
+        AdmissionDecision::Admit | AdmissionDecision::Preempt
+    ) {
+        return Err(ApplyError::Domain(AgentControlStoreError::StatusConflict {
+            status,
+        }));
+    }
+    if status != target.expected_status || current.agent.revision != target.expected_revision {
+        return Err(conflict());
+    }
+
+    let (previous_fence, previous_lease) = control_predecessor(&current.row)?;
+    let admitted_at = layer2_core::seconds_from_rfc3339(request_at)
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or_else(conflict)?;
+    let mut lease = ActiveOpLease::successor(
+        previous_lease.as_ref(),
+        operation.id().to_owned(),
+        kind,
+        CONTROL_UNCLAIMED.into(),
+        admitted_at,
+    )
+    .ok_or_else(conflict)?;
+    if let Some(previous_fence) = previous_fence {
+        let successor = advance_fence(previous_fence)?;
+        lease.op_fence = match previous_lease {
+            Some(previous) => successor_fence(&current.row, &previous, successor)?,
+            None => super::super::agent_control_lineage::settled_startup_authority(
+                &current.row,
+                previous_fence,
+            )
+            .map_err(ApplyError::Domain)?
+            .map_or(Ok(successor), |authority| {
+                advance_fence(authority.max(previous_fence))
+            })?,
+        };
+    }
+    // The admitting HTTP request reserves the operation, while shard-routed
+    // workers own the first execution claim.
+    lease.lease_until_ms = 0;
+
+    let (mut next, mut logs) = seal_conversation(&current.agent, reason, request_at, &lease)?;
+    if current.agent.conversation.active_turn.is_some() {
+        crate::store::agent_conversation_store::checkpoint::finish_published_text(
+            &current.row,
+            &current.agent,
+            &mut next,
+            &mut logs,
+        )
+        .map_err(storage_error)?;
+    }
+    let mut fields = agent_replacement_fields(&next).map_err(storage_error)?;
+    fields.extend(
+        operation
+            .receipt_update(&next)
+            .map_err(ApplyError::Domain)?,
+    );
+    fields.insert("op_lease", record_bson(&lease).map_err(corrupt)?);
+    crate::store::agent_conversation_store::carry_checkpoint_fields(
+        &current.row,
+        &current.agent,
+        &next,
+        &mut fields,
+    )
+    .map_err(storage_error)?;
+    let expected_status = current.row.get_str("status").map_err(|_| conflict())?;
+    let filter = lifecycle_admission_filter(
+        current.agent.id.as_str(),
+        previous_fence,
+        expected_status,
+        doc! {
+            "owner": current.agent.owner.as_str(),
+            "sandbox_id": current.agent.sandbox_id.as_str(),
+            "workspace_id": current.agent.workspace_id.as_str(),
+            "worktree_id": current.agent.worktree_id.as_str(),
+            "revision": signed(current.agent.revision, "Agent revision").map_err(corrupt)?,
+            "op_lease": current.row.get("op_lease").cloned().unwrap_or(Bson::Null),
+            "restart_rollback_reservation": current.row.get("restart_rollback_reservation").cloned()
+                .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
+            "startup_purge_reservation": current.row.get("startup_purge_reservation").cloned()
+                .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
+        },
+    )
+    .map_err(guard_error)?;
+    let identity = PublicationIdentity {
+        key: operation.id().to_owned(),
+        fingerprint: publication::request_digest(&operation.request).map_err(storage_error)?,
+        appended_at: request_at.clone(),
+    };
+    let (recorded, tx) = restart_publication::record(
+        store,
+        scope,
+        &current.row,
+        PublicationInput {
+            operation: &identity,
+            current: &current.agent,
+            next: &next,
+            logs: &logs,
+            capacity: AppendCapacity::StopOrFailure,
+            result_digest: publication::result_digest(&next).map_err(storage_error)?,
+        },
+        AggregateUpdate { filter, fields },
+    )
+    .await?;
+    fence_control_lineage(store, &current, operation.id(), tx).await?;
+    store
+        .settle_unfinished(
+            tx,
+            CommandSettlementTarget {
+                previous_agent: &current.agent,
+                op_id: &lease.op_id,
+                op_fence: lease.op_fence,
+            },
+            CommandCutoff {
+                event_cursor: next.conversation.last_seq,
+                at: request_at,
+            },
+            Interrupted,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+            crate::store::agent_commands::ApplyError::Domain(error) => corrupt(error.to_string()),
+        })?;
+    if kind == MajorOpKind::DeleteAgent {
+        store
+            .enqueue_agent_channel_unbind(tx, &next, &lease, admitted_at)
+            .await
+            .map_err(storage_error)?;
+        if current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused {
+            let finality = super::delete::paused_finality(store, tx, &current)
+                .await
+                .map_err(storage_error)?;
+            let outcome = store
+                .settle_child_delete(
+                    tx,
+                    &layer2_core::sandbox::store::AgentControlTarget::from(&next),
+                    &lease,
+                    finality,
+                    request_at,
+                )
+                .await
+                .map_err(storage_error)?;
+            if outcome != cma_am_mongo_primitives::guarded::TransitionOutcome::Applied {
+                return Err(conflict());
+            }
+            next = load_control_snapshot(store, target, tx, false).await?.agent;
+        }
+    }
+    Ok((AgentControlResult::Scheduled(next), recorded))
+}
+
+pub(super) fn successor_fence(
+    row: &Document,
+    previous: &ActiveOpLease,
+    successor: u64,
+) -> Result<u64, ApplyError> {
+    let reservation = match previous.op_kind {
+        MajorOpKind::StartAgent => row.get("startup_purge_reservation"),
+        MajorOpKind::RestartAgent => row.get("restart_rollback_reservation").or_else(|| {
+            row.get_document("agent_restart_rollback_finality")
+                .ok()
+                .and_then(|witness| witness.get("reservation"))
+        }),
+        _ => None,
+    };
+    let Some(reservation) = reservation else {
+        return Ok(successor);
+    };
+    let reservation = reservation.as_document().ok_or_else(conflict)?;
+    if reservation.get_str("operation_id").ok() != Some(previous.op_id.as_str()) {
+        return Ok(successor);
+    }
+    let reserved = reservation
+        .get_i64("authority_fence")
+        .ok()
+        .and_then(|fence| u64::try_from(fence).ok())
+        .filter(|fence| *fence > 0)
+        .ok_or_else(conflict)?;
+    advance_fence(reserved.max(previous.op_fence))
+}
+
+fn control_predecessor(row: &Document) -> Result<(Option<u64>, Option<ActiveOpLease>), ApplyError> {
+    let Some(value) = row.get("op_lease").filter(|value| **value != Bson::Null) else {
+        return Ok((None, None));
+    };
+    let document = value.as_document().ok_or_else(conflict)?;
+    let fence = document
+        .get_i64("op_fence")
+        .or_else(|_| document.get_i32("op_fence").map(i64::from))
+        .ok()
+        .and_then(|fence| u64::try_from(fence).ok())
+        .filter(|fence| *fence > 0)
+        .ok_or_else(conflict)?;
+    if document.len() == 1 {
+        return Ok((Some(fence), None));
+    }
+    let lease = mongodb::bson::deserialize_from_document::<ActiveOpLease>(document.clone())
+        .map_err(|error| corrupt(error.to_string()))?;
+    Ok((Some(fence), Some(lease)))
+}
+
+fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
+    fence
+        .checked_add(1)
+        .filter(|next| i64::try_from(*next).is_ok())
+        .ok_or_else(conflict)
+}
+
+fn seal_conversation(
+    current: &Agent,
+    reason: Option<&layer2_core::sandbox::AgentStopReason>,
+    at: &String,
+    lease: &ActiveOpLease,
+) -> Result<(Agent, Vec<AgentLogEntry>), ApplyError> {
+    let mut next = current.clone();
+    next.status = match lease.op_kind {
+        MajorOpKind::StopAgent => AgentStatus::Stopping,
+        MajorOpKind::DeleteAgent => AgentStatus::Deleting,
+        _ => return Err(conflict()),
+    };
+    next.requested_stop_reason = reason.cloned();
+    next.updated_at.clone_from(at);
+    next.revision = next.revision.checked_add(1).ok_or_else(conflict)?;
+    next.work.lease = None;
+    next.work.step = layer2_core::sandbox::AgentWorkStep::None;
+    next.work.ready_at.clone_from(at);
+    next.work.next_fence = lease.op_fence.checked_add(1).ok_or_else(conflict)?;
+    next.conversation.turn_timeout = None;
+    next.conversation.queued_messages.clear();
+    if next
+        .conversation
+        .operation
+        .as_ref()
+        .is_some_and(layer2_core::sandbox::AgentOperationRecord::blocks_dispatch)
+    {
+        next.conversation.operation = None;
+    }
+
+    let mut events = Vec::new();
+    if let Some(turn_sequence) = next.conversation.active_turn.take() {
+        let event = AgentLogKind::TurnInterrupted { turn_sequence };
+        if let Some(task) = next.conversation.observations.task_acceptance.as_mut() {
+            task.observe_execution(Some(turn_sequence), std::slice::from_ref(&event));
+        }
+        events.push(event);
+    }
+    if let Some(first) = next
+        .conversation
+        .first_message
+        .as_mut()
+        .filter(|first| !first.is_terminal())
+    {
+        let result = if first.state == FirstMessageDelivery::Queued {
+            first.fail_startup(at.clone())
+        } else {
+            FirstMessageFailure::new(
+                "owner_stopped",
+                "the Agent stopped before the first message completed",
+                false,
+                at,
+            )
+            .and_then(|failure| first.fail(failure))
+        };
+        result.map_err(|error| corrupt(error.to_string()))?;
+        events.push(AgentLogKind::FirstMessageChanged {
+            state: first.state,
+            recovery_generation: first.recovery_generation,
+        });
+    }
+
+    let logs = events
+        .into_iter()
+        .map(|kind| {
+            next.conversation.last_seq = next
+                .conversation
+                .last_seq
+                .checked_add(1)
+                .ok_or_else(conflict)?;
+            Ok(AgentLogEntry {
+                agent_id: next.id.clone(),
+                seq: next.conversation.last_seq,
+                appended_at: at.clone(),
+                kind,
+            })
+        })
+        .collect::<Result<Vec<_>, ApplyError>>()?;
+    Ok((next, logs))
+}
+
+fn guard_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(detail) => corrupt(detail),
+    }
+}
+
+fn storage_error(error: SandboxStoreError) -> ApplyError {
+    ApplyError::Domain(store_error(error))
+}
+
+fn corrupt(detail: String) -> ApplyError {
+    ApplyError::Domain(AgentControlStoreError::Corrupt(detail))
+}
+
+fn conflict() -> ApplyError {
+    ApplyError::Domain(AgentControlStoreError::Conflict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_or_delete_raises_authority_above_a_dispatched_startup_purge() {
+        let mut previous = ActiveOpLease::successor(
+            None,
+            "synthetic-start".into(),
+            MajorOpKind::StartAgent,
+            "test-worker".into(),
+            1,
+        )
+        .unwrap();
+        previous.op_fence = 7;
+        let reserved = doc! {"startup_purge_reservation": {
+            "operation_id": "synthetic-start", "authority_fence": 8i64,
+        }};
+        assert_eq!(successor_fence(&reserved, &previous, 8).ok(), Some(9));
+        assert_eq!(successor_fence(&doc! {}, &previous, 8).ok(), Some(8));
+        let invalid = doc! {"startup_purge_reservation": {
+            "operation_id": "synthetic-start", "authority_fence": i64::MAX,
+        }};
+        assert!(successor_fence(&invalid, &previous, 8).is_err());
+    }
+
+    #[test]
+    fn delete_after_failed_startup_advances_past_the_retained_receiver_fence() {
+        let row = doc! {
+            "op_lease": {"op_fence": 7i64},
+            "agent_settled_operation": {"operation_id": "startup", "op_fence": 7i64},
+            "startup_failure_receipt": {"reservation": {
+                "operation_id": "startup", "write_fence": 7i64, "authority_fence": 8i64,
+            }},
+        };
+        assert!(matches!(control_predecessor(&row), Ok((Some(7), None))));
+        let authority = crate::store::agent_control_lineage::settled_startup_authority(&row, 7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(advance_fence(authority).ok(), Some(9));
+    }
+}

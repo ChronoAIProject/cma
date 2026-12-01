@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::{
-    agent_control_lineage::fence_restart_lineage,
+    agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
     agent_control_receipt::matches_restart_predecessor,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -12,8 +12,7 @@ use crate::store::{
     sandbox_mongo::record_bson,
     work_publication::FenceError,
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
@@ -25,6 +24,7 @@ use mongodb::{
 };
 
 use super::restart::ACTIVE_RESTART_FIELD;
+use super::restart_receipt::decode_recorded_open;
 
 pub(in crate::store) const DISPATCH_FIELD: &str = "control_restart_dispatch_v1";
 
@@ -42,11 +42,7 @@ pub(in crate::store) async fn load_restart_connection(
         return Err(SandboxStoreError::Conflict);
     }
     row.get(crate::store::agent_worker_transaction::restart_ready::CONNECTION_FIELD)
-        .map(|value| {
-            mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| {
-                SandboxStoreError::Corrupt("stored Agent restart Open is invalid".into())
-            })
-        })
+        .map(|value| decode_recorded_open(value, agent, None))
         .transpose()
 }
 
@@ -128,6 +124,11 @@ async fn apply(
     if work != request.work {
         return Err(SandboxStoreError::Conflict.into());
     }
+    let source = work
+        .acceptance
+        .source
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
     let lease = current
         .agent
         .work
@@ -146,21 +147,8 @@ async fn apply(
         || current.sandbox.lifecycle.operation.is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
-        || current.sandbox.runtime.as_ref().is_none_or(|binding| {
-            binding.boot_id.as_ref() != Some(&work.acceptance.source.runtime.boot_id)
-                || binding.provision_generation
-                    != Some(work.acceptance.source.runtime.runtime.generation)
-        })
-        || current
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_ref()
-            != Some(&work.acceptance.source.runtime.runtime.home_identity)
-        || current.worktree.revision != work.acceptance.source.worktree_revision
+        || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
+        || current.worktree.revision != source.worktree_revision
         || current.workspace.status != WorkspaceStatus::Ready
         || current
             .agent
@@ -177,12 +165,10 @@ async fn apply(
             FenceError::Driver(error) => DispatchError::Driver(error),
         })?;
 
-    let marker = DeterministicKeyTree::new(
-        current.agent.id.as_str(),
-        &work.acceptance.operation_id,
-        lease.fence,
-    )
-    .supervisor_operation_key("restart_dispatch");
+    let marker = work
+        .lease
+        .effect_keys(current.agent.id.as_str())
+        .supervisor_operation_key("restart_dispatch");
     if let Some(dispatched) = work.dispatched_open {
         if dispatched != request.open
             || scope
@@ -367,18 +353,29 @@ pub(super) fn read_restart_record(
         row.get(ACTIVE_RESTART_FIELD).ok_or_else(invalid)?.clone(),
     )
     .map_err(|_| invalid())?;
+    let source = acceptance.source.as_ref().ok_or_else(invalid)?;
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or_else(invalid)?.clone())
+            .map_err(|_| invalid())?;
     if acceptance.agent_id != agent.id
         || acceptance.worktree_id != agent.worktree_id
         || acceptance.revision > agent.revision
-        || acceptance.source.runtime.runtime.sandbox_id != agent.sandbox_id.as_str()
-        || agent.conversation.conversation_id.as_ref() != Some(&acceptance.source.conversation_id)
+        || source.stop.agent_id != agent.id
+        || source.stop.workspace_id != agent.workspace_id
+        || source.stop.runtime.sandbox_id != agent.sandbox_id
+        || source.stop.operation_id != acceptance.predecessor_stop_operation
+        || lease.op_id != acceptance.operation_id
+        || lease.op_kind != MajorOpKind::RestartAgent
+        || lease.op_fence < lease.originating_fence()
+        || lease.originating_fence() <= source.stop.originating_fence
+        || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
         || !matches_restart_predecessor(row, &acceptance)
     {
         return Err(invalid());
     }
     let dispatched_open: Option<AgentOpenRequest> = row
         .get(DISPATCH_FIELD)
-        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid()))
+        .map(|value| decode_recorded_open(value, agent, Some(&source.stop.runtime)))
         .transpose()?;
     match &dispatched_open {
         Some(open)
@@ -392,19 +389,12 @@ pub(super) fn read_restart_record(
                         AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
                     )
                 }) => {}
-        None if agent.work.cleanup_debt.is_empty()
-            && agent
-                .work
-                .receipts
-                .contains(&acceptance.source.predecessor_open)
-            && agent
-                .work
-                .receipts
-                .contains(&acceptance.source.predecessor_close) => {}
+        None if agent.work.cleanup_debt.is_empty() => {}
         _ => return Err(invalid()),
     }
     Ok(AgentRestartWork {
         acceptance,
+        lease,
         dispatched_open,
     })
 }
@@ -415,8 +405,9 @@ fn valid_open(agent: &Agent, acceptance: &AgentRestartAcceptance, open: &AgentOp
             == Some(acceptance.next_incarnation)
         && open.options.slot.as_str() == agent.id.as_str()
         && open.has_valid_sha256()
-        && open.resume_conversation.as_ref() == Some(&acceptance.source.conversation_id)
-        && open.restart_runtime.as_ref() == Some(&acceptance.source.runtime)
+        && acceptance.source.as_ref().is_some_and(|source| {
+            open.resume_conversation.as_ref() == Some(&source.conversation_id)
+        })
 }
 
 async fn reconcile(

@@ -1,8 +1,13 @@
 use super::*;
 use crate::store::{
-    agent_control_lineage::{fence_restart_lineage, load_control_snapshot, LineageError},
+    agent_control_lineage::{
+        fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
+    },
     agent_control_transaction::{
-        restart::ACTIVE_RESTART_FIELD,
+        restart::{
+            plan::{PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH},
+            ACTIVE_RESTART_FIELD,
+        },
         restart_dispatch::{read_work, DISPATCH_FIELD},
         restart_live_lease_expression,
     },
@@ -33,6 +38,11 @@ pub(super) async fn finish(
 
     let parents = parents.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let restart = read_work(row, current).map_err(ApplyError::Domain)?;
+    let source = restart
+        .acceptance
+        .source
+        .as_ref()
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let open = restart
         .dispatched_open
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
@@ -45,27 +55,14 @@ pub(super) async fn finish(
         || snapshot.sandbox.revision != parents.sandbox_revision
         || snapshot.workspace.revision != parents.workspace_revision
         || snapshot.worktree.revision != parents.worktree_revision
-        || snapshot.worktree.revision != restart.acceptance.source.worktree_revision
+        || snapshot.worktree.revision != source.worktree_revision
         || snapshot.sandbox.status != SandboxStatus::Active
         || snapshot.sandbox.lifecycle.operation.is_some()
         || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
         || !snapshot.sandbox.credential.delivered
-        || snapshot
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_ref()
-            != Some(&restart.acceptance.source.runtime.runtime.home_identity)
+        || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
         || snapshot.workspace.status != WorkspaceStatus::Ready
         || snapshot.worktree.status != WorktreeStatus::Ready
-        || snapshot.sandbox.runtime.as_ref().is_none_or(|binding| {
-            binding.boot_id.as_ref() != Some(&restart.acceptance.source.runtime.boot_id)
-                || binding.provision_generation
-                    != Some(restart.acceptance.source.runtime.runtime.generation)
-        })
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -110,5 +107,196 @@ fn lineage_error(error: LineageError) -> ApplyError {
             ApplyError::Domain(SandboxStoreError::Corrupt(detail))
         }
         LineageError::Domain(_) => ApplyError::Domain(SandboxStoreError::Conflict),
+    }
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn publish_scoped_restart_ready(
+        &self,
+        agent: &Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        dispatch: &PinnedRestartDispatch,
+        acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
+        at: &str,
+    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use cma_am_mongo_primitives::guarded::{
+            check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+        };
+        use layer2_core::sandbox::{
+            lifecycle::{MajorOpKind, OpExecPhase},
+            store::AgentRestartAcceptance,
+        };
+
+        let DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        } = acknowledgement
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let attachment = &dispatch.attachment;
+        let fail = |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let stored_error = |error: ApplyError| match error {
+            ApplyError::Driver(error) => fail(error),
+            ApplyError::Domain(error) => error,
+        };
+        let guard_error = |error: cma_am_mongo_primitives::guarded::GuardedWriteError| match error {
+            cma_am_mongo_primitives::guarded::GuardedWriteError::Mongo(error) => fail(error),
+            cma_am_mongo_primitives::guarded::GuardedWriteError::Invalid(detail) => {
+                SandboxStoreError::Corrupt(detail)
+            }
+        };
+        if lease.op_kind != MajorOpKind::RestartAgent
+            || lease.phase != OpExecPhase::Executing
+            || response.authority_fence != lease.op_fence
+            || response.receipt.reopened.agent_id.as_str() != agent.id.as_str()
+            || response.receipt.rt_op_id
+                != lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("restart_agent")
+                    .as_str()
+            || provenance.originating_fence != lease.originating_fence()
+            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
+            || dispatch.operation_id != lease.op_id
+            || dispatch.write_fence != lease.op_fence
+            || dispatch.provenance != *provenance
+            || dispatch.payload.rt_op_id != response.receipt.rt_op_id
+            || attachment.operation_id != response.receipt.rt_op_id
+            || !attachment.has_valid_sha256()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+
+        let mut tx = self.client.start_session().await.map_err(fail)?;
+        start_transaction(&mut tx).await.map_err(fail)?;
+        match check_fence(&self.agents, &mut tx, agent.id.as_str(), lease.op_fence)
+            .await
+            .map_err(guard_error)?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
+            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+        }
+        self.fence_agent_effect_transaction(&agent.id, &mut tx)
+            .await
+            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
+        let snapshot =
+            load_control_snapshot(self, &AgentControlTarget::from(agent), &mut tx, false)
+                .await
+                .map_err(lineage_error)
+                .map_err(stored_error)?;
+        let raw = snapshot
+            .row
+            .get(ACTIVE_RESTART_FIELD)
+            .ok_or(SandboxStoreError::Conflict)?
+            .clone();
+        let pinned = record_bson(dispatch).map_err(SandboxStoreError::Corrupt)?;
+        let accepted: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(raw.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let source = accepted
+            .source
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        if snapshot.agent != *agent
+            || accepted.operation_id != lease.op_id
+            || snapshot.worktree.revision != source.worktree_revision
+            || snapshot.sandbox.status != SandboxStatus::Active
+            || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
+            || snapshot.workspace.status != WorkspaceStatus::Ready
+            || snapshot.worktree.status != WorktreeStatus::Ready
+            || provenance.runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
+            || provenance.runtime.generation != source.stop.runtime.generation
+            || provenance.runtime.boot_id != source.stop.runtime.boot_id
+            || provenance.runtime.home_identity != source.stop.runtime.home_identity
+            || response.receipt.reopened.conversation_id.as_str() != source.conversation_id
+            || attachment.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
+            || agent.conversation.runtime_generation != Some(accepted.next_incarnation)
+            || snapshot.row.get(PINNED_RESTART_DISPATCH) != Some(&pinned)
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        fence_restart_lineage(self, &snapshot, &lease.op_id, &mut tx)
+            .await
+            .map_err(lineage_error)
+            .map_err(stored_error)?;
+
+        let mut ready = agent.clone();
+        ready.status = AgentStatus::Ready;
+        ready.ready_at = Some(at.into());
+        ready.updated_at = at.into();
+        ready.revision = ready
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        ready.work.lease = None;
+        ready.work.cleanup_debt.clear();
+        let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
+        let revision =
+            signed(ready.revision, "published revision").map_err(SandboxStoreError::Corrupt)?;
+        let mut fields = crate::store::agents::agent_replacement_fields(&ready)?;
+        crate::store::agent_log_integrity::carry_integrity_for_revision(
+            &snapshot.row,
+            agent,
+            &ready,
+            &mut fields,
+        )?;
+        fields.insert(
+            CONNECTION_FIELD,
+            record_bson(attachment).map_err(SandboxStoreError::Corrupt)?,
+        );
+        let receipt = record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
+        fields.insert("agent_restart_finality", receipt.clone());
+        fields.insert(SETTLED_RESTART_DISPATCH, &pinned);
+        let settled = doc! {"operation_id": &lease.op_id, "op_fence": fence, "observation_generation": revision};
+        fields.insert("agent_settled_operation", &settled);
+        let outcome = transition_with_fence_where(
+            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "restarting",
+            doc! {
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.phase": "executing",
+                "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
+                ACTIVE_RESTART_FIELD: raw,
+                PINNED_RESTART_DISPATCH: &pinned,
+                "$expr": {"$and": [
+                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                ]},
+            },
+            doc! {"$set": fields, "$unset": {
+                ACTIVE_RESTART_FIELD: "", DISPATCH_FIELD: "", PINNED_RESTART_DISPATCH: "",
+            }},
+        ).await.map_err(guard_error)?;
+        if outcome != TransitionOutcome::Applied {
+            tx.abort_guarded().await.map_err(fail)?;
+            return Ok(outcome);
+        }
+
+        match commit_transaction(&mut tx).await {
+            CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
+            CommitOutcome::Unknown(_) => {
+                let exact = self
+                    .agents
+                    .find_one(doc! {
+                        "_id": agent.id.as_str(), "status": "ready",
+                        "agent_settled_operation": settled, "agent_restart_finality": receipt,
+                        SETTLED_RESTART_DISPATCH: pinned,
+                    })
+                    .read_concern(mongodb::options::ReadConcern::majority())
+                    .await
+                    .map_err(fail)?;
+                if exact.is_some() {
+                    Ok(TransitionOutcome::Applied)
+                } else {
+                    Err(SandboxStoreError::Unavailable(
+                        "Restart Ready publication is unconfirmed".into(),
+                    ))
+                }
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(fail(error)),
+        }
     }
 }

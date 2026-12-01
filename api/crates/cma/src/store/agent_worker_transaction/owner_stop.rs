@@ -51,3 +51,149 @@ pub(super) async fn settle(
             }
         })
 }
+
+impl MongoSandboxStore {
+    /// The authenticated Stop effect runs before this transaction. Bind its
+    /// receipt to the current Agent, hierarchy and worker lease as one write.
+    pub(crate) async fn settle_scoped_owner_stop(
+        &self,
+        agent: &Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
+        parents: &AgentWorkPublicationParents,
+        completed_at: String,
+    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        use crate::store::agent_control_lineage::{
+            fence_control_lineage, load_control_snapshot, LineageError,
+        };
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
+        use layer2_core::sandbox::{
+            lifecycle::{MajorOpKind, OpExecPhase},
+            store::{AgentControlTarget, AgentWorkPublicationLineage},
+            AgentStatus, AgentStopReason,
+        };
+
+        if lease.op_kind != MajorOpKind::StopAgent
+            || lease.phase != OpExecPhase::Executing
+            || agent.status != AgentStatus::Stopping
+            || agent.requested_stop_reason != Some(AgentStopReason::Owner)
+            || agent.conversation.active_turn.is_some()
+            || parents.lineage != AgentWorkPublicationLineage::Authorized
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut tx = self
+            .client
+            .start_session()
+            .await
+            .map_err(scoped_unavailable)?;
+        start_transaction(&mut tx)
+            .await
+            .map_err(scoped_unavailable)?;
+        match check_fence(&self.agents, &mut tx, agent.id.as_str(), lease.op_fence)
+            .await
+            .map_err(scoped_unavailable)?
+        {
+            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
+            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+            FenceCheck::Current => {}
+        }
+        self.fence_agent_effect_transaction(&agent.id, &mut tx)
+            .await
+            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
+        let current = load_control_snapshot(self, &AgentControlTarget::from(agent), &mut tx, false)
+            .await
+            .map_err(|error| match error {
+                LineageError::Driver(error) => scoped_unavailable(error),
+                LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+                LineageError::Domain(_) => SandboxStoreError::Conflict,
+            })?;
+        if current.agent != *agent
+            || current.sandbox.revision != parents.sandbox_revision
+            || current.workspace.revision != parents.workspace_revision
+            || current.worktree.revision != parents.worktree_revision
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        fence_control_lineage(self, &current, &lease.op_id, &mut tx)
+            .await
+            .map_err(|error| match error {
+                LineageError::Driver(error) => scoped_unavailable(error),
+                LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+                LineageError::Domain(_) => SandboxStoreError::Conflict,
+            })?;
+        let mut stopped = current.agent.clone();
+        stopped.status = AgentStatus::Stopped;
+        stopped.stop_reason = stopped.requested_stop_reason.take();
+        stopped.stopped_at = Some(completed_at.clone());
+        stopped.updated_at.clone_from(&completed_at);
+        stopped.revision = stopped
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let mut fields = crate::store::agents::agent_replacement_fields(&stopped)?;
+        crate::store::agent_log_integrity::carry_integrity_for_revision(
+            &current.row,
+            &current.agent,
+            &stopped,
+            &mut fields,
+        )?;
+        let settled = doc! {
+            "operation_id": &lease.op_id,
+            "op_fence": crate::store::sandbox_mongo::signed(lease.op_fence, "Stop operation fence").map_err(SandboxStoreError::Corrupt)?,
+            "observation_generation": crate::store::sandbox_mongo::signed(stopped.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
+        };
+        fields.insert("agent_settled_operation", settled.clone());
+        let outcome = self
+            .publish_owner_stop_with_acknowledgement(
+                &mut tx,
+                agent,
+                lease,
+                acknowledgement,
+                completed_at,
+                fields,
+            )
+            .await
+            .map_err(scoped_unavailable)?;
+        if outcome != TransitionOutcome::Applied {
+            tx.abort_guarded().await.map_err(scoped_unavailable)?;
+            return Ok(outcome);
+        }
+        match commit_transaction(&mut tx).await {
+            CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
+            CommitOutcome::Unknown(_) => {
+                let row = self
+                    .agents
+                    .find_one(doc! {
+                        "_id": agent.id.as_str(),
+                        "owner": agent.owner.as_str(),
+                        "sandbox_id": agent.sandbox_id.as_str(),
+                        "workspace_id": agent.workspace_id.as_str(),
+                        "worktree_id": agent.worktree_id.as_str(),
+                        "agent_settled_operation": settled,
+                    })
+                    .read_concern(mongodb::options::ReadConcern::majority())
+                    .await
+                    .map_err(scoped_unavailable)?;
+                let recorded = row
+                    .as_ref()
+                    .map(crate::store::agents::read_agent)
+                    .transpose()?;
+                if recorded.as_ref() == Some(&stopped) {
+                    return Ok(TransitionOutcome::Applied);
+                }
+                Err(SandboxStoreError::Unavailable(
+                    "Stop settlement has no exact durable acknowledgement".into(),
+                ))
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                Err(scoped_unavailable(error))
+            }
+        }
+    }
+}
+
+fn scoped_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}

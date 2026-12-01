@@ -1,6 +1,8 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
-use layer2_core::sandbox::store::{AgentControlStoreError, AgentControlTarget, SandboxStoreError};
+use layer2_core::sandbox::store::{
+    AgentControlStoreError, AgentControlTarget, AgentRuntimeLineage, SandboxStoreError,
+};
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, Worktree};
 use mongodb::bson::doc;
 use mongodb::options::ReadConcern;
@@ -14,6 +16,59 @@ use super::workspaces::read_workspace;
 use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
+
+pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
+    retained.sandbox_id == sandbox.id
+        && retained.generation > 0
+        && !retained.boot_id.is_empty()
+        && sandbox.runtime.as_ref().is_some_and(|binding| {
+            binding.boot_id.as_deref() == Some(retained.boot_id.as_str())
+                && binding.provision_generation == Some(retained.generation)
+        })
+        && sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .and_then(|home| home.identity().ok())
+            .is_some_and(|identity| identity == retained.home_identity)
+}
+
+/// Recover the receiver's higher fence after C3 has cleared the startup lease.
+pub(super) fn settled_startup_authority(
+    row: &mongodb::bson::Document,
+    previous_fence: u64,
+) -> Result<Option<u64>, AgentControlStoreError> {
+    let Some(reservation) = row
+        .get_document("startup_failure_receipt")
+        .ok()
+        .and_then(|witness| witness.get_document("reservation").ok())
+    else {
+        return Ok(None);
+    };
+    let write_fence =
+        signed(previous_fence, "settled startup fence").map_err(AgentControlStoreError::Corrupt)?;
+    if reservation.get_i64("write_fence").ok() != Some(write_fence) {
+        return Ok(None);
+    }
+    let settled = row
+        .get_document("agent_settled_operation")
+        .map_err(|_| AgentControlStoreError::Conflict)?;
+    let operation = reservation
+        .get_str("operation_id")
+        .map_err(|_| AgentControlStoreError::Conflict)?;
+    if settled.get_str("operation_id").ok() != Some(operation)
+        || settled.get_i64("op_fence").ok() != Some(write_fence)
+    {
+        return Err(AgentControlStoreError::Conflict);
+    }
+    let authority = reservation
+        .get_i64("authority_fence")
+        .ok()
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or(AgentControlStoreError::Conflict)?;
+    Ok(Some(authority))
+}
 
 #[derive(Debug)]
 pub(super) enum LineageError {
