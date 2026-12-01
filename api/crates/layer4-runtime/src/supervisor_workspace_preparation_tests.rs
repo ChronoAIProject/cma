@@ -1,6 +1,10 @@
-use super::*;
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
+
+use super::{status, Fixture, Supervisor, SupervisorBoundary};
 use crate::workspace_journal::{self, Begin};
-use layer3_adapter::WorkspaceReceipt;
+use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 
 fn request(source: WorkspaceSource) -> WorkspaceRequest {
     WorkspaceRequest::new(
@@ -18,7 +22,10 @@ fn clone_request() -> WorkspaceRequest {
     })
 }
 
-fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceReceipt> {
+fn begin_journal(
+    fixture: &Fixture,
+    request: &WorkspaceRequest,
+) -> crate::failure::Result<Begin<WorkspaceReceipt>> {
     workspace_journal::begin(
         &fixture.config.state_root,
         &fixture.config.home,
@@ -30,7 +37,10 @@ fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceRece
         &request.request_sha256,
         request,
     )
-    .unwrap()
+}
+
+fn journal(fixture: &Fixture, request: &WorkspaceRequest) -> Begin<WorkspaceReceipt> {
+    begin_journal(fixture, request).unwrap()
 }
 
 fn interrupted_clone(fixture: &Fixture) -> PathBuf {
@@ -58,17 +68,9 @@ async fn startup_error(fixture: &Fixture) -> crate::failure::RuntimeError {
 async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_readiness() {
     for installed in [false, true] {
         let fixture = Fixture::new();
-        let original = fixture.supervisor();
+        let original = startup(&fixture).await;
         if installed {
-            assert!(matches!(
-                original
-                    .dispatch(RequestFrame::Install(InstallRequest::new(
-                        "install-before-clone",
-                        vec![],
-                    )))
-                    .await,
-                ResponseFrame::Install(_)
-            ));
+            super::bootstrap_home(&original, vec![]).await;
         }
         let request = clone_request();
         assert!(matches!(journal(&fixture, &request), Begin::New(_)));
@@ -77,7 +79,7 @@ async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_rea
 
         // Both the first recovery and a subsequent boot must serve the actual
         // installation state while retaining the terminal workspace outcome.
-        for _ in 0..2 {
+        for fence in 2..=3 {
             let restarted = startup(&fixture).await;
             let observed = status(restarted.dispatch(fixture.status()).await);
             assert_eq!(observed.installation_ready, installed);
@@ -99,30 +101,25 @@ async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_rea
                 b"retained checkout contents"
             );
             if installed {
-                assert!(matches!(
-                    restarted.dispatch(credential()).await,
-                    ResponseFrame::Credential(_)
-                ));
-                assert_eq!(
-                    failure(
-                        restarted
-                            .dispatch(RequestFrame::PrepareWorkspace(request.clone()))
-                            .await
-                    ),
-                    "workspace_prepare_outcome_unknown"
-                );
-                let mut changed = request.clone();
-                changed.name = "different-project".into();
-                changed.request_sha256 = changed.computed_sha256();
-                assert_eq!(
-                    failure(
-                        restarted
-                            .dispatch(RequestFrame::PrepareWorkspace(changed))
-                            .await
-                    ),
-                    "workspace_replay_mismatch"
-                );
+                let (status_code, body) = super::rotate(&restarted, fence).await;
+                assert!(status_code.is_success(), "{body}");
+                assert!(status(restarted.dispatch(fixture.status()).await).credential_ready);
             }
+            // Historical prepare receipts remain readable after the v3 route
+            // is retired, including after credentials are renewed on v4.
+            let Begin::Indeterminate(replayed) = journal(&fixture, &request) else {
+                panic!("partial clone lost its terminal receipt");
+            };
+            assert_eq!(replayed.code, error.code);
+            assert_eq!(replayed.detail, error.detail);
+            assert_eq!(replayed.retryable, error.retryable);
+            let mut changed = request.clone();
+            changed.name = "different-project".into();
+            changed.request_sha256 = changed.computed_sha256();
+            let Err(refused) = begin_journal(&fixture, &changed) else {
+                panic!("historical journal accepted changed preparation input");
+            };
+            assert_eq!(refused.code, "workspace_replay_mismatch");
         }
     }
 }

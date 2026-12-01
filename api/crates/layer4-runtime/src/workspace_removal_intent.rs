@@ -45,6 +45,7 @@ pub(crate) fn requires_current(
     Ok(true)
 }
 
+#[cfg(test)]
 pub(crate) fn record(config: &RuntimeConfig, request: &WorkspaceRemoveRequest) -> Result<()> {
     if requires_current(config, request)? {
         return Ok(());
