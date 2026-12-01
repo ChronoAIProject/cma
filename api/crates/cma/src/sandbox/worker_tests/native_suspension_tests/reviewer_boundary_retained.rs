@@ -1,11 +1,11 @@
 use super::recovery_tests::{active_fixture, after_durable_boundary, reconcile};
 use super::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
@@ -171,16 +171,34 @@ impl HostedBackend for RetainedBoundaryProbe {
         self.inner.exchange(handle, request).await
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.inner.exchange_mutation(handle, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        worktree: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> layer3_adapter::Result<ConversationChannel> {
         self.inner
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation,
+                worktree,
+                settings,
+                updates,
+            )
             .await
     }
 

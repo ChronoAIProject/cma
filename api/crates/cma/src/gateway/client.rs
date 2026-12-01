@@ -1,6 +1,6 @@
 use super::{profile, wire::*, EffectAdmission};
 use crate::{auth::provider_http::read_json, config::GatewayConfig};
-use layer2_core::bots::*;
+use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Serialize;
 use serde_json::json;
@@ -47,15 +47,13 @@ impl GatewayClient {
     async fn request<T: Serialize + ?Sized>(
         &self,
         token: &str,
-        bot: &Bot,
+        owner: &ResourceOwner,
         method: Method,
         url: Url,
         body: Option<&T>,
     ) -> Result<Response, BotError> {
         let mut request = self.http.request(method, url).bearer_auth(token);
-        if let layer2_core::resource_access::ResourceOwner::Organization { subject } =
-            bot.resource_owner()
-        {
+        if let ResourceOwner::Organization { subject } = owner {
             request = request.header("X-CMAEG-Owner", subject.as_str());
         }
         let request = if let Some(body) = body {
@@ -151,7 +149,7 @@ impl GatewayClient {
         let response = self
             .request(
                 token,
-                bot,
+                &bot.resource_owner(),
                 Method::POST,
                 self.url("channels", None)?,
                 Some(&body),
@@ -180,7 +178,7 @@ impl GatewayClient {
         let response = self
             .request::<()>(
                 token,
-                bot,
+                &bot.resource_owner(),
                 Method::GET,
                 self.url("channel-records", Some(&bot.record_id))?,
                 None,
@@ -256,7 +254,7 @@ impl GatewayClient {
         let response = self
             .request(
                 token,
-                bot,
+                &bot.resource_owner(),
                 Method::PUT,
                 self.url("channels", Some(&current.channel.channel_id))?,
                 Some(&body),
@@ -279,52 +277,21 @@ impl GatewayClient {
         }
         Ok(updated)
     }
-    #[allow(dead_code)] // Retained for Bot cleanup retries after a failed setup.
-    pub async fn delete(
+    pub(super) async fn delete_channel(
         &self,
         token: &str,
-        current: &BotChannelObservation,
-    ) -> Result<(), BotError> {
-        self.delete_with_bot(token, None, current).await
-    }
-    pub async fn delete_with_bot(
-        &self,
-        token: &str,
-        bot: Option<&Bot>,
-        current: &BotChannelObservation,
-    ) -> Result<(), BotError> {
-        self.delete_with_bot_admitted(token, bot, current, None)
-            .await
-    }
-    pub(super) async fn delete_with_bot_admitted(
-        &self,
-        token: &str,
-        bot: Option<&Bot>,
-        current: &BotChannelObservation,
-        admission: Option<&EffectAdmission>,
-    ) -> Result<(), BotError> {
-        let mut url = self.url("channels", Some(&current.channel.channel_id))?;
+        owner: &ResourceOwner,
+        channel_id: &str,
+        version: u64,
+    ) -> Result<Response, BotError> {
+        if !super::unbind::valid_channel(channel_id, version) {
+            return Err(BotError::Conflict);
+        }
+        let mut url = self.url("channels", Some(channel_id))?;
         url.query_pairs_mut()
-            .append_pair("expected_version", &current.channel.version.to_string());
-        if let (Some(bot), Some(admission)) = (bot, admission) {
-            admission.check(bot)?;
-        }
-        let response = if let Some(bot) = bot {
-            self.request::<()>(token, bot, Method::DELETE, url, None)
-                .await?
-        } else {
-            self.http
-                .delete(url)
-                .bearer_auth(token)
-                .send()
-                .await
-                .map_err(|_| BotError::Unavailable)?
-        };
-        if response.status() == 204 || response.status() == 404 {
-            Ok(())
-        } else {
-            Err(BotError::Unavailable)
-        }
+            .append_pair("expected_version", &version.to_string());
+        self.request::<()>(token, owner, Method::DELETE, url, None)
+            .await
     }
     pub async fn test(&self, token: &str, bot: &Bot) -> Result<BotTestResult, BotError> {
         let channel = bot.resources.channel.as_ref().ok_or(BotError::Conflict)?;
@@ -335,7 +302,7 @@ impl GatewayClient {
             Some("test"),
         )?;
         let response = self
-            .request::<()>(token, bot, Method::POST, url, None)
+            .request::<()>(token, &bot.resource_owner(), Method::POST, url, None)
             .await?;
         let result: Test = read_json(response)
             .await

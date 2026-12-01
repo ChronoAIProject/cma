@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use layer2_core::agent_ownership::{Membership, OwnershipError, OwnershipLease, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStopRequest, MAX_PAGE_SIZE};
@@ -263,7 +264,12 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
 
     let (shutdown, signal) = tokio::sync::watch::channel(false);
     let started = Instant::now();
-    let scheduler = AgentScheduler::new(worker, Arc::new(tokio::sync::Notify::new())).spawn(signal);
+    let scheduler = AgentScheduler::new(
+        worker,
+        Arc::new(tokio::sync::Notify::new()),
+        DispatchRouting::fixture(),
+    )
+    .spawn(signal);
     for _ in 0..200 {
         if h.stored(&healthy.id).await.status == AgentStatus::Ready
             && ownership.attempts.lock().unwrap().len() > usize::from(MAX_PAGE_SIZE) * 2

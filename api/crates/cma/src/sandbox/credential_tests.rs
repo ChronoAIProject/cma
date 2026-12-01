@@ -257,7 +257,45 @@ async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>)
     (base_url, state, server)
 }
 
-fn sandbox() -> layer2_core::sandbox::Sandbox {
+pub(in crate::sandbox) struct RoutedCredentialProvider {
+    pub(in crate::sandbox) controller: Arc<ManagedSandboxCredentials>,
+    effects: Arc<ProviderState>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl RoutedCredentialProvider {
+    pub(in crate::sandbox) async fn new(
+        custody: Arc<crate::store::MongoSandboxCredentialStore>,
+    ) -> Self {
+        let (base_url, effects, server) = provider().await;
+        let controller = ManagedSandboxCredentials::new(
+            Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
+            Arc::new(Tokens::default()),
+            custody,
+        );
+        Self {
+            controller,
+            effects,
+            server,
+        }
+    }
+
+    pub(in crate::sandbox) fn mint_requests(&self) -> Vec<serde_json::Value> {
+        self.effects.mint_requests.lock().unwrap().clone()
+    }
+
+    pub(in crate::sandbox) fn revoked(&self) -> Vec<String> {
+        self.effects.revoked.lock().unwrap().clone()
+    }
+}
+
+impl Drop for RoutedCredentialProvider {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
     let now = "2026-09-05T00:00:00Z".to_string();
     layer2_core::sandbox::Sandbox {
         id: SandboxId("sbx_credential_test".into()),
@@ -273,7 +311,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 1_024,
-                nyxid_services: vec![ServiceId::new("service-a")],
+                service_scopes: vec![ServiceId::new("service-a")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -283,7 +321,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
                 environment_variables: Vec::new(),
             },
         },
-        status: SandboxStatus::Installing,
+        status: SandboxStatus::Provisioning,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {

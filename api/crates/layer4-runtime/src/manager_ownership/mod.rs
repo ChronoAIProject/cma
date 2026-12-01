@@ -153,6 +153,7 @@ impl ManagerOwnership {
             state.record.owner.as_ref() == Some(&owner)
                 && state.record.required
                 && !state.record.retired
+                && state.deadline.is_some()
         };
         // Renewals may proceed during an already-authorized long control call.
         // A different epoch must wait for all prior effects to finish.
@@ -178,7 +179,7 @@ impl ManagerOwnership {
         next.required = true;
         next.retired = false;
         if !refresh {
-            persistence::save(&gate.path, &next)?;
+            publish(&gate, &mut state, &next)?;
         }
         state.record = next;
         state.deadline = Some(if refresh {
@@ -224,36 +225,9 @@ impl ManagerOwnership {
         next.required = true;
         next.retired = true;
         next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
-        persistence::save(&gate.path, &next)?;
+        publish(&gate, &mut state, &next)?;
         state.record = next;
         state.deadline = None;
-        state.challenges.clear();
-        gate.changed.send_replace(());
-        Ok(OwnerAcknowledgement {
-            owner,
-            protocol: OWNER_PROTOCOL_VERSION,
-        })
-    }
-
-    /// Operator rollback only, after a no-overlap manager drain. Preserve the
-    /// watermark and retire all previously authenticated owned/legacy sessions.
-    pub(crate) async fn reset_legacy(&self, owner: TransportOwner) -> Result<OwnerAcknowledgement> {
-        let gate = self.gate(&owner.agent_id)?;
-        let _exclusive = gate.effects.clone().write_owned().await;
-        let mut state = gate.state.lock().await;
-        if state.record.owner.as_ref() != Some(&owner)
-            || state
-                .deadline
-                .is_some_and(|deadline| deadline > Instant::now())
-        {
-            return Err(refused());
-        }
-        let mut next = state.record.clone();
-        next.required = false;
-        next.retired = true;
-        next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
-        persistence::save(&gate.path, &next)?;
-        state.record = next;
         state.challenges.clear();
         gate.changed.send_replace(());
         Ok(OwnerAcknowledgement {
@@ -280,6 +254,20 @@ impl ManagerOwnership {
         session.permit().await?;
         Ok(session)
     }
+}
+
+fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
+    if let Err(error) = persistence::save(&gate.path, next) {
+        // A rename may have succeeded before the directory sync failed.
+        // Keep the conservative watermark and require a durable confirmation
+        // before this epoch can serve again.
+        state.record = next.clone();
+        state.deadline = None;
+        state.challenges.clear();
+        gate.changed.send_replace(());
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn admissible(record: &Record, owner: &TransportOwner) -> Result<()> {

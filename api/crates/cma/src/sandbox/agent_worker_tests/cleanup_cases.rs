@@ -167,6 +167,10 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         }
     }).await.unwrap();
     assert_eq!(reply.authority_fence, lease.op_fence);
+    let pending = fixture.lease(&agent.id).await;
+    assert_eq!(pending.op_id, lease.op_id);
+    assert_eq!(pending.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(pending.phase, OpExecPhase::Executing);
     assert_eq!(
         harness.stored(&agent.id).await.status,
         AgentStatus::Restarting
@@ -197,18 +201,22 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
             > i64::try_from(reply.authority_fence).unwrap()
     );
     assert!(!row.contains_key("agent_restart_open_qualification"));
-    assert!(harness
-        .backend
-        .snapshot(&harness.runtime)
-        .await
-        .unwrap()
-        .agents
-        .is_empty());
+    assert!(
+        harness
+            .backend
+            .snapshot(&harness.runtime)
+            .await
+            .unwrap()
+            .agents
+            .is_empty()
+    );
     release.send(()).unwrap();
-    assert!(!tokio::time::timeout(Duration::from_secs(5), late_delivery)
-        .await
-        .unwrap()
-        .unwrap());
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(5), late_delivery)
+            .await
+            .unwrap()
+            .unwrap()
+    );
     assert_eq!(harness.stored(&agent.id).await, stopped);
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     maintenance.abort();
@@ -244,10 +252,12 @@ pub(super) async fn exercise_terminal_runtime_rejection_fails_agent_and_worktree
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(failed.work.step, AgentWorkStep::None);
     assert_eq!(worktree.status, WorktreeStatus::Removed);
-    assert!(fixture
-        .row(&agent.id)
-        .await
-        .contains_key("startup_failure_receipt"));
+    assert!(
+        fixture
+            .row(&agent.id)
+            .await
+            .contains_key("startup_failure_receipt")
+    );
     assert_eq!(
         failed
             .failure
@@ -403,10 +413,12 @@ pub(super) async fn exercise_deletion_after_rejected_creation_compensates_durabl
         harness.backend.snapshot(&harness.runtime).await.unwrap(),
         before
     );
-    assert!(fixture
-        .row(&agent.id)
-        .await
-        .contains_key("agent_delete_finality"));
+    assert!(
+        fixture
+            .row(&agent.id)
+            .await
+            .contains_key("agent_delete_finality")
+    );
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     fixture.database.drop().await.unwrap();
 }
@@ -457,10 +469,12 @@ pub(super) async fn exercise_stop_and_delete_before_startup_skip_every_runtime_a
         .unwrap();
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
-    assert!(fixture
-        .row(&agent.id)
-        .await
-        .contains_key("agent_delete_finality"));
+    assert!(
+        fixture
+            .row(&agent.id)
+            .await
+            .contains_key("agent_delete_finality")
+    );
     assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
     assert_eq!(
         harness.backend.snapshot(&harness.runtime).await.unwrap(),

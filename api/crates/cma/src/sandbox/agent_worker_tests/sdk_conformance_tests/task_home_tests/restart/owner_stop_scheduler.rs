@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::projections::UnavailableSandboxResources;
 use crate::sandbox::agent_process_proof::RestartObservation;
 use crate::sandbox::agent_scheduler::AgentScheduler;
@@ -78,10 +79,9 @@ pub(super) async fn exercise(
             .unwrap(),
     );
     let restart = AgentRestartService::new(
-        peer,
+        peer.clone(),
         Arc::new(RestartObservation {
-            adapter: harness.adapter.clone(),
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: peer.clone(),
         }),
     );
     let router = authenticated(
@@ -140,9 +140,13 @@ pub(super) async fn exercise(
     });
 
     let (shutdown, signal) = watch::channel(false);
-    let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
-        .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
-        .spawn(signal);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        Arc::new(Notify::new()),
+        DispatchRouting::fixture(),
+    )
+    .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
+    .spawn(signal);
     let stopped = wait_for(harness, &working.id, AgentStatus::Stopped).await;
     assert_eq!(stopped.work.step, AgentWorkStep::None);
     assert!(stopped.work.lease.is_none());
@@ -167,13 +171,17 @@ pub(super) async fn exercise(
     assert_eq!(retained.status, SandboxStatus::Active);
     assert_eq!(retained.runtime, sandbox.runtime);
     assert_eq!(retained.lifecycle.home, sandbox.lifecycle.home);
-    let requests = harness.backend.requests().await;
+    let evidence = peer
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .expect("the peer sees the durable owner Stop acknowledgement");
+    assert_eq!(evidence.stop.agent_id, working.id);
+    assert_eq!(evidence.stop.workspace_id, working.workspace_id);
+    assert_eq!(evidence.worktree_id, working.worktree_id);
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::CloseAgent(_)))
-            .count(),
-        1
+        Some(evidence.conversation_id.as_str()),
+        working.conversation.conversation_id.as_deref()
     );
 
     restart_supported.store(true, Ordering::SeqCst);

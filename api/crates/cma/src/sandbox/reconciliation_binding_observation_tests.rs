@@ -4,6 +4,255 @@ use layer2_core::binding_diagnostics::{
     AdapterFailureClass, HoldPhase, HoldReason, MAX_HOLDS_PER_REPORTER,
 };
 
+#[tokio::test]
+async fn routed_lookup_requires_absence_on_both_providers_before_home_release() {
+    use std::sync::{Arc, Mutex};
+
+    use super::home_inventory::ConfirmedLeader;
+    use crate::sandbox::reconciliation::homes::{HomeInventory, HomeInventoryStep, OrphanLease};
+    use crate::sandbox::reconciliation::startup::targets::inventory_fixture::{policy, Homes};
+    use axum::{
+        http::{Method, StatusCode, Uri},
+        Json, Router,
+    };
+    use layer3_adapter::{
+        agent_sandbox::{AgentSandboxClient, AgentSandboxConfig},
+        codex::{CodexAdapter, CodexSandboxSpec},
+        hosted::{
+            AgentSandboxBackend, ProviderHostedBackend, ProviderHostedControlTransport,
+            RuntimeBackends, RuntimeRoutingStore,
+        },
+        provider::SandboxClient,
+        RoutedHomeVolumes,
+    };
+    use serde_json::json;
+
+    struct NoAllocation;
+    #[async_trait::async_trait]
+    impl RuntimeRoutingStore for NoAllocation {
+        async fn select(&self, _: &str, _: u64, _: bool) -> layer3_adapter::Result<bool> {
+            panic!("existing runtime lookup does not choose an allocation route");
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum RouteReply {
+        OpenSandboxPresent,
+        NativePresent,
+        Absent,
+        OpenSandboxIncomplete,
+        NativeUnavailable,
+        LeaderLost,
+    }
+
+    for reply in [
+        RouteReply::OpenSandboxPresent,
+        RouteReply::NativePresent,
+        RouteReply::Absent,
+        RouteReply::OpenSandboxIncomplete,
+        RouteReply::NativeUnavailable,
+        RouteReply::LeaderLost,
+    ] {
+        let (_, mut reconciler) = setup(0, Duration::ZERO).await;
+        let homes = Homes::new("local", 1);
+        let sandbox_id = homes.rows[0].request.sandbox_id.clone();
+        let storage = Arc::new(
+            RoutedHomeVolumes::new(Some((Arc::new(homes.clone()), policy())), None).unwrap(),
+        );
+        let lease = OrphanLease {
+            member_instance_id: "fixture-manager".into(),
+            placement_revision: 1,
+            fence: 1,
+        };
+        let leader = Arc::new(ConfirmedLeader(Mutex::new(Some(lease.clone()))));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new().fallback({
+            let leader = Arc::clone(&leader);
+            let calls = Arc::clone(&calls);
+            move |method: Method, uri: Uri| {
+                let leader = Arc::clone(&leader);
+                let calls = Arc::clone(&calls);
+                let sandbox_id = sandbox_id.clone();
+                async move {
+                    assert_eq!(method, Method::GET, "cleanup fixture uses read-only provider routes");
+                    let path = uri.path();
+                    calls.lock().unwrap().push(uri.clone());
+                    let mut status = StatusCode::OK;
+                    let value = if path.ends_with("/sandboxclaims") {
+                        json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "SandboxClaimList",
+                               "metadata": {"resourceVersion": "1"}, "items": []})
+                    } else if path.starts_with("/apis/") && path.ends_with("/sandboxes") {
+                        if matches!(reply, RouteReply::NativeUnavailable) {
+                            status = StatusCode::SERVICE_UNAVAILABLE;
+                            json!({"apiVersion": "v1", "kind": "Status", "status": "Failure",
+                                   "code": 503, "reason": "ServiceUnavailable", "message": "fixture native lookup unavailable"})
+                        } else {
+                            let items = if matches!(reply, RouteReply::NativePresent) {
+                                vec![json!({
+                                    "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+                                    "metadata": {
+                                        "name": "fixture-runtime",
+                                        "namespace": "fixture",
+                                        "uid": "fixture-runtime-uid",
+                                        "resourceVersion": "1",
+                                        "labels": {"cma/control-plane": "fixture"},
+                                        "annotations": {
+                                            "cma/sandbox": sandbox_id,
+                                            "cma/spec-sha256": "a".repeat(43),
+                                            "cma/image-sha256": "b".repeat(43),
+                                            "cma/runtime-generation": "1",
+                                            "cma/runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                                        }
+                                    },
+                                    "spec": {"replicas": 1}
+                                })]
+                            } else {
+                                vec![]
+                            };
+                            json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "SandboxList",
+                                   "metadata": {"resourceVersion": "1"}, "items": items})
+                        }
+                    } else if path == "/v1/sandboxes" {
+                        match reply {
+                            RouteReply::OpenSandboxPresent => json!({"items": [{
+                                "id": "fixture-runtime",
+                                "status": {"state": "Running"},
+                                "metadata": {
+                                    "cma/sandbox": sandbox_id,
+                                    "cma/control-plane": "fixture",
+                                    "cma/spec-sha256": "a".repeat(43),
+                                    "cma/image-sha256": "b".repeat(43),
+                                    "cma/runtime-generation": "1",
+                                    "cma/runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                                }
+                            }]}),
+                            RouteReply::Absent | RouteReply::NativePresent | RouteReply::NativeUnavailable =>
+                                json!({"items": []}),
+                            RouteReply::OpenSandboxIncomplete
+                                if !uri.query().is_some_and(|query| query.split('&').any(|param| param == "page=2")) =>
+                            {
+                                json!({"items": [], "pagination": {
+                                    "page": 1, "pageSize": 100, "hasNextPage": true,
+                                }})
+                            }
+                            RouteReply::OpenSandboxIncomplete => {
+                                status = StatusCode::SERVICE_UNAVAILABLE;
+                                json!({"message": "fixture next page unavailable"})
+                            }
+                            RouteReply::LeaderLost => {
+                                *leader.0.lock().unwrap() = None;
+                                json!({"items": []})
+                            }
+                        }
+                    } else {
+                        panic!("unexpected provider fixture request {uri}");
+                    };
+                    (status, Json(value))
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let kube = kube::Client::try_from(kube::Config::new(base_url.parse().unwrap())).unwrap();
+        let native = AgentSandboxClient::new(
+            kube,
+            AgentSandboxConfig {
+                namespace: "fixture".into(),
+                deployment: "fixture".into(),
+                runtime_class: None,
+                service_account: "fixture".into(),
+                image_pull_secrets: Vec::new(),
+                template_network_policy: None,
+                template_fs_group_change_policy: None,
+                native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
+                runtime_startup_breaker_enabled: false,
+                control_key: "fixture".repeat(8),
+            },
+            "fixture",
+        )
+        .unwrap();
+        let provider = SandboxClient::new(base_url, "fixture");
+        let native_transport =
+            Arc::new(ProviderHostedControlTransport::for_agent_sandbox(native.clone()).unwrap());
+        let transport = Arc::new(
+            ProviderHostedControlTransport::for_retained_opensandbox(provider.clone()).unwrap(),
+        );
+        let routes = RuntimeBackends {
+            agent_sandbox: Some(Arc::new(AgentSandboxBackend::new(native, native_transport))),
+            opensandbox: Some(Arc::new(
+                ProviderHostedBackend::new(provider, transport, "fixture").unwrap(),
+            )),
+            allocate_agent_sandbox: false,
+            routing: Arc::new(NoAllocation),
+            home_routes: Some(Arc::clone(&storage)),
+        };
+        reconciler.adapter = Arc::new(
+            CodexAdapter::with_backend(routes, CodexSandboxSpec::default())
+                .with_home_volumes(storage),
+        );
+        let mut inventory = HomeInventory::new(lease, Default::default());
+        inventory.install_runtime_scan_at(
+            Box::pin(async { Ok(Vec::new()) }),
+            Some(Instant::now() - Duration::from_secs(6)),
+        );
+        let mut terminal = HomeInventoryStep::Yielded;
+        for _ in 0..12 {
+            terminal = inventory
+                .advance(&reconciler, leader.as_ref())
+                .await
+                .unwrap();
+            if terminal != HomeInventoryStep::Yielded {
+                break;
+            }
+        }
+        if matches!(reply, RouteReply::LeaderLost) {
+            assert_eq!(terminal, HomeInventoryStep::AuthorityLost);
+        } else {
+            assert_eq!(terminal, HomeInventoryStep::Complete);
+        }
+        let calls = calls.lock().unwrap().clone();
+        let saw_native = calls
+            .iter()
+            .any(|uri| uri.path().starts_with("/apis/") && uri.path().ends_with("/sandboxes"));
+        let saw_open_sandbox = calls.iter().any(|uri| uri.path() == "/v1/sandboxes");
+        let removed = homes.removed.lock().unwrap().clone();
+        if matches!(reply, RouteReply::Absent) {
+            assert_eq!(removed, [homes.rows[0].request.volume_id.clone()]);
+            assert!(saw_native && saw_open_sandbox);
+        } else {
+            assert!(removed.is_empty());
+        }
+        match reply {
+            RouteReply::OpenSandboxPresent | RouteReply::NativePresent => {
+                assert!(if matches!(reply, RouteReply::NativePresent) {
+                    saw_native
+                } else {
+                    saw_open_sandbox
+                });
+                assert!(reconciler
+                    .adapter
+                    .runtime_exists_for_sandbox(&homes.rows[0].request.sandbox_id)
+                    .await
+                    .unwrap());
+            }
+            RouteReply::OpenSandboxIncomplete => {
+                assert!(calls.iter().any(|uri| {
+                    uri.path() == "/v1/sandboxes"
+                        && uri.query().is_some_and(|query| {
+                            query.split('&').any(|parameter| parameter == "page=2")
+                        })
+                }));
+            }
+            RouteReply::NativeUnavailable => assert!(saw_native),
+            RouteReply::LeaderLost => assert!(saw_open_sandbox),
+            RouteReply::Absent => {}
+        }
+        server.abort();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn binding_diagnostics_are_opt_in_and_exclude_initial_in_flight_work() {
     let (_, reconciler) = setup(0, Duration::ZERO).await;

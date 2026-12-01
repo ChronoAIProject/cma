@@ -78,33 +78,30 @@ pub(super) async fn retire_paused_parent_with_pending_stop(
 
 #[tokio::test]
 async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_original_reason() {
-    use crate::sandbox::worker::LiveAgentStopper;
+    use layer2_core::sandbox::store::{AgentControlStoreError, AgentStopRequest};
+
     let harness = Harness::with_generation(Arc::new(EmptyAgentSkillResolver), 4).await;
     let admitted = harness.admit("pending-owner-stop", Vec::new()).await;
     let ready = harness.drive_ready(&admitted.id).await;
     retire_paused_parent_with_pending_stop(&harness, &ready, true, Some(AgentStopReason::Owner))
         .await;
-    let parent = harness
-        .store
-        .get_sandbox(&ready.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let stopper = crate::sandbox::live_agent_stopper::DurableLiveAgentStopper::new(
-        harness.store.clone(),
-        harness.registry.clone(),
-    );
+    let now = harness.now + Duration::from_secs(6);
+    let pending = harness.stored(&ready.id).await;
+    let request = AgentStopRequest {
+        target: AgentControlTarget::from(&pending),
+        reason: AgentStopReason::SandboxRetired,
+        requested_at: rfc3339_at(now),
+    };
     for _ in 0..2 {
-        assert!(stopper
-            .stop_live_agents(&parent, None, "retirement")
-            .await
-            .is_err());
+        assert!(matches!(
+            harness.store.schedule_agent_stop(request.clone()).await,
+            Err(AgentControlStoreError::StopReasonConflict)
+        ));
         assert_eq!(
             harness.stored(&ready.id).await.requested_stop_reason,
             Some(AgentStopReason::Owner)
         );
     }
-    let now = harness.now + Duration::from_secs(6);
     assert!(harness.worker.run_one(&ready.id, now).await.unwrap());
     assert_eq!(
         harness.stored(&ready.id).await.work.step,
@@ -141,10 +138,17 @@ async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_orig
         .await
         .unwrap()
         .is_empty());
-    stopper
-        .stop_live_agents(&parent, None, "retirement")
-        .await
-        .unwrap();
+    let terminal_request = AgentStopRequest {
+        target: AgentControlTarget::from(&stopped),
+        ..request
+    };
+    assert!(matches!(
+        harness.store.schedule_agent_stop(terminal_request).await,
+        Err(AgentControlStoreError::StatusConflict {
+            status: AgentStatus::Stopped,
+        })
+    ));
+    assert_eq!(harness.stored(&ready.id).await.revision, stopped.revision);
 }
 
 #[tokio::test]

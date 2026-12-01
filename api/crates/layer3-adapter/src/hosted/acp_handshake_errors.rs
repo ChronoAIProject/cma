@@ -6,6 +6,7 @@ use crate::ingress_budget::diagnostic::text;
 pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) -> AdapterError {
     let category = match error {
         AdapterError::AccessRevoked => return AdapterError::AccessRevoked,
+        stale @ AdapterError::StaleFence { .. } => return stale,
         AdapterError::InputAuthorityUnavailable(_) => AdapterError::InputAuthorityUnavailable,
         AdapterError::PromptNotWritten(_) => AdapterError::PromptNotWritten,
         AdapterError::Unavailable(_)
@@ -13,6 +14,7 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         | AdapterError::NativePoolDefinitionAbsent { .. } => AdapterError::Unavailable,
         guarded @ AdapterError::NativeClaimNotReady(_) => return guarded,
         AdapterError::Rejected(_)
+        | AdapterError::InitializeWorkspaceDiscarded(_)
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch
@@ -76,3 +78,14 @@ pub(super) fn validate_settings(
 #[cfg(test)]
 #[path = "acp_handshake_error_tests.rs"]
 mod error_tests;
+
+#[cfg(test)]
+#[test]
+fn protected_setup_preserves_stale_fence() {
+    let refusal = AdapterError::StaleFence { current_fence: 13 };
+    assert_eq!(protected_setup_failure(refusal.clone(), "setup"), refusal);
+    assert_eq!(
+        crate::reopen_diagnostics::error_kind(&refusal),
+        "stale_fence"
+    );
+}

@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::agent_process_proof::RestartObservation;
+use layer2_core::sandbox::AgentServiceError;
 
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
@@ -52,11 +54,10 @@ async fn exercise_owner_stop_restart(
     touch_sandbox: bool,
     scheduler_fault: Option<scheduler::Fault>,
 ) {
-    use crate::sandbox::agent_process_proof::RestartObservation;
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
     use crate::store::skill_result_test_support::{assert_format, enable_segments};
     use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentStopRequest};
-    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, AgentServiceError};
+    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
     use layer2_core::Caller;
     use mongodb::bson::{doc, Document};
 
@@ -100,8 +101,6 @@ async fn exercise_owner_stop_restart(
         .await
         .unwrap()
         .unwrap();
-    // The production access-tool source runs before the native successor Open.
-    // A synthetic runtime alone cannot catch a refusal at that boundary.
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode([9_u8; 32]);
     let encryption = crate::store::AuthEncryptionKey::from_base64(&encoded).unwrap();
@@ -118,27 +117,21 @@ async fn exercise_owner_stop_restart(
         .save_sandbox(sandbox.revision - 1, sandbox.clone())
         .await
         .unwrap();
-    let close_proofs = Arc::new(AtomicUsize::new(0));
-    let close_refusal = Arc::new(Mutex::new(
-        historical.then_some("agent_process_close_runtime_changed"),
-    ));
     let restart_supported = Arc::new(AtomicBool::new(false));
+    let runtime_boundary = Arc::new(RuntimeBoundary {
+        backend: harness.backend.clone(),
+        prompts: Arc::default(),
+        lose_prompt_response: false,
+        stop_receipts: Arc::default(),
+        restart_attempts: AtomicUsize::default(),
+        restart_supported: restart_supported.clone(),
+        replay_restart_history: !historical,
+        touch_sandbox_on_restart: touch_sandbox.then(|| (store.clone(), sandbox.id.clone())),
+        restarted_sessions: Arc::default(),
+    });
     let adapter = Arc::new(skill_home::with_bound_home(
-        CodexAdapter::new(
-            Arc::new(RuntimeBoundary {
-                backend: harness.backend.clone(),
-                prompts: Arc::new(Mutex::new(Vec::new())),
-                lose_prompt_response: false,
-                close_proofs: Some(close_proofs.clone()),
-                restart_supported: restart_supported.clone(),
-                close_refusal: close_refusal.clone(),
-                replay_restart_history: !historical,
-                touch_sandbox_on_restart: touch_sandbox
-                    .then(|| (store.clone(), sandbox.id.clone())),
-            }),
-            CodexSandboxSpec::default(),
-        )
-        .with_access_tools(access_tools),
+        CodexAdapter::new(runtime_boundary.clone(), CodexSandboxSpec::default())
+            .with_access_tools(access_tools),
         sandbox.lifecycle.home.as_deref().unwrap(),
     ));
     harness.adapter = adapter.clone();
@@ -201,13 +194,6 @@ async fn exercise_owner_stop_restart(
         }
     }
     assert_format(&store, &ready.id, segmented).await;
-    assert!(
-        !adapter
-            .runtime_status(&harness.runtime)
-            .await
-            .unwrap()
-            .agent_process_restart
-    );
     let caller = Caller {
         subject: ready.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
@@ -226,6 +212,11 @@ async fn exercise_owner_stop_restart(
     } else {
         None
     };
+    let worktree = store
+        .get_worktree(&working.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
     if let (Some(coordinator), Some(fault)) = (&coordinator, scheduler_fault) {
         scheduler::exercise(
             (&client, &database),
@@ -239,8 +230,9 @@ async fn exercise_owner_stop_restart(
             fault,
         )
         .await;
-        // A lost commit acknowledgement may replay the proof-only Close request.
-        // Durable terminal publication and interruption remain exactly once.
+        runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &working);
+        runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &working, &worktree.path);
+        // Confirm the durable interruption is published once after scheduler recovery.
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
         assert_eq!(
             history.iter().filter(|row| matches!(
@@ -271,39 +263,61 @@ async fn exercise_owner_stop_restart(
         ready.conversation.conversation_id
     );
     assert_eq!(stopped.worktree_id, ready.worktree_id);
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     let restart = AgentRestartService::new(
         store.clone(),
         Arc::new(RestartObservation {
-            adapter,
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: store.clone(),
         }),
     );
-    let refusal = if historical {
+    let agents = database.collection::<Document>("agents");
+    let target =
+        doc! {"_id": agent.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()};
+    let row = agents
+        .find_one_and_update(
+            target.clone(),
+            doc! {"$unset": {"owner_stop_acknowledgement": ""}},
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let acknowledgement = row.get_document("owner_stop_acknowledgement").unwrap();
+    let key = "stop-restart-fixture";
+    let missing = if stopped.conversation.active_turn.is_some()
+        || stopped.owner_restart_first_message_turn().is_some()
+    {
         AgentServiceError::RestartTurnUnsettled
     } else {
-        AgentServiceError::RestartRuntimeUnsupported
+        AgentServiceError::ControlConflict
     };
-    let key = "stop-restart-fixture";
-    assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
-    assert_eq!(harness.stored(&agent.id).await, stopped);
+    let mut unrelated = acknowledgement.clone();
+    unrelated
+        .get_document_mut("stop")
+        .unwrap()
+        .insert("operation_id", "unrelated-stop");
+    restart_supported.store(true, Ordering::SeqCst);
+    let conflict = AgentServiceError::ControlConflict;
+    for (refusal, next_fields) in [
+        (missing, doc! {"owner_stop_acknowledgement": unrelated}),
+        (
+            conflict.clone(),
+            doc! {"owner_stop_acknowledgement": acknowledgement.clone(), "op_lease.phase": "fencing_rollback"},
+        ),
+        (conflict, doc! {"op_lease.phase": "executing"}),
+    ] {
+        assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
+        runtime_boundary.assert_restart_not_dispatched();
+        assert_eq!(harness.stored(&agent.id).await, stopped);
+        if let Some(budget) = &budget {
+            budget.assert_held(&store).await;
+        }
+        let updated = agents
+            .update_one(target.clone(), doc! {"$set": next_fields})
+            .await
+            .unwrap();
+        assert_eq!(updated.modified_count, 1);
+    }
     if let Some(budget) = budget {
-        budget.assert_held(&store).await;
-        assert_eq!(close_proofs.load(Ordering::SeqCst), 0);
-        restart_supported.store(true, Ordering::SeqCst);
-        assert_eq!(
-            restart.restart(&caller, &agent.id, key).await,
-            Err(AgentServiceError::ControlConflict)
-        );
-        assert_eq!(harness.stored(&agent.id).await, stopped);
-        budget.assert_held(&store).await;
-        *close_refusal.lock().unwrap() = Some("agent_process_close_unproved");
-        assert_eq!(
-            restart.restart(&caller, &agent.id, key).await,
-            Err(AgentServiceError::RestartTurnUnsettled)
-        );
-        assert_eq!(harness.stored(&agent.id).await, stopped);
-        budget.assert_held(&store).await;
-        *close_refusal.lock().unwrap() = None;
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         if !segmented {
             let row = database
@@ -374,7 +388,6 @@ async fn exercise_owner_stop_restart(
         );
         budget.assert_settled_once(&store).await;
     } else {
-        restart_supported.store(true, Ordering::SeqCst);
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         assert_eq!(
             restart.restart(&caller, &agent.id, key).await.unwrap(),
@@ -417,17 +430,6 @@ async fn exercise_owner_stop_restart(
         if touch_sandbox {
             assert_eq!(retained.revision, parent_before_restart.revision + 1);
             assert!(retained.last_activity_at > parent_before_restart.last_activity_at);
-            let open = layer3_adapter::AgentProcessAction::Open.operation_id(agent.id.as_str(), 2);
-            let requests = harness.backend.requests().await;
-            assert_eq!(
-                requests
-                    .iter()
-                    .filter(|(_, request)| matches!(request,
-                        RequestFrame::OpenAgent(request) if request.request.operation_id == open
-                    ))
-                    .count(),
-                1
-            );
         }
         operations
             .send_message(&caller, &agent.id, "Continue the same conversation".into())
@@ -444,10 +446,8 @@ async fn exercise_owner_stop_restart(
     assert_eq!(history.iter().filter(|row| matches!(
         row.kind, AgentLogKind::TurnInterrupted { turn_sequence, .. } if turn_sequence == turn
     )).count(), 1);
-    assert_eq!(
-        close_proofs.load(Ordering::SeqCst),
-        if historical { 1 } else { 2 }
-    );
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
+    runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &stopped, &worktree.path);
     database.drop().await.unwrap();
 }
 

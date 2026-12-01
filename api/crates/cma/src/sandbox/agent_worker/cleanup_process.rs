@@ -1,4 +1,4 @@
-use super::super::{support::cleanup_failure, AgentWorker};
+use super::super::{AgentWorker, support::cleanup_failure};
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -11,16 +11,17 @@ impl AgentWorker {
     > {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
-            ExecError, OperationResource, Outcome, QuiescenceTarget, RollbackCause,
+            ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
+            RollbackCause,
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer3_adapter::wire::FencedRequest;
         use layer3_adapter::wire::v4::{
             MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
-        use layer3_adapter::wire::FencedRequest;
 
-        let operation = &claim.context;
+        let operation: &OperationContext = &claim.context;
         let lease = &operation.lease;
         let OperationResource::Agent(id) = &operation.resource else {
             return Err(ExecError::MismatchedProof);
@@ -82,7 +83,7 @@ impl AgentWorker {
         else {
             return Err(ExecError::MismatchedProof);
         };
-        if slot != id.as_str()
+        if slot.as_str() != id.as_str()
             || *authority_fence != lease.op_fence
             || lease.phase != OpExecPhase::Executing
         {
@@ -95,8 +96,8 @@ impl AgentWorker {
             || context.worktree.name != claim.worktree.name
             || context.worktree.agent_id.as_ref() != Some(&agent.id)
             || context.sandbox.runtime.as_ref().is_none_or(|binding| {
-                &binding.runtime_id != runtime_id
-                    || binding.boot_id.as_ref() != Some(boot_id)
+                binding.runtime_id.as_str() != runtime_id.as_str()
+                    || binding.boot_id.as_deref() != Some(boot_id.as_str())
                     || binding.provision_generation != Some(operation.runtime_generation)
             })
             || context
@@ -174,10 +175,15 @@ impl AgentWorker {
                 {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence)
+                        return Ok(Outcome::StaleFence);
                     }
                     Ok(Err(error)) => {
-                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, class = cleanup_failure(error).class(), "Stop acknowledgement is pending");
+                        tracing::debug!(
+                            agent_id = %id,
+                            operation_id = %lease.op_id,
+                            failure_retryable = cleanup_failure(error).is_retryable(),
+                            "Stop acknowledgement is pending"
+                        );
                         return Ok(Outcome::RetryScheduled);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
@@ -217,10 +223,15 @@ impl AgentWorker {
                 {
                     Ok(Ok(response)) => response,
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence)
+                        return Ok(Outcome::StaleFence);
                     }
                     Ok(Err(error)) => {
-                        tracing::debug!(agent_id = %id, operation_id = %lease.op_id, class = cleanup_failure(error).class(), "Delete acknowledgement is pending");
+                        tracing::debug!(
+                            agent_id = %id,
+                            operation_id = %lease.op_id,
+                            failure_retryable = cleanup_failure(error).is_retryable(),
+                            "Delete acknowledgement is pending"
+                        );
                         return Ok(Outcome::RetryScheduled);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),

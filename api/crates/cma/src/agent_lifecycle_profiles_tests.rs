@@ -304,7 +304,7 @@ async fn repository_is_a_first_message_and_never_a_platform_clone_plan() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        sandbox.content.nyxid_services,
+        sandbox.content.service_scopes,
         crate::config::REQUIRED_BASELINE_SERVICES
             .iter()
             .copied()

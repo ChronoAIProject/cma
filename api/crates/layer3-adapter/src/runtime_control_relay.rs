@@ -190,4 +190,55 @@ mod tests {
         assert_eq!(status.code(), Some(70));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
+
+    #[tokio::test]
+    async fn v4_exec_relay_preserves_the_route_and_stale_refusal() {
+        use crate::{wire::v4::INITIALIZE_WORKSPACE_PATH, AdapterError};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let code = SCRIPT.replace("(\"127.0.0.1\", 9090)", &format!("(\"127.0.0.1\", {port})"));
+        let mut child = Command::new("python3")
+            .args(["-I", "-u", "-c", &code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let request = format!(
+            "POST {INITIALIZE_WORKSPACE_PATH} HTTP/1.1\r\nHost: runtime\r\nAuthorization: Bearer fixture-only\r\nContent-Length: 2\r\n\r\n{{}}"
+        );
+        let refusal = r#"{"code":"stale_fence","current_fence":9}"#;
+        let response = format!(
+            "HTTP/1.1 409 Conflict\r\nContent-Length: {}\r\n\r\n{refusal}",
+            refusal.len()
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut marker = [0; 11];
+            stdout.read_exact(&mut marker).await.unwrap();
+            assert_eq!(&marker, b"CMA-EXEC-1\n");
+            stdin.write_all(request.as_bytes()).await.unwrap();
+            let mut received = vec![0; request.len()];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, request.as_bytes());
+            peer.write_all(response.as_bytes()).await.unwrap();
+            peer.shutdown().await.unwrap();
+
+            let mut received = String::new();
+            stdout.read_to_string(&mut received).await.unwrap();
+            let (headers, body) = received.split_once("\r\n\r\n").unwrap();
+            assert_eq!(headers.lines().next(), Some("HTTP/1.1 409 Conflict"));
+            assert_eq!(
+                AdapterError::from_v4_conflict(http::StatusCode::CONFLICT, body.as_bytes()),
+                Some(AdapterError::StaleFence { current_fence: 9 })
+            );
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .expect("loopback relay did not complete");
+    }
 }

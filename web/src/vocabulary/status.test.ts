@@ -4,10 +4,10 @@ import { statusLabel } from './status';
 it.each([
   ['active', 'Live'],
   ['provisioning', 'Provisioning'],
-  ['installing', 'Installing'],
+
   ['reviving', 'Resuming'],
   ['rotating', 'Updating runtime'],
-  ['credential_rotating', 'Updating access'],
+
   ['pausing', 'Pausing'],
   ['paused', 'Paused'],
   ['retiring', 'Deleting'],
@@ -17,7 +17,10 @@ it.each([
   ['creating', 'Starting'],
   ['starting', 'Starting'],
   ['working', 'Working'],
+  ['stopping', 'Stopping'],
   ['stopped', 'Stopped'],
+  ['restarting', 'Restarting'],
+  ['deleting', 'Deleting'],
   ['failed', 'Needs attention'],
 ] as const)('names resource state %s as %s, never Done', (status, label) => {
   expect(statusLabel(status)).toBe(label);

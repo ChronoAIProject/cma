@@ -67,7 +67,7 @@ pub(super) async fn inventory(ledger: &Ledger) -> (Vec<SourceRow>, Vec<usize>, S
 #[tokio::test]
 async fn retirement_inventory_pages_every_row_without_changing_ledger_or_receipts() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     for index in 0..130 {
         finish(&ledger, index).await;
     }
@@ -107,7 +107,7 @@ async fn retirement_inventory_pages_every_row_without_changing_ledger_or_receipt
         );
     }
     ledger.close().await.unwrap();
-    let ledger = fixture.open(false).await;
+    let ledger = fixture.open_historical(false).await;
     assert_eq!(inventory(&ledger).await.2, digest);
     ledger.close().await.unwrap();
 }
@@ -116,7 +116,7 @@ async fn retirement_inventory_pages_every_row_without_changing_ledger_or_receipt
 async fn retirement_inventory_refuses_stale_revision_other_store_and_generation() {
     let mut fixture = Fixture::new();
     fixture.config.home_identity = Some("inventory-home".into());
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     finish(&ledger, 0).await;
     let cursor = ledger
         .retirement_inventory(None)
@@ -125,7 +125,7 @@ async fn retirement_inventory_refuses_stale_revision_other_store_and_generation(
         .next
         .unwrap();
     let other = Fixture::new();
-    let second = other.open(true).await;
+    let second = other.open_historical(true).await;
     assert!(second
         .retirement_inventory(Some(cursor.clone()))
         .await
@@ -144,7 +144,7 @@ async fn retirement_inventory_refuses_stale_revision_other_store_and_generation(
         .unwrap();
     ledger.close().await.unwrap();
     fixture.config.generation += 1;
-    let ledger = fixture.open(false).await;
+    let ledger = fixture.open_historical(false).await;
     assert!(ledger.retirement_inventory(Some(current)).await.is_err());
     let (rows, _, _) = inventory(&ledger).await;
     assert_eq!(
@@ -158,7 +158,7 @@ async fn retirement_inventory_refuses_stale_revision_other_store_and_generation(
 #[tokio::test]
 async fn retirement_inventory_keeps_reserved_started_failed_and_indeterminate_sources() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     for index in 0..4 {
         let operation = close(index);
         ledger
@@ -202,7 +202,7 @@ async fn retirement_inventory_keeps_reserved_started_failed_and_indeterminate_so
 async fn retirement_inventory_rejects_inconsistent_identity_and_unsigned_authority() {
     for authority_case in [false, true] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         finish(&ledger, 0).await;
         ledger
             .storage
@@ -240,7 +240,7 @@ async fn retirement_inventory_rejects_inconsistent_identity_and_unsigned_authori
 #[tokio::test]
 async fn retirement_inventory_byte_bound_preserves_noncanonical_raw_bytes() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     for index in 0..40 {
         finish(&ledger, index).await;
     }
@@ -293,7 +293,7 @@ async fn retirement_inventory_byte_bound_preserves_noncanonical_raw_bytes() {
 #[tokio::test]
 async fn retirement_inventory_preserves_covered_cleanup_and_all_authority_blobs() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     let cycle =
         crate::mutation_ledger::lifecycle_tests::lifecycle(&fixture.config, "inventory-cycle");
     for (index, (operation, receipt)) in cycle.into_iter().enumerate() {
@@ -334,7 +334,7 @@ async fn retirement_inventory_preserves_covered_cleanup_and_all_authority_blobs(
 #[tokio::test]
 async fn retirement_inventory_refuses_invalid_reservation_flag_instead_of_normalizing_it() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     finish(&ledger, 0).await;
     ledger
         .storage
@@ -356,7 +356,7 @@ async fn retirement_inventory_refuses_invalid_reservation_flag_instead_of_normal
 #[tokio::test]
 async fn retirement_inventory_refuses_oversized_source_without_skipping_it() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     finish(&ledger, 0).await;
     finish(&ledger, 1).await;
     ledger.close().await.unwrap();
@@ -374,7 +374,7 @@ async fn retirement_inventory_refuses_oversized_source_without_skipping_it() {
     )
     .unwrap();
     db.close().unwrap();
-    let ledger = fixture.open(false).await;
+    let ledger = fixture.open_historical(false).await;
     assert!(ledger.retirement_inventory(None).await.is_err());
     ledger.close().await.unwrap();
 }
@@ -382,7 +382,7 @@ async fn retirement_inventory_refuses_oversized_source_without_skipping_it() {
 #[tokio::test]
 async fn retirement_inventory_queries_use_primary_key_ranges() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     ledger
         .storage
         .call(|db| {

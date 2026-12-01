@@ -8,16 +8,18 @@ use crate::sandbox::agent_worker::support::effects::{
 use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
-use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
-use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
+use crate::store::agent_log_segments::startup_failure::{
+    MongoAgentStartupCustody, tests::configure_funding,
+};
+use crate::store::{MongoSandboxStore, agent_ownership::MongoAgentOwnership};
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer3_adapter::hosted::HostedBackend;
 use mongodb::{
-    bson::{doc, Document},
     Client,
+    bson::{Document, doc},
 };
 
 type WrapBackend = Box<dyn FnOnce(InMemoryHostedBackend) -> Arc<dyn HostedBackend>>;
@@ -69,10 +71,14 @@ impl ScopedDeleteFixture {
     }
 
     pub(super) async fn with_runtime(wrap: Option<WrapBackend>) -> Self {
-        const MEMBER: &str = "fixture-member";
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("C5b requires a disposable MongoDB replica set");
         let client = Client::with_uri_str(&uri).await.unwrap();
+        Self::with_client(client, wrap).await
+    }
+
+    pub(super) async fn with_client(client: Client, wrap: Option<WrapBackend>) -> Self {
+        const MEMBER: &str = "fixture-member";
         let name = format!("c5b_delete_{}", uuid::Uuid::new_v4().simple());
         let database = client.database(&name);
         let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -160,6 +166,13 @@ impl ScopedDeleteFixture {
             .unwrap()
     }
 
+    async fn admit_with_funded_prompt(&self, key: &str) -> Agent {
+        configure_funding(&self.database, &self.harness.workspace.owner).await;
+        self.harness
+            .admit_with_first_message(key, Vec::new(), Some("first prompt"))
+            .await
+    }
+
     pub(super) async fn lease(&self, id: &AgentId) -> ActiveOpLease {
         let row = self.row(id).await;
         mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
@@ -178,15 +191,21 @@ impl ScopedDeleteFixture {
     }
 
     pub(super) async fn run(&self, candidate: &ScopedCandidate<AgentId>) -> ScheduleOutcome {
+        self.try_run(candidate).await.unwrap()
+    }
+
+    pub(super) async fn try_run(
+        &self,
+        candidate: &ScopedCandidate<AgentId>,
+    ) -> Result<ScheduleOutcome, crate::sandbox::lifecycle_failure::LifecycleTaskFailure> {
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
         self.worker
             .run_scheduled_outcome_in(candidate, SystemTime::now(), &attempt, &self.routing)
             .await
-            .unwrap()
     }
 }
 
-async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
+pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
     let harness = &fixture.harness;
     let admitted = harness.admit(key, Vec::new()).await;
     let candidate = fixture.candidate(&admitted.id).await;
@@ -221,8 +240,12 @@ async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
         .await
         .unwrap()
         .into_agent();
+    assert_eq!(result.id, admitted.id);
+    let lease = fixture.lease(&admitted.id).await;
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert!(lease.op_fence > stop.op_fence);
     assert_eq!(result.status, AgentStatus::Deleting);
-    assert!(fixture.lease(&admitted.id).await.op_fence > stop.op_fence);
     result
 }
 
@@ -320,12 +343,13 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
 async fn cleanup_continuation_cannot_take_another_live_claim() {
     let fixture = ScopedDeleteFixture::new().await;
     let deleting = admit_delete(&fixture, "other-live-claim").await;
+    let lease = fixture.lease(&deleting.id).await;
     let other_lease_until = mongodb::bson::DateTime::now().timestamp_millis() + 60_000;
     let result = fixture
         .database
         .collection::<Document>("agents")
         .update_one(
-            doc! {"_id": deleting.id.as_str(), "status": "deleting"},
+            doc! {"_id": deleting.id.as_str(), "op_lease.op_id": &lease.op_id},
             doc! {"$set": {
                 "op_lease.owner_member": "other-fixture-member",
                 "op_lease.lease_until_ms": other_lease_until,
@@ -341,9 +365,11 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
     assert_eq!(fixture.lease(&deleting.id).await, incumbent);
     let harness = &fixture.harness;
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(runtime
-        .homes
-        .contains_key(&AgentSlot::new(deleting.id.as_str())));
+    assert!(
+        runtime
+            .homes
+            .contains_key(&AgentSlot::new(deleting.id.as_str()))
+    );
     assert_eq!(runtime.worktrees.len(), 1);
     fixture.database.drop().await.unwrap();
 }
@@ -352,16 +378,12 @@ mod durable_control_tests;
 
 pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     use crate::sandbox::agent_process_proof::RestartObservation;
-    use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
     use layer2_core::{Authorization, Caller, Capability};
 
     let fixture = ScopedDeleteFixture::new().await;
     let harness = &fixture.harness;
-    configure_funding(&fixture.database, &harness.workspace.owner).await;
-    let admitted = harness
-        .admit_with_first_message("stop-first-prompt", vec![], Some("first prompt"))
-        .await;
+    let admitted = fixture.admit_with_funded_prompt("stop-first-prompt").await;
     let candidate = fixture.candidate(&admitted.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let ready = harness.stored(&admitted.id).await;
@@ -399,13 +421,15 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
         .unwrap();
     assert_eq!(ack.conversation_id, native_id);
     assert_eq!(ack.stop.operation_id, stop.op_id);
-    assert!(harness
-        .backend
-        .snapshot(&harness.runtime)
-        .await
-        .unwrap()
-        .agents
-        .is_empty());
+    assert!(
+        harness
+            .backend
+            .snapshot(&harness.runtime)
+            .await
+            .unwrap()
+            .agents
+            .is_empty()
+    );
     let settled = commands
         .find_one(command_filter.clone())
         .await

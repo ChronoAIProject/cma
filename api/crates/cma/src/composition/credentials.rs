@@ -173,13 +173,6 @@ pub(super) fn authentication(
             .as_ref()
             .map(|father| father.username.clone()),
     )?;
-    let auth = if config.features.retirement_reauthorization
-        && auth.service_authorization_recovery_available()
-    {
-        auth.with_retirement_wake(stores.sandbox_model.clone())
-    } else {
-        auth
-    };
     Ok(auth)
 }
 

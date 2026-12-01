@@ -15,8 +15,7 @@ pub struct RuntimeBackends {
     pub routing: Arc<dyn RuntimeRoutingStore>,
     pub home_routes: Option<Arc<crate::RoutedHomeVolumes>>,
 }
-#[async_trait::async_trait]
-impl HostedBackend for RuntimeBackends {
+super::super::adapter::routing_hosted_backend! {
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         // Count the whole batch against every selected owner; never sum capacities.
         let mut headroom = usize::MAX;
@@ -306,46 +305,8 @@ impl HostedBackend for RuntimeBackends {
     async fn teardown_retained(&self, handle: &RuntimeHandle) -> Result<()> {
         self.for_handle(handle)?.teardown_retained(handle).await
     }
-    async fn suspend(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?.suspend(handle, request).await
-    }
-    async fn verify_suspended(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-        for_retirement: bool,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .verify_suspended(handle, request, for_retirement)
-            .await
-    }
     fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::HostedRetainedStartupPolicy> {
         Some(self)
-    }
-    async fn resume(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume(handle, previous, next)
-            .await
-    }
-    async fn resume_with_home(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-        home: &HomeVolumeAttachment,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume_with_home(handle, previous, next, home)
-            .await
     }
     async fn upgrade_with_home(
         &self,
@@ -439,6 +400,16 @@ impl HostedBackend for RuntimeBackends {
             .reclaim(observation)
             .await
     }
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.for_handle(handle)?
+            .exchange_mutation(handle, request)
+            .await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -465,25 +436,27 @@ impl HostedBackend for RuntimeBackends {
             .export_agent_history(handle, agent)
             .await
     }
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.for_handle(handle)?
-            .verify_checkpoint_hold(handle, request)
-            .await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.for_handle(handle)?
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {

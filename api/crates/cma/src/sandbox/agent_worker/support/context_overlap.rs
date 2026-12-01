@@ -64,7 +64,7 @@ impl AgentWorker {
             worktree,
             runtime,
             agent_resource_preparation: status
-                .is_some_and(|status| status.agent_resource_preparation),
+                .is_some_and(|status| status.ready_process_identity().is_ok()),
         })
     }
 }

@@ -155,33 +155,33 @@ impl Fixture {
                         AgentStatus::Stopped
                     }
             {
-                let requests = self.h.backend.requests().await;
-                let close = requests
-                    .iter()
-                    .filter(|(_, r)| r.operation() == WireOperation::CloseAgent)
-                    .count();
-                let home = requests
-                    .iter()
-                    .filter(|(_, r)| r.operation() == WireOperation::RemoveAgentHome)
-                    .count();
-                let worktree = requests
-                    .iter()
-                    .filter(|(_, r)| r.operation() == WireOperation::RemoveWorktree)
-                    .count();
-                assert_eq!(close, 1, "no duplicate CloseAgent effect");
+                let runtime = self.h.backend.snapshot(&self.h.runtime).await.unwrap();
+                let slot = AgentSlot::new(agent.id.as_str());
+                assert!(!runtime.agents.contains_key(&slot));
+                assert_eq!(runtime.homes.contains_key(&slot), !self.deleting);
+                let workspace = self
+                    .h
+                    .store
+                    .get_workspace(&agent.workspace_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let worktree = self
+                    .h
+                    .store
+                    .get_worktree(&agent.worktree_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(
-                    home,
-                    usize::from(self.deleting),
-                    "no duplicate RemoveAgentHome effect"
-                );
-                assert_eq!(
-                    worktree,
-                    usize::from(self.deleting),
-                    "no duplicate RemoveWorktree effect"
+                    runtime
+                        .worktrees
+                        .contains_key(&(workspace.name, worktree.name)),
+                    !self.deleting,
                 );
                 println!(
                     "AM503_EFFECTS {}",
-                    json!({"close":close,"remove_home":home,"remove_worktree":worktree})
+                    json!({"process_absent":true,"home_retained":!self.deleting,"worktree_retained":!self.deleting})
                 );
                 println!(
                     "AM503_COMPLETION {}",

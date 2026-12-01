@@ -2,30 +2,30 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::{
-    store::{AgentRuntimeLineage, SandboxStoreError},
     Agent,
+    store::{AgentRuntimeLineage, SandboxStoreError},
 };
 #[cfg(test)]
 use layer2_core::{
     rfc3339_at,
     sandbox::{
+        Sandbox,
         lifecycle::OpExecPhase,
         store::{
-            missing_runtime_restart_teardown_is_eligible, AgentRestartTeardown,
-            AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentStopReceipt,
-            AgentWorkPublicationLineage, AgentWorkPublicationParents,
+            AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
+            AgentStopReceipt, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+            missing_runtime_restart_teardown_is_eligible,
         },
-        Sandbox,
     },
     seconds_from_rfc3339,
 };
-use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
 use layer3_adapter::wire::FencedRequest;
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
 use layer3_adapter::{AdapterError, AgentSlot};
 
-#[cfg(test)]
-use super::support::{claimed_fence, validate_lineage, WorkerFailure};
 use super::AgentWorker;
+#[cfg(test)]
+use super::support::{WorkerFailure, claimed_fence, validate_lineage};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 
 pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
@@ -78,7 +78,7 @@ impl AgentWorker {
             Err(_) => {
                 return self
                     .retry_restart_teardown(agent, now + started.elapsed())
-                    .await
+                    .await;
             }
         };
         let fence = claimed_fence(&agent, &self.config.holder)?;

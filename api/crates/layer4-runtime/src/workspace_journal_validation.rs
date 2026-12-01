@@ -1,6 +1,8 @@
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use super::{corrupt, Record};
+use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
 pub(super) fn validate_request_and_receipt(
@@ -187,4 +189,277 @@ pub(super) fn lower_sha256(value: &str) -> bool {
 
 fn lower_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+}
+
+pub(crate) struct IndexedTrashEvidence {
+    pub scope: String,
+    pub action: String,
+    pub outcome: Vec<u8>,
+    pub fingerprint: [u8; 32],
+    pub workspace_publications: Vec<(String, Vec<u8>)>,
+}
+
+type ReadIndexedTrash = dyn Fn(&str) -> Result<Option<IndexedTrashEvidence>> + Send + Sync;
+
+pub(crate) struct LegacyTrash {
+    pub config: RuntimeConfig,
+    pub read_indexed: Option<Box<ReadIndexedTrash>>,
+}
+
+impl LegacyTrash {
+    pub(super) fn source_parent(
+        &self,
+        path: &Path,
+        operation: &str,
+        digest: &str,
+        identity: (u64, u64),
+    ) -> Result<Option<std::path::PathBuf>> {
+        crate::persistent_home::verify(&self.config)?;
+        let observed = crate::workspace_removal_paths::artifact_workspace(path)
+            .ok()
+            .flatten();
+        if observed.as_deref() == Some(operation) {
+            if let Some(source) = historical_trash_source(&self.config, operation, digest)? {
+                return Ok(source.parent().map(Path::to_owned));
+            }
+        }
+        let Some(evidence) = self
+            .read_indexed
+            .as_ref()
+            .map(|read| read(operation))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        legacy_trash_source_parent(
+            evidence,
+            &self.config.home,
+            observed.as_deref(),
+            operation,
+            digest,
+            identity,
+        )
+    }
+}
+
+fn historical_trash_source(
+    config: &RuntimeConfig,
+    workspace: &str,
+    digest: &str,
+) -> Result<Option<std::path::PathBuf>> {
+    let operation = format!("workspace:{workspace}:remove:v1");
+    let Some(record) = super::io::read_canonical(&config.state_root, &operation)? else {
+        return Ok(None);
+    };
+    if record.operation_id != operation
+        || record.workspace_id != workspace
+        || record.kind != "remove"
+        || record.status != super::Status::Completed
+        || record.sandbox_id != config.sandbox_id
+    {
+        return Ok(None);
+    }
+    super::validate_stored(&record, &config.home, config.allow_local_git)?;
+    let request: layer3_adapter::WorkspaceRemoveRequest = serde_json::from_value(record.request)
+        .map_err(|_| corrupt("historical removal request cannot be decoded"))?;
+    Ok([
+        Path::new(&request.name).to_owned(),
+        Path::new(".cma/preparing").join(workspace),
+        Path::new(".cma/removing").join(workspace),
+    ]
+    .into_iter()
+    .find(|source| path_digest_matches(source, digest)))
+}
+
+fn legacy_trash_source_parent(
+    evidence: IndexedTrashEvidence,
+    home: &Path,
+    observed: Option<&str>,
+    operation: &str,
+    source_digest: &str,
+    identity: (u64, u64),
+) -> Result<Option<std::path::PathBuf>> {
+    use layer3_adapter::wire::v4::{PurgeAgentSlotReceipt, RemoveWorkspaceReceipt};
+    use serde_json::Value;
+
+    let IndexedTrashEvidence {
+        scope,
+        action,
+        outcome,
+        fingerprint,
+        workspace_publications,
+    } = evidence;
+    let Ok(scope_value) = serde_json::from_str::<Value>(&scope) else {
+        return Ok(None);
+    };
+    let Ok(outcome) = serde_json::from_slice::<Value>(&outcome) else {
+        return Ok(None);
+    };
+    let workspace = scope_value["workspace"].as_str();
+    match action.as_str() {
+        "remove_workspace"
+            if outcome["kind"] == "completed" && scope_value["kind"] == "workspace" =>
+        {
+            let Ok(receipt) =
+                serde_json::from_value::<RemoveWorkspaceReceipt>(outcome["receipt"].clone())
+            else {
+                return Ok(None);
+            };
+            if receipt.rt_op_id != operation
+                || workspace != Some(receipt.workspace_id.as_str())
+                || observed != workspace
+            {
+                return Ok(None);
+            }
+            Ok(
+                removal_source_matches(
+                    workspace_publications,
+                    &receipt.workspace_id,
+                    source_digest,
+                )
+                .and_then(|source| source.parent().map(Path::to_owned)),
+            )
+        }
+        "initialize_workspace"
+            if outcome["kind"] == "failed"
+                && outcome["code"] == "workspace_initialize_discarded"
+                && scope_value["kind"] == "workspace" =>
+        {
+            Ok((workspace.is_some()
+                && observed == workspace
+                && crate::workspace_removal_intent::legacy_discard_isolated(
+                    home,
+                    operation,
+                    identity,
+                    &fingerprint,
+                    source_digest,
+                )?)
+            .then(|| Path::new(".cma/staging").join(operation).join("checkout")))
+        }
+        "purge_agent_slot"
+            if outcome["kind"] == "completed" && scope_value["kind"] == "agent_slot" =>
+        {
+            let Ok(receipt) =
+                serde_json::from_value::<PurgeAgentSlotReceipt>(outcome["receipt"].clone())
+            else {
+                return Ok(None);
+            };
+            let slot = receipt.slot.as_str();
+            crate::paths::safe_component(slot, "legacy agent slot")?;
+            let source = Path::new(".cma/agents").join(slot).join("home");
+            Ok((receipt.rt_op_id == operation
+                && scope_value["slot"] == slot
+                && path_digest_matches(&source, source_digest))
+            .then(|| Path::new(".cma/agents").join(slot)))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn removal_source_matches(
+    publications: Vec<(String, Vec<u8>)>,
+    workspace_id: &str,
+    digest: &str,
+) -> Option<std::path::PathBuf> {
+    use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, InitializeWorkspaceReceipt};
+
+    for (action, bytes) in publications {
+        let Ok(outcome) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if outcome["kind"] != "completed" {
+            continue;
+        }
+        let receipt = outcome["receipt"].clone();
+        let workspace = match action.as_str() {
+            "bootstrap" => serde_json::from_value::<BootstrapRuntimeReceipt>(receipt)
+                .map(|value| value.default_workspace),
+            "initialize_workspace" => serde_json::from_value::<InitializeWorkspaceReceipt>(receipt)
+                .map(|value| value.workspace),
+            _ => continue,
+        };
+        if let Ok(value) = workspace {
+            if value.workspace_id == workspace_id
+                && crate::paths::safe_component(&value.name, "legacy workspace name").is_ok()
+                && path_digest_matches(Path::new(&value.name), digest)
+            {
+                return Some(value.name.into());
+            }
+        }
+    }
+    None
+}
+
+fn path_digest_matches(relative: &Path, digest: &str) -> bool {
+    format!(
+        "{:x}",
+        Sha256::digest(relative.as_os_str().as_encoded_bytes())
+    ) == digest
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::{IndexedTrashEvidence, LegacyTrash, RuntimeConfig};
+    use crate::workspace_journal::run_sweeper;
+    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_source::trash::OwnedPath;
+    use std::path::Path;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[tokio::test]
+    async fn trash_worker_retries_busy_indexed_lookup() {
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = home.join(".trash");
+        let source = Path::new(".cma/agents/slot/home");
+        let live = home.join(source);
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let operation = "e".repeat(64);
+        let target = OwnedPath::capture(&home, &live).unwrap();
+        let retired =
+            trash_destination(&root, source, target.identity(), &operation, None, true).unwrap();
+        std::fs::rename(&live, &retired).unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let read = Arc::clone(&attempts);
+        let legacy = LegacyTrash {
+            config: RuntimeConfig::for_test(home.clone()),
+            read_indexed: Some(Box::new(move |id| {
+                assert_eq!(id, operation);
+                if read.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return Err(crate::failure::RuntimeError::unavailable(
+                        "mutation_ledger_busy",
+                        "fixture ledger is temporarily busy",
+                    ));
+                }
+                Ok(Some(IndexedTrashEvidence {
+                    scope: r#"{"kind":"agent_slot","workspace":"prior","slot":"slot"}"#.into(),
+                    action: "purge_agent_slot".into(),
+                    outcome: serde_json::to_vec(&serde_json::json!({"kind":"completed",
+                        "receipt":{"rt_op_id":id,"slot":"slot"}}))
+                    .unwrap(),
+                    fingerprint: [0; 32],
+                    workspace_publications: Vec::new(),
+                }))
+            })),
+        };
+        let (stop, receiver) = tokio::sync::watch::channel(false);
+        let worker = tokio::spawn(run_sweeper(home.clone(), Some(Arc::new(legacy)), receiver));
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            while attempts.load(Ordering::Relaxed) < 2
+                || std::fs::read_dir(&root).unwrap().next().is_some()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        stop.send(true).unwrap();
+        worker.await.unwrap();
+        assert!(!live.exists());
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

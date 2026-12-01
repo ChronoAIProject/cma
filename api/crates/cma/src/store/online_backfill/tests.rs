@@ -4,19 +4,25 @@ use crate::store::{
         tests::{key, persisted, publish, request},
         AccessRecordAuthority, MongoAgentAccessToolSource,
     },
+    agent_control_transaction::restart::plan::{PinnedRestartDispatch, SETTLED_RESTART_DISPATCH},
     runtime_routing::MongoRuntimeRouting,
     sandbox_mongo::record_bson,
     sandbox_mongo_integration_tests::sandbox,
     sandboxes::sandbox_document,
 };
+use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
     store::{AgentProvenanceStore, AgentStore},
-    AgentCleanupDebt, AgentOperationIntent, AgentOperationRecord, AgentStatus, AgentWorkLease,
-    AgentWorkReceipt, AgentWorkStep,
+    AgentOperationIntent, AgentOperationRecord,
 };
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, MutationProvenance, ReopenAgent, Reopened, RestartAgentPayload,
+    RestartAgentReceipt, RuntimeIdentity,
+};
+use layer3_adapter::wire::FencedReceipt;
 use layer3_adapter::{
-    hosted::HostedAccessToolSource, AgentOpenRequest, AgentProcessAction, AgentRestartRuntime,
-    RuntimeHandle, RuntimeStatusRequest,
+    hosted::HostedAccessToolSource, AgentOpenRequest, ConversationId, RuntimeHandle,
 };
 use mongodb::Client;
 
@@ -341,7 +347,7 @@ async fn online_backfill_endpoints_require_an_acknowledged_transport() {
     let receipt = endpoint_receipt(&db, &cohort).await;
     assert_eq!(receipt["counts"]["changed"], 1);
     assert_eq!(receipt["complete"], true);
-    verify_restarted_endpoint(&db, &cohort, &store, &access, &runtime, &agent.id).await;
+    verify_restarted_endpoint(&db, &cohort, &store, &agent.id).await;
 
     let access_rows = db.collection::<Document>("agent_access_tools");
     let accepted = access_rows
@@ -375,8 +381,6 @@ async fn verify_restarted_endpoint(
     database: &Database,
     cohort: &Cohort,
     store: &crate::store::MongoSandboxStore,
-    access: &MongoAgentAccessToolSource,
-    runtime: &RuntimeHandle,
     agent_id: &layer2_core::AgentId,
 ) {
     let snapshot = store.agent_provenance_snapshot(agent_id).await.unwrap();
@@ -385,14 +389,37 @@ async fn verify_restarted_endpoint(
     let pin = sandbox.runtime.as_ref().unwrap();
     let mut agent = lineage.agent.clone().unwrap();
     let tree = lineage.worktree.as_ref().unwrap();
-    let mut open = AgentOpenRequest::new(
-        AgentProcessAction::Open.operation_id(agent.id.as_str(), 2),
-        crate::sandbox::runtime_options(&agent, sandbox, tree),
-        agent.conversation.conversation_id.clone(),
-    );
-    open.restart_runtime = Some(AgentRestartRuntime {
-        boot_id: pin.boot_id.clone().unwrap(),
-        runtime: RuntimeStatusRequest {
+    let lease = ActiveOpLease::successor(
+        None,
+        "backfill-restart".into(),
+        MajorOpKind::RestartAgent,
+        "fixture-member".into(),
+        DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("restart_agent");
+    let conversation = agent.conversation.conversation_id.clone().unwrap();
+    let options = crate::sandbox::runtime_options(&agent, sandbox, tree);
+    let payload = RestartAgentPayload {
+        rt_op_id: effect.to_string(),
+        agent: ReopenAgent {
+            agent_id: options.slot.clone(),
+            conversation_id: ConversationId::new(conversation.clone()),
+            cwd: options.working_directory.clone(),
+            home: options.home_directory.clone(),
+            launch: AgentProcessPlan {
+                program: "fixture-agent".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+        },
+    };
+    let open = AgentOpenRequest::new(effect.to_string(), options, Some(conversation.clone()));
+    let provenance = MutationProvenance {
+        originating_fence: lease.originating_fence(),
+        runtime: RuntimeIdentity {
             sandbox_id: sandbox.id.to_string(),
             generation: pin.provision_generation.unwrap(),
             home_identity: sandbox
@@ -404,73 +431,83 @@ async fn verify_restarted_endpoint(
                 .unwrap()
                 .identity()
                 .unwrap(),
+            boot_id: pin.boot_id.clone().unwrap(),
         },
-    });
-    let fence = agent.work.next_fence;
-    agent.status = AgentStatus::Starting;
-    agent.work.step = AgentWorkStep::RestartConversation;
-    agent.work.next_fence += 1;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "restart-fixture".into(),
-        fence,
-        expires_at: layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(120),
-        ),
-    });
-    agent
-        .work
-        .receipts
-        .retain(|receipt| receipt.step != AgentWorkStep::OpenConversation);
-    agent.work.cleanup_debt = vec![AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id.clone(),
-        request_sha256: open.request_sha256.clone(),
-    }];
-    agent.revision += 1;
-    store
-        .save_agent(agent.revision - 1, agent.clone())
+        workspace_id: Some(agent.workspace_id.to_string()),
+    };
+    let dispatch = PinnedRestartDispatch {
+        operation_id: lease.op_id.clone(),
+        write_fence: lease.op_fence,
+        payload_sha256: content_digest(&payload).unwrap(),
+        payload: payload.clone(),
+        provenance: provenance.clone(),
+        attachment: open,
+        stream_id: None,
+    };
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    // Preserve the acknowledged transport and scope when the same conversation reattaches.
+    let access = database.collection::<Document>("agent_access_tools");
+    let updated = access
+        .update_one(
+            doc! {"agent_id": agent.id.as_str(), "record.conversation": &conversation},
+            doc! {"$set": {
+                "record.request": record_bson(&dispatch.attachment).unwrap(),
+                "record.fence": fence,
+            }},
+        )
         .await
         .unwrap();
-    let enrolled = access
-        .resolve(runtime, &open, fence)
-        .await
-        .unwrap()
-        .unwrap();
-    access
-        .confirm_open(&enrolled, "original-native")
-        .await
-        .unwrap();
+    assert_eq!(updated.matched_count, 1);
 
-    agent.status = AgentStatus::Ready;
-    agent.work.step = AgentWorkStep::None;
-    agent.work.lease = None;
-    agent.work.cleanup_debt.clear();
+    agent.conversation.runtime_generation = Some(pin.provision_generation.unwrap() + 1);
     agent.revision += 1;
     store
         .save_agent(agent.revision - 1, agent.clone())
         .await
         .unwrap();
     let agents = database.collection::<Document>("agents");
-    agents
+    let updated = agents
         .update_one(
             doc! {"_id": agent.id.as_str()},
-            doc! {"$set": {"record.conversation.runtime_generation": 2_i64}},
+            doc! {"$set": {
+                "op_lease": record_bson(&lease).unwrap(),
+                (SETTLED_RESTART_DISPATCH): record_bson(&dispatch).unwrap(),
+                "agent_settled_operation": {
+                    "operation_id": &lease.op_id,
+                    "op_fence": fence,
+                    "observation_generation": i64::try_from(agent.revision).unwrap(),
+                },
+            }},
         )
         .await
         .unwrap();
+    assert_eq!(updated.matched_count, 1);
     let missing = endpoint_receipt(database, cohort).await;
     assert_eq!(missing["counts"]["pending"], 1);
     assert_eq!(missing["complete"], false);
 
-    agent = store.get_agent(agent_id).await.unwrap().unwrap();
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id,
-        request_sha256: open.request_sha256,
-        completed_at: layer2_core::now_rfc3339(),
-    });
-    agent.revision += 1;
-    store.save_agent(agent.revision - 1, agent).await.unwrap();
+    let response = FencedReceipt::new(
+        lease.op_fence,
+        RestartAgentReceipt {
+            rt_op_id: effect.to_string(),
+            reopened: Reopened {
+                agent_id: payload.agent.agent_id,
+                conversation_id: payload.agent.conversation_id,
+            },
+        },
+    );
+    let updated = agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"agent_restart_finality": {
+                "operation": "restart",
+                "provenance": record_bson(&provenance).unwrap(),
+                "response": record_bson(&response).unwrap(),
+            }}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
     let confirmed = endpoint_receipt(database, cohort).await;
     assert_eq!(confirmed["counts"]["changed"], 1);
     assert_eq!(confirmed["complete"], true);

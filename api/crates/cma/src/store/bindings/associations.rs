@@ -5,14 +5,14 @@ use crate::store::{
     agent_provenance,
     outbox_debts::UnbindTarget,
     resource_access::ReadError,
-    sandbox_mongo::{is_transient, start_transaction, TRANSACTION_ATTEMPTS},
+    sandbox_mongo::{TRANSACTION_ATTEMPTS, is_transient, start_transaction},
 };
 use layer2_core::{
+    AgentId, SubjectId,
     resource_access::ResourceAccessStoreError,
     sandbox::{provider_associations::*, store::PageRequest},
-    AgentId, SubjectId,
 };
-use mongodb::{options::Hint, ClientSession};
+use mongodb::{ClientSession, options::Hint};
 use std::{collections::BTreeMap, time::Duration};
 
 pub(super) const INDEX: &str = "owner_agent_association";

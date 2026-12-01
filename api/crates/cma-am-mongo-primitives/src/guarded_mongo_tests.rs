@@ -23,6 +23,126 @@ async fn fixture() -> (Collection<Document>, ClientSession) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_admission_filter_binds_the_prior_lease_status_and_revision() {
+    let (coll, mut session) = fixture().await;
+    let cases = [
+        (
+            doc! { "_id": "missing", STATUS: "ready", "revision": 7 },
+            None,
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "null", STATUS: "ready", "revision": 7, LEASE: Bson::Null },
+            None,
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "int32", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4_i32 } },
+            Some(4),
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "int64", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "revision", STATUS: "ready", "revision": 8, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "successor", STATUS: "ready", "revision": 7, LEASE: { FENCE: 5_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "running", STATUS: "working", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "terminal", STATUS: "retired", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "retired",
+            false,
+        ),
+        (
+            doc! { "_id": "double", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4.0 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "array", STATUS: "ready", "revision": 7, LEASE: { FENCE: [4_i64] } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "malformed", STATUS: "ready", "revision": 7, LEASE: { "op_id": "bad" } },
+            None,
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "status_array", STATUS: ["ready"], "revision": 7 },
+            None,
+            "ready",
+            false,
+        ),
+    ];
+    coll.insert_many(cases.iter().map(|(row, _, _, _)| row.clone()))
+        .await
+        .unwrap();
+
+    session.start_transaction().await.unwrap();
+    for (row, fence, status, accepted) in &cases {
+        let id = row.get_str("_id").unwrap();
+        let filter = lifecycle_admission_filter(id, *fence, status, doc! {"revision": 7}).unwrap();
+        let successor = i64::try_from(fence.unwrap_or_default()).unwrap() + 1;
+        let changed = coll
+            .update_one(
+                filter,
+                doc! { "$set": { STATUS: "stopping", LEASE: { FENCE: successor } }, "$inc": { "revision": 1 } },
+            )
+            .session(&mut session)
+            .await
+            .unwrap();
+        assert_eq!(changed.matched_count, u64::from(*accepted), "{id}");
+    }
+    session.commit_transaction().await.unwrap();
+
+    for (mut row, fence, _, accepted) in cases {
+        let stored = coll
+            .find_one(doc! { "_id": row.get_str("_id").unwrap() })
+            .await
+            .unwrap()
+            .unwrap();
+        if accepted {
+            let successor = i64::try_from(fence.unwrap_or_default()).unwrap() + 1;
+            row.insert(STATUS, "stopping");
+            row.insert("revision", 8);
+            row.insert(LEASE, doc! { FENCE: successor });
+        }
+        assert_eq!(stored, row);
+    }
+    assert!(matches!(
+        lifecycle_admission_filter("invalid", Some(u64::MAX), "ready", Document::new()),
+        Err(GuardedWriteError::Invalid(_))
+    ));
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_transition_checks_fence_before_status_and_receipt() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([
@@ -119,6 +239,80 @@ async fn mongo_transition_checks_fence_before_status_and_receipt() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_transition_checks_lease_and_deadline_in_the_terminal_update() {
+    let (coll, mut session) = fixture().await;
+    let cases = [
+        (
+            "live",
+            4_i64,
+            i64::MAX,
+            i64::MAX,
+            TransitionOutcome::Applied,
+        ),
+        (
+            "expired_lease",
+            4,
+            0,
+            i64::MAX,
+            TransitionOutcome::Superseded,
+        ),
+        (
+            "expired_deadline",
+            4,
+            i64::MAX,
+            0,
+            TransitionOutcome::Superseded,
+        ),
+        ("successor", 5, 0, 0, TransitionOutcome::StaleFence),
+    ];
+    coll.insert_many(cases.iter().map(|&(id, fence, lease_until, deadline, _)| {
+        doc! { "_id": id, STATUS: "reviving", LEASE: {
+            FENCE: fence, "lease_until_ms": lease_until, "deadline_at_ms": deadline,
+        } }
+    }))
+    .await
+    .unwrap();
+
+    let predicate = doc! { "$expr": { "$and": [
+        { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+        { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
+    ] } };
+    session.start_transaction().await.unwrap();
+    for (id, _, _, _, expected) in cases {
+        let outcome = transition_with_fence_where(
+            &coll,
+            &mut session,
+            id,
+            4,
+            "reviving",
+            predicate.clone(),
+            doc! { "$set": { STATUS: "active" } },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, expected, "{id}");
+    }
+    session.commit_transaction().await.unwrap();
+
+    for (id, fence, lease_until, deadline, outcome) in cases {
+        let stored = coll.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+        let status = if outcome == TransitionOutcome::Applied {
+            "active"
+        } else {
+            "reviving"
+        };
+        assert_eq!(
+            stored,
+            doc! { "_id": id, STATUS: status, LEASE: {
+                FENCE: fence, "lease_until_ms": lease_until, "deadline_at_ms": deadline,
+            } }
+        );
+    }
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_transition_requires_a_scalar_integer_fence() {
     let (coll, mut session) = fixture().await;
     let malformed = [
@@ -208,6 +402,110 @@ async fn mongo_side_writes_require_current_generation_and_live_status() {
             .unwrap(),
         1
     );
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
+    use RuntimeGenerationField::{AgentConversation, SandboxProvision};
+    use TransitionOutcome::{Applied, Superseded};
+
+    let (coll, mut session) = fixture().await;
+    let rows = [
+        doc! { "_id": "agent", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "conversation": { GENERATION: 4_i32 } } },
+        doc! { "_id": "sandbox", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": 4_i64 } } },
+        doc! { "_id": "revision", STATUS: "ready", "owner": "owner", "revision": 8, "record": { "conversation": { GENERATION: 4_i64 } } },
+        doc! { "_id": "prior-owner", STATUS: "ready", "owner": "other", "revision": 7, "record": { "conversation": { GENERATION: 4_i64 } } },
+        doc! { "_id": "double", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "conversation": { GENERATION: 4.0 } } },
+        doc! { "_id": "array", STATUS: "ready", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": [4_i64] } } },
+        doc! { "_id": "retired", STATUS: "retired", "owner": "owner", "revision": 7, "record": { "runtime": { "provision_generation": 4_i64 } } },
+        doc! { "_id": "projection-only", STATUS: "ready", "owner": "owner", "revision": 7, GENERATION: 4_i64 },
+    ];
+    coll.insert_many(rows.clone()).await.unwrap();
+    let predicate = doc! { "owner": "owner", "revision": 7 };
+    let mutation = doc! { "$set": { "record.metadata": "synthetic" } };
+    session.start_transaction().await.unwrap();
+
+    for (id, field, generation, expected) in [
+        ("agent", AgentConversation, 3, Superseded),
+        ("agent", SandboxProvision, 4, Superseded),
+        ("agent", AgentConversation, 4, Applied),
+        ("sandbox", SandboxProvision, 4, Applied),
+        ("revision", AgentConversation, 4, Superseded),
+        ("prior-owner", AgentConversation, 4, Superseded),
+        ("double", AgentConversation, 4, Superseded),
+        ("array", SandboxProvision, 4, Superseded),
+        ("retired", SandboxProvision, 4, Superseded),
+        ("projection-only", AgentConversation, 4, Superseded),
+    ] {
+        let actual = side_write_with_generation_where(
+            &coll,
+            &mut session,
+            id,
+            field,
+            generation,
+            predicate.clone(),
+            mutation.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual, expected, "{id}");
+    }
+    let segment_mutation = doc! { "$set": { "record.segment": 3_i64 } };
+    let filter = side_write_generation_filter(
+        "agent",
+        AgentConversation,
+        4,
+        predicate.clone(),
+        &segment_mutation,
+    )
+    .unwrap();
+    let segment = coll
+        .update_one(filter, segment_mutation)
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(segment.matched_count, 1);
+    for mutation in [
+        doc! { "$set": { "record": Document::new() } },
+        doc! { "$set": { "record.status": "deleted" } },
+        doc! { "$set": { "record.op_lease": { FENCE: 99 } } },
+        doc! { "$rename": { "record.metadata": AgentConversation.path() } },
+    ] {
+        assert!(matches!(
+            side_write_with_generation_where(
+                &coll,
+                &mut session,
+                "agent",
+                AgentConversation,
+                4,
+                predicate.clone(),
+                mutation,
+            )
+            .await,
+            Err(GuardedWriteError::Invalid(_))
+        ));
+    }
+    session.commit_transaction().await.unwrap();
+
+    for mut original in rows {
+        let id = original.get_str("_id").unwrap().to_owned();
+        let stored = coll.find_one(doc! { "_id": &id }).await.unwrap().unwrap();
+        if matches!(id.as_str(), "agent" | "sandbox") {
+            original
+                .get_document_mut("record")
+                .unwrap()
+                .insert("metadata", "synthetic");
+        }
+        if id == "agent" {
+            original
+                .get_document_mut("record")
+                .unwrap()
+                .insert("segment", 3_i64);
+        }
+        assert_eq!(stored, original, "{id}");
+    }
     coll.drop().await.unwrap();
 }
 

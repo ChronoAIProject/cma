@@ -1,5 +1,51 @@
 use super::*;
 
+#[tokio::test]
+async fn concurrent_binding_creation_replays_the_reserved_sandbox() {
+    struct ConcurrentPolicy(tokio::sync::Barrier);
+    #[async_trait::async_trait]
+    impl SandboxPolicySource for ConcurrentPolicy {
+        async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, crate::StoreError> {
+            self.0.wait().await;
+            Ok(SandboxPolicy::default())
+        }
+    }
+
+    let f = fixture();
+    let binding = f.put("binding-one", "Original instruction").await;
+    let profile = super::super::profiles::BindingProfiles
+        .sandbox(&binding)
+        .unwrap();
+    let service = SandboxService::with_policy_source(
+        f.store.clone(),
+        f.profiles.clone(),
+        Arc::new(ConcurrentPolicy(tokio::sync::Barrier::new(2))),
+        Arc::new(FixedSandboxCredentialPrerequisite::SetupRequired),
+    );
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            service.create_for_binding(&binding, &profile),
+            service.create_for_binding(&binding, &profile)
+        )
+    })
+    .await
+    .unwrap();
+    let sandbox = first.unwrap();
+    assert_eq!(second.unwrap(), sandbox);
+    assert_eq!(sandbox.id, binding.sandbox_id);
+    assert_eq!(sandbox.owner, binding.owner);
+    assert_eq!(sandbox.profile.content, profile.content);
+    assert_eq!(sandbox.credential.source, binding.credential_source());
+    assert_eq!(
+        f.store.get_sandbox(&binding.sandbox_id).await.unwrap(),
+        Some(sandbox)
+    );
+    assert_eq!(
+        f.store.binding(&binding.binding_id).await.unwrap(),
+        Some(binding)
+    );
+}
+
 async fn failed(f: &Fixture) -> ProviderBinding {
     let mut binding = f.ready().await;
     let mut conversation = BindingConversation::new(

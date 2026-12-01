@@ -1,16 +1,16 @@
-use async_trait::async_trait;
-use std::collections::{BTreeMap, BTreeSet};
-
+use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::{AgentId, SandboxId};
 use crate::sandbox::agent_io::AdmissionReceipt;
 use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind, Worktree};
-use crate::sandbox::{Sandbox, Workspace};
+use crate::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
+};
+use async_trait::async_trait;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-/// Advisory discovery for runtime-dependent background steps. A directed
-/// probe remains discoverable even when its Sandbox is hidden in ordinary work.
 #[derive(Clone, Copy, Default)]
 pub enum StartupWorkFilter<'a> {
     #[default]
@@ -62,13 +62,15 @@ pub struct PendingAgentWork {
 impl PendingAgentWork {
     pub fn from_agent(agent: &Agent) -> Option<Self> {
         let work = &agent.work;
-        work.step.is_pending().then(|| Self {
+        let startup =
+            agent.status == AgentStatus::Starting && agent.requested_stop_reason.is_none();
+        (startup || work.step.is_pending()).then(|| Self {
             step: work.step,
             status: agent.status,
             ready_at: work.ready_at.clone(),
             attempts: work.attempts,
             next_fence: work.next_fence,
-            control_revision: (!AgentWorkStep::RECEIVER_PACED.contains(&work.step))
+            control_revision: (startup || !AgentWorkStep::RECEIVER_PACED.contains(&work.step))
                 .then_some(agent.revision),
         })
     }
@@ -141,10 +143,13 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
+pub(super) use super::memory::MemoryAgentStartup;
+
 /// Original startup custody and hierarchy read in the claim transaction.
 #[derive(Debug, Clone)]
 pub struct AgentStartupClaim {
     pub lease: ActiveOpLease,
+    pub receiver_epoch: Option<u64>,
     pub agent: Agent,
     pub sandbox: Sandbox,
     pub sandbox_fence: Option<u64>,
@@ -160,6 +165,7 @@ pub struct AgentStartupClaim {
 pub struct AgentStartupReady {
     pub agent_id: AgentId,
     pub effect_key: String,
+    pub open_request_sha256: String,
     pub authority_fence: u64,
     pub runtime_generation: u64,
     pub conversation_id: String,
@@ -178,10 +184,38 @@ pub enum AgentStartupPublication {
     Superseded,
 }
 
-/// Durable agent work discovery, lease fencing, and atomic publication.
+/// Durable Agent work discovery and fenced publication.
 #[async_trait]
 pub trait AgentWorkerStore: Send + Sync {
-    /// Atomically publish a verified startup and release its original command.
+    async fn due_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _now: SystemTime,
+        _after: Option<&ScopedCursor<(String, AgentId)>>,
+        _limit: u16,
+        _filter: AgentWorkDiscovery<'_>,
+    ) -> Result<DuePage<AgentId, (String, AgentId)>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped startup discovery is unsupported",
+        ))
+    }
+    async fn claim_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<AgentId>,
+        _now: SystemTime,
+        _retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        Err(SandboxStoreError::InvalidTransaction("scoped startup claim is unsupported").into())
+    }
+    async fn startup_custody(
+        &self,
+        _claim: &AgentStartupClaim,
+        _renew: Option<&ActiveOpLease>,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction("startup custody"))
+    }
+    /// Publish a verified startup and release its original command atomically.
     async fn publish_startup_ready(
         &self,
         _claim: &AgentStartupClaim,
@@ -315,6 +349,28 @@ pub trait AgentWorkerStore: Send + Sync {
         &self,
         page: &PageRequest,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError>;
+
+    async fn live_agent_connections_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _after: Option<&ScopedCursor<AgentId>>,
+        _limit: u16,
+    ) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped recovery discovery is unsupported",
+        ))
+    }
+
+    async fn schedule_agent_connection_recovery_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
+        _request: AgentConnectionRecoveryRequest,
+    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped recovery admission is unsupported",
+        ))
+    }
 
     async fn schedule_agent_connection_recovery(
         &self,

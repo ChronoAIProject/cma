@@ -208,32 +208,46 @@ async fn interrupted_staging_is_always_held_without_a_ready_artifact() {
 }
 
 #[tokio::test]
-async fn reservations_must_fit_before_a_staged_import_becomes_ready() {
+async fn sqlite_allocation_failure_keeps_the_import_unpublished() {
     let fixture = fixture();
     authority(&fixture.config, 1, &add());
+    // Fill enough real pages to hit the VFS limit independently of any former
+    // byte reservations for pending outcomes.
+    for index in 0..64 {
+        let request = layer3_adapter::WorktreeRequest::new(
+            format!("worktree:workspace:slot-{index}:add:v1"),
+            "workspace",
+            format!("slot-{index}"),
+            "a".repeat(40),
+        );
+        authority(
+            &fixture.config,
+            1,
+            &crate::mutation_journal::Operation::add_worktree(&request),
+        );
+    }
     let (plan, digest) = plan(&fixture);
     let output = fixture.root.join("full");
-    let result = stage::create_checked(
-        fixture.config.clone(),
-        &plan,
-        &digest,
-        &output,
-        1024,
-        |_| Ok(()),
-    )
+    let result = stage::create_checked(fixture.config.clone(), &plan, &digest, &output, 16, |_| {
+        Ok(())
+    })
     .await;
-    assert_eq!(result.unwrap_err().code, "mutation_ledger_capacity");
+    assert_eq!(result.unwrap_err().code, "mutation_ledger_storage_hold");
     assert!(!output.join("ready.json").exists());
     let db = database(&output);
-    let (held, reserved): (String, i64) = db
+    let held: String = db
+        .query_row("SELECT admission FROM metadata", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(held, "import_held");
+    let (recorded, actual): (i64, i64) = db
         .query_row(
-            "SELECT admission,reserved FROM metadata,accounting",
+            "SELECT authority,(SELECT count(*) FROM authority) FROM accounting",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(held, "import_held");
-    assert!(reserved > 4 * 1024 * 1024); // Outcome and future cleanup were retained.
+    assert_eq!(recorded, actual);
+    assert!(actual < 65);
     assert!(!fixture
         .config
         .state_root

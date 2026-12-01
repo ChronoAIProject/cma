@@ -70,6 +70,7 @@ mod retirement_checkpoint_tests;
 #[path = "worker_tests/reviewer_boundary_diagnostics.rs"]
 mod reviewer_boundary_diagnostics;
 mod runtime_attachment_tests;
+pub(crate) use runtime_attachment_tests::fenced_rollback::exercise_scoped_sandbox_discovery_after_lost_wake;
 mod startup_hold_tests;
 mod warmup_tests;
 mod warmup_transfer_tests;
@@ -120,7 +121,7 @@ impl SandboxPolicySource for MutablePolicy {
 mod credential_fixture;
 pub(crate) use credential_fixture::MemoryCredentials;
 use credential_fixture::*;
-mod harness;
+pub(super) mod harness;
 use harness::*;
 pub(crate) use harness::{AgentStopRecorder, WorkspaceRecorder};
 mod profile_fixtures;
@@ -128,7 +129,6 @@ pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;
 mod base_creation;
 mod base_credential_rotation;
-mod base_failures;
 mod base_lease;
 mod base_retirement;
 mod retirement_credentials_tests;

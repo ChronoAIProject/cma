@@ -1,4 +1,7 @@
 //! Lifetime ownership of the runtime's shared desktop process group.
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
@@ -18,6 +21,9 @@ mod restart_budget;
 #[cfg(target_os = "linux")]
 pub(crate) mod supervision;
 pub(crate) mod transport;
+
+#[cfg(target_os = "linux")]
+use guardian::GenerationDirectory;
 
 pub(crate) fn supervision_enabled(
     env: &std::collections::BTreeMap<String, String>,
@@ -55,7 +61,6 @@ impl DesktopGeneration {
         generation.with_invalidation()
     }
 
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn with_invalidation(mut self) -> (Self, watch::Sender<()>) {
         let (owner, invalidation) = watch::channel(());
         self.invalidation = Some(invalidation);
@@ -116,15 +121,26 @@ pub(crate) struct DesktopUnavailable {
 
 impl DesktopSession {
     pub(crate) fn start(config: &RuntimeConfig) -> Result<Self> {
-        let child = DesktopProcess::start(config)?;
         #[cfg(target_os = "linux")]
         if config.desktop_supervision_enabled {
             return Ok(Self::Supervised(Box::new(supervision::Supervision::new(
                 config.clone(),
-                child,
             ))));
         }
-        Ok(Self::Legacy(Box::new(legacy::LegacyDesktop::new(child))))
+        Ok(Self::Legacy(Box::new(legacy::LegacyDesktop::starting(
+            config.clone(),
+        ))))
+    }
+
+    /// The current boot's retained desktop session leader and its kernel start time.
+    /// Callers must match both fields in the process snapshot used to prove ancestry.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Used by runtime slot custody when that contract is present.
+    pub(crate) fn live_process_identity(&self) -> Option<(i32, u64)> {
+        match self {
+            Self::Legacy(process) => process.live_process_identity(),
+            Self::Supervised(process) => process.live_process_identity(),
+        }
     }
 
     pub(crate) fn status(&self) -> DesktopState {
@@ -151,7 +167,7 @@ impl DesktopSession {
         Fut: std::future::Future<Output = bool> + Send + 'static,
     {
         match self {
-            Self::Legacy(process) => process.start_background_with_probe(budget, connect),
+            Self::Legacy(process) => process.start_background_with_probe(budget, connect).await,
             #[cfg(target_os = "linux")]
             Self::Supervised(process) => {
                 let _ = connect;
@@ -178,10 +194,72 @@ impl DesktopSession {
     }
 }
 
+#[derive(Clone, Default)]
+struct DesktopLaunch(Arc<AtomicU8>);
+
+impl DesktopLaunch {
+    const OPEN: u8 = 0;
+    const SPAWNING: u8 = 1;
+    const CLOSED: u8 = 2;
+
+    fn close(&self) {
+        self.0.store(Self::CLOSED, Ordering::Relaxed);
+    }
+
+    fn claim(&self) -> Option<DesktopSpawn<'_>> {
+        // A claim at the end of launch preparation orders the spawn against
+        // close. The owner awaits the blocking job to settle a claimed spawn.
+        self.0
+            .compare_exchange(
+                Self::OPEN,
+                Self::SPAWNING,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .ok()
+            .map(|_| DesktopSpawn(self))
+    }
+
+    fn submit(
+        self,
+        start: impl FnOnce(&Self) -> std::io::Result<Option<DesktopProcess>> + Send + 'static,
+    ) -> tokio::task::JoinHandle<Result<Option<DesktopProcess>>> {
+        tokio::task::spawn_blocking(move || {
+            start(&self).map_err(|error| {
+                RuntimeError::unavailable(
+                    "desktop_start_failed",
+                    format!("start desktop session: {error}"),
+                )
+            })
+        })
+    }
+
+    async fn start(self, config: RuntimeConfig) -> Result<Option<DesktopProcess>> {
+        self.submit(move |launch| DesktopProcess::start(&config, launch))
+            .await
+            .map_err(|error| RuntimeError::unavailable("desktop_start_failed", error.to_string()))?
+    }
+}
+
+struct DesktopSpawn<'a>(&'a DesktopLaunch);
+
+impl Drop for DesktopSpawn<'_> {
+    fn drop(&mut self) {
+        let _ = self.0 .0.compare_exchange(
+            DesktopLaunch::SPAWNING,
+            DesktopLaunch::OPEN,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+}
+
 pub(crate) struct DesktopProcess {
     child: Child,
     _managed: ManagedChild,
     token: String,
+    #[cfg(target_os = "linux")]
+    identity: Option<(i32, u64)>,
     #[cfg(target_os = "linux")]
     guard_files: Option<GenerationDirectory>,
     #[cfg(target_os = "linux")]
@@ -189,37 +267,48 @@ pub(crate) struct DesktopProcess {
 }
 
 impl DesktopProcess {
-    pub(crate) fn start(config: &RuntimeConfig) -> Result<Self> {
-        let result = if config.desktop_supervision_enabled {
-            Self::start_guarded(config)
+    fn start(config: &RuntimeConfig, launch: &DesktopLaunch) -> std::io::Result<Option<Self>> {
+        if launch.0.load(Ordering::Relaxed) == DesktopLaunch::CLOSED {
+            return Ok(None);
+        }
+        if config.desktop_supervision_enabled {
+            Self::start_guarded(config, launch)
         } else {
-            Self::start_legacy(config)
-        };
-        result.map_err(|error| {
-            RuntimeError::unavailable(
-                "desktop_start_failed",
-                format!("start desktop session: {error}"),
-            )
-        })
+            Self::start_legacy(config, launch)
+        }
     }
 
-    fn start_legacy(config: &RuntimeConfig) -> std::io::Result<Self> {
+    fn start_legacy(
+        config: &RuntimeConfig,
+        launch: &DesktopLaunch,
+    ) -> std::io::Result<Option<Self>> {
         let mut command = Command::new(LAUNCHER);
         command
             .env_clear()
             .envs(&config.install_env)
             .current_dir(&config.home);
-        Self::spawn(command)
-    }
-
-    fn spawn(mut command: Command) -> std::io::Result<Self> {
         command
             .env_remove(GENERATION_DIR_ENV)
             .env_remove(TOKEN_FILE_ENV);
+        Self::spawn_with_gate(command, true, launch)
+    }
+
+    #[cfg(test)]
+    fn spawn(command: Command) -> std::io::Result<Self> {
         Self::spawn_in_group(command, true)
     }
 
-    fn spawn_in_group(mut command: Command, kill_on_drop: bool) -> std::io::Result<Self> {
+    #[cfg(test)]
+    fn spawn_in_group(command: Command, kill_on_drop: bool) -> std::io::Result<Self> {
+        Self::spawn_with_gate(command, kill_on_drop, &DesktopLaunch::default())
+            .map(|child| child.expect("test launch gate is open"))
+    }
+
+    fn spawn_with_gate(
+        mut command: Command,
+        kill_on_drop: bool,
+        launch: &DesktopLaunch,
+    ) -> std::io::Result<Option<Self>> {
         let token = uuid::Uuid::new_v4().simple().to_string();
         command.env("CMA_DESKTOP_TOKEN", &token);
         // A group belongs only to this desktop. Killing just the launcher
@@ -241,44 +330,34 @@ impl DesktopProcess {
             });
         }
         let permit = ManagedSpawnPermit::begin();
+        let Some(_spawn) = launch.claim() else {
+            return Ok(None);
+        };
         let child = command.kill_on_drop(kill_on_drop).spawn()?;
         let managed = permit.register(child.id());
-        Ok(Self {
+        #[cfg(target_os = "linux")]
+        let identity = child
+            .id()
+            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(|pid| guardian::leader_start_ticks(pid).map(|ticks| (pid, ticks)));
+        Ok(Some(Self {
             child,
             _managed: managed,
             token,
             #[cfg(target_os = "linux")]
+            identity,
+            #[cfg(target_os = "linux")]
             guard_files: None,
             #[cfg(target_os = "linux")]
             backend: None,
-        })
-    }
-
-    #[cfg(target_os = "linux")]
-    fn start_guarded(config: &RuntimeConfig) -> std::io::Result<Self> {
-        use std::process::Stdio;
-
-        let files = GenerationDirectory::create()?;
-        let mut command = Command::new(std::env::current_exe()?);
-        command
-            .arg(guardian::COMMAND)
-            .env_clear()
-            .envs(&config.install_env)
-            .env(GENERATION_DIR_ENV, &files.path)
-            .env(
-                TOKEN_FILE_ENV,
-                transport::token_map::endpoint(&files.token_map),
-            )
-            .current_dir(&config.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut process = Self::spawn_in_group(command, false)?;
-        process.guard_files = Some(files);
-        Ok(process)
+        }))
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn start_guarded(_config: &RuntimeConfig) -> std::io::Result<Self> {
+    fn start_guarded(
+        _config: &RuntimeConfig,
+        _launch: &DesktopLaunch,
+    ) -> std::io::Result<Option<Self>> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "desktop supervision requires Linux child custody",
@@ -354,6 +433,12 @@ impl DesktopProcess {
         &self.token
     }
 
+    #[cfg(target_os = "linux")]
+    fn live_process_identity(&self) -> Option<(i32, u64)> {
+        self.identity
+            .filter(|&(pid, ticks)| guardian::leader_start_ticks(pid) == Some(ticks))
+    }
+
     pub(crate) fn has_exited_unreaped(&self) -> bool {
         #[cfg(unix)]
         {
@@ -407,45 +492,6 @@ impl Drop for DesktopProcess {
             // The child is retained and never reaped while this guard lives,
             // so its process-group identifier cannot have been reused.
             unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-struct GenerationDirectory {
-    path: std::path::PathBuf,
-    token_map: std::sync::Arc<std::fs::File>,
-}
-
-#[cfg(target_os = "linux")]
-impl GenerationDirectory {
-    fn create() -> std::io::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt as _;
-
-        let path = std::path::Path::new("/tmp")
-            .join(format!("cma-desktop-{}", uuid::Uuid::new_v4().simple()));
-        let token_map = std::sync::Arc::new(transport::token_map::create()?);
-        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
-        Ok(Self { path, token_map })
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for GenerationDirectory {
-    fn drop(&mut self) {
-        for result in [
-            std::fs::remove_file(self.path.join("token-ready")),
-            std::fs::remove_file(self.path.join("display.sock")),
-            std::fs::remove_file(self.path.join("rfb.sock")),
-            std::fs::remove_file(self.path.join("omarchy-ready")),
-            std::fs::remove_dir(&self.path),
-        ] {
-            match result {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    tracing::warn!(%error, "could not remove desktop generation files");
-                }
-                _ => {}
-            }
         }
     }
 }

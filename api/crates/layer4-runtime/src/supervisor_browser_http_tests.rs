@@ -1,7 +1,13 @@
 use super::*;
-use layer3_adapter::{
-    AgentHomePlan, AgentLaunch, AgentSlot, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+use crate::supervisor::indexed_tests::fixture::{
+    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
 };
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, BootstrapRuntimePayload, BootstrapRuntimeResponse,
+    OpenAgentCompletePayload, OpenAgentCompleteResponse, WorktreeTarget, BOOTSTRAP_RUNTIME_PATH,
+    OPEN_AGENT_COMPLETE_PATH,
+};
+use layer3_adapter::AgentSlot;
 use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]
@@ -11,99 +17,72 @@ async fn real_browser_enablement_survives_cancelled_http_observation_without_res
     let bridge = std::env::var("CMA_ACP_TEST_BRIDGE").expect("explicit pinned bridge required");
     let provider =
         std::env::var("CMA_CODEX_TEST_BINARY").expect("explicit pinned native provider required");
-    let fixture = FilesystemFixture(std::env::temp_dir().join(format!(
-        "cma-browser-http-{}",
-        uuid::Uuid::new_v4().simple()
-    )));
-    let mut config = RuntimeConfig::for_test(fixture.0.clone());
+    let fixture = FilesystemFixture(
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-browser-http-{}", uuid::Uuid::new_v4())),
+    );
+    let mut config = retained_config(&fixture.0);
     config
         .process_env
         .insert("CMA_BROWSER_BINARY".into(), binary);
     config
         .process_env
         .insert("PATH".into(), std::env::var("PATH").unwrap());
-    let agent_home = config
-        .agent_home("browser-agent")
-        .to_string_lossy()
-        .into_owned();
-    let supervisor = Supervisor::new(config, SupervisorBoundary::default()).unwrap();
-    let router = crate::link::router(supervisor.clone());
-    exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Install(InstallRequest::new(
-            "browser-install",
-            Vec::new(),
-        )))
-        .unwrap(),
-    )
-    .await;
-    exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Credential(CredentialFrame {
-            operation_id: "browser-credential".into(),
-            value: RuntimeCredential::new("local-test"),
-            custody_generation: Some(1),
-            github_route: None,
-        }))
-        .unwrap(),
-    )
-    .await;
-    let workspace = exchange(
-        &router,
-        serde_json::to_value(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-            "workspace:wks_browser:prepare:v1",
-            "wks_browser",
-            "browser-project",
-            WorkspaceSource::Init,
-        )))
-        .unwrap(),
-    )
-    .await;
-    let worktree = WorktreeRequest::new(
-        "worktree:browser-project:browser-agent:add:v1",
-        "browser-project",
-        "browser-agent",
-        workspace["resolved_commit"].as_str().unwrap(),
+    let supervisor = Supervisor::start(config, SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let bootstrap = fenced_v4(
+        &supervisor,
+        1,
+        1,
+        None,
+        BootstrapRuntimePayload {
+            rt_op_id: format!("{:064x}", 1),
+            credential: test_credential(),
+            install: commands(),
+            default_workspace: workspace_plan("wks_browser", "browser-project"),
+        },
     );
-    let worktree = exchange(
-        &router,
-        json!({"t":"add_worktree", "authority_fence":1, "request":worktree}),
+    let bootstrapped: BootstrapRuntimeResponse =
+        receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
+    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+        &bootstrap,
+        &bootstrapped,
+        &supervisor.config.home,
     )
-    .await;
-    let mut home = AgentHomePlan {
-        operation_id: "agent:browser-agent:home:create:v1".into(),
-        request_sha256: String::new(),
-        agent_id: AgentSlot("browser-agent".into()),
-        files: Vec::new(),
-        symlinks: Vec::new(),
-        skills: Vec::new(),
-    };
-    home.request_sha256 = home.payload_sha256();
-    let materialized = exchange(
-        &router,
-        json!({"t":"materialize_agent_home", "authority_fence":1, "request":home}),
-    )
-    .await;
-    assert_eq!(materialized["t"], "materialize_agent_home");
-    let mut launch = AgentLaunch {
-        operation_id: "agent:browser-agent:open:v1".into(),
-        request_sha256: String::new(),
-        agent_id: AgentSlot("browser-agent".into()),
-        cwd: worktree["receipt"]["path"].as_str().unwrap().into(),
-        home: agent_home,
-        program: "node".into(),
-        args: vec![bridge],
-        env: BTreeMap::from([("CODEX_PATH".into(), provider)]),
-    };
-    launch.request_sha256 = launch.payload_sha256();
-    assert_eq!(
-        exchange(
-            &router,
-            json!({"t":"open_agent", "authority_fence":1, "request":launch})
-        )
-        .await["t"],
-        "open_agent"
+    .unwrap();
+    let workspace = bootstrapped.receipt.default_workspace;
+    let open = fenced_v4(
+        &supervisor,
+        1,
+        1,
+        Some(&workspace.workspace_id),
+        OpenAgentCompletePayload {
+            rt_op_id: format!("{:064x}", 2),
+            resources: AgentResourcePlan {
+                agent_id: AgentSlot::new("browser-agent"),
+                worktree: WorktreeTarget {
+                    workspace: "browser-project".into(),
+                    name: "browser-agent".into(),
+                },
+                base: workspace.resolved_commit,
+                files: Vec::new(),
+                symlinks: Vec::new(),
+                skills: Vec::new(),
+            },
+            launch: AgentProcessPlan {
+                program: "node".into(),
+                args: vec![bridge],
+                env: BTreeMap::from([("CODEX_PATH".into(), provider)]),
+            },
+        },
     );
+    let opened: OpenAgentCompleteResponse =
+        receipt(submit(&supervisor, OPEN_AGENT_COMPLETE_PATH, &open).await);
+    assert_eq!(opened.receipt.resources.agent_id.as_str(), "browser-agent");
+    let router = crate::link::router(Arc::clone(&supervisor));
     let mut request = json!({"t":"browser", "sandbox_id":"sandbox-test", "runtime_generation":1,
         "boot_id":supervisor.boot_id, "agent_id":"browser-agent", "operation":"enable"});
     assert!(tokio::time::timeout(

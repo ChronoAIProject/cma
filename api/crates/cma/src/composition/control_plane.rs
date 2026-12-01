@@ -69,6 +69,21 @@ impl ControlPlaneComposition {
         let ownership = agent_manager
             .as_ref()
             .map(|manager| manager.coordinator.clone());
+        let worker_holder = stores
+            .sandbox_model
+            .agent_manager_instance()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4()));
+        let agent_manager::ShardRouting {
+            dispatch: routing,
+            membership: shard_membership,
+            workspace_admitted,
+        } = agent_manager::shard_routing(
+            &worker_holder,
+            &config.public_url,
+            ownership.as_ref(),
+            &stores.sandbox_model,
+        )?;
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
             .map_err(|error| error.to_string())?;
@@ -92,7 +107,7 @@ impl ControlPlaneComposition {
         .with_response_logs(stores.sandbox_model.response_log_reader())
         .with_external_approval_review_origin(auth.approval_review_origin())
         .with_history_exporter(Arc::new(AdapterAgentHistoryExporter::new(adapter.clone())));
-        let projections = agent_manager::owner_restart(config, &stores, &adapter, projections);
+        let projections = agent_manager::owner_restart(config, &stores, projections);
         #[cfg(feature = "qualification-hooks")]
         let projections = projections.with_qualification(qualification);
         let (projections, observations) =
@@ -148,20 +163,6 @@ impl ControlPlaneComposition {
             adapters.pool_admission,
         )?;
         let native_warm_pools = runtime.warm_pools.clone();
-        let admin = runtime_inventory::admin_state(
-            config.features,
-            Arc::clone(&settings),
-            access::sandbox_operators(&stores, &activity, config.features),
-            Arc::clone(&activity),
-            Arc::clone(&adapter),
-        )
-        .with_user_directory(Arc::clone(&users))
-        .with_maintenance(stores.sandbox_model.clone())
-        .with_warm_pools(native_warm_pools.clone())
-        .with_platform_spend(stores::platform_spend(&stores, &activity, &settings))
-        .with_admission_ceilings(stores::admission_ceilings(&stores, config))
-        .with_admission_control(stores::admission_control(&stores, config));
-        let admin = runtime.attach_admin(admin, &stores);
         let operations: Arc<dyn OperationStore> = stores.operations.clone();
         let profiles = profiles::route_state(&stores, &operations, &settings, profile_policy);
         let hierarchy = HierarchyState::new(
@@ -171,9 +172,9 @@ impl ControlPlaneComposition {
             Arc::clone(&operations),
         )
         .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
-        .with_runtime_updates(runtime.updates)
-        .with_retained_recovery(runtime.recovery)
-        .with_retained_reopening(runtime.reopen)
+        .with_runtime_updates(runtime.updates.clone())
+        .with_retained_recovery(runtime.recovery.clone())
+        .with_retained_reopening(runtime.reopen.clone())
         .with_user_directory(Arc::clone(&users))
         .with_sandbox_colors(layer2_core::sandbox::colors::SandboxColorService::new(
             stores.sandbox_colors.clone(),
@@ -192,10 +193,11 @@ impl ControlPlaneComposition {
         )?;
         let agent_skills = credentials::agent_skills(config, sandbox_credentials.clone())?;
         let limits = crate::control_admission::limiters(config, stores.request_limits.clone());
-        let worker_holder = format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4());
         let mut sandbox_lifecycle = SandboxLifecycleComposition::new(
             SandboxLifecycleDependencies {
                 store: stores.sandbox_model.clone(),
+                routing: routing.clone(),
+                workspace_admitted,
                 pending_homes: Arc::new(stores.admission_ceilings.pending_homes.clone()),
                 title_budget: stores.request_limits.clone(),
                 title_runtime: Arc::new(PlatformTitleEndpoint {
@@ -213,15 +215,36 @@ impl ControlPlaneComposition {
             },
             runtime::lifecycle_config(config, worker_holder.clone(), ownership.clone(), &stores),
         )?;
-        if let (Some(manager), Some(capture)) =
-            (&agent_manager, sandbox_lifecycle.capture_drain.take())
-        {
-            manager.register_retirement_capture(capture)?;
-        }
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
-        if auth.retirement_wake_enabled() {
-            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
-        }
+        let relay = agent_manager::relay(
+            config,
+            &agent_manager,
+            &sandbox_lifecycle,
+            stores.sandbox_model.clone(),
+            adapters.owner_controls,
+            (
+                auth.clone(),
+                projections.reads(),
+                resource_access.clone(),
+                adapter.clone(),
+            ),
+        )?;
+        let wake =
+            shard_membership.post_commit_wake(relay.as_ref(), routing, worker_holder.clone())?;
+        let admin = runtime_inventory::admin_state(
+            config.features,
+            Arc::clone(&settings),
+            access::sandbox_operators(&stores, &activity, config.features, wake),
+            Arc::clone(&activity),
+            Arc::clone(&adapter),
+        )
+        .with_user_directory(Arc::clone(&users))
+        .with_maintenance(stores.sandbox_model.clone())
+        .with_warm_pools(native_warm_pools.clone())
+        .with_platform_spend(stores::platform_spend(&stores, &activity, &settings))
+        .with_admission_ceilings(stores::admission_ceilings(&stores, config))
+        .with_admission_control(stores::admission_control(&stores, config));
+        let admin = runtime.attach_admin(admin, &stores);
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,
@@ -415,19 +438,6 @@ impl ControlPlaneComposition {
         let resource_routes =
             creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
         let workers = crate::worker_supervision::Workers::new();
-        let relay = agent_manager::relay(
-            config,
-            &agent_manager,
-            &sandbox_lifecycle,
-            stores.sandbox_model.clone(),
-            adapters.owner_controls,
-            (
-                auth.clone(),
-                projections.reads(),
-                resource_access,
-                adapter.clone(),
-            ),
-        )?;
         observations.finish(&relay, &sandbox_lifecycle, &projections)?;
         let router = routes::compose(
             resource_routes,
@@ -451,6 +461,8 @@ impl ControlPlaneComposition {
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,
             agent_relay: relay,
+            shard_router: shard_membership.router(),
+            shard_membership: Some(shard_membership),
             auth,
             bindings,
             bots,

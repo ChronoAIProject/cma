@@ -307,15 +307,15 @@ async fn execute(
     for binding in &bindings {
         for metric in SourceMetric::ALL
             .into_iter()
-            .filter(|metric| metric.is_pvc() == (binding.kind == BindingKind::Home))
+            .filter(|metric| metric.is_volume() == (binding.kind == BindingKind::Home))
         {
             let active = binding.range(range.to).intersect(range);
             if active.from == active.to {
                 incomplete += 1;
                 continue;
             }
-            let name = if metric.is_pvc() {
-                Some(binding.pvc_name.as_str())
+            let name = if metric.is_volume() {
+                Some(binding.volume_name.as_str())
             } else {
                 binding.pod_name.as_deref()
             }
@@ -377,8 +377,8 @@ async fn execute(
 }
 
 fn has_physical_identity(binding: &Binding, row: &RawPhysicalSeries, metric: SourceMetric) -> bool {
-    if metric.is_pvc() {
-        row.label("pvc_uid") == Some(binding.pvc_uid.as_str())
+    if metric.is_volume() {
+        row.label("pvc_uid") == Some(binding.volume_uid.as_str())
     } else {
         row.label("pod_uid").is_some()
             && row.label("pod_uid") == binding.pod_uid.as_deref()

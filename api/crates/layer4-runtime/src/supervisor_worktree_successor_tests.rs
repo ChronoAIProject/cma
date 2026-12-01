@@ -1,99 +1,485 @@
 use super::*;
 
 #[tokio::test]
-async fn successor_worktree_keeps_indeterminate_journal_partial_files_and_branch_after_restart() {
-    let config = RuntimeConfig::for_test(root("retained-worktree-successor"));
-    let supervisor = provision(&config).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let original = WorktreeRequest::new(
-        "worktree:project:wt-1:add:v1",
-        "project",
-        "wt-1",
-        workspace.resolved_commit.clone(),
+async fn v4_slot_invalid_environment_leaves_the_operation_key_unadmitted() {
+    let fixture = SlotFixture::new().await;
+    let valid = fixture.open(1, 'a', "1");
+    let mut invalid = fixture.open(1, 'a', "1");
+    invalid
+        .request
+        .launch
+        .env
+        .insert("HOME".into(), "/tmp/override".into());
+    for _ in 0..2 {
+        let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &invalid).await;
+        assert!(!response.status().is_success());
+        let failure: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(failure["code"], "agent_environment_conflict");
+    }
+    assert!(!fixture.config.agent_home(SLOT).exists());
+    assert!(!fixture
+        .config
+        .home
+        .join("project/.worktrees")
+        .join(SLOT)
+        .exists());
+    let response: OpenAgentCompleteResponse = fixture
+        .post(OPEN_AGENT_COMPLETE_PATH, &valid)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response.receipt.rt_op_id, valid.request.rt_op_id);
+    fixture.stop(2).await;
+}
+
+pub(super) async fn serve_slot_fixture(
+    directory: PathBuf,
+    config: RuntimeConfig,
+    supervisor: Arc<Supervisor>,
+) -> SlotFixture {
+    *supervisor.phase.write().await = Phase::Credentialed;
+    let auth = crate::control_auth::ControlAuth::from_token(TOKEN.into()).unwrap();
+    let router = crate::link::router(supervisor.clone()).layer(
+        axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
     );
-    let operation = Operation::add_worktree(&original);
-    crate::mutation_authority::admit(&config, 1, &operation).unwrap();
-    let ticket = match mutation_journal::begin::<WorktreeReceipt>(&config, &operation).unwrap() {
-        Begin::New(ticket) => ticket,
-        _ => panic!("fixture requires a new exact mutation"),
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    SlotFixture {
+        directory,
+        config,
+        supervisor,
+        client: reqwest::Client::new(),
+        address,
+        server,
+    }
+}
+
+async fn advance_slot_generation(mut fixture: SlotFixture) -> SlotFixture {
+    use std::time::Duration;
+
+    let mut config = fixture.config.clone();
+    config.generation += 1;
+    let directory = std::mem::take(&mut fixture.directory);
+    fixture.server.abort();
+    let _ = (&mut fixture.server).await;
+    drop(fixture);
+    let supervisor = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
+                Ok(supervisor) => return supervisor,
+                Err(error)
+                    if matches!(
+                        error.code.as_str(),
+                        "mutation_ledger_writer_held" | "workspace_removal_writer_busy"
+                    ) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("successor startup refused: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("previous ledger worker closes");
+    serve_slot_fixture(directory, config, supervisor).await
+}
+
+#[tokio::test]
+async fn v4_slot_successor_generation_reopens_only_under_its_own_provenance() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+
+    let fixture = SlotFixture::new().await;
+    let opened = fixture.opened().await.receipt;
+    let slot = AgentSlot::new(SLOT);
+    let old_binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
+    let previous_open = fixture.open(1, 'a', "1");
+    let previous_stop = ControlRequest::StopAgent(fixture.request(
+        4,
+        4,
+        StopAgentPayload {
+            rt_op_id: "d".repeat(64),
+            slot: AgentSlot::new(SLOT),
+        },
+    ));
+    let home = fixture.config.agent_home(SLOT);
+    let profile = std::fs::read(home.join("profile")).unwrap();
+    fixture
+        .supervisor
+        .bridge(SLOT)
+        .await
+        .unwrap()
+        .terminate()
+        .await
+        .unwrap();
+
+    let fixture = advance_slot_generation(fixture).await;
+    let rejected = fixture.post(OPEN_AGENT_COMPLETE_PATH, &previous_open).await;
+    assert!(!rejected.status().is_success());
+    assert!(fixture.supervisor.bridge(SLOT).await.is_none());
+
+    let restart = ControlRequest::RestartAgent(fixture.request(
+        2,
+        2,
+        RestartAgentPayload {
+            rt_op_id: "b".repeat(64),
+            agent: ReopenAgent {
+                agent_id: opened.resources.agent_id,
+                conversation_id: opened.conversation_id.clone(),
+                cwd: opened.resources.worktree_path,
+                home: opened.resources.home,
+                launch: SlotFixture::launch("1"),
+            },
+        },
+    ));
+    let response: ControlResponse = fixture
+        .post("/runtime/control", &restart)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(matches!(response, ControlResponse::RestartAgent(receipt)
+        if receipt.receipt.reopened.conversation_id == opened.conversation_id));
+    let current = fixture.supervisor.bridge(SLOT).await.unwrap();
+    assert_eq!(std::fs::read(home.join("profile")).unwrap(), profile);
+    assert_eq!(
+        std::fs::read(home.join("conversation-effects")).unwrap(),
+        b"created\nloaded\n"
+    );
+    assert!(!fixture
+        .post("/runtime/control", &previous_stop)
+        .await
+        .status()
+        .is_success());
+    assert!(Arc::ptr_eq(
+        &fixture.supervisor.bridge(SLOT).await.unwrap(),
+        &current
+    ));
+    let current_binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
+    old_binding.write(&fixture.config).unwrap();
+    let refused = fixture
+        .post("/runtime/control", &fixture.stop_request(3))
+        .await;
+    assert!(!refused.status().is_success());
+    assert_eq!(
+        refused.json::<serde_json::Value>().await.unwrap()["code"],
+        "agent_process_finality_unconfirmed"
+    );
+    assert!(!current.is_ended());
+    current_binding.write(&fixture.config).unwrap();
+    fixture.stop(3).await;
+}
+
+#[tokio::test]
+async fn v4_slot_cold_adoption_preserves_an_unclaimed_stage() {
+    let fixture = SlotFixture::new().await;
+    let opened = fixture.opened().await.receipt;
+    fixture.stop(2).await;
+    let operation = "c".repeat(64);
+    let abandoned = crate::agent_home::staging_path(&fixture.config, SLOT, &operation);
+    std::fs::create_dir(&abandoned).unwrap();
+    let marker = abandoned.join("fixture");
+    std::fs::write(&marker, b"untouched").unwrap();
+    let mut resources = fixture.open(3, 'c', "1").request.resources;
+    resources.files[0].bytes = b"replacement".to_vec();
+    let adoption = ControlRequest::PrepareAgentResources(Box::new(fixture.request(
+        3,
+        3,
+        PrepareAgentResourcesPayload {
+            rt_op_id: operation.clone(),
+            resources,
+            conversation_id: opened.conversation_id.clone(),
+            credential: CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new("fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            launch: SlotFixture::launch("1"),
+        },
+    )));
+    for _ in 0..2 {
+        let reply: ControlResponse = fixture
+            .post("/runtime/control", &adoption)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            matches!(reply, ControlResponse::PrepareAgentResources(receipt)
+            if receipt.receipt.rt_op_id == operation
+                && receipt.receipt.conversation_id == opened.conversation_id)
+        );
+    }
+    let home = fixture.config.agent_home(SLOT);
+    assert_eq!(std::fs::read(home.join("profile")).unwrap(), b"replacement");
+    assert_eq!(
+        std::fs::read(home.join("conversation-effects")).unwrap(),
+        b"loaded\n"
+    );
+    assert_eq!(std::fs::read(marker).unwrap(), b"untouched");
+    fixture.stop(4).await;
+}
+
+#[tokio::test]
+async fn v4_slot_stop_checks_the_exact_permit_before_reading_optional_binding() {
+    use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
+
+    let fixture = SlotFixture::new().await;
+    let supervisor = &fixture.supervisor;
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let claim = |target: &str, key: &str, scope| Mutation {
+        scope,
+        action: "stop_agent",
+        rt_op_id: key.repeat(64),
+        originating_fence: 1,
+        fingerprint: [0; 32],
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().into(),
+        },
+        historical_workspace: Some("project".into()),
+        historical_worktree: Some(target.into()),
     };
-    let partial = config.home.join("project/.worktrees/wt-1");
-    std::fs::create_dir_all(&partial).unwrap();
-    std::fs::write(
-        partial.join("retained-user-data"),
-        b"Never overwrite these files",
-    )
-    .unwrap();
-    let git = crate::git::GitRunner::new(true);
-    git.checked(
-        &config.home.join("project"),
-        ["branch", "cma/wt-1", &workspace.resolved_commit],
-        "create retained branch",
+    let scoped = |slot: &str| MutationScope::AgentSlot {
+        workspace: WORKSPACE.into(),
+        slot: slot.into(),
+    };
+    let wrong = ledger
+        .admit_mutation(1, claim("other", "e", scoped("other")))
+        .await
+        .unwrap()
+        .unwrap();
+    let exact = ledger
+        .admit_mutation(1, claim(SLOT, "d", scoped(SLOT)))
+        .await
+        .unwrap()
+        .unwrap();
+    let sandbox = ledger
+        .admit_mutation(1, claim(SLOT, "f", MutationScope::Sandbox))
+        .await
+        .unwrap()
+        .unwrap();
+    for permit in [&wrong, &exact, &sandbox] {
+        ledger.begin_mutation(permit).await.unwrap().unwrap();
+    }
+    let slot = AgentSlot::new(SLOT);
+    assert_eq!(
+        supervisor
+            .stop_owned_slot(&wrong, &slot)
+            .await
+            .unwrap_err()
+            .code,
+        "agent_slot_identity_changed"
+    );
+    supervisor
+        .stop_owned_slot(&exact, &slot)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        supervisor
+            .stop_agent_effect(
+                &sandbox,
+                true,
+                StopAgentPayload {
+                    rt_op_id: "f".repeat(64),
+                    slot: slot.clone(),
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+        "agent_slot_identity_changed"
+    );
+
+    fixture.opened().await;
+    assert_eq!(
+        supervisor
+            .stop_owned_slot(&wrong, &slot)
+            .await
+            .unwrap_err()
+            .code,
+        "agent_slot_identity_changed"
+    );
+    assert!(supervisor.bridge(SLOT).await.is_some());
+    fixture.stop(2).await;
+}
+
+#[tokio::test]
+async fn v4_slot_staging_refuses_replaced_branch_at_the_original_commit() {
+    use crate::supervisor::agent::receipts::worktree_stage;
+    use crate::supervisor::agent_validation::inspect_staged_worktree;
+
+    let fixture = SlotFixture::new().await;
+    let plan = fixture.open(1, 'a', "1").request;
+    let operation = &plan.rt_op_id;
+    let target = &plan.resources.worktree;
+    let repository = fixture.config.home.join(&target.workspace);
+    let git = crate::git::GitRunner::new(fixture.config.allow_local_git);
+    let base = crate::workspace_source::resolve_commit(&repository, &git, "HEAD")
+        .await
+        .unwrap();
+    let stage = worktree_stage(&fixture.config.home, operation).unwrap();
+    let tree = crate::worktree::stage_resource(
+        &fixture.config.home,
+        fixture.config.allow_local_git,
+        target,
+        &base,
+        operation,
+        stage.clone(),
     )
     .await
     .unwrap();
-    let error = ticket
-        .indeterminate(
-            "worktree addition left partial or mismatched Git state; explicit recovery is required",
-        )
-        .unwrap();
-    assert_eq!(error.code, "runtime_mutation_outcome_unknown");
-    let journal = config.state_root.join("runtime-mutations").join(format!(
-        "{:x}.json",
-        Sha256::digest(original.operation_id.as_bytes())
-    ));
-    let bytes = std::fs::read(&journal).unwrap();
-    let successor = WorktreeRequest::new(
-        "worktree:project:wt-2:add:v1",
-        "project",
-        "wt-2",
-        workspace.resolved_commit.clone(),
-    );
-    let response = supervisor
-        .dispatch(RequestFrame::AddWorktree(FencedRequest::new(
-            2,
-            successor.clone(),
-        )))
-        .await;
     assert!(
-        matches!(response, ResponseFrame::AddWorktree(_)),
-        "{response:?}"
+        inspect_staged_worktree(&fixture.config, target, &stage, operation, &base)
+            .await
+            .unwrap()
+            .is_some()
     );
-    assert_eq!(std::fs::read(&journal).unwrap(), bytes);
-    drop(supervisor);
-    let supervisor = recreate(&config).await;
+
+    let reference = format!("refs/heads/{}", tree.branch);
+    git.checked(
+        &repository,
+        ["update-ref", "-d", &reference, &base],
+        "remove staged ref",
+    )
+    .await
+    .unwrap();
+    git.checked(
+        &repository,
+        [
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fixture replacement",
+            &reference,
+            &base,
+        ],
+        "replace staged ref at the same commit",
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        inspect_staged_worktree(&fixture.config, target, &stage, operation, &base)
+            .await
+            .is_err()
+    );
+    assert!(stage.join(".git").is_file());
     assert_eq!(
-        supervisor
-            .dispatch(RequestFrame::AddWorktree(FencedRequest::new(2, successor)))
-            .await,
-        response
+        crate::workspace_source::resolve_commit(&repository, &git, &reference)
+            .await
+            .unwrap(),
+        base
     );
-    assert_eq!(
-        failure(supervisor.dispatch(add_worktree_request(original)).await).code,
-        "runtime_mutation_outcome_unknown"
-    );
-    assert_eq!(std::fs::read(&journal).unwrap(), bytes);
-    assert_eq!(
-        std::fs::read(partial.join("retained-user-data")).unwrap(),
-        b"Never overwrite these files"
-    );
-    let branch = git
-        .checked(
-            &config.home.join("project"),
-            ["rev-parse", "refs/heads/cma/wt-1"],
-            "inspect retained branch",
+}
+
+#[tokio::test]
+async fn v4_slot_retained_worktree_lookup_checks_registered_incarnation() {
+    let fixture = SlotFixture::new().await;
+    let opened = fixture.opened().await.receipt;
+    fixture.stop(2).await;
+    let matches = |operation: &str| {
+        crate::worktree::matches_retained_incarnation(
+            &fixture.config.home,
+            "project",
+            SLOT,
+            operation,
         )
+    };
+    assert!(matches(&opened.rt_op_id).unwrap());
+    assert!(!matches(&"e".repeat(64)).unwrap());
+    let tree = PathBuf::from(opened.resources.worktree_path);
+    std::fs::rename(&tree, tree.with_extension("previous")).unwrap();
+    assert!(!matches(&opened.rt_op_id).unwrap());
+    std::fs::create_dir(&tree).unwrap();
+    assert_eq!(
+        matches(&opened.rt_op_id).unwrap_err().code,
+        "worktree_incarnation_unconfirmed"
+    );
+}
+
+#[tokio::test]
+async fn v4_slot_stale_purge_cannot_remove_newer_incarnation() {
+    let fixture = SlotFixture::new().await;
+    let opened = fixture.opened().await.receipt;
+    fixture.stop(2).await;
+    let restart = ControlRequest::RestartAgent(fixture.request(
+        3,
+        3,
+        RestartAgentPayload {
+            rt_op_id: "c".repeat(64),
+            agent: ReopenAgent {
+                agent_id: opened.resources.agent_id.clone(),
+                conversation_id: opened.conversation_id,
+                cwd: opened.resources.worktree_path.clone(),
+                home: opened.resources.home,
+                launch: SlotFixture::launch("1"),
+            },
+        },
+    ));
+    fixture
+        .post("/runtime/control", &restart)
+        .await
+        .error_for_status()
+        .unwrap();
+    let home = fixture.config.agent_home(SLOT);
+    let process = std::fs::read(home.join("process")).unwrap();
+    let stale = fixture.request(
+        2,
+        2,
+        PurgeAgentSlotPayload {
+            rt_op_id: "b".repeat(64),
+            slot: opened.resources.agent_id,
+            worktree: Some(WorktreeTarget {
+                workspace: "project".into(),
+                name: SLOT.into(),
+            }),
+        },
+    );
+    let response = fixture.post("/runtime/agents/agent-1/purge", &stale).await;
+    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    assert_eq!(
+        response.json::<MutationRefusal>().await.unwrap(),
+        MutationRefusal::StaleFence { current_fence: 3 }
+    );
+    assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
+    assert!(std::path::Path::new(&opened.resources.worktree_path).is_dir());
+    fixture.stop(4).await;
+}
+
+#[tokio::test]
+async fn v4_slot_definite_spawn_failure_retries_in_the_same_boot() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = SlotFixture::new().await;
+    let program = fixture.config.home.join("bridge-launcher");
+    let mut request = fixture.open(1, 'a', "1");
+    request.request.launch.program = program.to_str().unwrap().into();
+    let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &request).await;
+    assert!(!response.status().is_success());
+    assert!(fixture.supervisor.bridge(SLOT).await.is_none());
+    std::fs::write(&program, b"#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let opened: OpenAgentCompleteResponse = fixture
+        .post(OPEN_AGENT_COMPLETE_PATH, &request)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
         .await
         .unwrap();
-    assert_eq!(branch.stdout.trim(), workspace.resolved_commit);
-    let successor_head = git
-        .checked(
-            &config.home.join("project/.worktrees/wt-2"),
-            ["rev-parse", "HEAD"],
-            "inspect successor",
-        )
-        .await
-        .unwrap();
-    assert_eq!(successor_head.stdout.trim(), workspace.resolved_commit);
-    cleanup(&config);
+    assert_eq!(opened.receipt.rt_op_id, request.request.rt_op_id);
+    assert_eq!(
+        std::fs::read(fixture.config.agent_home(SLOT).join("conversation-effects")).unwrap(),
+        b"created\n",
+    );
+    fixture.stop(2).await;
 }

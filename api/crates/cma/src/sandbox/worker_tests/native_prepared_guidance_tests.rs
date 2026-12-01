@@ -1,6 +1,11 @@
 //! Start with the actual preparation engine, then replay the owned home request.
 use super::*;
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, AgentSlot, WorktreeRequest};
+use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+use layer3_adapter::wire::{
+    v4::{MutationProvenance, RuntimeIdentity, WorktreeTarget},
+    FencedRequest,
+};
+use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, AgentSlot};
 
 #[tokio::test]
 async fn native_prepared_guidance_home_survives_owned_replay_without_identity_conflict() {
@@ -36,12 +41,14 @@ async fn native_prepared_guidance_home_survives_owned_replay_without_identity_co
             &agent.id,
             "/home/cma/workspace/.worktrees/wt-1",
         );
-        let request = AgentHomeRequest::new(
-            format!("agent:{}:home:create:v1", agent.id),
-            options.clone(),
-            prompt,
-            Vec::new(),
-        );
+        let effect = layer2_core::DeterministicKeyTree::new(
+            prepared.id.as_str(),
+            &format!("native-preparation:{}", prepared.id),
+            1,
+        )
+        .supervisor_operation_key("open_agent_complete")
+        .to_string();
+        let request = AgentHomeRequest::new(&effect, options.clone(), prompt, Vec::new());
         let before = harness.backend.snapshot(&handle).await.unwrap();
         let home = &before.homes[&AgentSlot(agent.id.to_string())];
         assert_eq!(
@@ -53,31 +60,53 @@ async fn native_prepared_guidance_home_survives_owned_replay_without_identity_co
             prompt.as_bytes(),
             "the actual prepared home must contain the admitted profile bytes"
         );
-        // These are the same operation identities replayed by the owned worker,
-        // with the later fence assigned during prepared ownership transfer.
-        runtime_adapter
-            .add_worktree(
-                &handle,
-                2,
-                &WorktreeRequest::new(
-                    "worktree:workspace:wt-1:add:v1",
-                    "workspace",
-                    "wt-1",
-                    workspace.resolved_commit.clone().unwrap(),
-                ),
+        let runtime = prepared.runtime.as_ref().unwrap();
+        let open = FencedRequest::new_v4(
+            2,
+            render_open_agent_plan(
+                &request,
+                WorktreeTarget {
+                    workspace: "workspace".into(),
+                    name: "wt-1".into(),
+                },
+                workspace.resolved_commit.clone().unwrap(),
+                &CodexConfig::default(),
             )
+            .unwrap(),
+            MutationProvenance {
+                originating_fence: 1,
+                runtime: RuntimeIdentity {
+                    sandbox_id: prepared.id.to_string(),
+                    generation: runtime.provision_generation.unwrap(),
+                    home_identity: prepared
+                        .home
+                        .as_ref()
+                        .unwrap()
+                        .attachment()
+                        .unwrap()
+                        .identity()
+                        .unwrap(),
+                    boot_id: runtime.boot_id.clone().unwrap(),
+                },
+                workspace_id: Some(workspace.id.to_string()),
+            },
+        );
+        let replay = runtime_adapter
+            .open_agent_complete(&handle, &open)
             .await
             .unwrap();
-        runtime_adapter
-            .materialize_agent_home(&handle, 2, &request)
-            .await
-            .unwrap();
+        assert_eq!(replay.authority_fence, 2);
+        assert_eq!(replay.receipt.rt_op_id, effect);
+        assert_eq!(
+            Some(replay.receipt.conversation_id.0.as_ref()),
+            agent.conversation_id.as_deref()
+        );
         let (sender, _receiver) = tokio::sync::mpsc::channel(256);
         let opened = runtime_adapter
             .reconnect_agent(
                 &handle,
                 2,
-                &AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, None),
+                &AgentOpenRequest::new(effect, options, None),
                 agent.conversation_id.as_deref().unwrap(),
                 sender,
             )

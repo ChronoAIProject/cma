@@ -10,6 +10,7 @@ use layer2_core::sandbox::{
     SandboxResourceReading, Worktree, WorktreeStatus,
 };
 use layer2_core::{AgentId, Authorization, Caller, Capability, SandboxId};
+use layer3_adapter::desktop_ownership::DesktopOwnedRuntime;
 use layer3_adapter::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -301,18 +302,16 @@ impl Fixture {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Probe {
-    async fn desktop_ownership_challenge(
-        &self,
-        _: &RuntimeHandle,
-    ) -> Result<DesktopOwnershipChallenge> {
+impl DesktopOwnedRuntime for Probe {
+    async fn challenge(&self, handle: &RuntimeHandle) -> Result<DesktopOwnershipChallenge> {
+        assert_eq!(handle.as_str(), self.runtime_id);
         Ok(DesktopOwnershipChallenge {
             nonce: "fixture-challenge".into(),
             valid_for_ms: 10_000,
         })
     }
 
-    async fn open_desktop_owned(
+    async fn open(
         &self,
         handle: &RuntimeHandle,
         claim: &DesktopOwnership,
@@ -326,86 +325,18 @@ impl SandboxAdapter for Probe {
         self.sockets.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Socket(self.sockets.clone())))
     }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for Probe {
+    fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
+        Some(self)
+    }
+
     fn capabilities(&self) -> AdapterCapabilities {
         panic!("unexpected runtime effect")
     }
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
-        panic!("unexpected runtime effect")
-    }
-    async fn run_install(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &InstallRequest,
-    ) -> Result<InstallReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn deliver_credential(
-        &self,
-        _handle: &RuntimeHandle,
-        _frame: CredentialFrame,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn prepare_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn run_workspace_setup(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRemoveRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn add_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRef,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn materialize_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRemoveRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn open_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentOpenRequest,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel> {
         panic!("unexpected runtime effect")
     }
     async fn reconnect_agent(
@@ -416,31 +347,6 @@ impl SandboxAdapter for Probe {
         _conversation_id: &str,
         _updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
-        panic!("unexpected runtime effect")
-    }
-    async fn close_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentCloseRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn capture_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot> {
-        panic!("unexpected runtime effect")
-    }
-    async fn checkpoint(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn restore(&self, _handle: &RuntimeHandle, _request: &RestoreRequest) -> Result<()> {
         panic!("unexpected runtime effect")
     }
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {

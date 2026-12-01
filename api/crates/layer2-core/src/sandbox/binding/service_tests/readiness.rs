@@ -189,14 +189,14 @@ async fn paused_and_recovering_binding_resources_keep_their_identity_and_state()
         .ensure_conversation(&f.caller, &binding.binding_id, "conversation_existing")
         .await
         .unwrap();
-    for status in [
-        SandboxStatus::Active,
-        SandboxStatus::Pausing,
-        SandboxStatus::Paused,
-        SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
-        SandboxStatus::Rotating,
-        SandboxStatus::Failed,
+    for (status, pending_credential) in [
+        (SandboxStatus::Active, false),
+        (SandboxStatus::Pausing, false),
+        (SandboxStatus::Paused, false),
+        (SandboxStatus::Reviving, false),
+        (SandboxStatus::Rotating, false),
+        (SandboxStatus::Failed, false),
+        (SandboxStatus::Active, true),
     ] {
         let mut sandbox = f
             .store
@@ -206,6 +206,13 @@ async fn paused_and_recovering_binding_resources_keep_their_identity_and_state()
             .unwrap();
         let revision = sandbox.revision;
         sandbox.status = status;
+        sandbox.credential.pending = pending_credential.then(|| {
+            let mut replacement = sandbox.credential.current.clone().unwrap();
+            replacement.generation = sandbox.credential.next_generation().unwrap();
+            replacement.provider_key_id = format!("provided-{}", "a".repeat(64));
+            sandbox.credential.key_generation = replacement.generation;
+            replacement
+        });
         sandbox.revision += 1;
         f.store
             .save_sandbox(revision, sandbox.clone())

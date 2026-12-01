@@ -4,11 +4,11 @@ use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement,
 };
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+    FenceCheck, TransitionOutcome, check_fence, transition_with_fence_where,
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
-use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
 use layer3_adapter::AgentOpenRequest;
+use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
@@ -284,7 +284,7 @@ mod tests {
     use super::*;
     use crate::store::agent_conversation_store::checkpoint;
     use crate::store::agent_log_segments::mongo_tests::fixtures;
-    use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+    use layer2_core::sandbox::{AgentUpdateOutcome, store::AgentMessageCheckpoint};
     use layer3_adapter::RuntimeOutputSource;
 
     #[test]

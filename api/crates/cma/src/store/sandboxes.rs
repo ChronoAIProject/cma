@@ -1,5 +1,9 @@
 //! Mongo persistence for sandbox aggregates.
 
+use crate::sandbox::worker::{
+    execution::persisted_sandbox_status,
+    fenced_timeout::{OperationContext, OperationResource},
+};
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
 use layer2_core::sandbox::store::{
@@ -7,14 +11,116 @@ use layer2_core::sandbox::store::{
     SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
-use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::options::{IndexOptions, ReadConcern};
+use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
     i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
-    MongoSandboxStore,
+    wait_for_reconciliation, MongoSandboxStore,
 };
+use super::work_schema::{
+    add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
+};
+
+impl MongoSandboxStore {
+    /// A commit can take effect before it becomes majority-visible. Wait for a
+    /// majority read at or after the operation time of the uncertain response.
+    pub(in crate::store) async fn read_sandbox_operation_commit(
+        &self,
+        session: &ClientSession,
+        predicate: Document,
+        error: mongodb::error::Error,
+    ) -> Result<Document, SandboxStoreError> {
+        let unavailable =
+            |error: &mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let at = session
+            .operation_time()
+            .ok_or_else(|| unavailable(&error))?;
+        let collection = self.sandboxes.clone();
+        let client = self.client.clone();
+        let receipt = wait_for_reconciliation("Sandbox lifecycle commit", async move {
+            let mut readback = client.start_session().await?;
+            readback.advance_operation_time(at);
+            collection
+                .find_one(predicate)
+                .read_concern(ReadConcern::majority())
+                .session(&mut readback)
+                .await
+        })
+        .await
+        .map_err(SandboxStoreError::Unavailable)?
+        .map_err(|error| unavailable(&error))?;
+        receipt.ok_or_else(|| unavailable(&error))
+    }
+
+    pub(crate) async fn read_admitted_sandbox_operation(
+        &self,
+        id: &SandboxId,
+        shard_id: u16,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": id.as_str(),
+                "shard_id": i32::from(shard_id),
+                "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
+                "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
+                "$or": [
+                    { "op_retry_at_ms": null },
+                    { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+                ],
+            })
+            .read_concern(ReadConcern::majority())
+            .projection(doc! {
+                "status": 1,
+                "op_lease": 1,
+                "op_attempt": 1,
+                "owner_epoch": 1,
+                "runtime_generation": 1,
+                "op_quiescence_target": 1,
+            })
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
+        let numeric = |field| match row.get(field) {
+            Some(Bson::Int32(value)) => u64::try_from(*value).map_err(|_| invalid()),
+            Some(Bson::Int64(value)) => u64::try_from(*value).map_err(|_| invalid()),
+            _ => Err(invalid()),
+        };
+        let read_value = |field| row.get(field).cloned().ok_or_else(invalid);
+        let attempt = if row.contains_key("op_attempt") {
+            u32::try_from(numeric("op_attempt")?).map_err(|_| invalid())?
+        } else {
+            0
+        };
+        let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
+            read_value("op_lease")?,
+        )
+        .map_err(|_| invalid())?;
+        if row.get_str("status").map_err(|_| invalid())?
+            != persisted_sandbox_status(lease.op_kind)?.as_str()
+        {
+            return Err(invalid());
+        }
+        Ok(Some(OperationContext {
+            sandbox_id: id.clone(),
+            resource: OperationResource::Sandbox,
+            lease,
+            owner_epoch: numeric("owner_epoch")?,
+            runtime_generation: numeric("runtime_generation")?,
+            attempt,
+            quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
+                .map_err(|_| invalid())?,
+        }))
+    }
+}
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
     vec![
@@ -193,7 +299,7 @@ fn raw_sandbox_document(
     })?;
     let (origin_type, origin_launch_id, origin_operation_id) = sandbox_origin_fields(sandbox)?;
     let lease_expires_at = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
-    Ok(doc! {
+    let mut document = doc! {
         "_id": sandbox.id.as_str(),
         "document_schema_version": super::work_schema::sandbox_version(sandbox),
         "owner": sandbox.owner.as_str(),
@@ -218,7 +324,9 @@ fn raw_sandbox_document(
         "last_seq": signed(last_seq, "sandbox event sequence")
             .map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(sandbox).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    add_runtime_generation(sandbox, &mut document)?;
+    Ok(document)
 }
 
 pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -227,7 +335,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
             "retained Sandbox is quarantined".into(),
         ));
     }
-    let sandbox: Sandbox =
+    let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
@@ -250,6 +358,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
         || document.get("origin_operation_id").unwrap_or(&Bson::Null) != &origin_operation_id
         || document.get("status") != Some(&status)
         || document.get("runtime_version") != Some(&runtime_version)
+        || !runtime_generation_matches(&sandbox, document)?
         || !string_field_matches(document, "updated_at", &sandbox.updated_at)
         || !i64_field_matches(document, "revision", revision)
         || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))
@@ -269,6 +378,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     crate::store::legacy_finalization::validate_document(document, &sandbox).map_err(|_| {
         SandboxStoreError::Corrupt("Channel retirement finalization is inconsistent".into())
     })?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     Ok(sandbox)
 }
 

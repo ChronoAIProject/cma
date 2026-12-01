@@ -112,17 +112,37 @@ pub(crate) fn parse_handle(value: &RuntimeHandle) -> Result<(&str, &str)> {
     Ok((name, uid))
 }
 
+impl ProviderSandboxRequest {
+    /// Control-plane lookup key for native allocations, supplied by the caller.
+    pub const NATIVE_ALLOCATION_KEY: &'static str = "cma/runtime-allocation-key";
+}
+
+/// Decode the logical key to the Sandbox ID used by the provider name hash.
+/// Keeping the same provider projection also finds historical allocations.
+pub(super) fn allocation_sandbox_id<'a>(key: &'a str, sandbox_id: &str) -> Result<&'a str> {
+    key.strip_prefix("sbx-")
+        .filter(|id| !id.is_empty() && *id == sandbox_id)
+        .ok_or_else(|| rejected("native allocation key belongs to another Sandbox"))
+}
+
 pub(super) fn name(request: &ProviderSandboxRequest) -> Result<String> {
-    let identity: BTreeMap<_, _> = [OWNER_LABEL, "cma/sandbox", "cma/runtime-generation"]
+    let mut identity: BTreeMap<_, _> = [OWNER_LABEL, "cma/sandbox", "cma/runtime-generation"]
         .into_iter()
         .map(|key| {
             request
                 .metadata
                 .get(key)
-                .map(|v| (key, v))
+                .map(|v| (key, v.as_str()))
                 .ok_or_else(|| rejected("CMA runtime identity is missing"))
         })
         .collect::<Result<_>>()?;
+    if let Some(key) = request
+        .metadata
+        .get(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+    {
+        let sandbox_id = allocation_sandbox_id(key, identity["cma/sandbox"])?;
+        identity.insert("cma/sandbox", sandbox_id);
+    }
     Ok(format!(
         "cma-{}",
         &crate::provider_request_digest(&identity)?[..56]
@@ -211,6 +231,12 @@ pub(super) fn desired_at(
         spec["podTemplate"]["spec"]["runtimeClassName"] = json!(class);
     }
     let mut annotations = request.metadata.clone();
+    if let Some(key) = annotations.remove(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY) {
+        let sandbox_id = annotations
+            .get("cma/sandbox")
+            .ok_or_else(|| rejected("CMA runtime identity is missing"))?;
+        allocation_sandbox_id(&key, sandbox_id)?;
+    }
     annotations.insert(
         SPEC_ANNOTATION.into(),
         crate::provider_request_digest(&spec)?,
@@ -367,4 +393,60 @@ pub(super) fn retirement_pod_binding(
         return Ok(None);
     }
     pod_binding(object, pod).map(Some)
+}
+
+#[cfg(test)]
+pub(super) fn direct_native_provision_request() -> crate::RuntimeProvisionRequest {
+    crate::RuntimeProvisionRequest::new(
+        2,
+        crate::SandboxSpec {
+            sandbox_id: "sbx_fixture".into(),
+            created_by: Some("cma-test".into()),
+            runtime_image: Some(super::tests::request().image.uri),
+            ..Default::default()
+        },
+    )
+    .with_native_allocation_key("sbx-sbx_fixture".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_allocation_key_does_not_change_provider_spec_fingerprint() {
+        let deployment = crate::hosted::HostedDeployment::default();
+        let mut admitted = direct_native_provision_request();
+        let mut keyed = deployment.render_request(&admitted).unwrap();
+        admitted.native_allocation_key = None;
+        let historical = deployment.render_request(&admitted).unwrap();
+        let fingerprint = keyed.metadata.remove("cma/spec-sha256").unwrap();
+
+        assert_eq!(historical.metadata["cma/spec-sha256"], fingerprint);
+        assert_eq!(
+            crate::hosted::provider_request_fingerprint(&keyed).unwrap(),
+            fingerprint,
+        );
+    }
+
+    #[test]
+    fn logical_native_key_preserves_the_provider_name_and_binds_the_sandbox() {
+        let mut request = super::super::tests::request();
+        request
+            .metadata
+            .insert("cma/sandbox".into(), "sbx_one".into());
+        let config = super::super::tests::config();
+        let original = desired(&config, &request, "fixture-control").unwrap();
+
+        let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
+        request.metadata.insert(key.into(), "sbx-sbx_one".into());
+        let keyed = desired(&config, &request, "fixture-control").unwrap();
+        assert!(dns_label(&keyed.name_any()));
+        assert_eq!(original.name_any(), keyed.name_any());
+        assert_eq!(original.annotations(), keyed.annotations());
+
+        request.metadata.insert(key.into(), "sbx-sbx_other".into());
+        assert!(name(&request).is_err());
+        assert!(desired_at(&config, &request, "fixture-control", &original.name_any()).is_err());
+    }
 }

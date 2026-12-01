@@ -124,11 +124,12 @@ fn apply(
         let row = row.ok_or_else(conflict)?;
         let (teardown, operation) =
             restart_teardown::read(row, current).map_err(ApplyError::Domain)?;
-        let pin = &teardown.acceptance.source.runtime;
+        let source = teardown.acceptance.source.as_ref().ok_or_else(conflict)?;
+        let pin = &source.stop.runtime;
         if pin.boot_id != *boot
-            || Some(pin.runtime.generation) != binding.provision_generation
-            || pin.runtime.sandbox_id != current.sandbox_id.as_str()
-            || pin.runtime.home_identity != home_identity
+            || Some(pin.generation) != binding.provision_generation
+            || pin.sandbox_id != current.sandbox_id
+            || pin.home_identity != home_identity
         {
             return Err(conflict());
         }
