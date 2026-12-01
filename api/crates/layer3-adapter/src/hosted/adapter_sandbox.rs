@@ -1,6 +1,9 @@
 use super::*;
 use crate::wire::v4;
-use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
+use crate::{
+    desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
+};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for HostedAdapter {
@@ -142,6 +145,38 @@ impl SandboxAdapter for HostedAdapter {
     }
     async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
         self.suspend_exact(request, true).await
+    }
+    async fn prepare_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.prepare_transition_exact(request, operation_id, action)
+            .await
+    }
+    async fn suspend_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.suspend_with_permit_exact(request, permit).await
+    }
+    async fn resume_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        successor: &RuntimeProvisionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        self.resume_with_permit_exact(request, successor, permit)
+            .await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.fence_transition_exact(request, permit).await
     }
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         Some(self)
