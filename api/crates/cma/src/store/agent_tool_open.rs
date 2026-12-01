@@ -138,7 +138,8 @@ pub(in crate::store) fn verify_published_row(
     if !matches!(
         agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) || row.contains_key("channel_reuse_cleanup_execution")
+    ) || agent.conversation.runtime_generation != Some(expected.provenance.runtime.generation)
+        || row.contains_key("channel_reuse_cleanup_execution")
         || row.contains_key("channel_history_seal")
         || read_agent(row)? != *agent
     {
