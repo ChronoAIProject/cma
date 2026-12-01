@@ -171,11 +171,14 @@ impl NativeWarmPools {
 
     pub(crate) fn spawn_cold_pool_discovery(
         &self,
+        member_instance_id: String,
         shutdown: watch::Receiver<bool>,
     ) -> Option<JoinHandle<()>> {
-        self.cold_retirements
-            .as_ref()
-            .map(|worker| worker.clone().spawn(self.adapter.clone(), shutdown))
+        self.cold_retirements.as_ref().map(|worker| {
+            worker
+                .clone()
+                .spawn(self.adapter.clone(), member_instance_id, shutdown)
+        })
     }
 }
 
@@ -187,6 +190,7 @@ impl Worker {
     fn spawn(
         self: Arc<Self>,
         adapter: Arc<dyn SandboxAdapter>,
+        member_instance_id: String,
         mut shutdown: watch::Receiver<bool>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
@@ -196,7 +200,10 @@ impl Worker {
                 tokio::select! {
                     _ = shutdown.changed() => break,
                     _ = interval.tick() => {
-                        let outcome = tokio::time::timeout(SWEEP_BUDGET, self.sweep(adapter.as_ref())).await;
+                        let outcome = tokio::time::timeout(
+                            SWEEP_BUDGET,
+                            self.sweep(adapter.as_ref(), &member_instance_id),
+                        ).await;
                         match outcome {
                             Ok(Ok(())) => (),
                             Ok(Err(error)) => tracing::warn!(%error, "native cold pool sweep held"),
@@ -208,11 +215,15 @@ impl Worker {
         })
     }
 
-    async fn sweep(&self, adapter: &dyn SandboxAdapter) -> Result<(), SweepError> {
+    async fn sweep(
+        &self,
+        adapter: &dyn SandboxAdapter,
+        member_instance_id: &str,
+    ) -> Result<(), SweepError> {
         let Some(provider) = adapter.native_pools() else {
             return Ok(());
         };
-        let Some(lease) = self.store.claim_sweep().await? else {
+        let Some(lease) = self.store.claim_sweep_for(member_instance_id).await? else {
             return Ok(());
         };
 
