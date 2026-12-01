@@ -1,7 +1,12 @@
+use super::super::connection_recovery_cases::RetainedConnectionFixture;
+use super::super::sdk_conformance_tests::command_worker_for_startup;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
 use crate::store::MongoSandboxStore;
-use mongodb::bson::DateTime;
+use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
+use mongodb::bson::{doc, DateTime, Document};
 
 fn hold() -> AdapterError {
     AdapterError::RuntimeLedgerHold("synthetic ledger hold".into())
@@ -107,59 +112,84 @@ async fn ledger_hold_does_not_publish_startup_or_replace_its_receipt() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_reattaches_the_same_retained_conversation() {
-    let (fixture, receiver) = scoped_receiver().await;
-    let h = &fixture.harness;
-    let (agent, _) =
-        prepare_control(&fixture, "attachment-ledger-hold", MajorOpKind::StartAgent).await;
-    let candidate = fixture.candidate(&agent.id).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let original = h.stored(&agent.id).await;
-    let original_row = fixture.row(&agent.id).await;
-    let target = Harness::<MongoSandboxStore>::target(&original);
-    h.registry.install_ownership(fixture.coordinator.clone());
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: h.store.clone(),
-            adapter: h.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: h.registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        AgentWorkerConfig::new("fixture-member", DEPLOYMENT_ID)
-            .with_ownership(Some(fixture.coordinator.clone())),
-    );
-    let connections = worker.scoped_connections(h.store.clone());
-    let routing = DispatchRouting::fixture();
-    let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
-    let scope = view.work_scope().unwrap();
+    let (startup, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(startup);
+    let startup = &fixture.scope;
+    let h = &startup.harness;
+    configure_funding(&startup.database, &h.workspace.owner).await;
+    let agent = h
+        .admit_with_first_message("attachment-ledger-hold", vec![], Some("synthetic input"))
+        .await;
+    let candidate = startup.candidate(&agent.id).await;
+    assert_eq!(startup.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = h.stored(&agent.id).await;
+    let target = Harness::<MongoSandboxStore>::target(&ready);
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let authority = startup
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let command = startup
+        .database
+        .collection::<Document>("agent_commands")
+        .find_one(doc! {"agent_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
+    let worker = command_worker_for_startup(h, "ledger-hold-command").await;
+    authority
+        .run(worker.run_scheduled(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    let working = h.stored(&agent.id).await;
+    assert_eq!(working.status, AgentStatus::Working);
+    assert!(working.conversation.active_turn.is_some());
+    let original_command = h.store.get_command(&id).await.unwrap().unwrap();
+    let original_row = startup.row(&agent.id).await;
+    h.registry.detach_owner(&authority.token);
+    assert!(h.registry.resolve(&target).is_none());
+    let original_attempts = receiver.count(ReceiverEffect::Attach);
     for attempt in 1..=6 {
         receiver.refuse(ReceiverEffect::Attach, hold());
-        let recovered = connections.reconcile_in(&scope, SystemTime::now()).await;
+        let recovered = fixture.reconcile().await;
         assert!(!matches!(recovered, Ok(count) if count > 0));
-        assert_eq!(receiver.count(ReceiverEffect::Attach), attempt);
-        assert_eq!(fixture.row(&agent.id).await, original_row);
+        assert_eq!(
+            receiver.count(ReceiverEffect::Attach),
+            original_attempts + attempt
+        );
+        assert_eq!(startup.row(&agent.id).await, original_row);
+        assert_eq!(
+            h.store.get_command(&id).await.unwrap().unwrap(),
+            original_command
+        );
         assert!(h.registry.resolve(&target).is_none());
     }
-    assert_eq!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
-            .await
-            .unwrap(),
-        1
-    );
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert!(h.registry.resolve(&target).is_some());
-    assert_eq!(fixture.row(&agent.id).await, original_row);
+    assert_eq!(startup.row(&agent.id).await, original_row);
+    assert_eq!(
+        h.store.get_command(&id).await.unwrap().unwrap(),
+        original_command
+    );
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 7);
-    fixture.database.drop().await.unwrap();
+    assert_eq!(
+        receiver.count(ReceiverEffect::Attach),
+        original_attempts + 7
+    );
+    startup.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_success() {
-    use mongodb::bson::doc;
-
     for (kind, effect, terminal) in [
         (
             MajorOpKind::StopAgent,
