@@ -23,12 +23,10 @@ mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
 };
-#[cfg(test)]
-pub(crate) use updates::record_update as record_update_for_test;
-#[cfg(test)]
-pub(crate) use updates::spawn_update_task;
 #[cfg(not(test))]
 use updates::spawn_update_task;
+#[cfg(test)]
+pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiveAgentRegistryError {
@@ -149,22 +147,22 @@ impl LiveAgentRegistry {
                 runtime_generation,
                 authority_fence,
             )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                match (&existing.manager_authority, &manager_authority) {
-                    (Some(old), Some(new)) if Arc::ptr_eq(old, new) && new.is_current() => {
-                        if !existing.task.is_finished() {
-                            return Ok(attachment(&agent_id, existing, false));
-                        }
+            if !exact_authority(existing, runtime_generation, authority_fence) {
+                continue;
+            }
+            match (&existing.manager_authority, &manager_authority) {
+                (Some(old), Some(new)) if new.is_current() => {
+                    let same_owner = Arc::ptr_eq(old, new);
+                    if same_owner && !existing.task.is_finished() {
+                        return Ok(attachment(&agent_id, existing, false));
                     }
-                    (Some(old), Some(new))
-                        if !old.is_current() && old.token != new.token && new.is_current() =>
-                    {
-                        // Cleanup of the prior token cannot detach the successor.
+                    if !same_owner && (old.is_current() || old.token == new.token) {
+                        return Err(LiveAgentRegistryError::StaleGeneration);
                     }
-                    (None, Some(new)) if new.is_current() => {}
-                    (None, None) => return Ok(attachment(&agent_id, existing, false)),
-                    _ => return Err(LiveAgentRegistryError::StaleGeneration),
                 }
+                (None, Some(new)) if new.is_current() => {}
+                (None, None) => return Ok(attachment(&agent_id, existing, false)),
+                _ => return Err(LiveAgentRegistryError::StaleGeneration),
             }
         }
         accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);
