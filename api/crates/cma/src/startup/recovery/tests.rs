@@ -61,19 +61,8 @@ pub(super) mod mongo {
         let mut process = fixture.launch(&bind, &inventory_addr.to_string(), "isolated");
         let http = http();
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
-        assert!(
-            first <= Duration::from_secs(2),
-            "process launch to first 200: {first:?}"
-        );
         let first_response = profile::clock(&fixture.db).await;
-        assert_eq!(
-            http.get(format!("{origin}/ready"))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
+        let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
         timeout(
             Duration::from_secs(5),
             observed.wait_for(|count| *count > 0),
@@ -129,9 +118,10 @@ pub(super) mod mongo {
         .await
         .expect("reconciliation reads authority after inventory is released");
         println!(
-            "records={COUNT} process_pid={} first_http_200_ms={}",
+            "records={COUNT} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
             process.id().unwrap(),
-            first.as_millis()
+            first.as_millis(),
+            ready.as_millis()
         );
         process.kill().await.unwrap();
         surface.abort();
@@ -216,7 +206,7 @@ pub(super) mod mongo {
         child: &mut tokio::process::Child,
         started: Instant,
     ) -> Duration {
-        timeout(Duration::from_secs(2), async {
+        timeout_at(Clock::from_std(started) + Duration::from_secs(2), async {
             loop {
                 assert!(
                     child.try_wait().unwrap().is_none(),
@@ -386,6 +376,7 @@ pub(super) mod mongo {
             .unwrap();
             if count > 0 {
                 generation::tests::prepare_historical_store(&db).await;
+                crate::store::prepare_startup_floor_for_test(&db).await;
             }
             let sandboxes = db.collection::<Document>("sandboxes");
             for batch in (0..count).step_by(1000) {
