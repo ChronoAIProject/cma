@@ -67,7 +67,6 @@ mod workspace_removal_intent;
 mod workspace_removal_paths;
 mod workspace_removal_writer;
 mod workspace_runtime;
-mod workspace_setup;
 mod workspace_source;
 mod worktree;
 #[cfg(any(target_os = "linux", test))]
