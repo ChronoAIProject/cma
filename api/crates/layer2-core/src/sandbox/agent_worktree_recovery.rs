@@ -284,7 +284,7 @@ pub fn plan_agent_worktree_recovery(
         || workspace.sandbox_id != sandbox.id
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.in_flight_operation().is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
         || sandbox.lifecycle.runtime_provision.is_some()
         || sandbox.lifecycle.home_recovery.is_some()

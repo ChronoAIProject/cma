@@ -238,15 +238,8 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
         } else {
             let mut value = lifecycle_test_support::sandbox();
             value.lifecycle.checkpoints.latest = Some(lifecycle_test_support::checkpoint(1, NOW));
-            let identity = crate::sandbox::SandboxRotationIdentity::capture(&value, &[]).unwrap();
-            let lease = successor(&value, MajorOpKind::UpdateSandboxImage);
-            // Retained archive-only rotation records predate numbered admission.
-            value
-                .lifecycle
-                .start_image_rotation(&value.id, NOW.into(), "image-v2".into(), identity)
-                .unwrap();
-            value.status = SandboxStatus::Rotating;
-            value.hydrate_operation_lease(Some(lease));
+            // Preserve the historical request without granting archive-only
+            // storage the retained Home custody needed to admit an update.
             value.lifecycle.runtime_update = native_rotation_request();
             value
         };
@@ -263,7 +256,8 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
         if !retained_home {
             assert_eq!(recovered.status, SandboxStatus::Failed);
             assert_eq!(recovered.failure.as_ref().unwrap().class, "runtime_lost");
-            assert!(recovered.lifecycle.operation.is_none());
+            assert!(recovered.in_flight_operation().is_none());
+            assert_eq!(recovered.operation_lease(), before.operation_lease());
             assert_eq!(
                 recovered.runtime_update_request(),
                 before.runtime_update_request()
@@ -278,16 +272,15 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
                 .as_deref(),
             Some(lost_at.as_str())
         );
-        assert_eq!(
-            recovered
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .requested_at,
-            lost_at
-        );
+        let original = before.in_flight_operation().unwrap();
+        let resumed = recovered.in_flight_operation().unwrap();
+        assert_ne!(resumed.op_id, original.op_id);
+        assert!(resumed.op_fence > original.op_fence);
+        assert_eq!(resumed.op_kind, MajorOpKind::UpdateSandboxImage);
+        assert_eq!(resumed.phase, OpExecPhase::Executing);
+        let result = SandboxLifecycleResult::observe(&recovered, None, at(60), false).unwrap();
+        assert_eq!(result.operation_id.as_deref(), Some(resumed.op_id.as_str()));
+        assert_eq!(result.started_at.as_deref(), Some(lost_at.as_str()));
 
         // Persist the timestamp shape written before runtime loss reset the start.
         before = recovered;
@@ -362,7 +355,7 @@ fn only_a_stalled_rotation_reports_the_new_owner_retirement_projection() {
 }
 
 #[test]
-fn runtime_update_parked_and_operation_purpose_name_are_publicly_exported() {
+fn runtime_update_parked_and_numbered_operations_are_publicly_observable() {
     let rotation = parked(false);
     let rolled_back_paused = parked(true);
     let mut paused = native();
@@ -375,37 +368,32 @@ fn runtime_update_parked_and_operation_purpose_name_are_publicly_exported() {
     assert!(!crate::sandbox::runtime_update_parked(&paused));
     assert!(!crate::sandbox::runtime_update_parked(&active));
 
-    // Historical purpose names remain readable by the public projection.
-    let mut historic = native();
-    historic
-        .lifecycle
-        .start_pause(&historic.id, NOW.into(), None)
+    let mut reviving = native();
+    crate::sandbox::runtime_update_lifecycle_tests::pause(&mut reviving);
+    let revive = successor(&reviving, MajorOpKind::ReviveSandbox);
+    reviving
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), revive)
         .unwrap();
-    let pause = historic.lifecycle.operation.take().unwrap();
-    historic
-        .lifecycle
-        .start_revive(
-            &historic.id,
-            NOW.into(),
-            SandboxReviveCause::ExplicitRequest,
-        )
-        .unwrap();
-    let revive = historic.lifecycle.operation.take().unwrap();
-    let identity = crate::sandbox::SandboxRotationIdentity::capture(&historic, &[]).unwrap();
-    historic
-        .lifecycle
-        .start_image_rotation(&historic.id, NOW.into(), "image-v2".into(), identity)
-        .unwrap();
-    let update = historic.lifecycle.operation.take().unwrap();
-    for (operation, expected) in [
-        (pause, "pause"),
-        (revive, "revive"),
-        (update, "image_rotation"),
+    for (sandbox, kind, stored_kind) in [
+        (paused, MajorOpKind::PauseSandbox, "pause_sandbox"),
+        (reviving, MajorOpKind::ReviveSandbox, "revive_sandbox"),
+        (
+            rotation,
+            MajorOpKind::UpdateSandboxImage,
+            "update_sandbox_image",
+        ),
     ] {
-        assert_eq!(operation.purpose_name(), expected);
+        let operation = sandbox.operation_lease().unwrap();
+        assert_eq!(operation.op_kind, kind);
         assert_eq!(
-            serde_json::to_value(operation).unwrap()["purpose"],
-            expected
+            serde_json::to_value(operation).unwrap()["op_kind"],
+            stored_kind
         );
+        let result = SandboxLifecycleResult::observe(&sandbox, None, at(0), false).unwrap();
+        assert_eq!(
+            result.operation_id.as_deref(),
+            Some(operation.op_id.as_str())
+        );
+        assert_eq!(result.started_at.as_deref(), Some(NOW));
     }
 }
