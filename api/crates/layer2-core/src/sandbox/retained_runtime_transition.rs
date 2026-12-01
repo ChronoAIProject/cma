@@ -249,6 +249,83 @@ mod tests {
     }
 
     #[test]
+    fn retirement_preempts_both_legs_of_a_retained_runtime_transition() {
+        for rotate in [false, true] {
+            let (mut sandbox, mut request) = candidate();
+            request.target_image = crate::sandbox::runtime_update_lifecycle_tests::image('b');
+            let revive = successor(&sandbox, MajorOpKind::ReviveSandbox);
+            let transition = sandbox
+                .begin_retained_runtime_transition(request, &[], NOW.into(), revive.clone())
+                .unwrap();
+            if rotate {
+                let mut binding = sandbox.retained_runtime_binding().unwrap().clone();
+                binding.boot_id = Some("c".repeat(32));
+                binding.provision_generation = Some(transition.successor_generation);
+                binding.bound_at = NOW.into();
+                sandbox
+                    .publish_same_image_revival(&revive, binding, NOW.into())
+                    .unwrap();
+                let update = successor(&sandbox, MajorOpKind::UpdateSandboxImage);
+                sandbox
+                    .begin_image_rotation(
+                        transition.request.target_image.clone(),
+                        NOW.into(),
+                        update,
+                    )
+                    .unwrap();
+                assert_eq!(sandbox.status, SandboxStatus::Rotating);
+            } else {
+                assert_eq!(sandbox.status, SandboxStatus::Reviving);
+                assert!(sandbox.pending_followup_update().is_some());
+            }
+            assert_eq!(
+                sandbox.admitted_retained_runtime_transition(),
+                Some(&transition)
+            );
+
+            let old = sandbox.in_flight_operation().unwrap().clone();
+            let retire = successor(&sandbox, MajorOpKind::RetireSandbox);
+            let before = sandbox.clone();
+            let mut skipped_fence = retire.clone();
+            skipped_fence.op_fence += 1;
+            assert!(sandbox.begin_retirement(NOW.into(), skipped_fence).is_err());
+            assert_eq!(sandbox, before);
+
+            sandbox
+                .begin_retirement(NOW.into(), retire.clone())
+                .unwrap();
+            assert_eq!(sandbox.status, SandboxStatus::Retiring);
+            assert_eq!(sandbox.in_flight_operation(), Some(&retire));
+            assert_eq!(retire.op_fence, old.op_fence + 1);
+            assert_eq!(sandbox.revision, before.revision + 1);
+            assert_eq!(sandbox.lifecycle.home, before.lifecycle.home);
+            assert_eq!(
+                sandbox.retained_runtime_binding(),
+                before.retained_runtime_binding()
+            );
+            assert_eq!(
+                sandbox.lifecycle.runtime_generation_high_water,
+                before.lifecycle.runtime_generation_high_water
+            );
+            assert_eq!(
+                sandbox.runtime_update_request(),
+                before.runtime_update_request()
+            );
+            assert!(sandbox.pending_followup_update().is_none());
+            assert!(sandbox.admitted_runtime_update_target().is_none());
+            assert!(sandbox.admitted_retained_runtime_transition().is_none());
+            assert!(sandbox.lifecycle.rollback_image.is_none());
+
+            let retired = sandbox.clone();
+            assert!(sandbox
+                .retry_lifecycle(NOW.into(), &old.owner_member, old.op_fence, NOW.into())
+                .is_err());
+            sandbox.begin_retirement(NOW.into(), retire).unwrap();
+            assert_eq!(sandbox, retired);
+        }
+    }
+
+    #[test]
     fn retained_transition_abort_preserves_its_generation_floor_and_original_home() {
         let (mut sandbox, request) = candidate();
         let original = sandbox.clone();
@@ -256,8 +333,6 @@ mod tests {
         let admitted = sandbox
             .begin_retained_runtime_transition(request.clone(), &[], NOW.into(), lease.clone())
             .unwrap();
-        let retire = successor(&sandbox, MajorOpKind::RetireSandbox);
-        assert!(sandbox.begin_retirement(NOW.into(), retire).is_err());
         let mut foreign = lease.clone();
         foreign.op_id = "another-operation".into();
         assert!(sandbox
