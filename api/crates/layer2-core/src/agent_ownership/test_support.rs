@@ -54,8 +54,7 @@ impl Default for MemoryOwnershipStore {
 }
 
 impl MemoryOwnershipStore {
-    #[cfg(test)]
-    pub(super) fn set_parent(&self, id: AgentId, parent: SandboxId) {
+    pub fn set_parent(&self, id: AgentId, parent: SandboxId) {
         self.state.lock().unwrap().parents.insert(id, parent);
     }
 
