@@ -1,5 +1,7 @@
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle_execution_tests::seed_pause;
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     checkpoint_capture::validate_checkpoint_capture_work, AgentLogStore, AgentStore,
     AgentWorkerStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
@@ -74,11 +76,17 @@ fn retirement_preserves_periodic_and_lifecycle_resume_authority() {
     let mut periodic = active();
     periodic.begin_checkpoint_capture(NOW.into()).unwrap();
     let held = periodic.lifecycle.checkpoint_capture.clone();
-    periodic.begin_retirement(LATER.into()).unwrap();
+    let retirement = lease(
+        periodic.operation_lease(),
+        "retire",
+        MajorOpKind::RetireSandbox,
+        LATER,
+    );
+    periodic.begin_retirement(LATER.into(), retirement).unwrap();
     periodic.validate().unwrap();
     assert_eq!(periodic.lifecycle.checkpoint_capture, held);
     let mut lifecycle = active();
-    lifecycle.begin_pause(NOW.into(), None).unwrap();
+    seed_pause(&mut lifecycle, None);
     let before = lifecycle.clone();
     let authority = lifecycle
         .lifecycle
@@ -87,7 +95,15 @@ fn retirement_preserves_periodic_and_lifecycle_resume_authority() {
         .unwrap()
         .authority()
         .clone();
-    lifecycle.begin_retirement(LATER.into()).unwrap();
+    let retirement = lease(
+        lifecycle.operation_lease(),
+        "retire",
+        MajorOpKind::RetireSandbox,
+        LATER,
+    );
+    lifecycle
+        .begin_retirement(LATER.into(), retirement)
+        .unwrap();
     lifecycle.validate().unwrap();
     assert!(lifecycle.lifecycle.operation.is_none());
     let capture = lifecycle.lifecycle.checkpoint_capture.as_ref().unwrap();
@@ -106,7 +122,7 @@ fn retirement_preserves_periodic_and_lifecycle_resume_authority() {
 #[test]
 fn lifecycle_retry_renews_only_confirmed_resumed_tokens_and_preserves_operation_identity() {
     let mut value = active();
-    value.begin_pause(NOW.into(), None).unwrap();
+    seed_pause(&mut value, None);
     value
         .work
         .claim(HOLDER.into(), LATER, EXPIRES.into())

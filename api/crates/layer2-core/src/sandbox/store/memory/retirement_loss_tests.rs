@@ -79,8 +79,9 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
                 i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
             )
             .unwrap();
-            original.begin_retirement(NOW.into()).unwrap();
-            original.hydrate_operation_lease(Some(lease.clone()));
+            original
+                .begin_retirement(NOW.into(), lease.clone())
+                .unwrap();
             store
                 .lock()
                 .sandboxes
