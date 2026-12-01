@@ -1,13 +1,14 @@
 import type {
   AgentStatus,
+  SandboxLifecycle as WireSandboxLifecycle,
   SandboxLifecycleEligibility,
-  SandboxLifecycleOperation,
   SandboxStatus,
   WorkspaceStatus,
 } from '@cma/client';
 
 export type { AgentStatus, SandboxLifecycleEligibility, SandboxStatus, WorkspaceStatus };
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
+type SandboxOperation = NonNullable<WireSandboxLifecycle['operation']>;
 
 export interface ProfileReference {
   readonly id: string;
@@ -57,9 +58,9 @@ export interface SandboxLifecycle {
     readonly memoryLimitMib: number;
   };
   readonly operation?: {
-    readonly opId: SandboxLifecycleOperation['op_id'];
-    readonly opKind: SandboxLifecycleOperation['op_kind'];
-    readonly phase: SandboxLifecycleOperation['phase'];
+    readonly opId: SandboxOperation['op_id'];
+    readonly opKind: SandboxOperation['op_kind'];
+    readonly phase: SandboxOperation['phase'];
   };
 }
 

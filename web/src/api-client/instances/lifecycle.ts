@@ -31,7 +31,6 @@ const operation = object({
   ),
   phase: enumeration('executing', 'fencing_rollback'),
 });
-export type SandboxLifecycleOperation = Output<typeof operation>;
 const interruption = object({
   cause: enumeration('out_of_memory', 'runtime_restarted', 'runtime_unavailable'),
   detected_at: text,
