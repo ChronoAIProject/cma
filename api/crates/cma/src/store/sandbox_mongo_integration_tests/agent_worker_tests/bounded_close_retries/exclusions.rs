@@ -8,9 +8,13 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
     let failed = retry(&f.agent);
     assert_eq!(failed.agent.status, f.agent.status);
     assert_eq!(failed.agent.work.step, AgentWorkStep::CloseProcess);
+    let publication = repeated_retry(&f.store, failed.clone()).await;
     let before = f.complete_reads.load(Ordering::SeqCst);
     let bounded = scans::isolated_test(reads::isolated_test(async {
-        f.store.commit_agent_work(failed.clone()).await.unwrap();
+        f.store
+            .commit_agent_work_repeated_failure(publication, None)
+            .await
+            .unwrap();
         assert_eq!(scans::snapshot(CALLER, true)[0], 0);
         reads::snapshot(AGENT_LOG)
     }))

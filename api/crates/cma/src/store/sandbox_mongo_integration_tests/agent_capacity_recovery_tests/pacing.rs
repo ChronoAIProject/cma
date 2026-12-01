@@ -183,6 +183,14 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
     );
     let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stopped.status, AgentStatus::Stopping);
+    let admitted = stopped
+        .operation_lease()
+        .expect("numbered Stop must retain custody");
+    assert_eq!(
+        admitted.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+    );
+    assert_eq!(admitted.op_fence, stopped.operation_fence());
     client.database(&name).drop().await.unwrap();
 }
