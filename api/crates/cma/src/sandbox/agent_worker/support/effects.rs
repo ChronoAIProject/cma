@@ -285,13 +285,16 @@ impl AgentOperationClaim {
             .keys()
             .supervisor_operation_key("open_agent_complete");
         let resources = &reply.receipt.resources;
+        let conversation_id = &reply.receipt.conversation_id.0;
         if reply.authority_fence != *authority_fence
             || reply.receipt.rt_op_id != key.as_str()
             || resources.agent_id.as_str() != slot
-            || resources.worktree_path.is_empty()
-            || resources.base_commit.is_empty()
-            || resources.home.is_empty()
-            || reply.receipt.conversation_id.0.is_empty()
+            || resources.worktree_path.trim().is_empty()
+            || resources.branch.trim().is_empty()
+            || resources.base_commit.trim().is_empty()
+            || resources.home.trim().is_empty()
+            || conversation_id.trim().is_empty()
+            || conversation_id.len() > 512
         {
             return Err(PhaseBError::Fatal);
         }

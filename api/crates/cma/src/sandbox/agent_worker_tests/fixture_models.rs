@@ -86,6 +86,12 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         claim.verify_open_reply(replay.clone()).unwrap().response(),
         &replay
     );
+    let mut incomplete = replay.clone();
+    incomplete.receipt.resources.branch.clear();
+    assert!(claim.verify_open_reply(incomplete).is_err());
+    let mut incomplete = replay.clone();
+    incomplete.receipt.conversation_id = ConversationId::new(" ");
+    assert!(claim.verify_open_reply(incomplete).is_err());
     replay.receipt.resources.agent_id = AgentSlot::new("another-agent");
     assert!(claim.verify_open_reply(replay).is_err());
 }
