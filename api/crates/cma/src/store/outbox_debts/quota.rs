@@ -2,6 +2,25 @@ use super::settlement::fence;
 use super::*;
 
 impl OutboxDebtStore {
+    /// Verify the local release on the full parent read in the caller's deletion transaction.
+    pub(crate) fn verify_quota_release_acknowledgement(
+        row: &Document,
+    ) -> Result<bool, WriterError> {
+        match row.get("owner_slot_released") {
+            Some(Bson::Boolean(true)) => {}
+            Some(Bson::Boolean(false)) | None => return Ok(false),
+            _ => return Err(WriterError::Invalid("owner slot release flag")),
+        }
+        let Some(acknowledgement) = optional_document(row, "quota_release_acknowledgement")? else {
+            return Ok(false);
+        };
+        let release = original_release(row, optional_document(row, "op_lease")?)?;
+        let op_id = release.op_id.map_or(Bson::Null, Bson::String);
+        Ok(acknowledgement.len() == 2
+            && integer(acknowledgement, "origin_fence")? == signed(release.op_fence)?
+            && acknowledgement.get("op_id") == Some(&op_id))
+    }
+
     pub(super) async fn acknowledge_released_slots(
         &self,
         tx: &mut ClientSession,
@@ -89,21 +108,20 @@ fn original_release(
         }
         if let Some(op_id) = &release.op_id {
             nonempty(op_id)?;
-            if let Some(lease) = lease {
-                let current_op = string(lease, "op_id")?;
-                let current_fence = fence(lease)?;
-                let admitted = if lease.contains_key("admitted_fence") {
-                    u64::try_from(integer(lease, "admitted_fence")?)
-                        .map_err(|_| WriterError::Invalid("admitted release fence"))?
-                } else {
-                    current_fence
-                };
-                if (current_op == op_id && admitted != release.op_fence)
-                    || (current_op != op_id && release.op_fence >= admitted)
-                    || admitted > current_fence
-                {
-                    return Err(WriterError::Invalid("slot release lineage"));
-                }
+            let lease = lease.ok_or(WriterError::Invalid("native slot release without lease"))?;
+            let current_op = string(lease, "op_id")?;
+            let current_fence = fence(lease)?;
+            let admitted = if lease.contains_key("admitted_fence") {
+                u64::try_from(integer(lease, "admitted_fence")?)
+                    .map_err(|_| WriterError::Invalid("admitted release fence"))?
+            } else {
+                current_fence
+            };
+            if (current_op == op_id && admitted != release.op_fence)
+                || (current_op != op_id && release.op_fence >= admitted)
+                || admitted > current_fence
+            {
+                return Err(WriterError::Invalid("slot release lineage"));
             }
         } else if release.op_fence != historical_release_fence(row)? {
             return Err(WriterError::Invalid("historical slot release lineage"));
@@ -131,4 +149,72 @@ fn historical_release_fence(row: &Document) -> Result<u64, WriterError> {
         return Err(WriterError::Invalid("historical release fence"));
     }
     Ok((next - 1) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn released_row(op_id: Option<&str>, fence: i64) -> Document {
+        doc! {
+            "status": "retired",
+            "owner_slot_released": true,
+            "owner_slot_release_origin": {"op_id": op_id, "op_fence": fence},
+            "quota_release_acknowledgement": {"op_id": op_id, "origin_fence": fence},
+            "record": {"work": {"next_fence": 8_i64}},
+        }
+    }
+
+    #[test]
+    fn quota_release_acknowledgement_accepts_historical_and_native_lineage() {
+        let verify = OutboxDebtStore::verify_quota_release_acknowledgement;
+        let mut historical = released_row(None, 7);
+        assert!(verify(&historical).unwrap());
+        historical.insert("status", "failed");
+        historical.remove("owner_slot_release_origin");
+        assert!(verify(&historical).unwrap());
+
+        let winning_lease = doc! {"op_id": "retire", "op_fence": 9_i64, "admitted_fence": 7_i64};
+        for (op_id, fence) in [(Some("retire"), 7), (Some("provision"), 6), (None, 7)] {
+            let mut row = released_row(op_id, fence);
+            row.insert("op_lease", winning_lease.clone());
+            assert!(verify(&row).unwrap());
+        }
+    }
+
+    #[test]
+    fn quota_release_acknowledgement_rejects_matching_invalid_lineage() {
+        let verify = OutboxDebtStore::verify_quota_release_acknowledgement;
+        assert!(verify(&released_row(Some("retire"), 7)).is_err());
+        assert!(verify(&released_row(None, 8)).is_err());
+
+        let winning_lease = doc! {"op_id": "retire", "op_fence": 9_i64, "admitted_fence": 7_i64};
+        for (op_id, fence) in [(Some("retire"), 9), (Some("provision"), 7), (None, 8)] {
+            let mut row = released_row(op_id, fence);
+            row.insert("op_lease", winning_lease.clone());
+            assert!(verify(&row).is_err());
+        }
+    }
+
+    #[test]
+    fn quota_release_acknowledgement_requires_an_exact_receipt_and_scalar_release() {
+        let verify = OutboxDebtStore::verify_quota_release_acknowledgement;
+        let mut row = released_row(None, 7);
+        row.remove("quota_release_acknowledgement");
+        assert!(!verify(&row).unwrap());
+
+        for acknowledgement in [
+            doc! {"origin_fence": 7_i64},
+            doc! {"op_id": null, "origin_fence": 8_i64},
+            doc! {"op_id": "unrelated", "origin_fence": 7_i64},
+        ] {
+            row.insert("quota_release_acknowledgement", acknowledgement);
+            assert!(!verify(&row).unwrap());
+        }
+        let mut row = released_row(None, 7);
+        row.insert("owner_slot_released", false);
+        assert!(!verify(&row).unwrap());
+        row.insert("owner_slot_released", vec![true]);
+        assert!(verify(&row).is_err());
+    }
 }
