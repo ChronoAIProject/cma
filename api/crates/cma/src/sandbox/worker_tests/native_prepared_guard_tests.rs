@@ -153,7 +153,7 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
     let (completed, proof) = completed(&harness, &pools).await;
     let calls = pools.calls.lock().unwrap().clone();
     let requests = harness.backend.requests().await.len();
-    for state in [WarmSandboxState::Preparing, WarmSandboxState::Installing] {
+    for state in [WarmSandboxState::Preparing, WarmSandboxState::Bootstrapping] {
         let mut original = completed.clone();
         original.state = state;
         original.validate().unwrap();
@@ -210,7 +210,7 @@ async fn native_prepared_claim_guard_keeps_ready_and_retiring_maintenance_policy
             assert_eq!(next, original);
         }
     }
-    for state in [WarmSandboxState::Preparing, WarmSandboxState::Installing] {
+    for state in [WarmSandboxState::Preparing, WarmSandboxState::Bootstrapping] {
         let mut original = original.clone();
         original.state = state;
         let (next, retained, delay) = complete_step(
@@ -231,7 +231,7 @@ async fn native_prepared_claim_guard_success_keeps_completed_effect_and_schedule
     let pools = pools(&harness, &[]);
     let (original, proof) = completed(&harness, &pools).await;
     for (state, expected_delay) in [
-        (WarmSandboxState::Installing, 0),
+        (WarmSandboxState::Bootstrapping, 0),
         (WarmSandboxState::Ready, 5),
     ] {
         let mut completed = original.clone();
@@ -440,7 +440,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 );
             }
             let debts = database
-                .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
+                .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
                 .count_documents(doc! {"sandbox_id": parent.id.as_str()})
                 .await
                 .unwrap();

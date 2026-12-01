@@ -99,20 +99,19 @@ async fn issue_1164_reopen_retries_keep_the_first_attempts_deadline() {
         .save_sandbox(previous, reopening.clone())
         .await
         .unwrap();
-    let failed = || SandboxEventKind::WorkStepFailed {
-        step: SandboxWorkStep::RunLifecycleOperation,
-        failure: layer2_core::sandbox::TypedFailure {
-            class: "retryable_transient".into(),
-            detail: "synthetic reopen interruption".into(),
-        },
+    let failed = || {
+        SandboxEventKind::Historical(serde_json::json!({
+            "type": "work_step_failed", "step": {"kind": "run_lifecycle_operation"},
+            "failure": {"class": "retryable_transient", "detail": "synthetic reopen interruption"},
+        }))
     };
     for (seconds_ago, event) in [
         (1850, failed()),
         (
             1820,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
+            SandboxEventKind::Historical(serde_json::json!({
+                "type": "work_step_completed", "step": {"kind": "run_lifecycle_operation"},
+            })),
         ),
         (1801, failed()),
         (1, failed()),

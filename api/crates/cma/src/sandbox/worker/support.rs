@@ -6,7 +6,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep, TypedFailure,
+    Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState, TypedFailure,
 };
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::RuntimeHandle;
@@ -22,47 +22,6 @@ pub(super) use credential_policy::{
 };
 
 impl SandboxWorker {
-    pub(super) async fn advance(
-        &self,
-        sandbox: Sandbox,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        event: SandboxEventKind,
-    ) -> Result<(), SandboxStoreError> {
-        self.advance_at(sandbox, next, now, now, event).await?;
-        Ok(())
-    }
-
-    pub(super) async fn advance_at(
-        &self,
-        mut sandbox: Sandbox,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        ready_at: SystemTime,
-        event: SandboxEventKind,
-    ) -> Result<(), SandboxTransactionError> {
-        let expected_revision = sandbox.revision;
-        let fence = self.claimed_fence(&sandbox)?;
-        sandbox
-            .work
-            .advance(&self.config.holder, fence, next, rfc3339_at(ready_at))
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        sandbox.revision = expected_revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let event_at = rfc3339_at(now);
-        sandbox.updated_at = event_at.clone();
-        commit_advance(
-            &self.dependencies.store,
-            expected_revision,
-            sandbox,
-            event_at,
-            event,
-        )
-        .await?;
-        Ok(())
-    }
-
     pub(super) async fn handle_failure(
         &self,
         mut sandbox: Sandbox,
@@ -76,17 +35,17 @@ impl SandboxWorker {
             return self.retry_failure(sandbox, failure, now).await;
         }
         let expected_revision = sandbox.revision;
-        let fence = self.claimed_fence(&sandbox)?;
+        self.claimed_fence(&sandbox)?;
         let event_at = rfc3339_at(now);
-        sandbox
-            .work
-            .advance(
-                &self.config.holder,
-                fence,
-                SandboxWorkStep::None,
-                event_at.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        let work = &sandbox.work;
+        sandbox.work = SandboxWorkState {
+            authority_protocol: work.authority_protocol,
+            execution: work.execution,
+            prepared_installation_digest: work.prepared_installation_digest.clone(),
+            retirement_credential_recovery: work.retirement_credential_recovery,
+            next_fence: work.next_fence,
+            ..SandboxWorkState::settled(event_at.clone())
+        };
         let typed = failure.typed();
         sandbox
             .transition(SandboxStatus::Failed, event_at.clone(), Some(typed.clone()))
@@ -115,7 +74,6 @@ impl SandboxWorker {
         let telemetry = self.retry_telemetry(&sandbox, &failure, decision, now);
         let native_retry = self.native_retry_class(&sandbox, &failure);
         let expected_revision = sandbox.revision;
-        let step = sandbox.work.step;
         let fence = self.claimed_fence(&sandbox)?;
         let event_at = rfc3339_at(now);
         sandbox
@@ -126,17 +84,10 @@ impl SandboxWorker {
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         sandbox.updated_at = event_at.clone();
-        commit_advance(
-            &self.dependencies.store,
-            expected_revision,
-            sandbox,
-            event_at,
-            SandboxEventKind::WorkStepFailed {
-                step,
-                failure: failure.typed(),
-            },
-        )
-        .await?;
+        self.dependencies
+            .store
+            .save_sandbox(expected_revision, sandbox)
+            .await?;
         super::retry::native_retry_published(native_retry);
         if let Some(telemetry) = telemetry {
             telemetry.published();

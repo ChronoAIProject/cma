@@ -415,7 +415,7 @@ pub(super) async fn assert_cold_create_replay(
     let events = fresh.sandbox_events(&ctx.sandbox_id, 0, 100).await.unwrap();
     let debts = client
         .database(database)
-        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     let debt_count = debts.count_documents(filter.clone()).await.unwrap();
     let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
     assert_ne!(later, original_at);
