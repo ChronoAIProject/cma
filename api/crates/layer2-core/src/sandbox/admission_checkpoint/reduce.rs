@@ -248,8 +248,9 @@ impl AgentLogCheckpoint {
             }
             AgentLogKind::SkillInstallationChanged { .. }
             | AgentLogKind::AgentMessageDelta { .. }
-            | AgentLogKind::WorkStepCompleted { .. }
-            | AgentLogKind::WorkStepFailed { .. }
+            | AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }
@@ -309,5 +310,63 @@ impl AgentLogCheckpoint {
         self.steering_fence_appended_at = None;
         self.turn_metadata_set = false;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::{event::AgentPreparationStage, AgentLogKind, TypedFailure};
+
+    #[test]
+    fn lifecycle_diagnostics_preserve_checkpoint_state() {
+        let failure = TypedFailure {
+            class: "preparation_failed".into(),
+            detail: "private preparation diagnostic".into(),
+        };
+        let mut checkpoint = AgentLogCheckpoint::empty();
+        checkpoint.through_seq = 8;
+        checkpoint.latest_started_turn_sequence = Some(7);
+        checkpoint.active_turn_sequence = Some(7);
+        checkpoint.active_owner_message = true;
+        checkpoint.latest_outcome = Some(TurnOutcome::Active);
+        checkpoint.conversation_id = Some("conversation".into());
+        checkpoint.runtime_generation = Some(1);
+        let before = checkpoint.clone();
+
+        for kind in [
+            AgentLogKind::InitialPreparationFailed {
+                stage: AgentPreparationStage::AddWorktree,
+                failure: failure.clone(),
+            },
+            AgentLogKind::LifecycleCapacityExhausted { failure },
+            AgentLogKind::Historical {
+                payload: serde_json::json!({
+                    "type": "work_step_completed",
+                    "step": "add_worktree",
+                }),
+                preparation_failure: None,
+            },
+        ] {
+            let mut entry = AgentLogEntry {
+                agent_id: crate::AgentId("agent".into()),
+                seq: 9,
+                appended_at: "2026-11-19T00:00:00Z".into(),
+                kind,
+            };
+            checkpoint.apply_entry(&entry).unwrap();
+            assert_eq!(checkpoint, before);
+
+            entry.appended_at.clear();
+            assert!(checkpoint.apply_entry(&entry).is_err());
+            assert_eq!(checkpoint, before);
+
+            entry.appended_at = "2026-11-19T00:00:00Z".into();
+            let mut awaiting_steer = before.clone();
+            awaiting_steer.steering_expected_sequence = Some(10);
+            let fenced = awaiting_steer.clone();
+            assert!(awaiting_steer.apply_entry(&entry).is_err());
+            assert_eq!(awaiting_steer, fenced);
+        }
     }
 }

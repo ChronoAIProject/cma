@@ -1,5 +1,8 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
+mod historical;
+#[cfg(test)]
+mod historical_tests;
 mod retry;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -60,7 +63,9 @@ pub(super) fn event_document(event: &SandboxEvent) -> Result<Document, SandboxSt
 }
 
 pub(super) fn read_event(document: &Document) -> Result<SandboxEvent, SandboxStoreError> {
-    let event: SandboxEvent = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+    let event: SandboxEvent = read_record(document)
+        .or_else(|error| historical::read_historical_event(document)?.ok_or(error))
+        .map_err(SandboxStoreError::Corrupt)?;
     let seq = signed(event.seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)?;
     if !string_field_matches(document, "_id", &event_id(&event.sandbox_id, event.seq))
         || !string_field_matches(document, "sandbox_id", event.sandbox_id.as_str())
