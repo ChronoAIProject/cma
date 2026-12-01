@@ -194,6 +194,7 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
             AgentLogKind::WorkStepFailed { step, failure } => {
                 AgentEventKind::WorkFailed { step, failure }
             }
+            AgentLogKind::InitialPreparationFailed { .. } => return Err(()),
             AgentLogKind::TurnStarted { turn_sequence, .. } => {
                 AgentEventKind::TurnStarted { turn_sequence }
             }
