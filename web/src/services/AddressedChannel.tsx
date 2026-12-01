@@ -15,6 +15,7 @@ import {
 import { ChannelActivityView } from './ChannelActivity';
 import { ChannelActivityPreview } from './ChannelActivityPreview';
 import { useChannelActivity } from './useChannelActivity';
+import { ProfileRevisionPanel } from './ProfileRevisionPanel';
 export function AddressedChannel({
   channel,
   active,
@@ -147,6 +148,16 @@ export function AddressedChannel({
           <p className="channel-field-hint">You have read-only access to this configuration.</p>
         )}
       </NodeInspector>
+      {active ? (
+        <ProfileRevisionPanel
+          channel={current}
+          key={current.channel_id}
+          subject={session.subject}
+          writable={editable && writable}
+          denied={denied}
+          onChanged={onChanged}
+        />
+      ) : null}
     </div>
   );
 }
