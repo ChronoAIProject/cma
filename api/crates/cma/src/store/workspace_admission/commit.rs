@@ -17,6 +17,17 @@ pub(in crate::store) struct RemovalChildren {
 }
 
 impl RemovalChildren {
+    pub(in crate::store) fn identities(&self) -> mongodb::bson::Document {
+        let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
+        agents.sort_unstable();
+        let worktrees: Vec<_> = self
+            .worktrees
+            .keys()
+            .map(|worktree| worktree.as_str())
+            .collect();
+        doc! {"agents": agents, "worktrees": worktrees}
+    }
+
     pub(in crate::store) fn is_terminal(&self) -> bool {
         self.agents
             .iter()
@@ -196,6 +207,7 @@ pub(in crate::store) async fn pin_effect_target(
     claimed: &Workspace,
     lease: &ActiveOpLease,
     parent: &layer2_core::sandbox::Sandbox,
+    removal_agents: &[Agent],
 ) -> Result<(), SandboxStoreError> {
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use layer2_core::sandbox::store::WorkAuthority;
@@ -262,7 +274,7 @@ pub(in crate::store) async fn pin_effect_target(
     } else {
         doc! {"workspace_effect_target": &target}
     };
-    let filter = doc! {"$and": [custody, target_condition, {
+    let claim_filter = doc! {
         "_id": claimed.id.as_str(),
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
         "status": status,
@@ -273,7 +285,7 @@ pub(in crate::store) async fn pin_effect_target(
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
         "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-    }]};
+    };
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut tx = store.client.start_session().await.map_err(unavailable)?;
@@ -291,9 +303,37 @@ pub(in crate::store) async fn pin_effect_target(
         let _ = tx.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }
+    let mut filters = vec![custody, target_condition, claim_filter];
+    if lease.op_kind == MajorOpKind::RemoveWorkspace {
+        let children = read_removal_children(store, claimed, &mut tx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            })?;
+        let mut observed: Vec<_> = removal_agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        observed.sort_unstable();
+        let mut current: Vec<_> = children
+            .agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        current.sort_unstable();
+        if observed != current {
+            let _ = tx.abort_guarded().await;
+            return Err(SandboxStoreError::Conflict);
+        }
+        filters.push(doc! {"workspace_removal_victims": children.identities()});
+    }
     let changed = store
         .workspaces
-        .update_one(filter, doc! {"$set": {"workspace_effect_target": target}})
+        .update_one(
+            doc! {"$and": filters},
+            doc! {"$set": {"workspace_effect_target": target}},
+        )
         .session(&mut tx)
         .await
         .map_err(unavailable)?;

@@ -435,7 +435,8 @@ pub(super) async fn apply_removal(
     )
     .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     lease.lease_until_ms = admitted_at;
-    let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    let mut fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    fields.insert("workspace_removal_victims", children.identities());
     match preempt_with_fence(
         &store.workspaces,
         session,

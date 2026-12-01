@@ -200,7 +200,7 @@ impl WorkspaceWorker {
         let request = removal_request(&workspace, &observed, &lease, originating_fence, &children)?;
         self.dependencies
             .store
-            .pin_workspace_effect_target(&workspace, &lease, &observed)
+            .pin_workspace_effect_target(&workspace, &lease, &observed, &children)
             .await?;
         WorkAuthority::current()?;
         let budget = if lease.phase == OpExecPhase::FencingRollback {

@@ -8,7 +8,7 @@ use layer2_core::ids::WorkspaceId;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{Sandbox, Workspace, WorkspaceStatus};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 
@@ -69,8 +69,16 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         claimed: &Workspace,
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         parent: &Sandbox,
+        removal_agents: &[Agent],
     ) -> Result<(), SandboxStoreError> {
-        super::workspace_admission::commit::pin_effect_target(self, claimed, lease, parent).await
+        super::workspace_admission::commit::pin_effect_target(
+            self,
+            claimed,
+            lease,
+            parent,
+            removal_agents,
+        )
+        .await
     }
 
     async fn publish_workspace_initialization(

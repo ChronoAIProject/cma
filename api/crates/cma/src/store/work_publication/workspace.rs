@@ -342,12 +342,15 @@ async fn publish_effect(
     if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed) {
         return Err(domain(SandboxStoreError::Conflict));
     }
-    if terminal == WorkspaceStatus::Removed
-        && !crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
-            .await?
-            .is_terminal()
-    {
-        return Err(domain(SandboxStoreError::Conflict));
+    if terminal == WorkspaceStatus::Removed {
+        let children =
+            crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
+                .await?;
+        if !children.is_terminal()
+            || row.get_document("workspace_removal_victims").ok() != Some(&children.identities())
+        {
+            return Err(domain(SandboxStoreError::Conflict));
+        }
     }
     initialized
         .work

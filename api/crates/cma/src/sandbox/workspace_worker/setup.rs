@@ -142,7 +142,7 @@ impl WorkspaceWorker {
         let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
         self.dependencies
             .store
-            .pin_workspace_effect_target(&workspace, &lease, &parent)
+            .pin_workspace_effect_target(&workspace, &lease, &parent, &[])
             .await?;
         let Ok(budget) = super::support::workspace_effect_budget(&lease) else {
             return self

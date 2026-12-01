@@ -4,7 +4,7 @@ use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
 use crate::sandbox::lifecycle::ActiveOpLease;
 
-use super::{Sandbox, SandboxStoreError, Workspace};
+use super::{Agent, Sandbox, SandboxStoreError, Workspace};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 
@@ -54,6 +54,7 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         _claimed: &Workspace,
         _lease: &ActiveOpLease,
         _parent: &Sandbox,
+        _removal_agents: &[Agent],
     ) -> Result<(), SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
             "Workspace effect target custody is unavailable",

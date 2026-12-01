@@ -88,7 +88,7 @@ impl WorkspaceWorker {
             .map_err(|_| SandboxStoreError::Corrupt("prepared Workspace commit invalid".into()))?;
         self.dependencies
             .store
-            .pin_workspace_effect_target(workspace, &lease, sandbox)
+            .pin_workspace_effect_target(workspace, &lease, sandbox, &[])
             .await?;
         self.dependencies
             .store
