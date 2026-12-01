@@ -281,7 +281,6 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_hold");
     parent.status = SandboxStatus::Retiring;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
     parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
         format: 1,
         operation_id: uuid::Uuid::new_v4().to_string(),

@@ -13,7 +13,7 @@ use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, MAX_
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState, Sandbox,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
+    SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
     WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{LaunchContextReader, LaunchResolutionError, TriggerId};
@@ -385,7 +385,7 @@ fn sandbox(
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, created_at.into()),
+        work: SandboxWorkState::settled(created_at.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
