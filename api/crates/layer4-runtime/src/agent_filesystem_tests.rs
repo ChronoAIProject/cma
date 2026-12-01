@@ -2,6 +2,29 @@ use super::*;
 use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
 use std::os::unix::fs::{symlink, PermissionsExt as _};
 
+pub(crate) fn legacy_mode_test_in_child(test: &str) -> bool {
+    const CHILD: &str = "CMA_LEGACY_MODE_TEST_CHILD";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        return true;
+    }
+    // The default write policy applies the process umask at stage creation.
+    // Set the fixture's mask in a child so parallel tests keep their own mask.
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", "umask 022; exec \"$@\"", "file-mode"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, test)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{test} under umask 022: {stdout}\n{stderr}"
+    );
+    false
+}
+
 #[cfg(target_os = "linux")]
 #[path = "agent_filesystem/file_mode_tests.rs"]
 mod file_mode;
@@ -259,6 +282,11 @@ fn rename_preserves_contents_and_refuses_an_existing_destination() {
 
 #[test]
 fn directories_create_delete_and_executable_permission_survives_edit() {
+    if !legacy_mode_test_in_child(
+        "agent_filesystem::tests::directories_create_delete_and_executable_permission_survives_edit",
+    ) {
+        return;
+    }
     let fixture = Fixture::new();
     let request = AgentFileWriteRequest {
         owner_access: true,

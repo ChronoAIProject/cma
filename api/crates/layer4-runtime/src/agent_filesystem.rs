@@ -476,4 +476,4 @@ fn conflict() -> RuntimeError {
 
 #[cfg(test)]
 #[path = "agent_filesystem_tests.rs"]
-mod tests;
+pub(crate) mod tests;

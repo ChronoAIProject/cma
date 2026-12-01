@@ -14,6 +14,11 @@ fn equal_file_write_skips_abandoned_stage_and_preserves_mode_on_replay() {
     use base64::Engine as _;
     use std::os::unix::fs::PermissionsExt as _;
 
+    if !crate::agent_filesystem::tests::legacy_mode_test_in_child(
+        "agent_home::tests::equal_file_write_skips_abandoned_stage_and_preserves_mode_on_replay",
+    ) {
+        return;
+    }
     let config = config("write-stage-recovery");
     let target = config.home.join("profile");
     std::fs::write(&target, b"old").unwrap();
