@@ -22,8 +22,7 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     assert!(released.has_no_runtime_effects());
     assert_eq!(released.work.next_fence, agent.work.next_fence + 1);
     assert!(released.work.lease.is_none());
-    assert!(released.work.is_due(&rfc3339_at(h.now + started.elapsed())));
-    assert!(released.has_no_runtime_effects());
+    assert!(released.work.ready_at <= rfc3339_at(h.now + started.elapsed()));
     assert_eq!(h.backend.requests().await.len(), before);
 
     fixture.ready().await;
