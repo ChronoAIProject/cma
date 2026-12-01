@@ -108,7 +108,7 @@ async fn acquisition_stale_and_unavailable_keep_conflict_without_claiming() {
         );
         assert_eq!(
             *store.calls.lock().unwrap(),
-            BTreeMap::from([("get_agent", 2)])
+            BTreeMap::from([("get_agent", if stale { 4 } else { 2 })])
         );
         ownership.partition(false);
         assert!(ownership.owner(&agent.id).await.unwrap().is_none());
@@ -241,48 +241,78 @@ async fn claim_failure_keeps_original_error_and_has_no_effects() {
 
 #[tokio::test]
 async fn post_work_and_continuation_read_failures_keep_inner_origin() {
-    for ownership in [None, Some(false), Some(true)] {
-        let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    for pacing in [false, true] {
+        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        h.now = SystemTime::now();
         let agent = h.admit("observed-read", vec![]).await;
         let store = fixture::Store::new(h.store.clone());
-        let coordinator = if let Some(enabled) = ownership {
-            Some(owner_with_pacing(enabled).await.1)
-        } else {
-            None
-        };
-        // AddWorktree reads the parent/workspace and commits; the orchestration
-        // read then fails, after a real effect which must not be rolled back.
-        store.fail(
-            "get_agent",
-            1,
-            SandboxStoreError::Unavailable("private-read".into()),
-        );
-        let worker = runner(&h, store, coordinator);
-        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
+        let (ownership, coordinator) = owner_with_pacing(pacing).await;
+        ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
+        h.registry.install_ownership(coordinator.clone());
+        let worker = startup_runner(&h, store.clone(), coordinator);
+        let unavailable = SandboxStoreError::Unavailable("private-read".into());
+        // The candidate and Ready attachment have already read the Agent when
+        // ownership finishing performs the post-work observation.
+        store.fail("get_agent", 3, unavailable.clone());
+        let work = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
         let failure = worker
-            .run_scheduled_observed(&agent.id, h.now, &attempt)
+            .run_scheduled_observed(&agent.id, h.now, &work)
             .await
             .unwrap_err();
+        assert_eq!(failure.observation.origin, Origin::PostWorkRead);
         assert_eq!(
-            failure.observation.origin,
-            if ownership.is_some() {
-                Origin::PostWorkRead
-            } else {
-                Origin::ContinuationRead
-            }
+            failure.observation.cause_class,
+            CauseClass::StoreUnavailable
         );
-        assert_eq!(
-            failure.observation.continuation_index,
-            if ownership.is_some() { 0 } else { 1 }
-        );
-        assert_eq!(
-            failure.into_compatibility(),
-            SandboxStoreError::Unavailable("private-read".into())
-        );
+        assert_eq!(failure.observation.continuation_index, 0);
+        assert_eq!(failure.into_compatibility(), unavailable);
+
         let saved = h.stored(&agent.id).await;
-        assert_eq!(saved.status, AgentStatus::Starting);
-        assert!(saved.conversation.conversation_id.is_none());
-        assert_eq!(saved.work.receipts.len(), 1);
+        assert_eq!(saved.status, AgentStatus::Ready);
+        assert!(saved.conversation.conversation_id.is_some());
+        let worktree = h
+            .store
+            .get_worktree(&saved.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(worktree.status, WorktreeStatus::Ready);
+        let history = h
+            .store
+            .agent_log(&agent.id, agent.conversation.last_seq, 10)
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
+
+        let continuation_read = store.calls.lock().unwrap()["get_agent"] + 2;
+        store.fail("get_agent", continuation_read, unavailable.clone());
+        let continuation = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
+            .with_workspace_wait_revision(agent.revision);
+        let failure = worker
+            .run_scheduled_observed(&agent.id, h.now, &continuation)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.observation.origin, Origin::ContinuationRead);
+        assert_eq!(
+            failure.observation.cause_class,
+            CauseClass::StoreUnavailable
+        );
+        assert_eq!(failure.observation.continuation_index, 1);
+        assert_eq!(failure.into_compatibility(), unavailable);
+        assert_eq!(h.stored(&agent.id).await, saved);
+        assert_eq!(
+            h.store.get_worktree(&saved.worktree_id).await.unwrap(),
+            Some(worktree)
+        );
+        assert_eq!(
+            h.store
+                .agent_log(&agent.id, agent.conversation.last_seq, 10)
+                .await
+                .unwrap(),
+            history
+        );
+        assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
     }
 }
 
@@ -350,13 +380,43 @@ async fn execute_failure_keeps_claim_and_is_not_relabelled_by_outer_ownership() 
 
 #[tokio::test]
 async fn sequential_claim_failure_retains_admission_context_and_prior_committed_progress() {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let (h, ownership, coordinator) =
+        Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = h.admit("observed-continuation", vec![]).await;
+    ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let store = fixture::Store::new(h.store.clone());
-    store.fail("claim_agent_work", 2, SandboxStoreError::Conflict);
-    let worker = runner(&h, store.clone(), None);
-    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
+    let worker = startup_runner(&h, store.clone(), coordinator);
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
+        .with_workspace_wait_revision(agent.revision);
     let initial = attempt.terminated(false);
+    assert_eq!(
+        worker
+            .run_scheduled_outcome(&agent.id, h.now, &attempt)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Completed
+    );
+    let saved = h.stored(&agent.id).await;
+    assert_eq!(saved.status, AgentStatus::Ready);
+    assert!(saved.conversation.conversation_id.is_some());
+    assert!(saved.operation_lease().is_none());
+    let history = h
+        .store
+        .agent_log(&agent.id, agent.conversation.last_seq, 10)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 2);
+
+    assert_eq!(
+        worker
+            .run_scheduled_outcome(&agent.id, h.now, &attempt)
+            .await
+            .unwrap(),
+        ScheduleOutcome::WorkspaceWaitRetrySuperseded
+    );
+    store.fail("claim_agent_work", 3, SandboxStoreError::Conflict);
     let failure = worker
         .run_scheduled_observed(&agent.id, h.now, &attempt)
         .await
@@ -368,13 +428,17 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
     assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
     assert_eq!(
         store.calls.lock().unwrap().get("claim_agent_work"),
-        Some(&2)
+        Some(&3)
     );
-    let saved = h.stored(&agent.id).await;
-    assert_eq!(saved.status, AgentStatus::Starting);
-    assert!(saved.conversation.conversation_id.is_none());
-    assert_eq!(saved.work.receipts.len(), 1);
-    assert!(saved.work.lease.is_none());
+    assert_eq!(h.stored(&agent.id).await, saved);
+    assert_eq!(
+        h.store
+            .agent_log(&agent.id, agent.conversation.last_seq, 10)
+            .await
+            .unwrap(),
+        history
+    );
+    assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

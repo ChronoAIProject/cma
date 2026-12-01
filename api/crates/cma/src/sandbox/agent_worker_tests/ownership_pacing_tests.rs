@@ -1,8 +1,11 @@
 use super::super::lifecycle_failure::{CauseClass, DetailCode, LifecycleAttempt, Origin, Phase};
+use super::cleanup_scheduling_tests::{admit_stopped, ScopedDeleteFixture};
 use super::connection_recovery_cases::settled_agent_fence;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
+use super::lifecycle_failure_tests::acquisition_backoff::memory_startup_persistence;
 use super::startup_scheduling_tests::install_memory_startup;
 use super::*;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, AgentPlacementTarget, Member, OwnershipCoordinator,
     WorkScope, PROTOCOL_VERSION,
@@ -26,13 +29,17 @@ async fn runner<S: FixtureStore>(
     peers: &[&Agent],
     enabled: bool,
     cancelled: bool,
-) -> (Arc<AgentWorker>, Arc<OwnershipCoordinator>) {
+) -> (
+    Arc<AgentWorker>,
+    Arc<OwnershipCoordinator>,
+    Arc<MemoryOwnershipStore>,
+) {
     let ownership = Arc::new(MemoryOwnershipStore::default());
     for target in std::iter::once(agent).chain(peers.iter().copied()) {
         ownership.set_parent(target.id.clone(), target.sandbox_id.clone());
     }
     let coordinator = OwnershipCoordinator::register_with_cleanup_pacing(
-        ownership,
+        ownership.clone(),
         Member {
             instance_id: "pacing-fixture".into(),
             protocol: PROTOCOL_VERSION,
@@ -73,7 +80,7 @@ async fn runner<S: FixtureStore>(
         AgentWorkerConfig::new("paced-worker", DEPLOYMENT_ID)
             .with_ownership(Some(coordinator.clone())),
     );
-    (worker, coordinator)
+    (worker, coordinator, ownership)
 }
 
 #[tokio::test]
@@ -83,7 +90,7 @@ async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_pee
         h.now = SystemTime::now();
         let agent = h.admit("paced-agent", vec![]).await;
         let healthy = h.admit("healthy-agent", vec![]).await;
-        let (worker, coordinator) = runner(&h, &agent, &[&healthy], enabled, true).await;
+        let (worker, coordinator, _) = runner(&h, &agent, &[&healthy], enabled, true).await;
         h.registry.install_ownership(coordinator.clone());
         install_memory_startup(&worker, h.store.clone());
         let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
@@ -112,66 +119,130 @@ async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_pee
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn real_stop_and_delete_intents_bypass_the_background_cooldown_without_losing_fences() {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::{AgentStopRequest, SandboxStoreError};
+
     for delete in [false, true] {
-        let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let agent = h.admit("control-during-cooldown", vec![]).await;
-        let mut ready = h.drive_ready(&agent.id).await;
-        if delete {
-            h.store
-                .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                    target: AgentControlTarget::from(&ready),
-                    reason: AgentStopReason::Owner,
-                    requested_at: rfc3339_at(h.now),
-                })
-                .await
-                .unwrap();
-            for _ in 0..3 {
-                h.run(&agent.id, h.now).await;
-            }
-            ready = h.stored(&agent.id).await;
-            assert_eq!(ready.status, AgentStatus::Stopped);
-        }
-        let (worker, coordinator) = runner(&h, &agent, &[], true, true).await;
+        let fixture = ScopedDeleteFixture::new().await;
+        let h = &fixture.harness;
+        let current = if delete {
+            admit_stopped(&fixture, "delete-during-cooldown").await
+        } else {
+            let admitted = h.admit("stop-during-cooldown", vec![]).await;
+            let candidate = fixture.candidate(&admitted.id).await;
+            assert_eq!(
+                fixture.run(&candidate).await,
+                crate::sandbox::agent_worker::ScheduleOutcome::Completed
+            );
+            h.stored(&admitted.id).await
+        };
+        let (worker, coordinator, ownership) = runner(h, &current, &[], true, true).await;
+        let scope_buckets = [layer2_core::sandbox_shard_id(current.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: &coordinator.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &scope_buckets,
+            placement_revision: 1,
+        };
+        // The Mongo control fixture owns the real admission and discovery.
+        // The receiver store below can refuse ownership independently of it.
+        worker
+            .install_agent_persistence(
+                ScopedAgentOperations {
+                    controls: worker.mongo_controls(h.store.clone()),
+                    connections: worker.scoped_connections(h.store.clone()),
+                },
+                memory_startup_persistence(Arc::new(InMemorySandboxStore::default())),
+                layer3_adapter::codex::CodexConfig::default(),
+            )
+            .unwrap();
+        let now = SystemTime::now();
         if delete {
             h.store
                 .schedule_agent_delete(AgentDeleteRequest {
-                    target: AgentControlTarget::from(&ready),
-                    requested_at: rfc3339_at(h.now),
+                    target: AgentControlTarget::from(&current),
+                    requested_at: rfc3339_at(now),
                 })
                 .await
                 .unwrap();
         } else {
             h.store
-                .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                    target: AgentControlTarget::from(&ready),
+                .schedule_agent_stop(AgentStopRequest {
+                    target: AgentControlTarget::from(&current),
                     reason: AgentStopReason::Owner,
-                    requested_at: rfc3339_at(h.now),
+                    requested_at: rfc3339_at(now),
                 })
                 .await
                 .unwrap();
         }
-        let intent = h.stored(&agent.id).await;
+
+        let intent = h.stored(&current.id).await;
+        let lease = fixture.lease(&current.id).await;
+        assert_eq!(
+            lease.op_kind,
+            if delete {
+                MajorOpKind::DeleteAgent
+            } else {
+                MajorOpKind::StopAgent
+            }
+        );
+        let incumbent = coordinator.store.owner(&current.id).await.unwrap().unwrap();
         let before = h.backend.requests().await.len();
-        assert!(coordinator.background_cleanup_deferred(&agent.id).await);
+        assert!(coordinator.background_cleanup_deferred(&current.id).await);
         assert!(worker
-            .due_work(h.now, 100)
+            .due_work_in(SystemTime::now(), 100, &scope)
             .await
             .unwrap()
-            .contains(&agent.id));
-        // The old exact token is still live. Normal acquisition refuses it;
-        // pacing cannot turn that refusal into claimed or completed work.
-        assert!(!worker.run_scheduled(&agent.id, h.now).await.unwrap());
-        assert_eq!(h.stored(&agent.id).await, intent);
+            .iter()
+            .any(|candidate| candidate.id == current.id));
+        assert!(!worker
+            .run_scheduled(&current.id, SystemTime::now())
+            .await
+            .unwrap());
+        assert_eq!(h.stored(&current.id).await, intent);
+        assert_eq!(fixture.lease(&current.id).await, lease);
         assert_eq!(h.backend.requests().await.len(), before);
-        assert!(coordinator.store.owner(&agent.id).await.unwrap().is_some());
-        coordinator.fail().await;
         assert_eq!(
-            worker.run_scheduled(&agent.id, h.now).await,
-            Err(layer2_core::sandbox::store::SandboxStoreError::Conflict),
-            "control must reach the normal ownership refusal, not a pacing success"
+            coordinator
+                .store
+                .owner(&current.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .token,
+            incumbent.token
         );
-        assert_eq!(h.stored(&agent.id).await, intent);
+
+        // The coordinator remains routable while its store refuses acquisition.
+        ownership.partition(true);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&current.id));
+        let failure = worker
+            .run_scheduled_observed(&current.id, SystemTime::now(), &attempt)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.observation.origin, Origin::OwnershipAcquire);
+        assert_eq!(
+            failure.observation.cause_class,
+            CauseClass::OwnershipUnavailable
+        );
+        assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
+        assert_eq!(h.stored(&current.id).await, intent);
+        assert_eq!(fixture.lease(&current.id).await, lease);
+        assert_eq!(h.backend.requests().await.len(), before);
+        ownership.partition(false);
+        assert_eq!(
+            coordinator
+                .store
+                .owner(&current.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .token,
+            incumbent.token
+        );
+        fixture.database.drop().await.unwrap();
     }
 }
 
@@ -193,7 +264,7 @@ async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_wo
         assert_eq!(failed.status, AgentStatus::Failed);
         let settled_fence = settled_agent_fence(&fixture, &agent.id).await;
         assert!(settled_fence >= admitted.op_fence);
-        let (worker, coordinator) = runner(h, &agent, &[], enabled, false).await;
+        let (worker, coordinator, _) = runner(h, &agent, &[], enabled, false).await;
         let before = h.backend.requests().await.len();
         let mutations_before = receiver.mutations().len();
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
