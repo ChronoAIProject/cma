@@ -1,0 +1,21 @@
+name: "Known-failure removal check"
+on:
+  push:
+    branches: ["tl/5229-known-failures-removal-check"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    name: "Build one Rust test archive"
+    uses: "./.github/workflows/ci-rust-archive.yml"
+  am:
+    name: "Agent Manager checks"
+    needs: [archive]
+    permissions:
+      contents: read
+      actions: read
+    uses: "./.github/workflows/ci-rust.yml"
+    with:
+      track: "am"
+      packages: '["cma"]'
