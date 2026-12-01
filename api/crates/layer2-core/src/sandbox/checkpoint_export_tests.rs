@@ -94,7 +94,10 @@ fn exported_metadata_matches_content_based_sealing_at_the_capture_time() {
             .unwrap();
     assert_eq!(exported, from_bytes);
     exported.validate_export(&request, &receipt).unwrap();
-    assert_eq!(exported.object_reference, receipt.checkpoint.object_reference);
+    assert_eq!(
+        exported.object_reference,
+        receipt.checkpoint.object_reference
+    );
     assert_eq!(exported.sha256, receipt.checkpoint.sha256);
     assert!(!serde_json::to_string(&exported)
         .unwrap()
