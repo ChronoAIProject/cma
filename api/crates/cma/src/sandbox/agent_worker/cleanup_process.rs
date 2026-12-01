@@ -3,7 +3,7 @@ use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentStatus, AgentWorkStep, 
 use layer3_adapter::AgentCloseRequest;
 
 use super::super::startup_support::{has_startup_evidence, initial_open_request};
-use super::super::support::{cleanup_failure, receiver_close_failure, AgentContext, WorkerFailure};
+use super::super::support::{cleanup_failure, AgentContext, WorkerFailure};
 use super::super::AgentWorker;
 use super::invalid_cleanup_failure;
 
@@ -22,7 +22,7 @@ impl AgentWorker {
         }
         // The retained intent identifies the process before a conversation
         // generation exists. The runtime must confirm Close before we settle it.
-        self.close_bound_process(agent, fence, &context, false)
+        self.close_bound_process(agent, fence, &context)
             .await
             .map(Some)
     }
@@ -31,14 +31,13 @@ impl AgentWorker {
         &self,
         agent: &Agent,
         fence: u64,
-        parent: Option<Sandbox>,
-        report_legacy: bool,
+        parent: Sandbox,
     ) -> Result<Option<AgentCloseRequest>, WorkerFailure> {
-        let context = self.context_with_parent(agent, parent).await?;
+        let context = self.context_with_parent(agent, Some(parent)).await?;
         if no_open_process(agent) {
             return Ok(None);
         }
-        self.close_bound_process(agent, fence, &context, report_legacy)
+        self.close_bound_process(agent, fence, &context)
             .await
             .map(Some)
     }
@@ -48,58 +47,16 @@ impl AgentWorker {
         agent: &Agent,
         fence: u64,
         context: &AgentContext,
-        report_legacy: bool,
     ) -> Result<AgentCloseRequest, WorkerFailure> {
         let request = agent
             .close_process_request()
             .map_err(|_| invalid_cleanup_failure())?;
-        let close = self
-            .dependencies
+        self.dependencies
             .adapter
-            .close_agent(&context.runtime, fence, &request);
-        let retiring =
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
-                &context.sandbox,
-            );
-        if !report_legacy && !retiring {
-            return close.await.map(|()| request).map_err(cleanup_failure);
-        }
-        let (closed, observed) = layer3_adapter::receiver_failure::observe(close).await;
-        let failed_receiver = retiring && observed.is_some();
-        let receiver = observed
-            .filter(|_| report_legacy)
-            .and_then(|observed| observed.into_receiver());
-        if let (Some(store), Some(receiver), Some(binding)) = (
-            &self.config.retirement_reporter,
-            receiver,
-            &context.sandbox.runtime,
-        ) {
-            if receiver.owner.agent_id == agent.id.as_str()
-                && context.sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
-                && context.sandbox.work.step == layer2_core::sandbox::SandboxWorkStep::StopAgents
-            {
-                let observation = crate::store::native_retirement_action::RetirementObservation {
-                    owner: context.sandbox.owner.clone(),
-                    binding: binding.clone(),
-                    receiver,
-                };
-                if let Err(error) = store.note(&context.sandbox, &observation).await {
-                    tracing::debug!(sandbox_id = %context.sandbox.id,
-                        retryable = matches!(error, SandboxStoreError::Unavailable(_)),
-                        "retirement receiver observation was not recorded");
-                }
-            }
-        }
-        closed.map(|()| request).map_err(|error| {
-            let observed_unavailable =
-                failed_receiver && matches!(error, layer3_adapter::AdapterError::Unavailable(_));
-            let failure = cleanup_failure(error);
-            if observed_unavailable {
-                receiver_close_failure(failure)
-            } else {
-                failure
-            }
-        })
+            .close_agent(&context.runtime, fence, &request)
+            .await
+            .map(|()| request)
+            .map_err(cleanup_failure)
     }
 }
 

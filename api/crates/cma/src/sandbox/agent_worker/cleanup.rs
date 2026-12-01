@@ -19,7 +19,7 @@ use super::AgentWorker;
 mod missing_runtime;
 #[path = "cleanup_process.rs"]
 mod process;
-use process::{initial_open_debt, no_open_process};
+use process::initial_open_debt;
 #[path = "cleanup_retired.rs"]
 mod retired;
 pub(super) use retired::CleanupPreflightError;
@@ -114,9 +114,7 @@ impl AgentWorker {
                 )
                 .await;
         }
-        if self.config.native_retirement_finality_enabled
-            && layer2_core::sandbox::store::missing_runtime_stop_is_eligible(&agent, &sandbox)
-        {
+        if layer2_core::sandbox::store::missing_runtime_stop_is_eligible(&agent, &sandbox) {
             return self.close_missing_runtime(agent, &sandbox, now).await;
         }
         if sandbox.runtime.is_none() {
@@ -126,48 +124,12 @@ impl AgentWorker {
             ), now).await;
         }
         let fence = claimed_fence(&agent, &self.config.holder)?;
-        let result = if let Some(delivery) = &self.config.capture_delivery {
-            if super::super::native_retirement_finalizer::NativeRetirementFinalizer::applies(
-                &sandbox,
-            ) {
-                use crate::store::native_retirement_action::RetirementRecords;
-                match delivery.store.action(&sandbox.id).await? {
-                    Some(action) if action.matches(&sandbox) => {
-                        self.close_process_effect(&agent, fence, Some(sandbox), true)
-                            .await
-                    }
-                    Some(_) => return Err(SandboxStoreError::Conflict),
-                    None => match initial_open_debt(&agent) {
-                        Some(debt) => {
-                            self.close_initial_open_debt(&agent, fence, sandbox, debt)
-                                .await
-                        }
-                        None if no_open_process(&agent) => {
-                            self.close_process_effect(&agent, fence, Some(sandbox), true)
-                                .await
-                        }
-                        None => {
-                            let (bound, mut pending) = delivery.bind(&sandbox, &agent).await?;
-                            let result = pending
-                                .scope(
-                                    bound,
-                                    self.close_process_effect(&agent, fence, Some(sandbox), false),
-                                )
-                                .await;
-                            if result.is_err() && pending.sealed() {
-                                // Preserve the recorded attempt for the current parent to consume.
-                                return Ok(());
-                            }
-                            result
-                        }
-                    },
-                }
-            } else {
-                self.close_process_effect(&agent, fence, Some(sandbox), true)
+        let result = match initial_open_debt(&agent) {
+            Some(debt) => {
+                self.close_initial_open_debt(&agent, fence, sandbox, debt)
                     .await
             }
-        } else {
-            self.close_process_effect(&agent, fence, None, true).await
+            None => self.close_process_effect(&agent, fence, sandbox).await,
         };
         match result {
             Ok(request) => {
