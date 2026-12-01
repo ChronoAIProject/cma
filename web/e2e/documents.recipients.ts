@@ -21,6 +21,7 @@ for (const width of [390, 1600]) {
       const search = dialog.getByRole('textbox', { name: 'Find share recipients' });
       const add = dialog.getByRole('button', { name: 'Add person' });
       const grants = dialog.getByRole('list', { name: 'People with access' }).getByRole('listitem');
+      await expect(search).toBeEnabled();
       const status = dialog.getByRole('status');
       await expect(status).toBeAttached();
       await expect(status).toHaveAttribute('aria-atomic', 'true');

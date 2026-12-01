@@ -1,9 +1,11 @@
 import type { CreationRequest } from './CreationRequestHelp';
+import type { DocumentLimit } from './documentLimits';
 
 export interface CreationRecovery {
   readonly request: CreationRequest;
   readonly uncertain: boolean;
   readonly status?: number;
+  readonly limit?: DocumentLimit;
 }
 
 const storageError =
@@ -39,6 +41,11 @@ export function readCreationRecovery(viewer: string): {
       typeof recovery.uncertain !== 'boolean' ||
       (recovery.status !== undefined &&
         (!Number.isInteger(recovery.status) || recovery.status < 400 || recovery.status > 599)) ||
+      (recovery.limit !== undefined &&
+        !(
+          (recovery.limit === 'capacity' && recovery.status === 429) ||
+          (recovery.limit === 'request-size' && recovery.status === 413)
+        )) ||
       (!recovery.uncertain && !creationRefused(recovery.status))
     ) {
       return { error: storageError };

@@ -160,6 +160,87 @@ async fn measured_batches_are_immutable_and_corrections_are_idempotent_across_cl
     let second = second.unwrap();
     assert_eq!(second, peer.unwrap());
     second.validate_successor(&first).unwrap();
+    for (owner, at_ms, revision, expected) in [
+        ("owner-a", scope.from_ms, None, Some(second.clone())),
+        ("owner-a", scope.to_ms - 1, Some(1), Some(first.clone())),
+        ("owner-a", scope.to_ms, None, None),
+        ("owner-b", scope.from_ms, None, None),
+    ] {
+        let mut snapshot = right.start_session().snapshot(true).await.unwrap();
+        assert_eq!(
+            b.receipt_at(
+                owner,
+                &scope.sandbox_id,
+                layer2_core::sandbox_metrics::ReceiptQuery { at_ms, revision },
+                &mut snapshot,
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+    }
+    use crate::store::usage_reports::ReportingStore;
+    use layer2_core::sandbox_metrics::{MetricsError, MetricsStore, ReceiptQuery, Scope};
+    let reporting = ReportingStore::connect(&uri, &name, &[42; 32])
+        .await
+        .unwrap();
+    let query = ReceiptQuery {
+        at_ms: scope.from_ms,
+        revision: None,
+    };
+    let owner = Scope {
+        principal: "owner-a".into(),
+        admin: false,
+    };
+    let other = Scope {
+        principal: "owner-b".into(),
+        admin: false,
+    };
+    let admin = Scope {
+        admin: true,
+        ..other.clone()
+    };
+    assert!(matches!(
+        reporting
+            .usage_receipt(&owner, &scope.sandbox_id, query)
+            .await,
+        Err(MetricsError::ReceiptsDisabled)
+    ));
+    let reporting = reporting.with_view_policy(crate::config::report_views::ViewPolicy {
+        receipts_enabled: true,
+        ..Default::default()
+    });
+    for principal in [&owner, &admin] {
+        let view = reporting
+            .usage_receipt(principal, &scope.sandbox_id, query)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(view.evidence_id, second.evidence_id());
+        assert_eq!(view.correction_of, Some(first.reference()));
+    }
+    assert!(matches!(
+        reporting
+            .usage_receipt(&other, &scope.sandbox_id, query)
+            .await,
+        Err(MetricsError::NotFound)
+    ));
+    database
+        .collection::<Document>("sandboxes")
+        .insert_one(doc! {"_id":&scope.sandbox_id, "owner":"owner-b"})
+        .await
+        .unwrap();
+    assert!(matches!(
+        reporting
+            .usage_receipt(&owner, &scope.sandbox_id, query)
+            .await,
+        Err(MetricsError::NotFound)
+    ));
+    database
+        .collection::<Document>("sandboxes")
+        .delete_one(doc! {"_id":&scope.sandbox_id})
+        .await
+        .unwrap();
     assert_eq!(
         a.rows
             .find_one(doc! {"_id":first.evidence_id()})

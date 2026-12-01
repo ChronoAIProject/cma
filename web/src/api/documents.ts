@@ -15,6 +15,11 @@ export interface DocumentView {
   readonly origin_agent_id: string | null;
   readonly access: 'owner' | DocumentPermission;
 }
+export interface DocumentDeletionReceipt {
+  readonly id: string;
+  readonly revision: number;
+  readonly deleted_at: string;
+}
 export interface DocumentSource {
   readonly id: string;
   readonly revision: number;
@@ -85,6 +90,11 @@ export interface DocumentsClient {
     },
     options: CommandOptions,
   ): Promise<DocumentView>;
+  delete(
+    id: string,
+    expectedRevision: number,
+    options: CommandOptions,
+  ): Promise<DocumentDeletionReceipt>;
   revisions(id: string, options?: DocumentPageOptions): Promise<DocumentPage<DocumentRevision>>;
   shares(id: string, options?: ReadOptions): Promise<readonly DocumentShare[]>;
   shareRecipients(

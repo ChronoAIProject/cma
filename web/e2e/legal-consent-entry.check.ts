@@ -87,6 +87,13 @@ async function verifyConsentEntries(
       json: recorded('triggers.json', 'triggers-entry-intent-without-click-evidence'),
     });
   });
+  await page.route('**/api/v1/account/deletion', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({
+      status: 404,
+      json: recorded('account-deletion.json', 'account-deletion-status-before-request'),
+    });
+  });
   const versionConflict = recorded('legal-consent.json', 'legal-consent-version-mismatch');
   let published = previous;
   let acceptance: LegalConsent | undefined;
@@ -204,7 +211,7 @@ async function verifyConsentEntries(
     receiptVisible = true;
   });
 
-  await test.step('Read the current documents from the account menu with the keyboard', async () => {
+  await test.step('Read current documents from the account menu and deletion page with the keyboard', async () => {
     await page.reload();
     await expect(usage).toBeVisible();
     await page.keyboard.press('Escape');
@@ -235,6 +242,19 @@ async function verifyConsentEntries(
       current.privacy_url,
       'Privacy Notice',
     );
+    await account.press('Enter');
+    await menu.getByRole('menuitem', { name: 'Account deletion' }).press('Enter');
+    await expect(
+      page.getByRole('heading', { name: 'Account deletion', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await readDocument(page, privacy, current.privacy_url, 'Privacy Notice');
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
   });
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

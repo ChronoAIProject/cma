@@ -70,10 +70,11 @@ fn prepare(
     if !fixtures.is_dir() {
         return Err("the fixtures path is not a directory".into());
     }
-    let dir = std::env::var_os(CMAEG_MEDIA_FFMPEG_DIR)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("{CMAEG_MEDIA_FFMPEG_DIR} is required"))?;
+    let dir =
+        crate::effective_config::native(&crate::effective_config::registry::CMAEG_MEDIA_FFMPEG_DIR)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("{CMAEG_MEDIA_FFMPEG_DIR} is required"))?;
     let dir = FfmpegDir::validate(&dir, 0)
         .map_err(|error| format!("{CMAEG_MEDIA_FFMPEG_DIR} is unusable: {error}"))?;
     let root = MediaRoot::new(MEDIA_ROOT);

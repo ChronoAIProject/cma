@@ -28,6 +28,24 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
+    let endpoint = format!("{base}{}", super::effective_config::PATH);
+    let response = http
+        .get(&endpoint)
+        .bearer_auth("fixture-settings")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let snapshot = response.bytes().await.unwrap();
+    let head = http
+        .head(&endpoint)
+        .bearer_auth("fixture-settings")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.status(), 200);
+    assert!(head.bytes().await.unwrap().is_empty());
     // The old Agent Manager record server is unavailable for the entire journey.
     cma.close().await;
     let mut body = create_body();
@@ -135,7 +153,16 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
     );
     child.kill().await.unwrap();
     child.wait().await.unwrap();
-    assert_no_secrets(&std::fs::read_to_string(log).unwrap());
+    let output = std::fs::read_to_string(log).unwrap();
+    assert_no_secrets(&output);
+    let events: Vec<_> = output
+        .lines()
+        .filter_map(super::effective_config::payload)
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert_eq!(snapshot.as_ref(), events[0].as_bytes());
+    let body: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(body["coverage"]["errors"], json!([]));
     provider.close().await;
     nyxid.close().await;
 }

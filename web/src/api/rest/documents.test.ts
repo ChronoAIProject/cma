@@ -80,6 +80,55 @@ describe('Personal documents public transport', () => {
       markdown: '# Edited',
     });
   });
+  it('binds deletion to the exact document, revision and recorded receipt', async () => {
+    const receipt = { id, revision: 4, deleted_at: view.updated_at };
+    const fetcher = response(receipt);
+    await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).resolves.toEqual(
+      receipt,
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/v1/documents/${id}`,
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ 'Idempotency-Key': 'one-delete' }),
+        body: JSON.stringify({ expected_revision: 3 }),
+      }),
+    );
+    for (const bad of [
+      { ...receipt, id: 'another' },
+      { ...receipt, revision: 5 },
+      { ...receipt, deleted_at: 'invalid' },
+    ]) {
+      response(bad);
+      await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).rejects.toThrow(
+        'did not confirm',
+      );
+    }
+    response({ code: 'document_unavailable' }, 503);
+    await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('refuses mismatched revocation receipts and preserves confirmed server refusals', async () => {
+    for (const call of [
+      () => client().revoke(id, 'recipient', 3, { idempotencyKey: 'one-revoke' }),
+      () => client().revokeLink(id, 'link', 3, { idempotencyKey: 'one-revoke' }),
+    ]) {
+      response({ ...view, revision: 4 });
+      await expect(call()).resolves.toMatchObject({ id, revision: 4 });
+      for (const bad of [
+        { ...view, revision: 3 },
+        { ...view, id: `doc_${'f'.repeat(32)}`, revision: 4 },
+        { ...view, revision: 4, access: 'read' },
+      ]) {
+        response(bad);
+        await expect(call()).rejects.toThrow('invalid document revocation receipt');
+      }
+      response({ code: 'document_not_found' }, 404);
+      await expect(call()).rejects.toMatchObject({ status: 404 });
+    }
+  });
   it('keeps document metadata revision separate from source revision', async () => {
     response(view);
     await expect(client().read(id)).resolves.toMatchObject({

@@ -21,6 +21,8 @@ import type { ResolvedConfig } from '../config.js';
 import { ProtocolError, ValidationError } from '../errors.js';
 import type { OperationOptions } from '../http.js';
 import { query, read, segment } from '../resources.js';
+import { readReceipt, type UsageReceiptQuery } from './receipt.js';
+export type { UsageReceipt, UsageReceiptQuery, UsageReceiptView } from './receipt.js';
 import * as schema from './schema.js';
 import { ownerAllocations, type UsageOwnerAllocationQuery } from './owner-allocation.js';
 export type {
@@ -81,6 +83,9 @@ export interface UsageMetricSeriesOptions extends OperationOptions {
 }
 /** Measured CPU/working-set/PVC history. Estimates never change allocated billing. */
 export class SandboxMetrics {
+  receipt(sandbox: string, options: UsageReceiptQuery) {
+    return readReceipt(this.config, this.admin, sandbox, options);
+  }
   createInitial(input: UsageInitialCreate, options: OperationOptions = {}) {
     return createInitial(this.config, this.admin, input, options);
   }

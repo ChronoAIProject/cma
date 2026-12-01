@@ -1,3 +1,5 @@
+import { ApiError, errorFromBody, readBytes } from '@cma/client';
+
 export interface SignupOptions {
   readonly socialProviders: readonly string[];
   readonly emailSignup: boolean;
@@ -10,6 +12,17 @@ export async function readSignupOptions(signal?: AbortSignal): Promise<SignupOpt
     credentials: 'include',
     signal: AbortSignal.any([AbortSignal.timeout(8000), ...(signal === undefined ? [] : [signal])]),
   });
+  if (response.status === 429) {
+    const bytes = await readBytes(response, signal, 16 * 1024);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      throw new Error('Account options are unavailable.');
+    }
+    const error = errorFromBody(response, raw);
+    if (error instanceof ApiError && error.code === 'rate_limited') throw error;
+  }
   if (!response.ok) throw new Error('Account options are unavailable.');
   const value: unknown = await response.json();
   if (typeof value !== 'object' || value === null)

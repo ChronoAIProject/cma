@@ -12,7 +12,7 @@ fn every_admin_route_is_documented_and_authenticated() {
         .iter()
         .filter(|(path, _)| path.starts_with("/api/v1/admin/"))
         .collect();
-    assert_eq!(admin.len(), 54);
+    assert_eq!(admin.len(), 55);
     for (_, item) in admin {
         for operation in [
             item.get.as_ref(),
@@ -27,7 +27,7 @@ fn every_admin_route_is_documented_and_authenticated() {
             assert_eq!(operation.security.as_ref().map(Vec::len), Some(2));
         }
     }
-    assert_eq!(operation_ids.len(), 58);
+    assert_eq!(operation_ids.len(), 59);
     let runtime_switches = &document.paths.paths["/api/v1/admin/settings/runtime-switches"];
     assert!(runtime_switches.get.is_some() && runtime_switches.patch.is_some());
     for path in [
