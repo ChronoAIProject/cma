@@ -38,7 +38,7 @@ impl InMemorySandboxStore {
         let mut effect = match state.workspace_effects.get(id) {
             Some(effect) if effect.lease.op_kind == kind => effect.clone(),
             None if kind == MajorOpKind::CreateWorkspace
-                && current.work.step == WorkspaceWorkStep::Prepare
+                && current.work.is_unclaimed_initial_prepare()
                 && current.work.next_fence == 1
                 && current.work.attempts == 0
                 && current.work.prepare_recovery.is_none()
