@@ -320,14 +320,9 @@ fn no_agent_receipt_transaction_rechecks_complete_agent_set() {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![
-            SandboxEventKind::RuntimeRecoveryQuiesced {
-                receipt: Box::new(receipt),
-            },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
-        ],
+        events: vec![SandboxEventKind::RuntimeRecoveryQuiesced {
+            receipt: Box::new(receipt),
+        }],
     };
     validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
     for deleted in [false, true] {

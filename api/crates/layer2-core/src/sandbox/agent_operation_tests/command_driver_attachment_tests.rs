@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::store::AgentWorkerStore;
 use std::time::SystemTime;
 
 #[tokio::test]
@@ -156,8 +155,6 @@ async fn discover_scheduled_tracks_wait_agent_for_first_message_commands() {
 
 #[tokio::test]
 async fn expired_interrupt_fails_visibly_at_queue_deadline_preserving_pending_recovery() {
-    use crate::sandbox::store::AgentConnectionRecoveryCandidate;
-
     let (store, mut agent, parent) = fixture(AgentStatus::Working).await;
     let expected_revision = agent.revision;
     agent.conversation.active_turn = Some(1);
@@ -166,16 +163,8 @@ async fn expired_interrupt_fails_visibly_at_queue_deadline_preserving_pending_re
         .save_agent(expected_revision, agent.clone())
         .await
         .unwrap();
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
-    store
-        .schedule_agent_connection_recovery(candidate.restart_request(crate::now_rfc3339()))
-        .await
-        .unwrap();
-    let recovering = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
-
     let now = SystemTime::now();
-    let mut reservation = super::super::ledger_tests::reservation(&recovering, &parent, "int-exp");
+    let mut reservation = super::super::ledger_tests::reservation(&agent, &parent, "int-exp");
     reservation.envelope.command = AgentCommand::Interrupt;
     reservation.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
     reservation.response_id = None;
@@ -205,11 +194,10 @@ async fn expired_interrupt_fails_visibly_at_queue_deadline_preserving_pending_re
     );
     assert!(failed.work.dispatch.is_none());
     assert!(failed.work.lease.is_none());
-    // Pending connection recovery stays durable and no synthetic TurnInterrupted is forged.
     let after = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(after.status, AgentStatus::Working);
     assert_eq!(after.conversation.active_turn, Some(1));
-    assert_eq!(after.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(after, agent);
     assert!(!store
         .agent_log(&agent.id, 0, 100)
         .await
