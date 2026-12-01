@@ -1,222 +1,214 @@
+use super::ledger_hold_tests::{request_identity, scoped_receiver, ReceiverEffect};
 use super::*;
-use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::AgentCleanupDebt;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::ConversationChannel;
+use mongodb::bson::{doc, DateTime, Document};
+use std::sync::atomic::AtomicBool;
 
-pub(super) async fn opening_agent(harness: &Harness, name: &str) -> Agent {
-    let admitted = harness.admit(name, vec![]).await;
-    let shard = layer2_core::sandbox_shard_id(admitted.sandbox_id.as_str());
-    let scope = WorkScope {
-        member_instance_id: "agent-worker",
-        protocol: PROTOCOL_VERSION,
-        buckets: &[shard],
-        placement_revision: 1,
-    };
-    let candidate = ScopedCandidate {
-        id: admitted.id.clone(),
-        sandbox_id: admitted.sandbox_id,
-        shard_id: shard,
-        placement_revision: scope.placement_revision,
-    };
-    let claim = harness
+pub(super) async fn exercise_startup_sign_in(
+    timeout: bool,
+    first_prompt: bool,
+    lose_notice_reply: bool,
+) {
+    let (fixture, backend) = scoped_receiver().await;
+    let h = &fixture.harness;
+    let mut sandbox = h
         .store
-        .claim_in(&scope, &candidate, harness.now, None)
-        .await
-        .map_err(|err| err.store_error)
-        .unwrap()
-        .expect("the admitted StartAgent is due");
-    assert_eq!(claim.agent.status, AgentStatus::Starting);
-    assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
-    assert_eq!(claim.lease.phase, OpExecPhase::Executing);
-    let mut agent = claim.agent;
-    let key = claim
-        .lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    agent.hydrate_operation_lease(Some(claim.lease));
-    agent
-        .work
-        .cleanup_debt
-        .push(AgentCleanupDebt::open(key.to_string(), "a".repeat(64)));
-    let expected = agent.revision;
-    agent.revision += 1;
-    harness
-        .store
-        .save_agent(expected, agent.clone())
-        .await
-        .unwrap();
-    let mut sandbox = harness
-        .store
-        .get_sandbox(&agent.sandbox_id)
+        .get_sandbox(&h.workspace.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let expected = sandbox.revision;
+    let revision = sandbox.revision;
     sandbox.profile.content.model_access = ModelAccess::OwnCredentials;
     sandbox.credential.sign_in = SandboxSignInState::Complete;
     sandbox.revision += 1;
-    harness.store.save_sandbox(expected, sandbox).await.unwrap();
-    agent
-}
-
-#[tokio::test]
-async fn startup_sign_in_reaches_durable_reads_before_authentication_completes() {
-    startup_sign_in_visible(false).await;
-}
-
-#[tokio::test]
-async fn retained_sign_in_reaches_durable_reads_before_authentication_completes() {
-    startup_sign_in_visible(true).await;
-}
-
-async fn startup_sign_in_visible(retained: bool) {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let mut agent = opening_agent(&harness, "sign-in-durable").await;
-    let initial = agent.clone();
-    let parent = harness
-        .store
-        .get_sandbox(&agent.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let (sender, receiver) = mpsc::channel(4);
-    let authentication = async {
-        let notice = ConversationUpdate::SignInRequired {
-            url: "https://login.example.test/device".into(),
-            code: Some("fixture-code".into()),
-            message: None,
-        };
-        let notice = if retained {
-            ConversationUpdate::RetainedEffect(layer3_adapter::RuntimeOutputUpdate::new(
-                notice, true,
-            ))
-        } else {
-            notice
-        };
-        sender.send(notice).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                let logs = harness
-                    .store
-                    .agent_log(&initial.id, initial.conversation.last_seq, 10)
-                    .await
-                    .unwrap();
-                if logs
-                    .iter()
-                    .any(|entry| matches!(entry.kind, AgentLogKind::SignInRequired { .. }))
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
+    h.store.save_sandbox(revision, sandbox).await.unwrap();
+    h.backend.record_receiver_observations();
+    let initial = if first_prompt {
+        configure_funding(&fixture.database, &h.workspace.owner).await;
+        h.admit_with_first_message("sign-in-prompt", Vec::new(), Some("Inspect the workspace"))
+            .await
+    } else {
+        h.admit("sign-in", Vec::new()).await
+    };
+    let admitted = fixture.lease(&initial.id).await;
+    let deadline = if timeout {
+        // Put the existing lease near its deadline before execution begins.
+        let deadline = DateTime::now().timestamp_millis() + 5_000;
+        let changed = fixture
+            .database
+            .collection::<Document>("agents")
+            .update_one(
+                doc! {"_id": initial.id.as_str(), "op_lease.op_id": &admitted.op_id},
+                doc! {"$set": {"op_lease.deadline_at_ms": deadline}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+        deadline
+    } else {
+        admitted.deadline_at_ms
+    };
+    let commands = fixture.database.collection::<Document>("agent_commands");
+    let command_filter = doc! {"agent_id": initial.id.as_str()};
+    let command = commands.find_one(command_filter.clone()).await.unwrap();
+    if first_prompt {
+        assert_eq!(
+            command.as_ref().unwrap().get_str("status").unwrap(),
+            "pending_startup"
+        );
+    }
+    let notice = OpenAgentSignInNotice {
+        url: "https://login.example.test/device".into(),
+        code: Some("fixture-code".into()),
+        message: Some("Continue sign-in".into()),
+    };
+    let release = backend.require_sign_in(
+        notice.clone(),
+        lose_notice_reply,
+        Arc::new(AtomicBool::new(true)),
+    );
+    let candidate = fixture.candidate(&initial.id).await;
+    let see_challenge = async {
+        let entry = loop {
+            let logs = h
+                .store
+                .agent_log(&initial.id, initial.conversation.last_seq, 20)
+                .await
+                .unwrap();
+            if let Some(entry) = logs
+                .into_iter()
+                .find(|entry| matches!(entry.kind, AgentLogKind::SignInRequired { .. }))
+            {
+                break entry;
             }
-        })
-        .await
-        .expect("the user sees the challenge before authorizing the provider");
-        let sandbox = harness
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let visible = h.stored(&initial.id).await;
+        let parent = h
             .store
             .get_sandbox(&initial.sandbox_id)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(sandbox.credential.sign_in, SandboxSignInState::Required);
-        sender
-            .send(ConversationUpdate::Lost { frames: 2 })
-            .await
-            .unwrap();
-        Ok(ConversationChannel {
-            input: ConversationInputSender::spawn(4, |_| async { Ok(()) }),
-            conversation_id: Some("authenticated-conversation".into()),
+        let lease = fixture.lease(&initial.id).await;
+        assert_eq!(parent.credential.sign_in, SandboxSignInState::Required);
+        assert_eq!(
+            entry.kind,
+            AgentLogKind::SignInRequired {
+                url: notice.url,
+                code: notice.code,
+                message: notice.message
+            }
+        );
+        assert_eq!(visible.status, AgentStatus::Starting);
+        assert!(visible.conversation.conversation_id.is_none());
+        assert!(visible.ready_at.is_none());
+        assert_eq!(visible.conversation.last_seq, entry.seq);
+        assert_eq!(lease.op_id, admitted.op_id);
+        assert_eq!(lease.originating_fence(), admitted.originating_fence());
+        assert_eq!(lease.deadline_at_ms, deadline);
+        let row = fixture.row(&initial.id).await;
+        assert!(row.get_document("startup_open_payload").is_ok());
+        assert_eq!(
+            commands.find_one(command_filter.clone()).await.unwrap(),
+            command
+        );
+        assert!(h.backend.prompt_acceptances().is_empty());
+        if first_prompt {
+            assert_eq!(
+                visible.conversation.first_message.as_ref().unwrap().text,
+                "Inspect the workspace"
+            );
+        }
+        if !timeout {
+            release.notify_one();
+        }
+    };
+    let (outcome, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(fixture.run(&candidate), see_challenge)
+    })
+    .await
+    .expect("startup must expose the challenge before authentication completes");
+    assert_eq!(outcome, ScheduleOutcome::Completed);
+    let after = h.stored(&initial.id).await;
+    let logs = h.store.agent_log(&initial.id, 0, 40).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::SignInRequired { .. }))
+            .count(),
+        1,
+    );
+    if first_prompt {
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(entry.kind, AgentLogKind::FirstMessageChanged { .. }))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(backend.count(ReceiverEffect::Open), 1);
+    let mutations = backend.mutations();
+    let open = mutations
+        .iter()
+        .find(|request| {
+            matches!(
+                request,
+                layer3_adapter::hosted::HostedMutation::OpenComplete(_)
+            )
         })
-    };
-    let (channel, mut remaining) = harness
-        .worker
-        .await_startup_open(
-            &mut agent,
-            &parent,
-            receiver,
-            authentication,
-            Duration::from_secs(2),
-            harness.now,
-        )
-        .await
         .unwrap();
     assert_eq!(
-        channel.conversation_id.as_deref(),
-        Some("authenticated-conversation")
+        request_identity(open).1,
+        admitted
+            .effect_keys(initial.id.as_str())
+            .supervisor_operation_key("open_agent_complete")
+            .as_str()
     );
-    assert_eq!(agent.revision, initial.revision + 1);
-    assert_eq!(agent.work, initial.work);
-    assert_eq!(
-        agent.conversation.last_seq,
-        initial.conversation.last_seq + 1
-    );
-    assert!(matches!(
-        remaining.recv().await,
-        Some(ConversationUpdate::Lost { frames: 2 })
-    ));
-    assert!(agent.conversation.conversation_id.is_none());
-}
-
-#[tokio::test]
-async fn startup_timeout_preserves_visible_challenge_and_cleanup_intent() {
-    startup_timeout(false).await;
-}
-
-#[tokio::test]
-async fn retained_startup_timeout_preserves_visible_challenge_and_cleanup_intent() {
-    startup_timeout(true).await;
-}
-
-async fn startup_timeout(retained: bool) {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let mut agent = opening_agent(&harness, "sign-in-timeout").await;
-    let initial = agent.clone();
-    let parent = harness
-        .store
-        .get_sandbox(&agent.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let (sender, receiver) = mpsc::channel(4);
-    let opening = async {
-        let notice = ConversationUpdate::SignInRequired {
-            url: "https://login.example.test/device".into(),
-            code: None,
-            message: None,
-        };
-        let notice = if retained {
-            ConversationUpdate::RetainedEffect(layer3_adapter::RuntimeOutputUpdate::new(
-                notice, true,
-            ))
-        } else {
-            notice
-        };
-        sender.send(notice).await.unwrap();
-        std::future::pending::<layer3_adapter::Result<ConversationChannel>>().await
-    };
-    let error = harness
-        .worker
-        .await_startup_open(
-            &mut agent,
-            &parent,
-            receiver,
-            opening,
-            Duration::from_millis(25),
-            harness.now,
-        )
-        .await
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("agent_conversation_open_timeout"));
-    let stored = harness.stored(&initial.id).await;
-    assert_eq!(stored.work, initial.work);
-    assert_eq!(
-        stored.conversation.last_seq,
-        initial.conversation.last_seq + 1
-    );
-    assert!(stored.conversation.conversation_id.is_none());
+    if timeout {
+        assert_eq!(after.status, AgentStatus::Failed);
+        assert!(after.conversation.conversation_id.is_none());
+        assert_eq!(backend.count(ReceiverEffect::Purge), 1);
+        assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+        assert_eq!(backend.count(ReceiverEffect::Open), 1);
+        if first_prompt {
+            assert_eq!(
+                commands
+                    .find_one(command_filter)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .get_str("status")
+                    .unwrap(),
+                "failed"
+            );
+        }
+    } else {
+        assert_eq!(after.status, AgentStatus::Ready);
+        assert!(after.conversation.conversation_id.is_some());
+        let parent = h
+            .store
+            .get_sandbox(&initial.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent.credential.sign_in, SandboxSignInState::Complete);
+        if first_prompt {
+            assert_eq!(
+                commands
+                    .find_one(command_filter)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .get_str("status")
+                    .unwrap(),
+                "queued"
+            );
+        }
+    }
+    fixture.database.drop().await.unwrap();
 }
 
 pub(super) async fn exercise_retained_output_replay() {

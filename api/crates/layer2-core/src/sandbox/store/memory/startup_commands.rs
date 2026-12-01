@@ -1,4 +1,4 @@
-use super::agent_lifecycle::startup::MemoryStartupCommand;
+use super::agent_lifecycle::startup::{MemoryStartupCommand, MemoryStartupInterruption};
 use super::*;
 use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
@@ -180,6 +180,7 @@ pub(super) fn admit_first_command(
             record: command,
             hold: None,
             release_fence: None,
+            interruption: None,
         });
     }
     Ok(())
@@ -217,10 +218,27 @@ pub(super) fn settle_pending_startup_for_stop(
     let Some(startup) = state.agent_startup.get_mut(&agent.id) else {
         return Ok(());
     };
-    if startup.lease.is_none() {
+    let Some(startup_lease) = &startup.lease else {
         return Ok(());
-    }
-    if let Some(first) = &startup.first_command {
+    };
+    if let Some(first) = &mut startup.first_command {
+        use crate::sandbox::lifecycle::MajorOpKind;
+        let control = agent
+            .operation_lease()
+            .filter(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+                ) && lease.op_fence > startup_lease.op_fence
+                    && !lease.op_id.is_empty()
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let interruption = MemoryStartupInterruption {
+            operation_id: control.op_id.clone(),
+            kind: control.op_kind,
+            fence: control.op_fence,
+            cutoff_seq: agent.conversation.last_seq,
+        };
         let receipt = &first.record.receipt;
         let id = &receipt.envelope.command_id;
         let key = (first.record.scope(), first.record.key_sha256.clone());
@@ -230,6 +248,7 @@ pub(super) fn settle_pending_startup_for_stop(
             .cloned()
             .ok_or(SandboxStoreError::Conflict)?;
         if first.release_fence.is_some()
+            || first.interruption.is_some()
             || state.agent_command_keys.get(&key) != Some(id)
             || command != first.record
             || !crate::sandbox::agent_io::queued_cancellation_eligible(&command)
@@ -253,6 +272,7 @@ pub(super) fn settle_pending_startup_for_stop(
             }
         }
         state.agent_commands.insert(id.clone(), command);
+        first.interruption = Some(interruption);
     }
     startup.lease = None;
     Ok(())
@@ -360,6 +380,8 @@ fn command_error(error: crate::sandbox::agent_io::CommandLedgerError) -> Sandbox
     }
 }
 
+#[cfg(test)]
+mod interruption_tests;
 #[cfg(test)]
 pub(super) mod tests;
 
