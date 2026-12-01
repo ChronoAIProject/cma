@@ -295,7 +295,7 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
-        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 
         let uri =
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -345,6 +345,10 @@ pub(super) mod b3_mongo_contracts {
         assert_eq!(paused.lifecycle.home, active.lifecycle.home);
         let parked = store.get_agent(&live.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
+        assert!(matches!(
+            worker.execute_retained_pause(&store, &operation).await,
+            Err(PhaseBError::CustodyLost)
+        ));
         assert_eq!(
             parked.conversation.conversation_id,
             live.conversation.conversation_id

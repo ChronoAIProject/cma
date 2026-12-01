@@ -18,6 +18,23 @@ use crate::store::MongoSandboxStore;
 
 use super::SandboxWorker;
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RetainedEffectError {
+    #[error("retained operation lost custody")]
+    CustodyLost,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
+impl RetainedEffectError {
+    fn phase_b(self) -> PhaseBError {
+        match self {
+            Self::CustodyLost => PhaseBError::CustodyLost,
+            Self::Adapter(error) => retained_phase_b_error(error),
+        }
+    }
+}
+
 pub(in crate::sandbox) struct RetainedPauseReceipt {
     runtime: layer2_core::sandbox::RuntimeBinding,
     home_identity: String,
@@ -370,7 +387,7 @@ impl SandboxWorker {
                 funded_until,
             )
             .await
-            .map_err(retained_phase_b_error)?;
+            .map_err(RetainedEffectError::phase_b)?;
         let mut slots = Vec::with_capacity(inputs.slots.len());
         for (agent, worktree) in &inputs.slots {
             let options = runtime_options(agent, sandbox, worktree);
@@ -422,7 +439,7 @@ impl SandboxWorker {
         let mut dispatched = self
             .dispatch_retained_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await
-            .map_err(retained_phase_b_error)?;
+            .map_err(RetainedEffectError::phase_b)?;
         dispatched.renewed_credential = renewed_credential;
         dispatched.credential_custody = Some((custody.clone(), delivered_authority));
         Ok(dispatched)
@@ -444,7 +461,7 @@ impl SandboxWorker {
         let receipt = self
             .suspend_admitted_sandbox(store, &sandbox, ctx)
             .await
-            .map_err(retained_phase_b_error)?;
+            .map_err(RetainedEffectError::phase_b)?;
         self.funding
             .settle(&sandbox, std::time::SystemTime::now())
             .await
@@ -457,7 +474,15 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
         ctx: &OperationContext,
-    ) -> Result<RetainedPauseReceipt> {
+    ) -> std::result::Result<RetainedPauseReceipt, RetainedEffectError> {
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != sandbox.id
+            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || sandbox.status != SandboxStatus::Pausing
+        {
+            return Err(RetainedEffectError::CustodyLost);
+        }
         let runtime = sandbox
             .runtime
             .as_ref()
@@ -467,14 +492,8 @@ impl SandboxWorker {
             .ok_or_else(|| AdapterError::Rejected("Op 6 retained home is absent".into()))?;
         home.validate_for(sandbox)
             .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || sandbox.status != SandboxStatus::Pausing
-            || runtime.provision_generation != Some(ctx.runtime_generation)
-        {
-            return Err(AdapterError::Rejected("Op 6 admission changed".into()));
+        if runtime.provision_generation != Some(ctx.runtime_generation) {
+            return Err(RetainedEffectError::CustodyLost);
         }
         let adoption = retained_runtime_request(sandbox, runtime, &self.config.deployment_id)?;
         let permit = self
@@ -650,7 +669,15 @@ impl SandboxWorker {
         admitted_image: &str,
         generation: u64,
         funded_until: Option<u64>,
-    ) -> Result<(RuntimeHandle, RuntimeStatus)> {
+    ) -> std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
+        if sandbox.status != SandboxStatus::Reviving
+            || ctx.sandbox_id != sandbox.id
+            || ctx.runtime_generation != generation
+            || sandbox.runtime.is_some()
+            || generation != sandbox.lifecycle.runtime_generation_high_water
+        {
+            return Err(RetainedEffectError::CustodyLost);
+        }
         let binding = sandbox
             .lifecycle
             .suspended_runtime
@@ -662,20 +689,13 @@ impl SandboxWorker {
             .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
         home.validate_for(sandbox)
             .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if sandbox.status != SandboxStatus::Reviving
-            || ctx.sandbox_id != sandbox.id
-            || ctx.runtime_generation != generation
-            || sandbox.runtime.is_some()
-            || admitted_image.is_empty()
-            || generation != sandbox.lifecycle.runtime_generation_high_water
-            || generation <= home.source_generation
-        {
-            return Err(AdapterError::Rejected("Op 7 admission changed".into()));
+        if admitted_image.is_empty() || generation <= home.source_generation {
+            return Err(AdapterError::Rejected("Op 7 admission changed".into()).into());
         }
 
         let previous = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         if previous.spec.runtime_image.as_deref() != Some(admitted_image) {
-            return Err(AdapterError::Rejected("Op 7 adoption image changed".into()));
+            return Err(AdapterError::Rejected("Op 7 adoption image changed".into()).into());
         }
         let mut successor = RuntimeProvisionRequest::new(
             generation,
@@ -697,9 +717,9 @@ impl SandboxWorker {
             .resume_runtime_with_permit(&previous, &successor, &permit)
             .await?;
         if handle != previous.handle {
-            return Err(AdapterError::Rejected(
-                "Op 7 changed the retained runtime handle".into(),
-            ));
+            return Err(
+                AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
+            );
         }
         let status = adapter.runtime_status(&handle).await?;
         status.validate_for(&layer3_adapter::RuntimeStatusRequest {
@@ -713,7 +733,8 @@ impl SandboxWorker {
         {
             return Err(AdapterError::Rejected(
                 "Op 7 successor boot did not confirm the retained home".into(),
-            ));
+            )
+            .into());
         }
         tracing::info!(
             sandbox_id = %sandbox.id,
@@ -737,7 +758,7 @@ impl SandboxWorker {
         adoption: &layer3_adapter::RuntimeAdoptionRequest,
         action: layer3_adapter::RuntimeTransitionAction,
         effect: &str,
-    ) -> Result<layer3_adapter::RuntimeTransitionPermit> {
+    ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
         let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
             AdapterError::Unavailable(error.to_string())
@@ -752,9 +773,7 @@ impl SandboxWorker {
             }
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
             Confirmed::StaleFence | Confirmed::Superseded => {
-                return Err(AdapterError::Rejected(
-                    "retained transition lost its fence".into(),
-                ));
+                return Err(RetainedEffectError::CustodyLost);
             }
         }
         let key = ctx.keys().supervisor_operation_key(effect);
@@ -769,9 +788,11 @@ impl SandboxWorker {
             .map_err(unavailable)?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => Ok(permit),
-            _ => Err(AdapterError::Rejected(
-                "retained transition permit was superseded".into(),
-            )),
+            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => Err(AdapterError::Rejected(
+                "retained transition permit is absent after reservation".into(),
+            )
+            .into()),
         }
     }
 
@@ -901,7 +922,7 @@ impl SandboxWorker {
         runtime: &RuntimeHandle,
         observed: &RuntimeStatus,
         batch: super::reopen_owned::RetainedReopenBatch,
-    ) -> Result<RetainedReviveBatch> {
+    ) -> std::result::Result<RetainedReviveBatch, RetainedEffectError> {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
 
         let dispatch = batch.dispatch_identity(runtime)?;
@@ -929,9 +950,7 @@ impl SandboxWorker {
                     dispatched,
                 })
             }
-            Confirmed::StaleFence | Confirmed::Superseded => Err(AdapterError::Rejected(
-                "Op 7 batch lost its admitted authority".into(),
-            )),
+            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
         }
     }
 }
