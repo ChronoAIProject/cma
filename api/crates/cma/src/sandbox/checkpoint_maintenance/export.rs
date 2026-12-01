@@ -6,19 +6,19 @@ use layer2_core::sandbox::store::{SandboxCheckpointMutation, SandboxMutationGuar
 use layer2_core::sandbox::{Sandbox, SandboxBackgroundCheckpointPlan, SandboxCheckpointRef};
 use layer3_adapter::{HomeSnapshotExportJobPhase, HomeSnapshotRequest};
 
-use super::{model_error, CaptureClock, SandboxCheckpointMaintenance, SandboxStoreError};
+use super::{model_error, CaptureClock, OfflineSnapshotExport, SandboxStoreError};
 
 const PROVIDER_POLL: Duration = Duration::from_secs(5);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(4 * 60);
 const EXPORT_DEADLINE_SECONDS: u64 = 15 * 60;
 
-impl SandboxCheckpointMaintenance {
+impl OfflineSnapshotExport {
     pub(super) async fn begin_export(
         &self,
         sandbox: &Sandbox,
         clock: &CaptureClock,
     ) -> Result<(), SandboxStoreError> {
-        let dependencies = self.export.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let dependencies = &self.export;
         let home = sandbox
             .lifecycle
             .home
@@ -127,7 +127,7 @@ impl SandboxCheckpointMaintenance {
         claimed: &Sandbox,
         clock: &CaptureClock,
     ) -> Result<(), SandboxStoreError> {
-        let dependencies = self.export.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let dependencies = &self.export;
         let capture = claimed
             .lifecycle
             .background_checkpoint
@@ -193,9 +193,18 @@ impl SandboxCheckpointMaintenance {
             match job.phase {
                 HomeSnapshotExportJobPhase::Failed => progress.cancelled = true,
                 HomeSnapshotExportJobPhase::Ready => {
+                    let lease = capture
+                        .work
+                        .lease
+                        .as_ref()
+                        .ok_or(SandboxStoreError::Conflict)?;
                     let archive = dependencies
                         .objects
-                        .for_sandbox(claimed.id.as_str())
+                        .for_export(
+                            claimed.id.as_str(),
+                            capture.plan.snapshot.epoch,
+                            lease.fence,
+                        )
                         .map_err(provider_error)?;
                     progress.uploaded = Some(
                         dependencies
@@ -317,7 +326,7 @@ impl SandboxCheckpointMaintenance {
     }
 
     async fn cleanup_export(&self, claimed: &Sandbox) -> Result<(), SandboxStoreError> {
-        let dependencies = self.export.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let dependencies = &self.export;
         let capture = claimed
             .lifecycle
             .background_checkpoint

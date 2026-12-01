@@ -37,6 +37,17 @@ pub(super) async fn admit(
         .await
         .map_err(|_| unavailable("checkpoint archive admission is unavailable"))?;
     touch_gate(store, &staged.sandbox_id, &mut session).await?;
+    if staged.snapshot_export.is_some()
+        && store
+            .tombstones
+            .find_one(doc! { "_id": &staged.id })
+            .session(&mut session)
+            .await
+            .map_err(|_| unavailable("checkpoint archive deletion fence is unavailable"))?
+            .is_some()
+    {
+        return Err(rejected("snapshot export stage was deleted"));
+    }
     store
         .manifests
         .insert_one(manifest_document(staged)?)
@@ -122,10 +133,19 @@ async fn publish_transaction(
     } else {
         "published"
     };
+    let mut stage_filter = doc! { "_id": &staged.id, "state": "uploading" };
+    if staged.snapshot_export.is_some() {
+        // A resumed transfer keeps the original deadline. A concurrently
+        // expired capture cannot publish even if its bytes reached storage.
+        stage_filter.insert(
+            "cleanup_after",
+            doc! { "$eq": staged.cleanup_after, "$gt": DateTime::now() },
+        );
+    }
     let changed = store
         .manifests
         .update_one(
-            doc! { "_id": &staged.id, "state": "uploading" },
+            stage_filter,
             doc! { "$set": { "state": state, "upload_confirmed": true, "cleanup_after": DateTime::now() } },
         )
         .session(&mut session)

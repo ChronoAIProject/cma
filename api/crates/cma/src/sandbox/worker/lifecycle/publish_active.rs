@@ -1,121 +1,102 @@
-use std::time::SystemTime;
+//! Verify the batch and its participant positions inside the publication transaction.
 
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::{SandboxLifecycleAgentScope, SandboxStoreError};
-use layer2_core::sandbox::{
-    AgentStatus, Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxStatus,
-};
+use std::collections::BTreeMap;
 
-use super::super::support::{credential_failure, credential_rotation_at, WorkerFailure};
-use super::super::SandboxWorker;
-use super::checkpoint::require_quiet_agent;
-use super::support::{lifecycle_lease, model_error};
+use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::AgentId;
+use layer3_adapter::hosted::HostedAttachmentIdentity;
+use layer3_adapter::wire::v4::{AgentReopenOutcome, RetainedDirectoryTombstone};
+use layer3_adapter::{AdapterError, Result, RuntimeHandle};
 
-impl SandboxWorker {
-    pub(super) async fn publish_restored_active(
+use super::conversations::DispatchedRetainedReopen;
+use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition};
+
+pub(crate) struct VerifiedRetainedReopen {
+    outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
+    acknowledged_tombstones: Vec<RetainedDirectoryTombstone>,
+    runtime: RuntimeHandle,
+    boot_id: String,
+    authority_fence: u64,
+    rt_op_id: String,
+}
+
+impl VerifiedRetainedReopen {
+    pub(crate) fn outcomes(&self) -> &[(RetainedAgentPosition, AgentReopenOutcome)] {
+        &self.outcomes
+    }
+
+    pub(crate) fn acknowledged_tombstones(&self) -> &[RetainedDirectoryTombstone] {
+        &self.acknowledged_tombstones
+    }
+
+    /// Reconnect a healthy slot using the durable operation and the slot's
+    /// verified receipt. A failed slot has no attachment authority.
+    pub(crate) fn attachment_identity(
         &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        if let Some(transition) = sandbox.admitted_retained_runtime_transition() {
-            let binding = sandbox.runtime.as_ref().ok_or_else(|| {
-                SandboxStoreError::Corrupt("admitted runtime binding is missing".into())
-            })?;
-            let boot = binding.boot_id.as_deref().ok_or_else(|| {
-                SandboxStoreError::Corrupt("admitted runtime boot is missing".into())
-            })?;
-            let handle = layer3_adapter::RuntimeHandle::new(&binding.runtime_id);
-            if let Err(failure) = self
-                .verify_retained_policy_readback(&handle, transition, boot)
-                .await
-            {
-                return self.handle_lifecycle_failure(sandbox, failure, now).await;
-            }
-            if !self.lifecycle_state_matches(&sandbox).await? {
-                return Err(SandboxStoreError::Conflict);
-            }
-        }
-        match self
-            .dependencies
-            .credentials
-            .publish_channel_active(&sandbox)
-            .await
-        {
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
-            Err(error) => {
-                return self
-                    .handle_lifecycle_failure(sandbox, credential_failure(error), now)
-                    .await
-            }
-        }
-        let agents = self.lifecycle_agents(&sandbox).await?;
-        if !agents
+        agent_id: &AgentId,
+        pinned_stream: Option<uuid::Uuid>,
+    ) -> Option<HostedAttachmentIdentity> {
+        let (_, outcome) = self
+            .outcomes
             .iter()
-            .filter(|agent| sandbox.restores_agent(agent))
-            .all(|agent| {
-                agent.status == AgentStatus::Ready
-                    && require_quiet_agent(agent).is_ok()
-                    && agent.conversation.queued_messages.is_empty()
+            .find(|(position, _)| &position.id == agent_id)?;
+        let AgentReopenOutcome::Reopened(slot) = outcome else {
+            return None;
+        };
+        Some(HostedAttachmentIdentity {
+            runtime: self.runtime.clone(),
+            slot: slot.agent_id.clone(),
+            authority_fence: self.authority_fence,
+            boot_id: self.boot_id.clone(),
+            rt_op_id: self.rt_op_id.clone(),
+            conversation_id: slot.conversation_id.clone(),
+            stream_id: pinned_stream,
+        })
+    }
+}
+
+impl DispatchedRetainedReopen {
+    /// The caller reads custody and children in the same guarded session that
+    /// publishes the outcome. The successful runtime receipt covers its exact
+    /// requested tombstones, including paths superseded by other incarnations.
+    pub(crate) fn verify_publication(
+        self,
+        authority: &ReopenAuthority<'_>,
+        current_runtime: &RuntimeHandle,
+        current_agents: &[Agent],
+    ) -> Result<VerifiedRetainedReopen> {
+        let (batch, runtime, response) = self.into_parts();
+        if runtime != *current_runtime {
+            return Err(AdapterError::Rejected(
+                "retained reopen receiver handle changed before publication".into(),
+            ));
+        }
+        let acknowledged_tombstones = batch.request().request.pending_dir_tombstones.clone();
+        let outcomes = batch.verify(authority, &response)?;
+        let paused = current_agents
+            .iter()
+            .filter(|agent| agent.status == AgentStatus::Paused)
+            .map(|agent| (&agent.id, agent))
+            .collect::<BTreeMap<_, _>>();
+        if paused.len() != outcomes.len()
+            || outcomes.iter().any(|(position, _)| {
+                paused.get(&position.id).is_none_or(|current| {
+                    current.sandbox_id.as_str() != authority.runtime.sandbox_id
+                        || !position.matches(current)
+                })
             })
         {
-            return self
-                .handle_lifecycle_failure(
-                    sandbox,
-                    WorkerFailure::waiting("restored agents are not settled"),
-                    now,
-                )
-                .await;
+            return Err(AdapterError::Rejected(
+                "retained reopen participant authority or output position changed".into(),
+            ));
         }
-        let rotation_at = if sandbox.credential.source.is_managed() {
-            credential_rotation_at(&sandbox)
-        } else {
-            Some(now)
-        };
-        let Some(rotation_at) = rotation_at else {
-            return self
-                .handle_lifecycle_failure(
-                    sandbox,
-                    WorkerFailure::terminal_security("current credential rotation time is invalid"),
-                    now,
-                )
-                .await;
-        };
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let operation = sandbox.lifecycle.operation.clone();
-        let mut next = sandbox.clone();
-        next.publish_lifecycle_active(
-            rfc3339_at(rotation_at),
-            &lease.holder,
-            lease.fence,
-            stamp.clone(),
-        )
-        .map_err(model_error)?;
-        let mut events = vec![SandboxEventKind::StatusChanged {
-            from: sandbox.status,
-            to: next.status,
-        }];
-        match operation.filter(|_| next.status == SandboxStatus::Active) {
-            Some(SandboxLifecycleOperation::Revive { .. }) => {
-                events.push(SandboxEventKind::Revived)
-            }
-            Some(SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            }) => events.push(SandboxEventKind::Rotated {
-                runtime_version: target_runtime_version,
-            }),
-            _ => {}
-        }
-        self.commit_lifecycle_phase(
-            &sandbox,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            stamp,
-            events,
-        )
-        .await
+        Ok(VerifiedRetainedReopen {
+            outcomes,
+            acknowledged_tombstones,
+            runtime,
+            boot_id: authority.runtime.boot_id.clone(),
+            authority_fence: response.authority_fence,
+            rt_op_id: response.receipt.rt_op_id.clone(),
+        })
     }
 }

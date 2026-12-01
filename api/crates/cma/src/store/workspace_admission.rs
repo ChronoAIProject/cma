@@ -1,6 +1,6 @@
 //! Transactional Mongo admission and removal for workspace aggregates.
 use crate::store::transaction_terminal::GuardedTerminal as _;
-mod commit;
+pub(super) mod commit;
 pub(super) mod retry;
 use super::sandbox_events::{append_in_transaction, reconcile_event};
 use super::sandbox_mongo::{
@@ -12,6 +12,7 @@ use super::work_lease_update::replacement;
 use super::workspace_removal::apply_removal;
 use super::workspaces::{read_workspace, workspace_document};
 use layer2_core::ids::{SubjectId, WorkspaceId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
     WorkspaceAdmissionStore,
@@ -29,7 +30,8 @@ pub(super) const TRANSACTION_ATTEMPTS: usize = 16;
 enum AdmissionReceipt {
     Created {
         workspace: Workspace,
-        event: SandboxEvent,
+        lease: ActiveOpLease,
+        event: Box<SandboxEvent>,
         revival_event: Option<Box<SandboxEvent>>,
     },
     Existing(Workspace),
@@ -76,62 +78,7 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         owner: &SubjectId,
         now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            retry_delay(attempt).await;
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let workspace = match apply_removal(self, id, owner, &now, &mut session).await {
-                Ok(workspace) => workspace,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                    if is_transient(&error) =>
-                {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Retry(error)) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(workspace),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    return if reconcile_workspace(self, &workspace).await? {
-                        Ok(workspace)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "workspace removal admission commit remained unknown: {error}"
-                        )))
-                    };
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(exhausted("workspace removal admission", last_transient))
+        self.commit_workspace_removal(id, owner, now, None).await
     }
 }
 
@@ -296,16 +243,8 @@ async fn apply_admission(
             WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
             _ => SandboxReviveCause::WorkspaceCreation,
         };
-        let destination = store
-            .managed_resume_destination(&sandbox, session)
-            .await
-            .map_err(ApplyError::Domain)?;
         let revival = next
-            .record_creation_admission_with_managed_runtime(
-                cause,
-                destination.as_deref(),
-                admission.event_at.clone(),
-            )
+            .record_creation_admission(cause, admission.event_at.clone())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let updated = store
             .sandboxes
@@ -341,9 +280,15 @@ async fn apply_admission(
             None => None,
         }
     };
+    let lease = commit::initial_workspace_lease(candidate, &admission.event_at)?;
+    let mut document = workspace_document(candidate).map_err(ApplyError::Domain)?;
+    document.insert(
+        "op_lease",
+        commit::lease_bson(&lease).map_err(ApplyError::Domain)?,
+    );
     store
         .workspaces
-        .insert_one(workspace_document(candidate).map_err(ApplyError::Domain)?)
+        .insert_one(document)
         .session(&mut *session)
         .await
         .map_err(classify_insert)?;
@@ -359,7 +304,8 @@ async fn apply_admission(
     .await?;
     Ok(AdmissionReceipt::Created {
         workspace: candidate.clone(),
-        event,
+        lease,
+        event: Box::new(event),
         revival_event,
     })
 }
@@ -450,6 +396,7 @@ async fn reconcile_admission(
     match receipt {
         AdmissionReceipt::Created {
             workspace,
+            lease,
             event,
             revival_event,
         } => {
@@ -457,9 +404,11 @@ async fn reconcile_admission(
                 Some(event) => reconcile_event(store, event).await?.is_some(),
                 None => true,
             };
-            Ok(reconcile_workspace(store, workspace).await?
-                && reconcile_event(store, event).await?.is_some()
-                && revival_matches)
+            Ok(
+                commit::reconcile_workspace_admission(store, workspace, lease).await?
+                    && reconcile_event(store, event).await?.is_some()
+                    && revival_matches,
+            )
         }
         AdmissionReceipt::Existing(workspace) => reconcile_workspace(store, workspace).await,
     }

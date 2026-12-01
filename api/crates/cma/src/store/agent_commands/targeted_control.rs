@@ -7,12 +7,13 @@ use mongodb::error::{ErrorKind, WriteFailure};
 
 use super::{retry::CommandAdmissionRetries, ApplyError};
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
-    MongoSandboxStore,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
+    CommitOutcome, MongoSandboxStore,
 };
 
 mod apply;
 mod fences;
+pub(in crate::store) use apply::TurnInterruptPublication;
 
 pub(super) async fn read_receipt(
     store: &MongoSandboxStore,
@@ -32,6 +33,7 @@ pub(super) async fn read_receipt(
     let record = super::records::read(&document)?;
     let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
     binding.validate(&record)?;
+    apply::validate_cancel_receipt(&document, &record, &binding)?;
     Ok(Some(AdmittedTargetedControl { record, binding }))
 }
 
@@ -123,7 +125,7 @@ async fn execute(
             }
             Err(ApplyError::Driver(error)) => {
                 let _ = session.abort_guarded().await;
-                if is_transient(&error) || is_duplicate_key(&error) {
+                if is_confirmed_body_retry(&error) {
                     tracing::warn!(
                         agent_id = %request.command.envelope.agent_id,
                         response_id = %request.target.response_id,
@@ -160,9 +162,13 @@ async fn execute(
                 continue;
             }
             // Same-key recovery reads the command and sidecar atomically even
-            // after the original response completes. No runtime IO occurred.
-            CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                record_outcome("other_refused", attempt);
+            // after the original response completes.
+            CommitOutcome::Unknown(_) => {
+                record_outcome("commit_unknown", attempt);
+                return Err(CommandLedgerError::Unavailable);
+            }
+            CommitOutcome::Failed(_) => {
+                record_outcome("commit_failed", attempt);
                 return Err(CommandLedgerError::Unavailable);
             }
         }

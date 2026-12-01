@@ -257,10 +257,17 @@ async fn cleanup_one(
         return Ok(false);
     }
     let permanently_deleted = store.objects.finalize_delete(&manifest.object_key).await?;
-    if !manifest.upload_confirmed && !permanently_deleted {
-        // A client deadline cannot bound remote completion. Preserve ownership
-        // of this exact key even after an observed absence lets purge finish.
-        return super::tombstones::retain(store, manifest, now).await;
+    if manifest.snapshot_export.is_some() || (!manifest.upload_confirmed && !permanently_deleted) {
+        // Snapshot retries can derive the same key after cleanup. Retain its
+        // deletion fence even when storage has already confirmed finality.
+        let retained = super::tombstones::retain(store, manifest, now).await?;
+        if retained && permanently_deleted {
+            store.tombstones.update_one(
+                doc! { "_id": &manifest.id, "object_key": &manifest.object_key, "next_attempt_at": { "$exists": true } },
+                doc! { "$set": { "deletion_fenced_at": now }, "$unset": { "next_attempt_at": "" } },
+            ).await.map_err(|_| unavailable("checkpoint deletion fence settlement failed"))?;
+        }
+        return Ok(retained);
     }
     let removed = store
         .manifests
