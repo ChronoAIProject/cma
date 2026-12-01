@@ -1,8 +1,13 @@
 //! Resolve the conformance projection against witnesses in the immutable case.
-use super::{EvidenceRef, Issue, Source, TrialContext, Verdict};
+use super::{
+    check, EvidenceRef, Issue, OperationReplay, ReceiptPhase, Source, TrialContext, Verdict,
+};
 use crate::alv2::{
     evidence::{artifact_path, decode, digest},
-    types::{Artifact, OperationResult, Source as SchemaSource, Witness as SchemaWitness},
+    types::{
+        Artifact, CaseClass, Execution, OperationResult, Source as SchemaSource,
+        Witness as SchemaWitness,
+    },
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -10,14 +15,23 @@ use std::path::Path;
 
 const MAX_PROJECTION_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const PROJECTION_LOCATOR: &str = "u7_conformance";
+pub(crate) const REPLAY_PROJECTION_LOCATOR: &str = "u7_operation_replay";
 
 /// Load the operator's digest-pinned normalization of the raw observations.
 pub(crate) fn read_projection(bundle: &Path, result: &OperationResult) -> Verdict<Vec<u8>> {
+    read_projection_at(bundle, result, PROJECTION_LOCATOR)
+}
+
+pub(crate) fn read_replay_projection(bundle: &Path, result: &OperationResult) -> Verdict<Vec<u8>> {
+    read_projection_at(bundle, result, REPLAY_PROJECTION_LOCATOR)
+}
+
+fn declared_projection<'a>(result: &'a OperationResult, locator: &str) -> Verdict<&'a Artifact> {
     let mut matches = result.sample.raw_refs.iter().filter(|artifact| {
         artifact
             .locator
             .as_ref()
-            .is_some_and(|id| id.as_str() == PROJECTION_LOCATOR)
+            .is_some_and(|id| id.as_str() == locator)
     });
     let Some(artifact) = matches.next() else {
         return Err(Issue::Missing("conformance_projection"));
@@ -25,6 +39,11 @@ pub(crate) fn read_projection(bundle: &Path, result: &OperationResult) -> Verdic
     if matches.next().is_some() {
         return Err(Issue::Contradiction("ambiguous_conformance_projection"));
     }
+    Ok(artifact)
+}
+
+fn read_projection_at(bundle: &Path, result: &OperationResult, locator: &str) -> Verdict<Vec<u8>> {
+    let artifact = declared_projection(result, locator)?;
     let path = artifact_path(bundle, artifact)
         .map_err(|_| Issue::Contradiction("conformance_projection_path"))?;
     let bytes = crate::config::bounded_read(&path, MAX_PROJECTION_BYTES)
@@ -41,32 +60,125 @@ pub(crate) fn project_trial<'a>(
     result: &OperationResult,
     bytes: &'a [u8],
 ) -> Verdict<TrialContext<'a>> {
+    let value = authenticated_projection(result, bytes, PROJECTION_LOCATOR)?;
+    let projection = serde_json::from_slice::<TrialContext<'a>>(bytes)
+        .map_err(|_| Issue::Contradiction("conformance_projection_shape"))?;
+    check(
+        projection.scope == result.sample.sample_id.as_str(),
+        "projection_sample_scope",
+    )?;
+    verify_case_references(result, &value)?;
+    Ok(projection)
+}
+
+/// Decode one independently recorded replay trial for the frozen operation
+/// group. The ordered receipt witnesses must cover the complete case history.
+pub(crate) fn project_operation_replay<'a>(
+    result: &OperationResult,
+    bytes: &'a [u8],
+) -> Verdict<OperationReplay<'a>> {
+    let value = authenticated_projection(result, bytes, REPLAY_PROJECTION_LOCATOR)?;
+    let replay = serde_json::from_slice::<OperationReplay<'a>>(bytes)
+        .map_err(|_| Issue::Contradiction("operation_replay_projection_shape"))?;
+    let sample = &result.sample;
+    check(
+        sample.class == CaseClass::Conformance
+            && sample.execution == Execution::Completed
+            && sample.variant.as_str().starts_with("operation_replay_")
+            && replay.case_id == sample.case_id.as_str()
+            && replay.original.evidence.scope == sample.sample_id.as_str(),
+        "operation_replay_sample",
+    )?;
+    verify_case_references(result, &value)?;
+    verify_history_facts(result, &replay, "receipt")?;
+    if let Some(followup) = &replay.followup {
+        verify_history_facts(result, &followup.replay, "followup_receipt")?;
+    }
+    Ok(replay)
+}
+
+fn authenticated_projection(
+    result: &OperationResult,
+    bytes: &[u8],
+    locator: &str,
+) -> Verdict<Value> {
     if bytes.len() > MAX_PROJECTION_BYTES {
         return Err(Issue::Contradiction("conformance_projection_size"));
     }
-    let sha = digest(bytes);
-    if !result.sample.raw_refs.iter().any(|artifact| {
-        artifact.sha256 == sha
-            && artifact
-                .locator
-                .as_ref()
-                .is_some_and(|id| id.as_str() == PROJECTION_LOCATOR)
-    }) {
-        return Err(Issue::Contradiction("undeclared_conformance_projection"));
-    }
-    let value =
-        decode::<Value>(bytes).map_err(|_| Issue::Contradiction("conformance_projection_json"))?;
-    let projection = serde_json::from_slice::<TrialContext<'a>>(bytes)
-        .map_err(|_| Issue::Contradiction("conformance_projection_shape"))?;
-    if projection.scope != result.sample.sample_id.as_str() {
-        return Err(Issue::Contradiction("projection_sample_scope"));
-    }
+    check(
+        declared_projection(result, locator)?.sha256 == digest(bytes),
+        "conformance_projection_digest",
+    )?;
+    decode::<Value>(bytes).map_err(|_| Issue::Contradiction("conformance_projection_json"))
+}
+
+fn verify_case_references(result: &OperationResult, value: &Value) -> Verdict<()> {
     let canonical = serde_json::to_value((&result.sample, &result.faults, &result.reconciliation))
         .map_err(|_| Issue::Contradiction("case_witness_encoding"))?;
     let mut witnesses = Vec::new();
     collect_witnesses(&canonical, &mut witnesses);
-    verify_references(&value, projection.scope, &witnesses)?;
-    Ok(projection)
+    verify_references(value, result.sample.sample_id.as_str(), &witnesses)
+}
+
+fn verify_history_facts(
+    result: &OperationResult,
+    replay: &OperationReplay<'_>,
+    field: &str,
+) -> Verdict<()> {
+    let facts = &result.sample.facts;
+    let admission = &replay.original;
+    let kind = facts
+        .get(&format!("{field}_admission"))
+        .ok_or(Issue::Missing("receipt_admission_fact"))?;
+    let value = serde_json::to_value(&kind.value)
+        .map_err(|_| Issue::Contradiction("receipt_admission_fact"))?;
+    check(
+        matches_reference(admission.evidence, &kind.witness)
+            && value
+                == serde_json::json!([
+                    admission.value.kind,
+                    admission.value.operation,
+                    admission.value.receipt
+                ]),
+        "receipt_admission_fact",
+    )?;
+    let prefix = format!("{field}_transition_");
+    check(
+        facts.keys().filter(|key| key.starts_with(&prefix)).count() == replay.history.len(),
+        "receipt_history_coverage",
+    )?;
+    for witness in &replay.history {
+        let transition = &witness.value;
+        let fact = facts
+            .get(&format!("{prefix}{}", transition.position))
+            .ok_or(Issue::Missing("receipt_history_fact"))?;
+        let mut expected = vec![transition.operation, transition.receipt];
+        let status;
+        match transition.phase {
+            ReceiptPhase::Admitted => expected.push("admitted"),
+            ReceiptPhase::Executing => expected.push("executing"),
+            ReceiptPhase::FencingRollback => expected.push("fencing_rollback"),
+            ReceiptPhase::Superseded { by } => expected.extend(["superseded", by]),
+            ReceiptPhase::Terminal(receipt) => {
+                status = receipt.status.to_string();
+                expected.extend([
+                    "terminal",
+                    receipt.resource,
+                    receipt.state,
+                    &status,
+                    receipt.body_sha256,
+                ]);
+            }
+        }
+        let value = serde_json::to_value(&fact.value)
+            .map_err(|_| Issue::Contradiction("receipt_history_fact"))?;
+        check(
+            matches_reference(witness.evidence, &fact.witness)
+                && value == serde_json::json!(expected),
+            "receipt_history_fact",
+        )?;
+    }
+    Ok(())
 }
 
 fn collect_witnesses(value: &Value, witnesses: &mut Vec<SchemaWitness>) {
@@ -152,7 +264,7 @@ fn parse_reference<'a>(value: &'a Value, scope: &str) -> Verdict<EvidenceRef<'a>
     Ok(reference)
 }
 
-fn matches_reference(reference: EvidenceRef<'_>, witness: &SchemaWitness) -> bool {
+pub(super) fn matches_reference(reference: EvidenceRef<'_>, witness: &SchemaWitness) -> bool {
     let source_matches = match reference.source {
         Source::Client | Source::PublicReceipt => witness.source == SchemaSource::Runner,
         Source::Mongo => witness.source == SchemaSource::MongoMajority,

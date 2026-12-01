@@ -1,15 +1,15 @@
 //! Adapter for the shared case catalog and the independently imported record.
-use super::{conformance_cases, validate, Case, Issue, TrialContext, Verdict};
+use super::{conformance_cases, validate, Case, Issue, PublicReplay, Trial, TrialContext, Verdict};
 use crate::alv2::{
     evidence::{sample_latency, Error, Result},
     reconcile::scope_complete,
     types::{
-        AttemptOutcome, CaseClass, CaseContext, CaseSpec, Clock, Execution, FactValue, FaultKind,
-        FaultStatus, Manifest, ModelMode, OperationResult, Row, Sample, Source,
-        Verdict as RecordVerdict,
+        Attempt, AttemptOutcome, CaseClass, CaseContext, CaseSpec, Clock, Execution, FactValue,
+        FaultKind, FaultStatus, Manifest, Measure, ModelMode, OperationResult, Row, Sample, Source,
+        Subject, SubjectObservation, Verdict as RecordVerdict,
     },
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn cases() -> Vec<CaseSpec> {
     let cases = conformance_cases();
@@ -80,9 +80,7 @@ pub(crate) fn validate_imported(
     projection: Option<&TrialContext<'_>>,
 ) -> Verdict<()> {
     validate_common(manifest, case, result)?;
-    if case.class == CaseClass::Realism {
-        return Ok(());
-    }
+    let realism = case.class == CaseClass::Realism;
     let projection = projection.ok_or(Issue::Missing("independent_conformance_observations"))?;
     require(
         projection.scope == result.sample.sample_id.as_str(),
@@ -92,7 +90,20 @@ pub(crate) fn validate_imported(
         .into_iter()
         .find(|candidate| candidate.variant() == case.variant)
         .ok_or(Issue::Contradiction("case_variant"))?;
-    let computed = validate(variant, projection)?;
+    if let Trial::Public(replay) = &projection.trial {
+        verify_submissions(&result.sample.attempts, &result.sample.subjects, replay)?;
+    }
+    if let Trial::Streaming(stream) = &projection.trial {
+        verify_reconnects(
+            &result.sample.measurements,
+            &result.sample.subject_observations,
+            &stream.reconnects,
+        )?;
+    }
+    if realism {
+        verify_real_model(manifest, &result.sample, projection)?;
+    }
+    let computed = validate(variant, projection, realism)?;
     let facts = computed
         .as_object()
         .ok_or(Issue::Contradiction("conformance_facts"))?;
@@ -147,19 +158,6 @@ fn validate_common(manifest: &Manifest, case: &CaseSpec, result: &OperationResul
             .find(|fixture| fixture.fixture_id == sample.fixture_id)
             .ok_or(Issue::Missing("real_model_fixture"))?;
         require(fixture.model_mode == ModelMode::Live, "real_model_fixture")?;
-        // The shared runner preserves the model activity receipt independently
-        // of deterministic byte comparison.
-        return if sample.attempts.iter().any(|attempt| {
-            attempt.outcome == AttemptOutcome::Response
-                && attempt.receipt_sha256.is_some()
-                && attempt
-                    .http_status
-                    .is_some_and(|status| (200..300).contains(&status))
-        }) {
-            Ok(())
-        } else {
-            Err(Issue::Missing("real_model_receipt"))
-        };
     }
     let clocks: Vec<Clock> = manifest
         .clocks
@@ -168,10 +166,7 @@ fn validate_common(manifest: &Manifest, case: &CaseSpec, result: &OperationResul
         .cloned()
         .collect();
     match case.row {
-        Row::Row831 => {
-            verify_submissions(sample)?;
-            timing(sample, &clocks, "e2e", None, Source::Runner)
-        }
+        Row::Row831 => timing(sample, &clocks, "e2e", None, Source::Runner),
         Row::Row832 => timing(
             sample,
             &clocks,
@@ -207,66 +202,248 @@ fn validate_common(manifest: &Manifest, case: &CaseSpec, result: &OperationResul
     }
 }
 
-fn verify_submissions(sample: &Sample) -> Verdict<()> {
-    let original = sample
+pub(super) fn verify_real_model(
+    manifest: &Manifest,
+    sample: &Sample,
+    projection: &TrialContext<'_>,
+) -> Verdict<()> {
+    use super::Source as ProjectionSource;
+    let activity = projection
+        .model
+        .as_ref()
+        .ok_or(Issue::Missing("live_model_activity"))?;
+    activity
+        .started
+        .require(projection.scope, ProjectionSource::Runtime)?;
+    activity
+        .output
+        .require(projection.scope, ProjectionSource::Runtime)?;
+    activity
+        .terminal
+        .require(projection.scope, ProjectionSource::Mongo)?;
+    let fixture = manifest
+        .fixtures
+        .iter()
+        .find(|fixture| fixture.fixture_id == sample.fixture_id)
+        .ok_or(Issue::Missing("real_model_fixture"))?;
+    require(
+        fixture.model_mode == ModelMode::Live
+            && fixture.provider_ref.as_ref().map(|id| id.as_str()) == Some(activity.provider),
+        "live_model_provider",
+    )?;
+    let subject = sample
         .subjects
         .iter()
-        .find_map(|subject| subject.original_request_sha256.as_ref())
-        .ok_or(Issue::Missing("original_request"))?;
-    let mut replicas = BTreeSet::new();
-    let mut mismatch = 0;
-    let mut admitted = 0;
-    let mut key = None;
-    for attempt in &sample.attempts {
-        let observed_key = attempt
-            .logical_key_sha256
-            .as_ref()
-            .ok_or(Issue::Missing("request_key"))?;
-        require(
-            *key.get_or_insert(observed_key) == observed_key,
-            "request_key",
-        )?;
-        require(
-            attempt.outcome == AttemptOutcome::Response && attempt.finished.is_some(),
-            "public_response",
-        )?;
-        let input = attempt
-            .request_sha256
-            .as_ref()
-            .ok_or(Issue::Missing("request_fingerprint"))?;
-        if input == original {
-            let replica = attempt
-                .replica_ref
-                .as_ref()
-                .ok_or(Issue::Missing("serving_replica"))?;
-            require(
-                attempt
-                    .http_status
-                    .is_some_and(|code| (200..300).contains(&code))
-                    && attempt.receipt_sha256.is_some(),
-                "same_request_receipt",
-            )?;
-            replicas.insert(replica);
-            admitted += 1;
-        } else if attempt.http_status == Some(422) && attempt.receipt_sha256.is_none() {
-            mismatch += 1;
-        } else {
-            return Err(Issue::Contradiction("changed_request_classification"));
-        }
-    }
-    // A producer can also record terminal replays as attempts. Check the
-    // mandatory parallel population via its independently scoped subjects.
-    let submissions = sample
-        .facts
-        .get("legal_submission_count")
-        .ok_or(Issue::Missing("legal_submission_count"))?;
-    let FactValue::Int(reported) = submissions.value else {
-        return Err(Issue::Contradiction("legal_submission_count"));
-    };
+        .find(|subject| subject.subject_ref.as_str() == activity.subject)
+        .ok_or(Issue::Missing("live_model_subject"))?;
     require(
-        reported.get() == 20 && admitted >= 20 && replicas.len() == 3 && mismatch == 1,
-        "public_conformance_population",
-    )
+        subject.operation_ref.as_ref().map(|id| id.as_str()) == Some(activity.operation)
+            && activity.turn > 0,
+        "live_model_turn",
+    )?;
+    let observed = sample
+        .subject_observations
+        .iter()
+        .find(|entry| entry.subject_ref == subject.subject_ref)
+        .ok_or(Issue::Missing("live_model_observation"))?;
+    let start = observed
+        .events
+        .get("first_prompt_started")
+        .ok_or(Issue::Missing("first_prompt_started"))?;
+    let output = observed
+        .events
+        .get("model_output")
+        .ok_or(Issue::Missing("model_output"))?;
+    let terminal = observed
+        .events
+        .get("terminal")
+        .ok_or(Issue::Missing("model_terminal"))?;
+    let clocks: Vec<_> = manifest
+        .clocks
+        .iter()
+        .chain(&sample.observed_clocks)
+        .cloned()
+        .collect();
+    require(
+        [
+            (activity.started, start),
+            (activity.output, output),
+            (activity.terminal, terminal),
+        ]
+        .into_iter()
+        .all(|(reference, event)| super::projection::matches_reference(reference, &event.witness))
+            && sample_latency(&start.at, &output.at, &clocks)
+                .is_ok_and(|duration| duration.lower_ns > 0)
+            && sample_latency(&output.at, &terminal.at, &clocks)
+                .is_ok_and(|duration| duration.lower_ns > 0)
+            && observed.facts.get("terminal_state").is_some_and(|fact| {
+                fact.witness == terminal.witness
+                    && matches!(&fact.value, FactValue::Id(state) if state.as_str() == "completed")
+            })
+            && observed.facts.get("turn_id").is_some_and(|fact| {
+                fact.witness == terminal.witness && fact_u64(&fact.value) == Some(activity.turn)
+            })
+            && observed
+                .facts
+                .get("model_output_bytes")
+                .is_some_and(|fact| {
+                    fact.witness == output.witness
+                        && fact_u64(&fact.value).is_some_and(|bytes| bytes > 0)
+                }),
+        "live_model_activity_or_completion",
+    )?;
+    if let Trial::Streaming(stream) = &projection.trial {
+        require(
+            stream.operation == activity.operation
+                && stream.turn == activity.turn
+                && stream.agent == subject.resource_ref.as_str(),
+            "live_model_resumed_turn",
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn verify_reconnects(
+    measurements: &BTreeMap<String, Measure>,
+    observations: &[SubjectObservation],
+    reconnects: &[super::Reconnect<'_>],
+) -> Verdict<()> {
+    for (index, reconnect) in reconnects.iter().enumerate() {
+        let observation = observations
+            .iter()
+            .find(|entry| entry.subject_ref.as_str() == reconnect.connection)
+            .ok_or(Issue::Missing("reconnect_observation"))?;
+        let disconnect = observation
+            .events
+            .get("disconnect")
+            .ok_or(Issue::Missing("disconnect"))?;
+        let started = observation
+            .events
+            .get("reconnect_started")
+            .ok_or(Issue::Missing("reconnect_started"))?;
+        let first = observation
+            .events
+            .get("first_next_event")
+            .ok_or(Issue::Missing("first_next_event"))?;
+        let resume = measurements
+            .get(&format!("resume_{}", index + 1))
+            .ok_or(Issue::Missing("reconnect_measurement"))?;
+        let gap = measurements
+            .get(&format!("gap_{}", index + 1))
+            .ok_or(Issue::Missing("gap_measurement"))?;
+        require(
+            resume.start == *started
+                && resume.end == *first
+                && gap.start == *disconnect
+                && gap.end == *first
+                && [
+                    (&reconnect.gap.start, disconnect),
+                    (&reconnect.resume.start, started),
+                    (&reconnect.resume.end, first),
+                    (&reconnect.gap.end, first),
+                ]
+                .into_iter()
+                .all(|(counter, event)| {
+                    super::projection::matches_reference(counter.witness, &event.witness)
+                        && event.at.clock_id.as_str() == counter.clock_id
+                        && event
+                            .at
+                            .mono_ns
+                            .is_some_and(|value| value.get() == u128::from(counter.ticks_ns))
+                })
+                && observation
+                    .facts
+                    .get("last_committed_cursor")
+                    .is_some_and(|fact| {
+                        fact.witness == disconnect.witness
+                            && fact_u64(&fact.value) == Some(reconnect.before)
+                    })
+                && observation
+                    .facts
+                    .get("first_received_cursor")
+                    .is_some_and(|fact| {
+                        fact.witness == first.witness
+                            && fact_u64(&fact.value) == Some(reconnect.after)
+                    }),
+            "reconnect_measurement_binding",
+        )?;
+    }
+    Ok(())
+}
+
+fn fact_u64(value: &FactValue) -> Option<u64> {
+    match value {
+        FactValue::Int(value) => u64::try_from(value.get()).ok(),
+        FactValue::Id(value) => value.as_str().parse().ok(),
+        _ => None,
+    }
+}
+
+pub(super) fn verify_submissions(
+    attempts: &[Attempt],
+    subjects: &[Subject],
+    replay: &PublicReplay<'_>,
+) -> Verdict<()> {
+    let mut matched = BTreeSet::new();
+    let terminal = replay.durable_terminal.value;
+    for projected in replay
+        .same_request
+        .iter()
+        .chain(std::iter::once(&replay.changed_request))
+        .chain(&replay.terminal_reads)
+    {
+        let mut matching = attempts
+            .iter()
+            .filter(|attempt| attempt.attempt_id.as_str() == projected.attempt);
+        let canonical = matching
+            .next()
+            .ok_or(Issue::Missing("projected_public_attempt"))?;
+        let subject = subjects
+            .iter()
+            .find(|subject| subject.subject_ref == canonical.subject_ref)
+            .ok_or(Issue::Missing("public_attempt_subject"))?;
+        let original = subject
+            .original_request_sha256
+            .as_ref()
+            .ok_or(Issue::Missing("original_request"))?;
+        let response = &projected.response.value;
+        require(
+            matched.insert(projected.attempt)
+                && matching.next().is_none()
+                && canonical.outcome == AttemptOutcome::Response
+                && canonical.finished.is_some()
+                && canonical.replica_ref.as_ref().map(|id| id.as_str())
+                    == Some(projected.served_by.value)
+                && canonical
+                    .logical_key_sha256
+                    .as_ref()
+                    .map(|sha| sha.as_str())
+                    == Some(projected.key)
+                && canonical.request_sha256.as_ref().map(|sha| sha.as_str())
+                    == Some(projected.request_sha256)
+                && canonical.http_status == Some(response.status)
+                && canonical.receipt_sha256.as_ref().map(|sha| sha.as_str())
+                    == response.receipt_sha256
+                && super::projection::matches_reference(
+                    projected.response.evidence,
+                    &canonical.witness,
+                ),
+            "public_attempt_binding",
+        )?;
+        require(
+            subject.operation_ref.as_ref().map(|id| id.as_str()) == Some(terminal.operation)
+                && subject.resource_ref.as_str() == terminal.resource
+                && if response.status == 422 {
+                    original.as_str() != projected.request_sha256
+                        && canonical.resource_refs.is_empty()
+                } else {
+                    original.as_str() == projected.request_sha256
+                        && canonical.resource_refs.contains(&subject.resource_ref)
+                },
+            "public_attempt_original_subject",
+        )?;
+    }
+    require(matched.len() == attempts.len(), "public_attempt_coverage")
 }
 
 fn timing(
@@ -330,9 +507,6 @@ pub(crate) fn validate_bundle_case(
     case: &CaseSpec,
     result: &OperationResult,
 ) -> Verdict<()> {
-    if case.class == CaseClass::Realism {
-        return validate_imported(manifest, case, result, None);
-    }
     let bytes = super::read_projection(evidence_dir, result)?;
     let trial = super::project_trial(result, &bytes)?;
     validate_imported(manifest, case, result, Some(&trial))

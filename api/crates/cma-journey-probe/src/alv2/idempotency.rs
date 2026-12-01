@@ -13,11 +13,14 @@ mod tests;
 
 pub(crate) use authority::{AuthorityTrial, OriginalAuthority, StaleDecision, Successor};
 pub(crate) use common::{cases, run, validate_bundle_case, validate_imported};
-pub(crate) use projection::{project_trial, read_projection, PROJECTION_LOCATOR};
+pub(crate) use projection::{
+    project_operation_replay, project_trial, read_projection, read_replay_projection,
+    PROJECTION_LOCATOR, REPLAY_PROJECTION_LOCATOR,
+};
 pub(crate) use replay::{
     check_operation_replay, Admission, AttemptResponse, Effects, FollowupReplay, OperationIdentity,
-    OperationReplay, PublicAttempt, PublicReplay, ReplayEffects, ReplayExpectation,
-    TerminalReceipt, OPERATION_SUFFIXES,
+    OperationReplay, PublicAttempt, PublicReplay, ReceiptPhase, ReceiptTransition, ReplayEffects,
+    ReplayExpectation, TerminalReceipt, OPERATION_SUFFIXES,
 };
 pub(crate) use settlement::{
     Compensation, CredentialSettlement, DelayedIssuance, LocalRelease, RetirementDisposition,
@@ -213,7 +216,7 @@ impl Reconciliation<'_> {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
 pub(crate) struct Counter<'a> {
     pub witness: EvidenceRef<'a>,
@@ -264,13 +267,28 @@ pub(crate) struct TrialContext<'a> {
     pub fixture_kind: &'a str,
     pub reconciliation: Reconciliation<'a>,
     pub trial: Trial<'a>,
+    pub model: Option<ModelActivity<'a>>,
 }
 
-pub(crate) fn validate(case: Case, context: &TrialContext<'_>) -> Verdict<Value> {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'a"))]
+pub(crate) struct ModelActivity<'a> {
+    pub subject: &'a str,
+    pub operation: &'a str,
+    pub turn: u64,
+    pub provider: &'a str,
+    pub started: EvidenceRef<'a>,
+    pub output: EvidenceRef<'a>,
+    pub terminal: EvidenceRef<'a>,
+}
+
+pub(crate) fn validate(case: Case, context: &TrialContext<'_>, realism: bool) -> Verdict<Value> {
     use Case::*;
     let scope = context.scope;
     context.fixture.require(scope, Source::Operator)?;
-    check(context.fixture_kind == case.fixture_kind(), "fixture_kind")?;
+    if !realism {
+        check(context.fixture_kind == case.fixture_kind(), "fixture_kind")?;
+    }
     context.reconciliation.check(scope)?;
     match (case, &context.trial) {
         (ReplayCreate | ReplayMessage, Trial::Public(trial)) => trial.evaluate(scope),
@@ -282,7 +300,7 @@ pub(crate) fn validate(case: Case, context: &TrialContext<'_>) -> Verdict<Value>
         (StaleAuthorityPause | StaleAuthorityRetire, Trial::Authority(trial)) => {
             trial.evaluate(scope, case)
         }
-        (SseResume, Trial::Streaming(trial)) => observe_live_stream(scope, trial),
+        (SseResume, Trial::Streaming(trial)) => stream::evaluate_stream(scope, trial, !realism),
         _ => Err(Issue::Contradiction("case_variant")),
     }
 }

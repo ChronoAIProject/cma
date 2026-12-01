@@ -1,4 +1,10 @@
 use super::*;
+use crate::alv2::types::{
+    Artifact, Attempt, AttemptOutcome, Event, Fact, FactValue, Id, Int, Measure, MeasureUnit, Ns,
+    Sha, Source as SchemaSource, Stamp, Subject, SubjectObservation, SubjectRole, UInt, Utc,
+    Witness as SchemaWitness,
+};
+use std::collections::BTreeMap;
 
 const SCOPE: &str = "synthetic-case";
 const ORIGINAL: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -34,6 +40,29 @@ fn interval(source: Source, clock_id: &str, start: u64, end: u64) -> Interval<'_
     Interval {
         start: counter(source, clock_id, start),
         end: counter(source, clock_id, end),
+    }
+}
+
+fn schema_event(counter: &Counter<'_>) -> Event {
+    let reference = counter.witness;
+    let at = Stamp {
+        clock_id: Id::new(counter.clock_id).unwrap(),
+        utc: Utc::new("2026-01-01T00:00:00Z").unwrap(),
+        mono_ns: Some(Ns::new(u128::from(counter.ticks_ns)).unwrap()),
+        uncertainty_ns: Ns::new(0).unwrap(),
+    };
+    Event {
+        at: at.clone(),
+        witness: SchemaWitness {
+            source: SchemaSource::Runner,
+            source_ref: Id::new(reference.source_ref).unwrap(),
+            at,
+            artifact: Artifact {
+                path: "runner.jsonl".into(),
+                sha256: Sha::new(reference.artifact).unwrap(),
+                locator: Some(Id::new(reference.locator).unwrap()),
+            },
+        },
     }
 }
 
@@ -90,7 +119,7 @@ fn receipt_and_effect_evidence_remain_independent() {
         .enumerate()
         .map(|(index, id)| PublicAttempt {
             attempt: id,
-            key: "key-1",
+            key: RECEIPT,
             request_sha256: ORIGINAL,
             served_by: witness(
                 Source::Operator,
@@ -105,13 +134,14 @@ fn receipt_and_effect_evidence_remain_independent() {
                     operation: Some("operation-1"),
                     receipt: Some("receipt-1"),
                     resource: Some("resource-1"),
+                    receipt_sha256: Some(OTHER),
                 },
             ),
         })
         .collect();
     let changed = PublicAttempt {
         attempt: "changed-attempt",
-        key: "key-1",
+        key: RECEIPT,
         request_sha256: OTHER,
         served_by: witness(Source::Operator, ORIGINAL, "replica-a"),
         response: witness(
@@ -122,16 +152,33 @@ fn receipt_and_effect_evidence_remain_independent() {
                 operation: None,
                 receipt: None,
                 resource: None,
+                receipt_sha256: None,
             },
         ),
     };
     let terminal = terminal("operation-1");
-    let reads = [witness(Source::PublicReceipt, OTHER, terminal)];
+    let reads = vec![PublicAttempt {
+        attempt: "terminal-read",
+        key: RECEIPT,
+        request_sha256: ORIGINAL,
+        served_by: witness(Source::Operator, ORIGINAL, "replica-a"),
+        response: witness(
+            Source::PublicReceipt,
+            OTHER,
+            AttemptResponse {
+                status: terminal.status,
+                operation: Some(terminal.operation),
+                receipt: Some(terminal.receipt),
+                resource: Some(terminal.resource),
+                receipt_sha256: Some(terminal.body_sha256),
+            },
+        ),
+    }];
     let mut trial = PublicReplay {
         same_request: replies,
         changed_request: changed,
         durable_terminal: witness(Source::Mongo, OTHER, terminal),
-        terminal_reads: reads.into(),
+        terminal_reads: reads,
         effects: witness(
             Source::Runtime,
             RECEIPT,
@@ -144,6 +191,59 @@ fn receipt_and_effect_evidence_remain_independent() {
         ),
     };
     assert_eq!(trial.evaluate(SCOPE).unwrap()["legal_submission_count"], 20);
+    let subject = Subject {
+        subject_ref: Id::new("subject-1").unwrap(),
+        role: SubjectRole::Primary,
+        owner_ref: Id::new("owner-1").unwrap(),
+        resource_ref: Id::new("resource-1").unwrap(),
+        operation_ref: Some(Id::new("operation-1").unwrap()),
+        parent_ref: None,
+        original_request_sha256: Some(Sha::new(ORIGINAL).unwrap()),
+    };
+    let mut attempts: Vec<_> = trial
+        .same_request
+        .iter()
+        .chain(std::iter::once(&trial.changed_request))
+        .chain(&trial.terminal_reads)
+        .enumerate()
+        .map(|(index, projected)| {
+            let mut time = counter(Source::PublicReceipt, "client-clock", index as u64 + 1);
+            time.witness = projected.response.evidence;
+            let event = schema_event(&time);
+            let response = &projected.response.value;
+            Attempt {
+                attempt_id: Id::new(projected.attempt).unwrap(),
+                ordinal: UInt::new(index as u64).unwrap(),
+                subject_ref: subject.subject_ref.clone(),
+                replica_ref: Some(Id::new(projected.served_by.value).unwrap()),
+                request_sha256: Some(Sha::new(projected.request_sha256).unwrap()),
+                logical_key_sha256: Some(Sha::new(projected.key).unwrap()),
+                dispatch: event.at.clone(),
+                finished: Some(event.at),
+                http_status: Some(response.status),
+                outcome: AttemptOutcome::Response,
+                receipt_sha256: response.receipt_sha256.map(|sha| Sha::new(sha).unwrap()),
+                resource_refs: response
+                    .resource
+                    .map(|id| Id::new(id).unwrap())
+                    .into_iter()
+                    .collect(),
+                witness: event.witness,
+            }
+        })
+        .collect();
+    let subjects = [subject];
+    assert_eq!(
+        common::verify_submissions(&attempts, &subjects, &trial),
+        Ok(())
+    );
+    let last = attempts.len() - 1;
+    attempts[last].receipt_sha256 = Some(Sha::new(OTHER).unwrap());
+    assert_eq!(trial.evaluate(SCOPE).unwrap()["legal_submission_count"], 20);
+    assert_eq!(
+        common::verify_submissions(&attempts, &subjects, &trial),
+        Err(Issue::Contradiction("public_attempt_binding"))
+    );
     trial.effects.evidence = evidence(Source::PublicReceipt, OTHER);
     assert!(trial.evaluate(SCOPE).is_err());
     trial.effects.evidence = evidence(Source::Runtime, RECEIPT);
@@ -355,24 +455,47 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
             wire_cursor: index as u64 + 6,
         })
         .collect();
+    let connection_ids = [
+        "connection-1",
+        "connection-2",
+        "connection-3",
+        "connection-4",
+        "connection-5",
+    ];
+    let disconnect_ids = [
+        "disconnect-1",
+        "disconnect-2",
+        "disconnect-3",
+        "disconnect-4",
+        "disconnect-5",
+    ];
+    let resumed_event_ids = ["first-1", "first-2", "first-3", "first-4", "first-5"];
     let resumes: Vec<_> = (0..5)
-        .map(|index| Reconnect {
-            before: index + 6,
-            after: index + 7,
-            from_replica: if index == 0 { "replica-a" } else { "replica-b" },
-            serving: witness(Source::Operator, ORIGINAL, "replica-b"),
-            resume: interval(
-                Source::Client,
-                "client-clock",
-                index * 400_000_000 + 3,
-                index * 400_000_000 + 300_000_003,
-            ),
-            gap: interval(
-                Source::Client,
-                "client-clock",
-                index * 400_000_000 + 2,
-                index * 400_000_000 + 300_000_003,
-            ),
+        .map(|index| {
+            let mut reconnect = Reconnect {
+                connection: connection_ids[index as usize],
+                before: index + 6,
+                after: index + 7,
+                from_replica: if index == 0 { "replica-a" } else { "replica-b" },
+                serving: witness(Source::Operator, ORIGINAL, "replica-b"),
+                resume: interval(
+                    Source::Client,
+                    "client-clock",
+                    index * 400_000_000 + 3,
+                    index * 400_000_000 + 299_999_003,
+                ),
+                gap: interval(
+                    Source::Client,
+                    "client-clock",
+                    index * 400_000_000 + 2,
+                    index * 400_000_000 + 299_999_003,
+                ),
+            };
+            reconnect.gap.start.witness.locator = disconnect_ids[index as usize];
+            reconnect.resume.start.witness.locator = connection_ids[index as usize];
+            reconnect.gap.end.witness.locator = resumed_event_ids[index as usize];
+            reconnect.resume.end.witness.locator = resumed_event_ids[index as usize];
+            reconnect
         })
         .collect();
     let mut trial = LiveStream {
@@ -380,7 +503,11 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
         operation: "operation-1",
         turn: 7,
         original_replica: witness(Source::Operator, ORIGINAL, "replica-a"),
-        reference: witness(Source::Operator, ORIGINAL, "abc€\ndef".as_bytes().to_vec()),
+        reference: Some(witness(
+            Source::Operator,
+            ORIGINAL,
+            "abc€\ndef".as_bytes().to_vec(),
+        )),
         received: witness(Source::Client, OTHER, units.clone()),
         log: witness(
             Source::Mongo,
@@ -388,7 +515,7 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
             LogWitness {
                 operation: "operation-1",
                 original_turn: 7,
-                turn_effects: &["effect-1"],
+                turn_effects: vec!["effect-1"],
                 sequences: vec![1, 2, 3, 4, 5, 6],
                 output: units.clone(),
             },
@@ -410,30 +537,219 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
         positive["observed_output_sha256"],
         positive["reference_output_sha256"]
     );
-    trial.reference.value = b"abc?\ndef".to_vec();
+    let mut measurements = BTreeMap::new();
+    let observations: Vec<_> = trial
+        .reconnects
+        .iter()
+        .enumerate()
+        .map(|(index, reconnect)| {
+            let disconnect = schema_event(&reconnect.gap.start);
+            let started = schema_event(&reconnect.resume.start);
+            let first = schema_event(&reconnect.resume.end);
+            for (name, start) in [("resume", &started), ("gap", &disconnect)] {
+                measurements.insert(
+                    format!("{name}_{}", index + 1),
+                    Measure {
+                        value: Ns::new(
+                            first.at.mono_ns.unwrap().get() - start.at.mono_ns.unwrap().get(),
+                        )
+                        .unwrap(),
+                        unit: MeasureUnit::Ns,
+                        start: start.clone(),
+                        end: first.clone(),
+                        witness: first.witness.clone(),
+                    },
+                );
+            }
+            SubjectObservation {
+                subject_ref: Id::new(reconnect.connection).unwrap(),
+                facts: [
+                    (
+                        "last_committed_cursor".into(),
+                        Fact {
+                            value: FactValue::Int(Int::new(reconnect.before as i64).unwrap()),
+                            witness: disconnect.witness.clone(),
+                        },
+                    ),
+                    (
+                        "first_received_cursor".into(),
+                        Fact {
+                            value: FactValue::Int(Int::new(reconnect.after as i64).unwrap()),
+                            witness: first.witness.clone(),
+                        },
+                    ),
+                ]
+                .into(),
+                events: [
+                    ("disconnect".into(), disconnect),
+                    ("reconnect_started".into(), started),
+                    ("first_next_event".into(), first),
+                ]
+                .into(),
+                measurements: BTreeMap::new(),
+            }
+        })
+        .collect();
+    assert_eq!(
+        common::verify_reconnects(&measurements, &observations, &trial.reconnects),
+        Ok(())
+    );
+    for name in ["resume_1", "gap_1"] {
+        let measure = measurements.get_mut(name).unwrap();
+        measure.end.witness.artifact.locator = Some(Id::new("different-event").unwrap());
+    }
+    assert_eq!(measurements["resume_1"].value.get(), 299_999_000);
+    assert!(measurements["gap_1"].value.get() <= 300_000_000);
+    assert_eq!(
+        common::verify_reconnects(&measurements, &observations, &trial.reconnects),
+        Err(Issue::Contradiction("reconnect_measurement_binding"))
+    );
+    trial.reference.as_mut().unwrap().value = b"abc?\ndef".to_vec();
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("exact_output_bytes"))
     );
-    trial.reference.value = "abc€\ndef".as_bytes().to_vec();
+    trial.reference.as_mut().unwrap().value = "abc€\ndef".as_bytes().to_vec();
     trial.log.value.sequences = vec![1, 3, 4, 5, 6];
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("durable_log_continuity"))
     );
     trial.log.value.sequences = vec![1, 2, 3, 4, 5, 6];
-    let mut excessive = trial.reconnects.pop().unwrap();
-    excessive.resume.end.ticks_ns += 1;
-    excessive.gap.end.ticks_ns += 1;
-    trial.reconnects.push(excessive);
+    let last = trial.reconnects.len() - 1;
+    trial.reconnects[last].resume.end.ticks_ns += 1_000;
+    trial.reconnects[last].gap.end.ticks_ns += 1_000;
+    assert!(observe_live_stream(SCOPE, &trial).is_ok());
+    trial.reconnects[last].resume.end.ticks_ns += 1;
+    trial.reconnects[last].gap.end.ticks_ns += 1;
     assert_eq!(
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Contradiction("resume_latency"))
+    );
+    trial.reconnects[last].resume.end.ticks_ns -= 1_001;
+    trial.reconnects[last].gap.end.ticks_ns -= 1_001;
+    trial.reference = None;
+    assert!(super::stream::evaluate_stream(SCOPE, &trial, false).is_ok());
+    assert_eq!(
+        observe_live_stream(SCOPE, &trial),
+        Err(Issue::Missing("deterministic_reference"))
+    );
+    check_realism_turn(trial);
+}
+
+fn check_realism_turn(stream: LiveStream<'_>) {
+    use crate::alv2::{
+        evidence::{sample_for_case, tests as fixture},
+        types::{Execution, ModelMode},
+    };
+
+    let mut manifest = fixture::manifest();
+    manifest.fixtures[0].model_mode = ModelMode::Live;
+    manifest.fixtures[0].provider_ref = Some(fixture::id("provider"));
+    let mut sample = sample_for_case(
+        &manifest,
+        &Sha::new(ORIGINAL).unwrap(),
+        &manifest.cases[0],
+        fixture::id(SCOPE),
+        &fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(0), 0),
+        Execution::Completed,
+        fixture::id("observed"),
+    )
+    .unwrap();
+    let subject = fixture::id("conversation");
+    sample.subjects.push(Subject {
+        subject_ref: subject.clone(),
+        role: SubjectRole::Primary,
+        owner_ref: manifest.fixtures[0].owner_ref.clone(),
+        resource_ref: fixture::id(stream.agent),
+        operation_ref: Some(fixture::id(stream.operation)),
+        parent_ref: None,
+        original_request_sha256: None,
+    });
+    let event = |reference: EvidenceRef<'_>, source, nanos| {
+        let at = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(nanos), 0);
+        Event {
+            at,
+            witness: SchemaWitness {
+                artifact: Artifact {
+                    path: format!("{}.jsonl", reference.locator),
+                    sha256: Sha::new(reference.artifact).unwrap(),
+                    locator: Some(fixture::id(reference.locator)),
+                },
+                ..fixture::witness(reference.source_ref, source)
+            },
+        }
+    };
+    let started = evidence(Source::Runtime, ORIGINAL);
+    let output = evidence(Source::Runtime, OTHER);
+    let terminal = evidence(Source::Mongo, RECEIPT);
+    let start_event = event(started, SchemaSource::Runtime, 10);
+    let output_event = event(output, SchemaSource::Runtime, 20);
+    let terminal_event = event(terminal, SchemaSource::MongoMajority, 30);
+    sample.subject_observations.push(SubjectObservation {
+        subject_ref: subject,
+        events: [("first_prompt_started".into(), start_event)].into(),
+        facts: BTreeMap::new(),
+        measurements: BTreeMap::new(),
+    });
+    let projection = TrialContext {
+        scope: SCOPE,
+        fixture: evidence(Source::Operator, ORIGINAL),
+        fixture_kind: "live",
+        reconciliation: reconciliation(SCOPE),
+        model: Some(ModelActivity {
+            subject: "conversation",
+            operation: stream.operation,
+            turn: stream.turn,
+            provider: "provider",
+            started,
+            output,
+            terminal,
+        }),
+        trial: Trial::Streaming(stream),
+    };
+    assert_eq!(
+        common::verify_real_model(&manifest, &sample, &projection),
+        Err(Issue::Missing("model_output"))
+    );
+    let observation = &mut sample.subject_observations[0];
+    observation.facts.extend([
+        (
+            "model_output_bytes".into(),
+            Fact {
+                value: FactValue::Int(Int::new(6).unwrap()),
+                witness: output_event.witness.clone(),
+            },
+        ),
+        (
+            "turn_id".into(),
+            Fact {
+                value: FactValue::Int(Int::new(7).unwrap()),
+                witness: terminal_event.witness.clone(),
+            },
+        ),
+        (
+            "terminal_state".into(),
+            Fact {
+                value: FactValue::Id(fixture::id("completed")),
+                witness: terminal_event.witness.clone(),
+            },
+        ),
+    ]);
+    observation.events.extend([
+        ("model_output".into(), output_event),
+        ("terminal".into(), terminal_event),
+    ]);
+    assert_eq!(
+        common::verify_real_model(&manifest, &sample, &projection),
+        Ok(())
     );
 }
 
 #[test]
 fn operation_replay_preserves_terminal_identity() {
+    use crate::alv2::types::{CaseClass, Id, Ns, PlanCase, Row, UInt};
+
     fn scoped<'a, T>(
         scope: &'a str,
         source: Source,
@@ -450,6 +766,7 @@ fn operation_replay_preserves_terminal_identity() {
             request_sha256: ORIGINAL,
         },
         operation,
+        kind: "turn_admit",
         receipt: "receipt-1",
         deadline_ns: Some(25),
     };
@@ -464,76 +781,115 @@ fn operation_replay_preserves_terminal_identity() {
     };
     let operations = ["operation-1", "operation-2", "operation-3"];
     let scopes = ["trial-1", "trial-2", "trial-3"];
-    let reconciliation = scopes.map(reconciliation);
-    let retries = std::array::from_fn::<_, 3, _>(|n| {
-        [scoped(
-            scopes[n],
-            Source::PublicReceipt,
-            OTHER,
-            admission(operations[n]),
-        )]
+    let planned = scopes.map(|scope| PlanCase {
+        case_id: Id::new(scope).unwrap(),
+        row_id: Row::Row814,
+        variant: Id::new("operation_replay_turn_admit").unwrap(),
+        population: Id::new("operation_replay_turn_admit").unwrap(),
+        fixture_id: Id::new("fixture").unwrap(),
+        class: CaseClass::Conformance,
+        ordinal: UInt::new(0).unwrap(),
+        max_observation_ns: Ns::new(1).unwrap(),
+        expected_fault_kinds: vec![],
+        scenario_offset_tolerance_ns: Ns::new(0).unwrap(),
+        max_observation_gap_ns: Ns::new(0).unwrap(),
     });
-    let terminals = std::array::from_fn::<_, 3, _>(|n| {
-        [scoped(
-            scopes[n],
-            Source::PublicReceipt,
-            OTHER,
-            terminal(operations[n]),
-        )]
-    });
+    let transition = |index: usize, position, locator, phase| {
+        let mut observation = scoped(
+            scopes[index],
+            Source::Mongo,
+            ORIGINAL,
+            ReceiptTransition {
+                position,
+                operation: operations[index],
+                receipt: "receipt-1",
+                phase,
+            },
+        );
+        observation.evidence.locator = locator;
+        observation
+    };
     let mut trials: Vec<_> = operations
         .iter()
         .enumerate()
         .map(|(index, op)| OperationReplay {
+            case_id: scopes[index],
+            history: vec![
+                transition(index, 1, "admitted", ReceiptPhase::Admitted),
+                transition(index, 2, "terminal", ReceiptPhase::Terminal(terminal(op))),
+            ],
             original: scoped(scopes[index], Source::Mongo, ORIGINAL, admission(op)),
-            retries: &retries[index],
+            retries: vec![scoped(
+                scopes[index],
+                Source::PublicReceipt,
+                OTHER,
+                admission(op),
+            )],
             settled: scoped(scopes[index], Source::Mongo, RECEIPT, terminal(op)),
-            terminal_replays: &terminals[index],
+            terminal_replays: vec![scoped(
+                scopes[index],
+                Source::PublicReceipt,
+                OTHER,
+                terminal(op),
+            )],
             effects: scoped(
                 scopes[index],
                 Source::Runtime,
                 OTHER,
                 ReplayEffects {
                     operation: op,
-                    effect_ids: &["effect-1"],
+                    effect_ids: vec!["effect-1"],
                     unauthorized_state_changed: false,
                 },
             ),
-            reconciliation: &reconciliation[index],
+            reconciliation: reconciliation(scopes[index]),
             successor: None,
             stale_authority: None,
             followup: None,
         })
         .collect();
-    assert_eq!(check_operation_replay(&expected, &trials).unwrap().len(), 3);
-    let extended = [scoped(
-        scopes[2],
-        Source::PublicReceipt,
-        OTHER,
-        Admission {
-            deadline_ns: Some(26),
-            ..admission("operation-3")
-        },
-    )];
-    trials[2].retries = &extended;
     assert_eq!(
-        check_operation_replay(&expected, &trials),
+        check_operation_replay(&planned, &expected, &trials)
+            .unwrap()
+            .len(),
+        3
+    );
+    trials[2].case_id = "case-outside-frozen-plan";
+    assert_eq!(
+        check_operation_replay(&planned, &expected, &trials),
+        Err(Issue::Contradiction("frozen_operation_replay_case"))
+    );
+    trials[2].case_id = scopes[2];
+    trials[2].original.value.kind = "turn_interrupt";
+    assert_eq!(
+        check_operation_replay(&planned, &expected, &trials),
+        Err(Issue::Contradiction("original_admission"))
+    );
+    trials[2].original.value.kind = "turn_admit";
+    trials[2].retries[0].value.deadline_ns = Some(26);
+    assert_eq!(
+        check_operation_replay(&planned, &expected, &trials),
         Err(Issue::Contradiction("admission_identity_or_deadline"))
     );
-    trials[2].retries = &retries[2];
-    let altered = [scoped(
-        scopes[2],
-        Source::PublicReceipt,
-        OTHER,
-        TerminalReceipt {
-            body_sha256: OTHER,
-            ..terminal("operation-3")
-        },
-    )];
-    trials[2].terminal_replays = &altered;
+    trials[2].retries[0].value.deadline_ns = Some(25);
+    trials[2].terminal_replays[0].value.body_sha256 = OTHER;
     assert_eq!(
-        check_operation_replay(&expected, &trials),
+        check_operation_replay(&planned, &expected, &trials),
         Err(Issue::Contradiction("terminal_receipt_identical"))
+    );
+    trials[2].terminal_replays[0].value.body_sha256 = RECEIPT;
+    trials[2].history.extend([
+        transition(2, 3, "regressed", ReceiptPhase::Executing),
+        transition(
+            2,
+            4,
+            "restored-terminal",
+            ReceiptPhase::Terminal(terminal(operations[2])),
+        ),
+    ]);
+    assert_eq!(
+        check_operation_replay(&planned, &expected, &trials),
+        Err(Issue::Contradiction("receipt_state_regressions"))
     );
 }
 
