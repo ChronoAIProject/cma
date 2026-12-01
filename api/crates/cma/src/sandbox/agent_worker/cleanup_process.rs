@@ -298,13 +298,7 @@ impl AgentWorker {
             .agent_log_entry(&agent.id, agent.conversation.last_seq)
             .await?;
         let result = store
-            .retry_scoped_agent_control(
-                agent,
-                lease,
-                tail.as_ref(),
-                "agent_cleanup_receiver_unavailable",
-                base_delay,
-            )
+            .retry_scoped_agent_control(agent, lease, tail.as_ref(), failure.class(), base_delay)
             .await?;
         tracing::debug!(
             agent_id = %agent.id,

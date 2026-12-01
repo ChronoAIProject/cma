@@ -146,6 +146,10 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
     let retry_lease = fixture.lease(&agent.id).await;
     let row = fixture.row(&agent.id).await;
     let retry = row.get_document("agent_control_retry").unwrap();
+    assert_eq!(
+        retry.get_str("failure_class").unwrap(),
+        "agent_cleanup_unavailable"
+    );
     assert_eq!(next.status, AgentStatus::Stopping);
     assert_eq!(next.revision, stopping.revision + 1);
     assert_eq!(next.work.attempts, stopping.work.attempts + 1);
