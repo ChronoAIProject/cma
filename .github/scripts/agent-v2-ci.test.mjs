@@ -126,11 +126,12 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
 function verifyUsageAccessibility(usageConfig) {
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
+  assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
   assert.match(matches, /'account-deletion-scope\.check\.ts'/);
 }
 
-test("Usage shards include the Activity and account deletion accessibility checks", () => {
+test("Usage shards include the Activity, inventory sort and account deletion accessibility checks", () => {
   const usageConfig = readFileSync(
     new URL("../../web/e2e/usage.config.ts", import.meta.url),
     "utf8",
