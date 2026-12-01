@@ -170,6 +170,7 @@ mod lifecycle_mongo {
                 let mut claim = store
                     .claim_in(&scope, &candidate, SystemTime::now(), None)
                     .await
+                    .map_err(|error| error.store_error)
                     .unwrap()
                     .unwrap();
                 assert!(claim.first_command.is_some());
