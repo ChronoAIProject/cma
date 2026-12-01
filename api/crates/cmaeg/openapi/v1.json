@@ -11357,7 +11357,67 @@
                 }
               }
             },
-            "description": ""
+            "description": "Terminal metadata for the exact admitted answer"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid_request with detail answer_receipt_invalid for an invalid answer identity"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "forbidden with detail answer_receipt_revoked when current authority has changed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid_request with detail answer_receipt_absent when no terminal receipt is available"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "conflict with detail answer_receipt_conflict for a conflicting answer identity"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "event_ref_expired with detail answer_receipt_expired when the retained record proves expiry"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "internal with detail answer_receipt_unavailable when the authoritative read is unavailable"
           },
           "default": {
             "content": {
@@ -16009,6 +16069,26 @@
               }
             },
             "description": ""
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "conflict with detail routed_reply_in_progress for an operation still settling, or reply_idempotency_conflict for a changed answer",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying routed_reply_in_progress. Currently 2.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "default": {
             "content": {

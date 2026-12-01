@@ -3,14 +3,144 @@ use crate::{
     activity::{public_page, ActivityStore, Change, ConsumerState, ObservedActivity},
     delivery::{custom::CustomDelivery, engine::DeliveryEngine, relay_client::RelayClient},
     ingress::routing_store::test_server::Server,
-    providers::ResponsesEvent,
+    providers::{OutputItem, ResponsesEvent},
     telegram::media_fixture::{Answer, Fixture},
     turns::{observer::NoopObserver, TurnTracker},
     DeliveryConfig,
 };
 use cmaeg_core::seal::ReplyAddress;
 use reqwest::StatusCode;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+#[tokio::test]
+async fn accepted_multipart_answer_lookup_replays_terminal_metadata_without_dispatch() {
+    for (partial, outcome, reason) in [
+        (false, "confirmed", "platform_confirmed"),
+        (true, "unknown", "partial_delivery"),
+    ] {
+        let setup = topic_setup().await;
+        let platform = Fixture::new().await;
+        platform.answer(accepted_part(800));
+        platform.answer(if partial {
+            Answer::json(
+                StatusCode::BAD_REQUEST,
+                json!({"ok":false,"error_code":400,"description":"fixture refusal"}),
+            )
+        } else {
+            accepted_part(801)
+        });
+        let activity_server = Server::start_realtime().await;
+        let activity = Arc::new(ActivityStore::new(
+            activity_server.records.clone(),
+            Arc::new(fixture::keys()),
+        ));
+        let (mut delivery, engine) = answer_lane(&setup, &platform, &activity);
+        delivery.journal.accepted_answer_receipts = true;
+        let target = setup.target();
+        let response = "resp_1";
+        let item = "primary-split-answer";
+        let text = format!("{}end of split answer", "x".repeat(4096));
+        let message = serde_json::from_value(json!({"text":text})).unwrap();
+        let answer = AcceptedAnswerIdentity {
+            response_id: response.into(),
+            item_id: item.into(),
+        };
+        let (delivery_id, _) = answer.operation(target, &message).unwrap();
+        let mut frame = recovery_frame(response, 0, false);
+        frame.event = ResponsesEvent::OutputItemDone {
+            index: 0,
+            item: OutputItem::Message {
+                id: item.into(),
+                text_so_far: text.clone(),
+            },
+        };
+        frame.raw = json!({
+            "type":"response.output_item.done","response_id":response,"sequence_number":0,
+            "output_index":0,"item":{"id":item,"type":"message","role":"assistant",
+                "cmaeg_delivery":"primary_v1","content":[{"type":"output_text","text":text}]}
+        });
+        let channel = setup.current.channel.lock().unwrap().clone();
+        let caller = AgentCaller {
+            key_hash: channel.agent_key_hash,
+        };
+        let request = || AnswerReceiptLookup {
+            channel_id: channel.id.clone(),
+            binding_id: target.launch.provider.binding_id.clone(),
+            event_id: setup.plan.identity.event_id.clone(),
+            response_id: response.into(),
+            item_id: item.into(),
+        };
+        assert!(delivery
+            .tool_replies()
+            .accepted_answer_receipt(caller, &channel, request())
+            .await
+            .unwrap()
+            .is_none());
+
+        let mut lease = accepted(&setup).await;
+        delivery
+            .deliver_frame(
+                &setup.plan.identity,
+                &target.id,
+                &mut lease,
+                &frame,
+                ReplayEffect::Reply(Box::new(message)),
+            )
+            .await
+            .unwrap();
+        assert!(engine.drain(Instant::now() + Duration::from_secs(5)).await);
+        assert_eq!(platform.calls().len(), 2);
+        let receipt = delivery
+            .tool_replies()
+            .accepted_answer_receipt(caller, &channel, request())
+            .await
+            .unwrap()
+            .unwrap();
+        let wire = json!(receipt);
+        assert_eq!(
+            wire,
+            json!({
+                "answer": request(),
+                "result": {
+                    "delivery_id":delivery_id, "settled_at":fixture::NOW,
+                    "dispatch":"attempted", "outcome":outcome, "reason":reason
+                }
+            })
+        );
+        drop(delivery);
+
+        // Lookup survives loss of the first response and has no retention or send side effect.
+        let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+        setup
+            .server
+            .memory
+            .clock
+            .store(setup.plan.retained_until - 1, Ordering::SeqCst);
+        let (restarted, mut sends) = lane(&setup);
+        let tools = restarted.tool_replies();
+        let repeated = tools
+            .accepted_answer_receipt(caller, &channel, request())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(json!(repeated), wire);
+        setup
+            .server
+            .memory
+            .clock
+            .store(setup.plan.retained_until, Ordering::SeqCst);
+        let expired = tools
+            .accepted_answer_receipt(caller, &channel, request())
+            .await;
+        assert!(matches!(expired, Ok(None) | Err(ExecutionError::Expired)));
+        assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+        assert!(sends.try_recv().is_err());
+        assert_eq!(platform.calls().len(), 2);
+    }
+}
 
 #[tokio::test]
 async fn split_answer_replay_preserves_partial_and_confirmed_outcomes_without_more_sends() {

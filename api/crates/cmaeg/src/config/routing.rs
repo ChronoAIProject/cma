@@ -272,6 +272,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn accepted_answer_receipts_default_off_and_require_routed_recovery() {
+        let mut config = RoutingConfig::default();
+        assert!(!config.accepted_answer_receipts_enabled);
+        config.accepted_answer_receipts_enabled = true;
+        assert!(config.validate().is_err());
+        config.recovery_enabled = true;
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
     fn legacy_recovery_pacing_is_opt_in_and_requires_recovery() {
         let mut config = RoutingConfig::default();
         assert!(!config.legacy_recovery_pacing_enabled);

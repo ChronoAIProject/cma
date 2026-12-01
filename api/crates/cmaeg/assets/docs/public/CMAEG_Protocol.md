@@ -2371,7 +2371,7 @@ clients MUST NOT manufacture IDs by copying an implementation's hash algorithm.
 ### Delayed replies for provider integrations
 
 A provider that must reply after the original `event_ref` expires first exchanges
-that reference while it is valid. Both operations require the current agent-key
+that reference while it is valid. These operations require the current agent-key
 bearer of the consumer the event was issued to (the default consumer on a
 channel without routing) and `Content-Type: application/json`:
 
@@ -2382,9 +2382,12 @@ channel without routing) and `Content-Type: application/json`:
 | `replyAcceptedAnswerToTarget` | POST `/v1/reply-targets/{reply_target_ref}/accepted-answer`, body `{response_id,item_id,message}` | The ordinary delivery receipt for the accepted primary answer |
 | `readAcceptedAnswerReceipt` | POST `/v1/accepted-answer-receipts/lookup`, body `{channel_id,binding_id,event_id,response_id,item_id}` | `{answer,result}` with the exact lookup tuple and terminal delivery metadata |
 
-The `accepted_answer_delivery_receipts_v1` source feature enables the
-accepted-answer operations for durable routed replies to the original event
-destination. Mark the committed assistant message on its
+The creator-authenticated `GET /v1/channel-capabilities` advertises
+`accepted_answer_delivery_receipts_v1` in `source_features` when the receipt
+switch and durable routed replies are available. The switch defaults to off.
+The current consumer's agent bearer authorizes lookup for its original event.
+Previously retained receipts remain readable under current authority when
+advertisement is withdrawn. Mark the committed assistant message on its
 `response.output_item.done` frame with `item.cmaeg_delivery: "primary_v1"`.
 Keep its accepted response ID, item ID and message identical in the live
 stream, recovered output and delayed reply request. Deltas may precede the
@@ -2396,29 +2399,48 @@ acknowledgements, actions, media and supplemental messages.
 The original routed target has one opaque primary-answer delivery ID.
 The first admission binds its accepted response, committed item and outbound
 message to that ID.
-An exact repeat reconciles the existing operation. A changed item or payload
-returns an idempotency conflict. A pending delayed submission returns
-`409 routed_reply_in_progress` with `Retry-After`. Retain the original sealed
-reply target and request body when retrying.
+An exact repeat reconciles the existing operation. A changed response, item or
+payload returns HTTP 409 with `code: conflict` and
+`detail: reply_idempotency_conflict`. A pending delayed submission returns HTTP
+409 with `code: conflict`, `detail: routed_reply_in_progress` and
+`Retry-After: 2`. Retain the original sealed reply target and request body
+when retrying.
 
-The lookup rechecks the consumer bearer and current provider binding against
-the retained event. It returns `404 answer_receipt_absent` while the operation
-has no terminal receipt or the retained record is absent, `409
-answer_receipt_conflict` for a conflicting item in the same authorized
-operation, `410 answer_receipt_expired` when the retained record proves expiry,
-and `403 answer_receipt_revoked` after a binding or key change. An unavailable
-authoritative read returns `503 answer_receipt_unavailable`.
+The lookup rechecks the consumer bearer and current provider binding before
+and after reading the retained answer. It returns HTTP 200 for a terminal
+receipt. Its receipt-specific failures use `application/problem+json`.
 
-The metadata remains available through the original retained response window.
+| HTTP status | Problem `code` | Problem `detail` | Meaning |
+| --- | --- | --- | --- |
+| 400 | `invalid_request` | `answer_receipt_invalid` | Answer identity is invalid |
+| 403 | `forbidden` | `answer_receipt_revoked` | Current authority has changed |
+| 404 | `invalid_request` | `answer_receipt_absent` | The terminal receipt or retained record is absent |
+| 409 | `conflict` | `answer_receipt_conflict` | Response or item conflicts with the retained operation |
+| 410 | `event_ref_expired` | `answer_receipt_expired` | Retained evidence proves expiry |
+| 503 | `internal` | `answer_receipt_unavailable` | The authoritative read is unavailable |
+
+Authentication, channel resolution and request parsing use their standard
+problems. A missing terminal receipt leaves delivery unconfirmed.
+
+The routed plan, primary binding and receipt share the original retention
+deadline, normally seven days from event admission. A lookup or replay leaves
+that deadline fixed. A purged record can return 404. The separate sealed
+reply-target expiry governs sending, and lookup can continue after it expires
+while the original receipt is retained and the caller remains authorized.
+The response supplies the settlement time. Bound polling by the original
+provider response recovery deadline, within the routed retention window.
 The result contains the opaque `delivery_id`, `settled_at` in Unix seconds,
 `dispatch`, `outcome` and `reason`. Complete platform acceptance yields
-`confirmed / platform_confirmed`. A definitive refusal yields
-`rejected / refused_before_dispatch` or `rejected / platform_refused`.
-A partially accepted message yields `unknown / partial_delivery`. Other
+`attempted / confirmed / platform_confirmed`. A definitive refusal yields
+`not_dispatched / rejected / refused_before_dispatch` or
+`attempted / rejected / platform_refused`. Complete acceptance requires every
+part of a multipart answer. A partially accepted message yields
+`attempted / unknown / partial_delivery`. Other
 unconfirmed effects yield `unknown / delivery_unconfirmed`. Dispatch evidence
 is `not_dispatched`, `attempted` or `indeterminate`. Use repeated lookup for
-metadata reconciliation after an acknowledgement is lost. Lookup carries no
-authority to send a message. Keep raw platform details, message content,
+metadata reconciliation after an acknowledgement is lost. The same terminal
+result, including an unknown outcome, is immutable. Lookup only reads
+metadata. Keep raw platform details, message content,
 delivery IDs and sealed references outside provider Health and logs.
 
 The sealed `cmaeg1.rt` capability derives only from the original authenticated
