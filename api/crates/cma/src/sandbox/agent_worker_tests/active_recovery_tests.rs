@@ -738,5 +738,28 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
     assert_eq!(settled.conversation.active_turn, None);
     assert!(!same_recovery_observation(&progress, &settled));
     assert!(same_recovery_observation(&settled, &settled));
+
+    let mut before_queue = settled;
+    before_queue.conversation.first_message = None;
+    let mut after_queue = before_queue.clone();
+    after_queue.conversation.first_message = Some(
+        FirstMessageRecord::new("late-first", "queued during attachment", rfc3339_at(h.now))
+            .unwrap(),
+    );
+    assert!(same_recovery_observation(&before_queue, &after_queue));
+
+    let mut busy_observed = before_queue.clone();
+    let mut busy_current = after_queue.clone();
+    for agent in [&mut busy_observed, &mut busy_current] {
+        agent.status = AgentStatus::Working;
+        agent.conversation.active_turn = Some(turn);
+    }
+    assert!(!same_recovery_observation(&busy_observed, &busy_current));
+
+    let first = after_queue.conversation.first_message.as_mut().unwrap();
+    first
+        .fence_dispatch_for(turn, 1, 1, rfc3339_at(h.now))
+        .unwrap();
+    assert!(!same_recovery_observation(&before_queue, &after_queue));
     server.abort();
 }

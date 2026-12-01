@@ -1,6 +1,7 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent, FirstMessageRecord,
+    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent, AgentStatus,
+    FirstMessageDelivery,
 };
 
 pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
@@ -17,10 +18,7 @@ pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &
         && latest.settings == original.settings
         && current.operation_fence() == observed.operation_fence()
         && same_turn_custody(observed.operation_lease(), current.operation_lease())
-        && same_first_dispatch(
-            original.first_message.as_ref(),
-            latest.first_message.as_ref(),
-        )
+        && same_first_dispatch(observed, current)
         && AgentConnectionRecoveryCandidate::from_agent(current)
             .is_some_and(|candidate| candidate.recovery_eligible)
 }
@@ -42,12 +40,25 @@ fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOp
     }
 }
 
-fn same_first_dispatch(
-    observed: Option<&FirstMessageRecord>,
-    current: Option<&FirstMessageRecord>,
-) -> bool {
-    match (observed, current) {
+fn same_first_dispatch(observed: &Agent, current: &Agent) -> bool {
+    match (
+        observed.conversation.first_message.as_ref(),
+        current.conversation.first_message.as_ref(),
+    ) {
         (None, None) => true,
+        (None, Some(queued)) => {
+            observed.status == AgentStatus::Ready
+                && current.status == AgentStatus::Ready
+                && observed.conversation.active_turn.is_none()
+                && current.conversation.active_turn.is_none()
+                && queued.state == FirstMessageDelivery::Queued
+                && queued.attempt == 0
+                && queued.recovery_generation == 0
+                && queued.dispatch_generation == 0
+                && queued.fence_sequence == 0
+                && queued.turn_sequence.is_none()
+                && queued.validate().is_ok()
+        }
         (Some(observed), Some(current)) => {
             current.origin_key == observed.origin_key
                 && current.text == observed.text
