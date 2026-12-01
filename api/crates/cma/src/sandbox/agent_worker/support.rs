@@ -1,11 +1,11 @@
 use layer2_core::sandbox::store::{
-    AgentRetryObservation, AgentSkillResultGuard, AgentWorkPublicationLineage,
-    AgentWorkPublicationParents, SandboxStoreError,
+    AgentSkillResultGuard, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+    SandboxStoreError,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
-use layer2_core::sandbox::{
-    Agent, AgentStatus, Sandbox, TypedFailure, Workspace, Worktree, WorktreeStatus,
-};
+#[cfg(test)]
+use layer2_core::sandbox::TypedFailure;
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, Workspace, Worktree, WorktreeStatus};
 use layer3_adapter::{AdapterError, RuntimeHandle};
 
 use super::super::agent_skills::AgentSkillResolutionError;
@@ -55,8 +55,6 @@ pub(in crate::sandbox) struct WorkerFailure {
     class: &'static str,
     detail: String,
     retryable: bool,
-    observation: Option<AgentRetryObservation>,
-    rejected_lineage: Option<Box<AgentWorkPublicationParents>>,
     retry_kind: WorkRetryFailure,
 }
 
@@ -66,8 +64,6 @@ impl WorkerFailure {
             class,
             detail: detail.into(),
             retryable: true,
-            observation: None,
-            rejected_lineage: None,
             retry_kind: if class == "agent_parent_not_ready" {
                 WorkRetryFailure::Waiting
             } else {
@@ -81,8 +77,6 @@ impl WorkerFailure {
             class,
             detail: detail.into(),
             retryable: false,
-            observation: None,
-            rejected_lineage: None,
             retry_kind: WorkRetryFailure::ExternalAction,
         }
     }
@@ -99,6 +93,7 @@ impl WorkerFailure {
         self.is_ledger_hold() || self.is_startup_hold()
     }
 
+    #[cfg(test)]
     fn typed(&self) -> TypedFailure {
         TypedFailure {
             class: self.class.into(),
@@ -117,11 +112,9 @@ impl WorkerFailure {
 
 pub(super) fn claimed_fence(agent: &Agent, holder: &str) -> Result<u64, SandboxStoreError> {
     agent
-        .work
-        .lease
-        .as_ref()
-        .filter(|lease| lease.holder == holder)
-        .map(|lease| lease.fence)
+        .operation_lease()
+        .filter(|lease| lease.owner_member == holder)
+        .map(|lease| lease.op_fence)
         .ok_or(SandboxStoreError::Conflict)
 }
 
@@ -161,32 +154,14 @@ pub(super) fn validate_lineage(
     if valid {
         Ok(())
     } else {
-        let mut failure = WorkerFailure::terminal(
+        Err(WorkerFailure::terminal(
             "agent_lineage_invalid",
             "agent parent records do not describe the same runtime resources",
-        );
-        if sandbox.id == agent.sandbox_id
-            && sandbox.owner == agent.owner
-            && workspace.id == agent.workspace_id
-            && worktree.id == agent.worktree_id
-            && worktree.workspace_id == agent.workspace_id
-            && worktree.sandbox_id == agent.sandbox_id
-            && worktree.owner == agent.owner
-            && worktree.agent_id.as_ref() == Some(&agent.id)
-        {
-            failure.rejected_lineage = Some(Box::new(AgentWorkPublicationParents {
-                sandbox_revision: sandbox.revision,
-                workspace_revision: workspace.revision,
-                worktree_revision: worktree.revision,
-                lineage: AgentWorkPublicationLineage::Rejected {
-                    workspace_foreign: workspace.owner != agent.owner,
-                },
-            }));
-        }
-        Err(failure)
+        ))
     }
 }
 
+#[cfg(test)]
 fn bounded(value: &str, limit: usize) -> String {
     if value.len() <= limit {
         return value.to_owned();

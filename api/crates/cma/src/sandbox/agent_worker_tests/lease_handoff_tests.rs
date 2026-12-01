@@ -4,6 +4,7 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use mongodb::bson::{doc, Document};
+use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
 use mongodb::Client;
 
@@ -35,6 +36,38 @@ async fn verify_publication_handoff(fault: PublicationFault) {
     let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
+    let ready_writes = Arc::new(Mutex::new(Vec::new()));
+    let commits = Arc::new(Mutex::new(Vec::new()));
+    if matches!(fault, PublicationFault::UnknownCommit) {
+        let ready_writes = Arc::clone(&ready_writes);
+        let commits = Arc::clone(&commits);
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            let (Ok(session), Ok(number)) = (
+                event.command.get_document("lsid"),
+                event.command.get_i64("txnNumber"),
+            ) else {
+                return;
+            };
+            if event.command_name == "commitTransaction" {
+                commits.lock().unwrap().push((session.clone(), number));
+            } else if event.command.get_array("updates").is_ok_and(|updates| {
+                updates.iter().any(|update| {
+                    update.as_document().is_some_and(|update| {
+                        update.get_document("u").is_ok_and(|update| {
+                            update
+                                .get_document("$set")
+                                .is_ok_and(|fields| fields.contains_key("startup_ready_receipt"))
+                        })
+                    })
+                })
+            }) {
+                ready_writes.lock().unwrap().push((session.clone(), number));
+            }
+        }));
+    }
     let mut fixture = Fixture::new(Client::with_options(options).unwrap()).await;
     let harness = &fixture.harness;
     let agent = harness
@@ -135,6 +168,20 @@ async fn verify_publication_handoff(fault: PublicationFault) {
         assert_eq!(
             ready.conversation.preferences.title.as_deref(),
             Some("Renamed")
+        );
+    }
+    if matches!(fault, PublicationFault::UnknownCommit) {
+        let ready_writes = ready_writes.lock().unwrap();
+        let [transaction] = ready_writes.as_slice() else {
+            panic!("ambiguous acknowledgement must not repeat Ready");
+        };
+        let commits = commits.lock().unwrap();
+        assert!(
+            commits
+                .iter()
+                .filter(|commit| *commit == transaction)
+                .count()
+                > 1
         );
     }
     assert!(ready.operation_lease().is_none());
