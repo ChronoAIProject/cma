@@ -53,42 +53,31 @@ async fn claim(store: &MongoSandboxStore, owner: &OwnershipCoordinator, id: &Age
 async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
     let (client, name) = database("owned_pacing_limit").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let held = ready_conversation_fixture(&off, "a_held").await;
-    let observed = observation(&off, &held).await;
+    let held = idle_connection_fixture(&off, "a_held", AgentStatus::Ready).await;
     for at in [0, 30, 90, 210, 450] {
-        fail(&off, &held.id, at, Some(observed.clone()), CLASS).await;
+        fail(&off, &held.id, at, REFUSAL).await;
     }
-    let fresh = ready_conversation_fixture(&off, "z_fresh").await;
+    let fresh = idle_connection_fixture(&off, "z_fresh", AgentStatus::Ready).await;
     let (on, owner) = independent_owner(&name, "owner").await;
     assert!(held.id < fresh.id);
-    for store in [&off, &on] {
-        assert_eq!(
-            store.due_agent_work(&stamp(451), 1).await.unwrap(),
-            vec![fresh.id.clone()]
-        );
+    for (store, member) in [(&off, "unowned"), (&on, "owner")] {
+        assert_held_prefix(store, &held, &fresh, member, 451).await;
+        assert!(matches!(
+            admission(store, &held.id, 749).await,
+            ConnectionRetryAdmission::Held
+        ));
+        assert!(matches!(
+            admission(store, &held.id, 750).await,
+            ConnectionRetryAdmission::Due(_)
+        ));
     }
-    claim(&on, &owner, &fresh.id, 451).await;
-    // PublishConnection caps the fresh claim at 150 seconds. Both discovery
-    // modes must see the expired claim before the paced fallback becomes due.
-    for store in [&off, &on] {
-        assert_eq!(
-            store.due_agent_work(&stamp(601), 1).await.unwrap(),
-            vec![fresh.id.clone()]
-        );
-    }
-    claim(&on, &owner, &fresh.id, 601).await;
-    for store in [&off, &on] {
-        assert!(store
-            .due_agent_work(&stamp(749), 1)
-            .await
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            store.due_agent_work(&stamp(750), 1).await.unwrap(),
-            vec![held.id.clone()]
-        );
-    }
-    claim(&on, &owner, &held.id, 750).await;
+    let authority = owner.acquire(&held.id).await.unwrap().unwrap();
+    authority
+        .run(async {
+            fail(&on, &held.id, 750, REFUSAL).await;
+        })
+        .await
+        .unwrap();
     client.database(&name).drop().await.unwrap();
 }
 
@@ -99,20 +88,18 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut agents = Vec::new();
     for parent in ["sandbox", "workspace", "worktree"] {
-        let agent = ready_conversation_fixture(&off, parent).await;
-        let observed = observation(&off, &agent).await;
-        fail(&off, &agent.id, 0, Some(observed.clone()), CLASS).await;
-        fail(&off, &agent.id, 30, Some(observed), CLASS).await;
+        let agent = idle_connection_fixture(&off, parent, AgentStatus::Ready).await;
+        fail(&off, &agent.id, 0, REFUSAL).await;
+        fail(&off, &agent.id, 30, REFUSAL).await;
         agents.push((parent, agent));
     }
     let (on, owner) = independent_owner(&name, "owner").await;
     for (parent, agent) in agents {
         for store in [&off, &on] {
-            assert!(!store
-                .due_agent_work(&stamp(31), 200)
-                .await
-                .unwrap()
-                .contains(&agent.id));
+            assert!(matches!(
+                admission(store, &agent.id, 31).await,
+                ConnectionRetryAdmission::Held
+            ));
         }
         let (collection, id) = match parent {
             "sandbox" => (&off.sandboxes, agent.sandbox_id.as_str()),
@@ -127,13 +114,18 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
             .await
             .unwrap();
         for store in [&off, &on] {
-            assert!(store
-                .due_agent_work(&stamp(31), 200)
-                .await
-                .unwrap()
-                .contains(&agent.id));
+            assert!(matches!(
+                admission(store, &agent.id, 31).await,
+                ConnectionRetryAdmission::Due(_)
+            ));
         }
-        claim(&on, &owner, &agent.id, 31).await;
+        let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
+        authority
+            .run(async {
+                fail(&on, &agent.id, 31, REFUSAL).await;
+            })
+            .await
+            .unwrap();
     }
     client.database(&name).drop().await.unwrap();
 }

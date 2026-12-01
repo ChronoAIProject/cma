@@ -60,6 +60,13 @@ async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() 
     let mut store = store;
     for attempt in 0..14_u32 {
         assert_eq!(current.work.attempts, attempt);
+        let base = Duration::from_secs(30);
+        let decision = work_retry_policy(
+            WorkRetryClass::Maintenance,
+            WorkRetryFailure::Transient,
+            attempt,
+            base,
+        );
         assert_eq!(
             authority
                 .run(store.retry_scoped_agent_control(
@@ -67,7 +74,11 @@ async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() 
                     &lease,
                     history.last(),
                     "agent_runtime_unavailable",
-                    Duration::from_secs(30),
+                    if decision.parked {
+                        decision.delay
+                    } else {
+                        base
+                    },
                 ))
                 .await
                 .unwrap()
@@ -85,8 +96,8 @@ async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() 
         );
         let updated = layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap();
         let due_seconds = layer2_core::seconds_from_rfc3339(&saved.work.ready_at).unwrap();
-        let expected_delay = 30_u64.saturating_mul(1 << attempt.min(4)).min(300);
-        assert_eq!(due_seconds - updated, expected_delay);
+        assert_eq!(due_seconds - updated, decision.delay.as_secs());
+        assert_eq!(decision.parked, attempt >= 12);
         let due = SystemTime::UNIX_EPOCH + Duration::from_secs(due_seconds);
         let scope = WorkScope {
             member_instance_id: member,
