@@ -1,3 +1,4 @@
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Sandbox, SandboxCheckpointRef, SandboxImageRotationPhase, SandboxLifecycleOperation,
     SandboxPausePhase, SandboxRevivePhase, SandboxStatus, SandboxWorkStep,
@@ -34,6 +35,34 @@ pub(super) fn lifecycle_sandbox_advanced(
     next: &Sandbox,
     appended_at: &str,
 ) -> bool {
+    let current_recovery = current.lifecycle.unpublished_recovery.as_ref();
+    let recorded_quiescence = next
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .and_then(|recovery| recovery.quiescence.as_ref())
+        .filter(|receipt| {
+            current_recovery.is_some_and(|recovery| recovery.quiescence.as_ref() != Some(*receipt))
+        });
+    if let Some(receipt) = recorded_quiescence {
+        let Some(lease) = current.in_flight_operation().filter(|lease| {
+            lease.op_kind == MajorOpKind::UpdateSandboxImage
+                && lease.phase == OpExecPhase::Executing
+        }) else {
+            return false;
+        };
+        let mut expected = current.clone();
+        return expected
+            .complete_unpublished_runtime_quiescence(
+                receipt.clone(),
+                &lease.owner_member,
+                lease.op_fence,
+                appended_at.into(),
+            )
+            .is_ok()
+            && expected == *next;
+    }
+
     let Some(lease) = current.work.lease.as_ref() else {
         return false;
     };
@@ -52,32 +81,13 @@ pub(super) fn lifecycle_sandbox_advanced(
         .is_some_and(|(old, new)| {
             old.authority().writer_resume_generation != new.authority().writer_resume_generation
         });
-    let recorded_quiescence = next
-        .lifecycle
-        .unpublished_recovery
-        .as_ref()
-        .and_then(|recovery| recovery.quiescence.clone())
-        .filter(|receipt| {
-            current
-                .lifecycle
-                .unpublished_recovery
-                .as_ref()
-                .is_some_and(|recovery| recovery.quiescence.as_ref() != Some(receipt))
-        });
     let parked_failure = (next.work.step == SandboxWorkStep::None)
         .then(|| {
             next.runtime_update_request()
                 .and_then(|request| request.failure.clone())
         })
         .flatten();
-    let result = if let Some(receipt) = recorded_quiescence {
-        expected.complete_unpublished_runtime_quiescence(
-            receipt,
-            &lease.holder,
-            lease.fence,
-            appended_at.into(),
-        )
-    } else if current.credential.current != next.credential.current {
+    let result = if current.credential.current != next.credential.current {
         let Some(authority) = next.credential.current.clone() else {
             return false;
         };
