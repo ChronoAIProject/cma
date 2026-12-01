@@ -396,7 +396,7 @@ pub(super) fn startup_candidate() -> Document {
     doc! {
         "record.status": "starting",
         "op_lease.op_kind": "start_agent",
-        "op_lease.op_fence": 1_i64,
+        "op_lease.op_fence": {"$gt": 0_i64},
         "op_lease.phase": "executing",
         "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
         "record.requested_stop_reason": Bson::Null,
