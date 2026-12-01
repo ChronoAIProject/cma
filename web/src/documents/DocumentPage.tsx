@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { DocumentComments } from './DocumentComments';
+import { DocumentDiscardDialog } from './DocumentDiscardDialog';
 import { DocumentTitle, documentTitleError } from './DocumentTitle';
 import { useCommentsPanel } from './useCommentsPanel';
 import { DocumentDeletion } from './DocumentDeletion';
@@ -47,7 +48,10 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
-  const { commentsOpen, commentsButton, closeComments, toggleComments } = useCommentsPanel();
+  const pageRoot = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
+    useCommentsPanel(pageRoot, backButton, loaded !== undefined);
   const [preview, setPreview] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -57,9 +61,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const loadRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef<AbortController | undefined>(undefined);
   const titleInput = useRef<HTMLInputElement>(null);
-  const exportButton = useRef<HTMLButtonElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
-  const focusReloadAfterExport = useRef(false);
   const exportHelp = useId();
   const exportEnabled = savedDocumentExportEnabled();
   const canExport =
@@ -92,18 +94,20 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     id,
     viewer,
     allowed: canExport && !busy && intent === undefined,
-    onAccessLost: () => {
-      focusReloadAfterExport.current = exportButton.current?.matches(':focus') ?? false;
-      revoke();
-    },
+    onAccessLost: revoke,
     onError: setError,
   });
-  useLayoutEffect(() => {
-    // The recovery action is mounted after the focused export control is removed.
-    if (canExport || !focusReloadAfterExport.current || !reloadButton.current) return;
-    focusReloadAfterExport.current = false;
-    reloadButton.current.focus();
-  }, [canExport, error]);
+  const exportFocus = useFocusRecovery({
+    rootRef: pageRoot,
+    keys: ['export'],
+    fallbackRef: error ? reloadButton : backButton,
+    active: exportEnabled,
+  });
+  const saveFocus = useFocusRecovery({
+    rootRef: pageRoot,
+    keys: ['save'],
+    fallbackRef: owner && !preview && !conflict ? titleInput : error ? reloadButton : backButton,
+  });
   useEffect(() => {
     retainDocumentShareToken(id);
   }, [id]);
@@ -232,7 +236,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   };
   const download = () => downloadDocumentDraft(title, markdown);
   return (
-    <section className="document-workspace document-page" aria-label="Document">
+    <section
+      ref={pageRoot}
+      tabIndex={-1}
+      className="document-workspace document-page"
+      aria-label="Document"
+    >
       <DocumentNavigationGuard
         id={id}
         protectedChanges={Boolean(owner && (dirty || intent))}
@@ -241,6 +250,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       <header className="document-workspace__header document-page__header">
         <div className="document-page__heading">
           <Button
+            ref={backButton}
             size="sm"
             variant="ghost"
             icon={<IconChevronLeftOutline14 />}
@@ -322,7 +332,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               {canExport ? (
                 <Button
                   size="sm"
-                  ref={exportButton}
+                  ref={exportFocus.itemRef('export')}
                   aria-describedby={exportHelp}
                   icon={<IconDownloadOutline16 />}
                   aria-disabled={exporting || busy || intent !== undefined}
@@ -406,7 +416,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && intent ? (
         <DocumentSaveNotice
           text={markdown}
-          returnFocus={titleInput}
+          ref={saveFocus.itemRef('save')}
           busy={busy}
           canRetry={canSave}
           error={error}
@@ -450,6 +460,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               shareToken={shareToken}
               onUpdated={updateMetadata}
               onClose={closeComments}
+              panelRef={panelRef}
             />
           ) : null}
         </div>
@@ -465,29 +476,17 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         />
       ) : null}
       {loaded ? (
-        <Modal
+        <DocumentDiscardDialog
           open={discardOpen}
-          title="Load the latest document?"
           onClose={() => setDiscardOpen(false)}
-          footer={
-            <>
-              <Button onClick={download}>Download draft</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  retainDocumentDraft(viewer, id);
-                  setDiscardOpen(false);
-                  setIntent(undefined);
-                  reloadLatest();
-                }}
-              >
-                Discard draft and reload
-              </Button>
-            </>
-          }
-        >
-          <p>Your unsaved changes will be replaced by the latest saved version.</p>
-        </Modal>
+          onDownload={download}
+          onDiscard={() => {
+            retainDocumentDraft(viewer, id);
+            setDiscardOpen(false);
+            setIntent(undefined);
+            reloadLatest();
+          }}
+        />
       ) : null}
     </section>
   );

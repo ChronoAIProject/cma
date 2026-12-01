@@ -12,7 +12,10 @@ function hasSameValues<T>(left: readonly T[], right: readonly T[]): boolean {
 }
 
 /** Keep editor identity local while publishing the original controlled value shape. */
-export function useEditableList<T>(values: readonly T[], onChange: (values: T[]) => void) {
+export function useEditableList<T, Edit = undefined>(
+  values: readonly T[],
+  onChange: (values: T[], edit?: Edit) => void,
+) {
   const prefix = useId();
   const [snapshot, setSnapshot] = useState<ListSnapshot<T> & { readonly scope: number }>(() => ({
     values,
@@ -36,22 +39,25 @@ export function useEditableList<T>(values: readonly T[], onChange: (values: T[])
     setProposed(undefined);
   }
 
-  const change = (nextValues: T[], nextKeys: readonly string[]) => {
+  const change = (nextValues: T[], nextKeys: readonly string[], edit?: Edit) => {
     setProposed({ values: nextValues, keys: nextKeys });
-    onChange(nextValues);
+    if (edit === undefined) onChange(nextValues);
+    else onChange(nextValues, edit);
   };
   return {
     keys,
     scope,
-    update: (index: number, value: T) =>
+    update: (index: number, value: T, edit?: Edit) =>
       change(
         values.map((item, position) => (position === index ? value : item)),
         keys,
+        edit,
       ),
-    remove: (index: number) =>
+    remove: (index: number, edit?: Edit) =>
       change(
         values.filter((_, position) => position !== index),
         keys.filter((_, position) => position !== index),
+        edit,
       ),
     add: (value: T) => {
       setNextId(nextId + 1);

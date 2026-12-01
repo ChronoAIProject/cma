@@ -75,7 +75,12 @@ export function Table({
         }
       }}
     >
-      <table className="table__grid" aria-label={label} aria-busy={loading || undefined}>
+      <table
+        className="table__grid"
+        role="table"
+        aria-label={label}
+        aria-busy={loading || undefined}
+      >
         <thead>
           <tr>
             {columns.map((column) => (
@@ -107,7 +112,7 @@ export function Table({
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           <SpanContext.Provider value={span}>
             {placeholder ? (
               Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (
