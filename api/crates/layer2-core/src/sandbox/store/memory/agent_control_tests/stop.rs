@@ -1,7 +1,8 @@
 use super::*;
-use crate::agent_ownership::{PROTOCOL_VERSION, ScopedCandidate, WorkScope};
+use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{AgentStartupPublication, AgentStartupReady};
+use layer3_adapter::wire::v4::{StopAgentReceipt, StopAgentResponse};
 use std::time::SystemTime;
 
 #[tokio::test]
@@ -177,6 +178,29 @@ async fn agent_control_stop_clears_authority_and_fences_the_prior_worker_commit(
 }
 
 #[tokio::test]
+async fn settled_stop_replays_only_for_the_original_reason() {
+    let store = ready_store(1).await;
+    let creation = created(store.admit_agent(admission("settled-stop")).await.unwrap());
+    let stopped = terminal_agent(creation.agent, AgentStatus::Stopped);
+    replace_agent(&store, stopped.clone());
+    assert_eq!(
+        store
+            .schedule_agent_stop(stop_request(&stopped, AgentStopReason::Owner))
+            .await
+            .unwrap(),
+        AgentControlResult::Existing(stopped.clone()),
+    );
+    assert_eq!(
+        store
+            .schedule_agent_stop(stop_request(&stopped, AgentStopReason::Operator))
+            .await
+            .unwrap_err(),
+        AgentControlStoreError::StopReasonConflict,
+    );
+    assert_eq!(store.get_agent(&stopped.id).await.unwrap(), Some(stopped));
+}
+
+#[tokio::test]
 async fn agent_control_starting_agent_can_publish_stopped_without_a_conversation() {
     let store = ready_store(1).await;
     let creation = created(
@@ -190,62 +214,20 @@ async fn agent_control_starting_agent_can_publish_stopped_without_a_conversation
         .await
         .unwrap()
         .into_agent();
-    let mut claimed = store
-        .claim_agent_work(
-            &scheduled.id,
-            "stop-worker",
-            MINUTE.into(),
-            TWO_MINUTES.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishStopped;
-    replace_agent(&store, claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut stopped = claimed.clone();
-    stopped
-        .work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::None,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            TWO_MINUTES.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    stopped.conversation.last_seq += 1;
-    let mut failed_worktree = creation.worktree;
-    let expected_worktree_revision = failed_worktree.revision;
-    failed_worktree.transition(WorktreeStatus::Failed).unwrap();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "stop-worker".into(),
-            fence,
-            agent: stopped.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree: failed_worktree,
-            }),
-            appended_at: TWO_MINUTES.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: stopped.id.clone(),
-                from: AgentStatus::Starting,
-                to: AgentStatus::Stopped,
-            }),
-            agent_logs: vec![AgentLogKind::Stopped {
-                reason: AgentStopReason::Owner.as_str().into(),
-            }],
-        })
-        .await
-        .unwrap();
+    let (claimed, at) = claim_control(&store, scheduled, "stop-worker");
+    let (mutation, receipt) = stop_publication(&claimed, Some(creation.worktree), &at);
+    let stopped = mutation.agent.clone();
+    let mut process_still_running = receipt.clone();
+    process_still_running.receipt.live_processes = 1;
+    assert_eq!(
+        store.commit_agent_stop(mutation.clone(), &process_still_running),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    store.commit_agent_stop(mutation, &receipt).unwrap();
     assert_eq!(stopped.conversation.conversation_id, None);
     assert_eq!(store.get_agent(&stopped.id).await.unwrap(), Some(stopped));
 }
@@ -264,7 +246,7 @@ async fn agent_control_worker_must_publish_the_exact_requested_stop_reason() {
     ready.conversation.conversation_id = Some("conversation-control".into());
     ready.conversation.runtime_generation = Some(1);
     ready.ready_at = Some(NOW.into());
-    ready.work.schedule(AgentWorkStep::None, NOW.into());
+    ready.work.settle(NOW.into());
     replace_worktree_status(&store, &ready, WorktreeStatus::Ready);
     replace_agent(&store, ready.clone());
     let scheduled = store
@@ -272,89 +254,24 @@ async fn agent_control_worker_must_publish_the_exact_requested_stop_reason() {
         .await
         .unwrap()
         .into_agent();
-    let mut claimed = store
-        .claim_agent_work(
-            &scheduled.id,
-            "stop-worker",
-            MINUTE.into(),
-            TWO_MINUTES.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishStopped;
-    replace_agent(&store, claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-
-    let mut wrong = claimed.clone();
-    wrong
-        .work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::None,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    wrong.status = AgentStatus::Stopped;
-    wrong.requested_stop_reason = None;
-    wrong.stop_reason = Some(AgentStopReason::Operator);
-    wrong.stopped_at = Some(TWO_MINUTES.into());
-    wrong.revision += 1;
+    let (claimed, at) = claim_control(&store, scheduled, "stop-worker");
+    let (mutation, receipt) = stop_publication(&claimed, None, &at);
+    let mut wrong = mutation.clone();
+    wrong.agent.stop_reason = Some(AgentStopReason::Operator);
+    wrong.agent_logs = vec![AgentLogKind::Stopped {
+        reason: AgentStopReason::Operator.as_str().into(),
+    }];
     assert_eq!(
-        store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: claimed.revision,
-                holder: "stop-worker".into(),
-                fence,
-                agent: wrong,
-                worktree: None,
-                appended_at: TWO_MINUTES.into(),
-                sandbox_event: None,
-                agent_logs: vec![],
-            })
-            .await
-            .unwrap_err(),
-        SandboxStoreError::Conflict
+        store.commit_agent_stop(wrong, &receipt),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
     );
 
-    let mut published = claimed.clone();
-    published
-        .work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::None,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    published
-        .transition(
-            AgentStatus::Stopped,
-            TWO_MINUTES.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    published.conversation.last_seq += 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "stop-worker".into(),
-            fence,
-            agent: published.clone(),
-            worktree: None,
-            appended_at: TWO_MINUTES.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: published.id.clone(),
-                from: AgentStatus::Ready,
-                to: AgentStatus::Stopped,
-            }),
-            agent_logs: vec![AgentLogKind::Stopped {
-                reason: AgentStopReason::Owner.as_str().into(),
-            }],
-        })
-        .await
-        .unwrap();
+    let published = mutation.agent.clone();
+    store.commit_agent_stop(mutation, &receipt).unwrap();
     assert_eq!(
         store.get_agent(&published.id).await.unwrap(),
         Some(published)
@@ -362,70 +279,95 @@ async fn agent_control_worker_must_publish_the_exact_requested_stop_reason() {
 }
 
 #[tokio::test]
-async fn published_process_stop_skips_only_connection_leases_and_preserves_writer_drain() {
-    use crate::sandbox::{AgentCleanupDebt, AgentWorkLease, AgentWorkReceipt};
-    for step in [
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::DispatchFirstMessage,
-        AgentWorkStep::None,
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::InstallSkill,
-    ] {
-        for has_debt in [false, true] {
-            let store = ready_store(1).await;
-            let mut agent = created(
-                store
-                    .admit_agent(admission("stop-published"))
-                    .await
-                    .unwrap(),
-            )
-            .agent;
-            agent.status = AgentStatus::Ready;
-            agent.conversation.conversation_id = Some("existing-conversation".into());
-            agent.conversation.runtime_generation = Some(1);
-            agent.work.step = step;
-            agent.work.lease = Some(AgentWorkLease {
-                holder: "previous".into(),
-                fence: 1,
-                expires_at: TWO_MINUTES.into(),
-            });
-            agent.work.receipts = vec![AgentWorkReceipt {
-                step: AgentWorkStep::OpenConversation,
-                operation_id: "completed-open".into(),
-                request_sha256: "a".repeat(64),
-                completed_at: NOW.into(),
-            }];
-            if has_debt {
-                agent.work.cleanup_debt.push(AgentCleanupDebt {
-                    step: AgentWorkStep::MaterializeHome,
-                    operation_id: "incomplete-home".into(),
-                    request_sha256: "b".repeat(64),
-                });
-            }
-            replace_agent(&store, agent.clone());
-            let stopped = store
-                .schedule_agent_stop(stop_request(&agent, AgentStopReason::Owner))
-                .await
-                .unwrap()
-                .into_agent();
-            let safe = !has_debt
-                && matches!(
-                    step,
-                    AgentWorkStep::PublishReady
-                        | AgentWorkStep::PublishConnection
-                        | AgentWorkStep::DispatchFirstMessage
-                        | AgentWorkStep::None
-                );
-            assert_eq!(
-                stopped.work.cleanup_not_before.as_deref(),
-                if safe { None } else { Some(TWO_MINUTES) },
-                "{step:?}, debt={has_debt}"
-            );
-            assert_eq!(stopped.work.ready_at, MINUTE);
-            assert!(stopped.work.lease.is_none());
+async fn stopping_a_published_process_fences_prior_custody_and_retains_cleanup_debt() {
+    use crate::sandbox::AgentCleanupDebt;
+    let store = ready_store(1).await;
+    let mut agent = created(
+        store
+            .admit_agent(admission("stop-published"))
+            .await
+            .unwrap(),
+    )
+    .agent;
+    agent.status = AgentStatus::Ready;
+    agent.conversation.conversation_id = Some("existing-conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    let previous = ActiveOpLease::successor(
+        None,
+        "previous-turn".into(),
+        MajorOpKind::Turn,
+        "prior-member".into(),
+        0,
+    )
+    .unwrap();
+    let debt = AgentCleanupDebt::open("indeterminate-open".into(), "b".repeat(64));
+    agent.work.cleanup_debt.push(debt.clone());
+    agent.hydrate_operation_lease(Some(previous.clone()));
+    replace_agent(&store, agent.clone());
+
+    let stopping = store
+        .schedule_agent_stop(stop_request(&agent, AgentStopReason::Owner))
+        .await
+        .unwrap()
+        .into_agent();
+    let lease = stopping.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(lease.op_fence, previous.op_fence + 1);
+    assert_ne!(lease.op_id, previous.op_id);
+    assert_eq!(stopping.work.cleanup_debt, [debt]);
+    assert_eq!(stopping.conversation, agent.conversation);
+    assert_eq!(store.get_agent(&stopping.id).await.unwrap(), Some(stopping));
+}
+
+fn stop_publication(
+    current: &Agent,
+    tree: Option<crate::sandbox::Worktree>,
+    at: &str,
+) -> (AgentWorkMutation, StopAgentResponse) {
+    let lease = current.operation_lease().unwrap();
+    let response = StopAgentResponse::new(
+        lease.op_fence,
+        StopAgentReceipt {
+            rt_op_id: lease
+                .effect_keys(current.id.as_str())
+                .supervisor_operation_key("stop_agent")
+                .to_string(),
+            slot: layer3_adapter::AgentSlot::new(current.id.as_str()),
+            live_processes: 0,
+        },
+    );
+    let mut next = current.clone();
+    next.work.settle(at.into());
+    next.transition(
+        AgentStatus::Stopped,
+        at.into(),
+        Some(AgentStopReason::Owner),
+    )
+    .unwrap();
+    next.conversation.last_seq += 1;
+    let worktree = tree.map(|mut tree| {
+        let expected_revision = tree.revision;
+        tree.transition(WorktreeStatus::Failed).unwrap();
+        VersionedWorktree {
+            expected_revision,
+            worktree: tree,
         }
-    }
+    });
+    let mutation = AgentWorkMutation {
+        expected_agent_revision: current.revision,
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
+        agent: next,
+        worktree,
+        appended_at: at.into(),
+        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: current.id.clone(),
+            from: AgentStatus::Stopping,
+            to: AgentStatus::Stopped,
+        }),
+        agent_logs: vec![AgentLogKind::Stopped {
+            reason: AgentStopReason::Owner.as_str().into(),
+        }],
+    };
+    (mutation, response)
 }

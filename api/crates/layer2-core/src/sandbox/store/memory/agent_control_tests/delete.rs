@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer3_adapter::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotResponse};
 
 #[tokio::test]
 async fn agent_control_delete_admits_quiescent_or_preemptible_agents() {
@@ -128,6 +129,39 @@ async fn agent_control_delete_cannot_replay_foreign_or_rollback_custody() {
     }
 }
 
+#[tokio::test]
+async fn terminal_predecessor_with_foreign_custody_cannot_admit_delete() {
+    let store = ready_store(1).await;
+    let creation = created(
+        store
+            .admit_agent(admission("delete-foreign-custody"))
+            .await
+            .unwrap(),
+    );
+    let mut stopped = terminal_agent(creation.agent, AgentStatus::Stopped);
+    stopped.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "unrelated-start".into(),
+            MajorOpKind::StartAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap(),
+    ));
+    replace_agent(&store, stopped.clone());
+    assert_eq!(
+        store
+            .schedule_agent_delete(delete_request(&stopped))
+            .await
+            .unwrap_err(),
+        AgentControlStoreError::WorkConflict {
+            op_kind: MajorOpKind::StartAgent
+        },
+    );
+    assert_eq!(store.get_agent(&stopped.id).await.unwrap(), Some(stopped));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agent_control_concurrent_identical_delete_requests_mutate_once() {
     let store = Arc::new(ready_store(1).await);
@@ -175,49 +209,10 @@ async fn agent_control_failed_agent_can_publish_deleted_without_a_conversation()
         .await
         .unwrap()
         .into_agent();
-    let mut claimed = store
-        .claim_agent_work(
-            &scheduled.id,
-            "delete-worker",
-            MINUTE.into(),
-            TWO_MINUTES.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishDeleted;
-    replace_worktree_status(&store, &claimed, WorktreeStatus::Removed);
-    replace_agent(&store, claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut deleted = claimed.clone();
-    deleted
-        .work
-        .advance(
-            "delete-worker",
-            fence,
-            AgentWorkStep::None,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    deleted
-        .transition(AgentStatus::Deleted, TWO_MINUTES.into(), None)
-        .unwrap();
-    deleted.conversation.last_seq += 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "delete-worker".into(),
-            fence,
-            agent: deleted.clone(),
-            worktree: None,
-            appended_at: TWO_MINUTES.into(),
-            sandbox_event: Some(SandboxEventKind::AgentDeleted {
-                agent_id: deleted.id.clone(),
-            }),
-            agent_logs: vec![AgentLogKind::Deleted],
-        })
-        .await
-        .unwrap();
+    let (claimed, at) = claim_control(&store, scheduled, "delete-worker");
+    let (mutation, receipt) = delete_publication(&claimed, &creation.worktree, &at);
+    let deleted = mutation.agent.clone();
+    store.commit_agent_delete(mutation, &receipt).unwrap();
     assert_eq!(deleted.conversation.conversation_id, None);
     assert_eq!(store.get_agent(&deleted.id).await.unwrap(), Some(deleted));
 }
@@ -238,49 +233,21 @@ async fn agent_control_delete_keeps_logs_through_scheduling_and_terminal_publica
         1
     );
 
-    let mut claimed = store
-        .claim_agent_work(
-            &scheduled.id,
-            "delete-worker",
-            MINUTE.into(),
-            TWO_MINUTES.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishDeleted;
-    replace_worktree_status(&store, &claimed, WorktreeStatus::Removed);
-    replace_agent(&store, claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut deleted = claimed.clone();
-    deleted
-        .work
-        .advance(
-            "delete-worker",
-            fence,
-            AgentWorkStep::None,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    deleted
-        .transition(AgentStatus::Deleted, TWO_MINUTES.into(), None)
-        .unwrap();
-    deleted.conversation.last_seq += 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "delete-worker".into(),
-            fence,
-            agent: deleted.clone(),
-            worktree: None,
-            appended_at: TWO_MINUTES.into(),
-            sandbox_event: Some(SandboxEventKind::AgentDeleted {
-                agent_id: deleted.id.clone(),
-            }),
-            agent_logs: vec![AgentLogKind::Deleted],
-        })
-        .await
-        .unwrap();
+    let (claimed, at) = claim_control(&store, scheduled, "delete-worker");
+    let (mutation, receipt) = delete_publication(&claimed, &creation.worktree, &at);
+    let deleted = mutation.agent.clone();
+    let mut stale = receipt.clone();
+    stale.authority_fence -= 1;
+    assert_eq!(
+        store.commit_agent_delete(mutation.clone(), &stale),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    assert_eq!(store.agent_log(&claimed.id, 0, 10).await.unwrap().len(), 1);
+    store.commit_agent_delete(mutation, &receipt).unwrap();
 
     let logs = store.agent_log(&deleted.id, 0, 10).await.unwrap();
     assert_eq!(logs.len(), 2);
@@ -309,4 +276,47 @@ async fn agent_control_delete_keeps_logs_through_scheduling_and_terminal_publica
             agent_id: stopped.id
         }
     );
+}
+
+fn delete_publication(
+    current: &Agent,
+    tree: &crate::sandbox::Worktree,
+    at: &str,
+) -> (AgentWorkMutation, PurgeAgentSlotResponse) {
+    let lease = current.operation_lease().unwrap();
+    let response = PurgeAgentSlotResponse::new(
+        lease.op_fence,
+        PurgeAgentSlotReceipt {
+            rt_op_id: lease
+                .effect_keys(current.id.as_str())
+                .supervisor_operation_key("purge_agent_slot")
+                .to_string(),
+            slot: layer3_adapter::AgentSlot::new(current.id.as_str()),
+        },
+    );
+    let mut next = current.clone();
+    next.work.cleanup_debt.clear();
+    next.work.settle(at.into());
+    next.transition(AgentStatus::Deleted, at.into(), None)
+        .unwrap();
+    next.conversation.last_seq += 1;
+    let mut removed = tree.clone();
+    removed.status = WorktreeStatus::Removed;
+    removed.revision += 1;
+    let mutation = AgentWorkMutation {
+        expected_agent_revision: current.revision,
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
+        agent: next,
+        worktree: Some(VersionedWorktree {
+            expected_revision: tree.revision,
+            worktree: removed,
+        }),
+        appended_at: at.into(),
+        sandbox_event: Some(SandboxEventKind::AgentDeleted {
+            agent_id: current.id.clone(),
+        }),
+        agent_logs: vec![AgentLogKind::Deleted],
+    };
+    (mutation, response)
 }

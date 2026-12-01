@@ -6,9 +6,10 @@ use crate::sandbox::lifecycle::{
 };
 use crate::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
-    AgentDeleteRequest, AgentStopRequest,
+    AgentDeleteRequest, AgentStopRequest, AgentWorkMutation,
 };
 use crate::sandbox::{AgentStatus, SandboxStatus};
+use layer3_adapter::wire::v4::{PurgeAgentSlotResponse, StopAgentResponse};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[async_trait]
@@ -52,11 +53,12 @@ impl AgentControlStore for InMemorySandboxStore {
             AdmissionRequest::StopAgent(current.status),
         ) {
             AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
-            AdmissionDecision::Idempotent
-                if current.status == AgentStatus::Stopped
-                    && current.stop_reason.as_ref() == Some(&request.reason) =>
-            {
-                return Ok(AgentControlResult::Existing(current));
+            AdmissionDecision::Idempotent if current.status == AgentStatus::Stopped => {
+                return if current.stop_reason.as_ref() == Some(&request.reason) {
+                    Ok(AgentControlResult::Existing(current))
+                } else {
+                    Err(AgentControlStoreError::StopReasonConflict)
+                };
             }
             _ => return Err(status_conflict(&current)),
         }
@@ -118,6 +120,13 @@ impl AgentControlStore for InMemorySandboxStore {
             }
             _ => return Err(status_conflict(&current)),
         }
+        if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed) {
+            if let Some(lease) = current.operation_lease() {
+                return Err(AgentControlStoreError::WorkConflict {
+                    op_kind: lease.op_kind,
+                });
+            }
+        }
         let lease = control_lease(&state, &current, "agent-delete", MajorOpKind::DeleteAgent)?;
         let mut next = current;
         next.request_delete(request.requested_at)
@@ -128,6 +137,98 @@ impl AgentControlStore for InMemorySandboxStore {
             .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
         state.agents.insert(next.id.clone(), next.clone());
         Ok(AgentControlResult::Scheduled(next))
+    }
+}
+
+impl InMemorySandboxStore {
+    /// Commit the projection of an authenticated Stop receipt under the same state lock.
+    pub fn commit_agent_stop(
+        &self,
+        mutation: AgentWorkMutation,
+        receipt: &StopAgentResponse,
+    ) -> Result<(), SandboxStoreError> {
+        self.commit_agent_control(mutation, |mutation, agent, tree, last_seq| {
+            mutation.validate_stopped(agent, tree, last_seq, receipt)
+        })
+    }
+
+    /// Commit the projection of an authenticated Purge receipt under the same state lock.
+    pub fn commit_agent_delete(
+        &self,
+        mutation: AgentWorkMutation,
+        receipt: &PurgeAgentSlotResponse,
+    ) -> Result<(), SandboxStoreError> {
+        self.commit_agent_control(mutation, |mutation, agent, tree, last_seq| {
+            mutation.validate_deleted(agent, tree, last_seq, receipt)
+        })
+    }
+
+    fn commit_agent_control(
+        &self,
+        mutation: AgentWorkMutation,
+        validate: impl FnOnce(
+            &AgentWorkMutation,
+            &Agent,
+            &Worktree,
+            u64,
+        ) -> Result<(), SandboxStoreError>,
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let id = mutation.agent.id.clone();
+        let current = state.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
+        validate_stored_lineage(&state, current)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let sandbox_id = current.sandbox_id.clone();
+        let tree = state
+            .worktrees
+            .get(&current.worktree_id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        let last_seq = state
+            .agent_logs
+            .get(&id)
+            .and_then(|log| log.last())
+            .map_or(0, |entry| entry.seq);
+        validate(&mutation, current, tree, last_seq)?;
+        let checkpoint = state
+            .agent_message_checkpoints
+            .get(&id)
+            .and_then(|previous| previous.advance(current, &mutation.agent));
+        let mut next = state.clone();
+        if let Some(checkpoint) = checkpoint {
+            next.agent_message_checkpoints
+                .insert(id.clone(), checkpoint);
+        }
+        if let Some(change) = mutation.worktree {
+            save_record!(
+                next,
+                worktrees,
+                change.worktree.id.clone(),
+                change.expected_revision,
+                change.worktree
+            )?;
+        }
+        if let Some(event) = mutation.sandbox_event {
+            append_sandbox_event(&mut next, &sandbox_id, mutation.appended_at.clone(), event)?;
+        }
+        next.agent_logs.entry(id.clone()).or_default().extend(
+            (last_seq + 1..)
+                .zip(mutation.agent_logs)
+                .map(|(seq, kind)| AgentLogEntry {
+                    agent_id: id.clone(),
+                    seq,
+                    appended_at: mutation.appended_at.clone(),
+                    kind,
+                }),
+        );
+        save_record!(
+            next,
+            agents,
+            id,
+            mutation.expected_agent_revision,
+            mutation.agent
+        )?;
+        *state = next;
+        Ok(())
     }
 }
 
