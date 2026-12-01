@@ -1,5 +1,7 @@
 use super::*;
+use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority};
+use crate::wire::v4::{MutationProvenance, StopAgentPayload};
 use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -100,6 +102,12 @@ async fn exercise(receiver: &std::ffi::OsStr, mode: NativeRuntimeTransport, lane
         .await
         .unwrap();
 
+    // The runtime fixture reports its selected boot, disk and Workspace.
+    let provenance: MutationProvenance =
+        serde_json::from_str(line(&mut control).await.trim()).unwrap();
+    assert_eq!(provenance.originating_fence, FENCE);
+    assert!(provenance.workspace_id.is_some());
+
     let handle = handle();
     let mut closer = (*fixture.transport)
         .clone()
@@ -108,6 +116,10 @@ async fn exercise(receiver: &std::ffi::OsStr, mode: NativeRuntimeTransport, lane
         // Characterize the receiver independently by using a separate pool.
         closer.state = Arc::new(Mutex::new(TransportState::default()));
     }
+    closer
+        .bind_runtime(&handle, &provenance.runtime.sandbox_id)
+        .await
+        .unwrap();
     let ordinary = fixture.transport.exchange(&handle, RequestFrame::Resources);
     tokio::pin!(ordinary);
     let held_at = tokio::select! {
@@ -116,8 +128,11 @@ async fn exercise(receiver: &std::ffi::OsStr, mode: NativeRuntimeTransport, lane
     };
     assert_eq!(fixture.state.active.load(Ordering::SeqCst), 1);
 
-    let close = crate::AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1"));
-    let request = RequestFrame::CloseAgent(FencedRequest::new(FENCE, close.clone()));
+    let close = StopAgentPayload {
+        rt_op_id: "d".repeat(64),
+        slot: AgentSlot::new("agent-1"),
+    };
+    let request = HostedMutation::Stop(FencedRequest::new_v4(FENCE, close.clone(), provenance));
     let checkpoint = CloseCheckout {
         lane: if lane_enabled {
             "CloseAgent"
@@ -126,8 +141,11 @@ async fn exercise(receiver: &std::ffi::OsStr, mode: NativeRuntimeTransport, lane
         },
         time: Arc::new(OnceLock::new()),
     };
-    let close_exchange = scope(TestAuthority::new(FENCE), closer.exchange(&handle, request))
-        .with_subscriber(tracing_subscriber::registry().with(checkpoint.clone()));
+    let close_exchange = scope(
+        TestAuthority::new(FENCE),
+        closer.exchange_mutation(&handle, &request),
+    )
+    .with_subscriber(tracing_subscriber::registry().with(checkpoint.clone()));
     let (wire_at, effect_at, ack_at, response) = tokio::time::timeout(Duration::from_secs(8), async {
         let events = async {
             let wire = stage(&mut control, "wire").await;
@@ -147,15 +165,15 @@ async fn exercise(receiver: &std::ffi::OsStr, mode: NativeRuntimeTransport, lane
         }
     })
     .await
-    .expect("second connection must complete CloseAgent with Resources still held");
+    .expect("second connection must complete StopAgent with Resources still held");
     let checkout_at = *checkpoint.time.get().expect("fresh close checkout");
-    let ResponseFrame::CloseAgent(receipt) = response else {
-        panic!("expected successful fenced CloseAgent receipt, received {response:?}");
+    let HostedMutationReceipt::Stop(receipt) = response else {
+        panic!("expected successful fenced StopAgent receipt, received {response:?}");
     };
     assert_eq!(receipt.authority_fence, FENCE);
-    assert_eq!(receipt.receipt.operation_id, close.operation_id);
-    assert_eq!(receipt.receipt.request_sha256, close.request_sha256);
-    assert_eq!(receipt.receipt.agent_id, close.agent_id);
+    assert_eq!(receipt.receipt.rt_op_id, close.rt_op_id);
+    assert_eq!(receipt.receipt.slot, close.slot);
+    assert_eq!(receipt.receipt.live_processes, 0);
     assert!(
         held_at <= checkout_at
             && checkout_at <= wire_at

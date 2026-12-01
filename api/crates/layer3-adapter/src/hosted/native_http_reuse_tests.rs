@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 
 #[tokio::test]
 async fn native_http_bounds_idle_sessions_without_exhausting_request_stream_permits() {
@@ -105,6 +105,15 @@ async fn fixture() -> Fixture {
     fixture
 }
 
+async fn open_complete(fixture: &Fixture) -> crate::Result<HostedMutationReceipt> {
+    let (mut request, _) = super::super::super::open::open_fixture();
+    request.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
+    fixture
+        .transport
+        .exchange_mutation(&handle(), &HostedMutation::OpenComplete(request))
+        .await
+}
+
 async fn resources(fixture: &Fixture) -> crate::Result<ResponseFrame> {
     fixture
         .transport
@@ -137,14 +146,9 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
     });
     fixture.transport.exchange(&handle(), status).await.unwrap();
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
-    let install = RequestFrame::Install(crate::InstallRequest::new("install-once", vec![]));
     assert!(matches!(
-        fixture
-            .transport
-            .exchange(&handle(), install)
-            .await
-            .unwrap(),
-        ResponseFrame::Install(_)
+        open_complete(&fixture).await.unwrap(),
+        HostedMutationReceipt::OpenComplete(_)
     ));
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(
@@ -225,14 +229,12 @@ async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
 async fn native_http_concurrent_calls_serialize_without_mixing_status_and_mutation_replies() {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
-    let install = RequestFrame::Install(crate::InstallRequest::new("concurrent-install", vec![]));
-    let runtime = handle();
-    let (a, b) = tokio::join!(
-        resources(&fixture),
-        fixture.transport.exchange(&runtime, install)
-    );
-    assert!(matches!(a.unwrap(), ResponseFrame::Resources(_)));
-    assert!(matches!(b.unwrap(), ResponseFrame::Install(_)));
+    let (resources, opened) = tokio::join!(resources(&fixture), open_complete(&fixture));
+    assert!(matches!(resources.unwrap(), ResponseFrame::Resources(_)));
+    assert!(matches!(
+        opened.unwrap(),
+        HostedMutationReceipt::OpenComplete(_)
+    ));
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
@@ -244,19 +246,12 @@ async fn native_http_lost_partial_error_oversized_and_invalid_replies_poison_wit
         let fixture = fixture().await;
         resources(&fixture).await.unwrap();
         fixture.state.fault.store(fault, Ordering::SeqCst);
-        let request = if fault == 1 {
-            RequestFrame::Install(crate::InstallRequest::new("single-effect", vec![]))
+        let result = if fault == 1 {
+            open_complete(&fixture).await.map(|_| ())
         } else {
-            RequestFrame::Resources
+            resources(&fixture).await.map(|_| ())
         };
-        assert!(
-            fixture
-                .transport
-                .exchange(&handle(), request)
-                .await
-                .is_err(),
-            "fault {fault}"
-        );
+        assert!(result.is_err(), "fault {fault}");
         fixture.drained().await;
         assert_eq!(
             fixture.state.requests.lock().unwrap().len(),
@@ -461,8 +456,11 @@ async fn status_capability_opt_in_is_present_on_new_and_reused_native_http() {
         panic!("expected status")
     };
     assert!(
-        !status.agent_resource_preparation,
-        "retained runtime did not advertise support"
+        serde_json::to_value(&status)
+            .unwrap()
+            .get("agent_resource_preparation")
+            .is_none(),
+        "the v4 status shape omits the retired resource preparation flag"
     );
     assert!(!status.exact_github_credential_route);
     let requests = fixture.state.requests.lock().unwrap().clone();
