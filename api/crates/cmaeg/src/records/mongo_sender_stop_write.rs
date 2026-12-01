@@ -13,23 +13,111 @@ use std::time::Duration;
 
 /// The expected request comes from the admitted operation, and the audience
 /// comes from the authenticated control session.
-pub struct AdmittedSenderStop<'a> {
+pub struct AdmittedSenderStop<'a>(OriginalSenderStop<'a>);
+
+struct OriginalSenderStop<'a> {
     request: &'a SenderStopRequestV1,
-    sender: &'a SenderIdentityV1,
     key: Digest,
+}
+
+impl<'a> OriginalSenderStop<'a> {
+    fn new(request: &'a SenderStopRequestV1) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            request,
+            key: request.original_key()?,
+        })
+    }
 }
 
 impl<'a> AdmittedSenderStop<'a> {
     pub fn verify(
         request: &SenderStopRequestV1,
         expected: &'a SenderStopRequestV1,
-        authenticated: &'a SenderIdentityV1,
+        authenticated: &SenderIdentityV1,
     ) -> Result<Self, SenderStopWriteError> {
         request.validate_for(expected, authenticated)?;
+        Ok(Self(OriginalSenderStop::new(expected)?))
+    }
+}
+
+/// A grant supplied by the trusted recovery authorization source. The grant
+/// covers the complete original request because the storage key omits the operation and boot.
+pub struct SenderStopReadGrant<'a> {
+    pub original_request: &'a SenderStopRequestV1,
+    pub reader: &'a SenderIdentityV1,
+}
+
+/// Permission to recover one original operation under the current identity.
+///
+/// ```compile_fail
+/// use cmaeg::records::mongo::sender_stop::{
+///     SenderStopRecords, SenderStopRecovery, SenderStopWrite,
+/// };
+/// use cmaeg_core::seal::MasterKeyRing;
+///
+/// async fn write_with_read_grant(
+///     records: &SenderStopRecords,
+///     keys: &MasterKeyRing,
+///     recovery: &SenderStopRecovery<'_>,
+/// ) {
+///     records.write(keys, recovery, SenderStopWrite::Request).await.unwrap();
+/// }
+/// ```
+pub struct SenderStopRecovery<'a>(OriginalSenderStop<'a>);
+
+impl<'a> SenderStopRecovery<'a> {
+    pub fn verify(
+        original_request: &SenderStopRequestV1,
+        authenticated: &SenderIdentityV1,
+        grant: Option<SenderStopReadGrant<'a>>,
+    ) -> Result<Self, SenderStopWriteError> {
+        let grant = grant
+            .filter(|grant| grant.reader == authenticated)
+            .ok_or(ProtocolError::AudienceMismatch)?;
+        if original_request != grant.original_request {
+            return Err(ProtocolError::EvidenceMismatch.into());
+        }
+        Ok(Self(OriginalSenderStop::new(grant.original_request)?))
+    }
+}
+
+/// The barrier recorded independently by the trusted operation and effect journal.
+pub struct OriginalSenderStopBarrier<'a> {
+    pub request: &'a SenderStopRequestV1,
+    pub sequence: Generation,
+    pub effects: &'a EffectJournalV1,
+}
+
+/// Evidence tied to the exact original request and its independent journal.
+#[derive(Clone, Copy)]
+pub struct VerifiedBarrier<'a> {
+    request: &'a SenderStopRequestV1,
+    sequence: Generation,
+    effects: &'a EffectJournalV1,
+}
+
+impl<'a> VerifiedBarrier<'a> {
+    pub fn verify(
+        request: &SenderStopRequestV1,
+        sequence: Generation,
+        effects: &EffectJournalV1,
+        original: OriginalSenderStopBarrier<'a>,
+    ) -> Result<Self, SenderStopWriteError> {
+        request.validate_for(original.request, &original.request.sender)?;
+        original.effects.validate()?;
+        if sequence != original.sequence || effects != original.effects {
+            return Err(ProtocolError::EvidenceMismatch.into());
+        }
         Ok(Self {
-            request: expected,
-            sender: authenticated,
-            key: expected.original_key()?,
+            request: original.request,
+            sequence: original.sequence,
+            effects: original.effects,
+        })
+    }
+
+    fn matches(self, evidence: &SenderStopEvidence) -> bool {
+        evidence.barrier.as_ref().is_some_and(|barrier| {
+            barrier.sequence == self.sequence && &barrier.effects == self.effects
         })
     }
 }
@@ -78,9 +166,8 @@ impl SenderStopEvidence {
         }
     }
 
-    fn validate(&self, admitted: &AdmittedSenderStop<'_>) -> Result<(), SenderStopWriteError> {
-        self.request
-            .validate_for(admitted.request, admitted.sender)?;
+    fn validate(&self, original: &SenderStopRequestV1) -> Result<(), SenderStopWriteError> {
+        self.request.validate_for(original, &original.sender)?;
         if let Some(barrier) = &self.barrier {
             barrier.effects.validate()?;
         }
@@ -90,8 +177,8 @@ impl SenderStopEvidence {
                 .as_ref()
                 .ok_or(ProtocolError::EvidenceMismatch)?;
             receipt.validate_for(
-                admitted.request,
-                admitted.sender,
+                original,
+                &original.sender,
                 barrier.sequence,
                 &barrier.effects,
             )?;
@@ -116,30 +203,40 @@ struct Retained {
 #[derive(Clone, Copy)]
 pub enum SenderStopWrite<'a> {
     Request,
-    Barrier {
-        sequence: Generation,
-        effects: &'a EffectJournalV1,
+    Barrier(VerifiedBarrier<'a>),
+    Receipt {
+        receipt: &'a SenderStopReceiptV1,
+        barrier: VerifiedBarrier<'a>,
     },
-    Receipt(&'a SenderStopReceiptV1),
 }
 
 impl SenderStopWrite<'_> {
     fn stage(self) -> SenderStopStage {
         match self {
             Self::Request => SenderStopStage::Requested,
-            Self::Barrier { .. } => SenderStopStage::BarrierRecorded,
-            Self::Receipt(_) => SenderStopStage::ReceiptRecorded,
+            Self::Barrier(_) => SenderStopStage::BarrierRecorded,
+            Self::Receipt { .. } => SenderStopStage::ReceiptRecorded,
         }
+    }
+
+    fn validate_scope(self, request: &SenderStopRequestV1) -> Result<(), SenderStopWriteError> {
+        let barrier = match self {
+            Self::Request => return Ok(()),
+            Self::Barrier(barrier) | Self::Receipt { barrier, .. } => barrier,
+        };
+        if barrier.request != request {
+            return Err(ProtocolError::EvidenceMismatch.into());
+        }
+        Ok(())
     }
 
     fn matches(self, evidence: &SenderStopEvidence) -> bool {
         match self {
             Self::Request => true,
-            Self::Barrier { sequence, effects } => evidence
-                .barrier
-                .as_ref()
-                .is_some_and(|barrier| barrier.sequence == sequence && &barrier.effects == effects),
-            Self::Receipt(receipt) => evidence.receipt.as_ref() == Some(receipt),
+            Self::Barrier(barrier) => barrier.matches(evidence),
+            Self::Receipt { receipt, barrier } => {
+                barrier.matches(evidence) && evidence.receipt.as_ref() == Some(receipt)
+            }
         }
     }
 }
@@ -153,8 +250,10 @@ impl SenderStopRecords {
         admitted: &AdmittedSenderStop<'_>,
         intent: SenderStopWrite<'_>,
     ) -> Result<SenderStopEvidence, SenderStopWriteError> {
+        let original = &admitted.0;
+        intent.validate_scope(original.request)?;
         let stage = intent.stage();
-        let prior = self.read_evidence(keys, admitted).await?;
+        let prior = self.read_evidence(keys, original).await?;
         let prior_revision = prior
             .as_ref()
             .map_or(0, |row| row.evidence.stage().revision());
@@ -166,7 +265,7 @@ impl SenderStopRecords {
         }
         let mut next = prior.as_ref().map_or_else(
             || SenderStopEvidence {
-                request: admitted.request.clone(),
+                request: original.request.clone(),
                 barrier: None,
                 receipt: None,
             },
@@ -174,19 +273,24 @@ impl SenderStopRecords {
         );
         match intent {
             SenderStopWrite::Request => {}
-            SenderStopWrite::Barrier { sequence, effects } => {
+            SenderStopWrite::Barrier(barrier) => {
                 next.barrier = Some(Barrier {
-                    sequence,
-                    effects: effects.clone(),
+                    sequence: barrier.sequence,
+                    effects: barrier.effects.clone(),
                 });
             }
-            SenderStopWrite::Receipt(receipt) => next.receipt = Some(receipt.clone()),
+            SenderStopWrite::Receipt { receipt, barrier } => {
+                if !barrier.matches(&next) {
+                    return Err(SenderStopWriteError::Conflict);
+                }
+                next.receipt = Some(receipt.clone());
+            }
         }
-        next.validate(admitted)?;
+        next.validate(original.request)?;
         let plaintext =
             serde_json::to_vec(&next).map_err(|_| SenderStopWriteError::PendingEvidence)?;
         let ciphertext =
-            seal::seal(keys, admitted.key.as_str(), stage, &plaintext).map_err(|e| match e {
+            seal::seal(keys, original.key.as_str(), stage, &plaintext).map_err(|e| match e {
                 SealError::TooLarge => SenderStopWriteError::Capacity,
                 _ => SenderStopWriteError::PendingEvidence,
             })?;
@@ -200,7 +304,7 @@ impl SenderStopRecords {
                 self.0
                     .update_one(
                         doc! {
-                            "_id":admitted.key.as_str(), "schema_version":VERSION,
+                            "_id":original.key.as_str(), "schema_version":VERSION,
                             "stage":prior.evidence.stage().stored_name(), "revision":prior_revision,
                             "sealed_evidence":prior.ciphertext,
                         },
@@ -211,7 +315,7 @@ impl SenderStopRecords {
                     .map(|result| result.matched_count == 1)
             } else {
                 let mut row = fields;
-                row.insert("_id", admitted.key.as_str());
+                row.insert("_id", original.key.as_str());
                 row.insert("schema_version", VERSION);
                 self.0
                     .insert_one(row)
@@ -228,19 +332,29 @@ impl SenderStopRecords {
             stage = stage.stored_name(),
             "sender stop write requires readback"
         );
-        self.recover(keys, admitted, intent).await
+        self.recover_original(keys, original, intent).await
     }
 
     /// Read back the original intent without issuing another application write.
     pub async fn recover(
         &self,
         keys: &MasterKeyRing,
-        admitted: &AdmittedSenderStop<'_>,
+        recovery: &SenderStopRecovery<'_>,
+        intent: SenderStopWrite<'_>,
+    ) -> Result<SenderStopEvidence, SenderStopWriteError> {
+        intent.validate_scope(recovery.0.request)?;
+        self.recover_original(keys, &recovery.0, intent).await
+    }
+
+    async fn recover_original(
+        &self,
+        keys: &MasterKeyRing,
+        original: &OriginalSenderStop<'_>,
         intent: SenderStopWrite<'_>,
     ) -> Result<SenderStopEvidence, SenderStopWriteError> {
         crate::readback::bounded(
             || async {
-                let Some(row) = self.read_evidence(keys, admitted).await? else {
+                let Some(row) = self.read_evidence(keys, original).await? else {
                     return Ok(None);
                 };
                 if row.evidence.stage().revision() < intent.stage().revision() {
@@ -257,10 +371,10 @@ impl SenderStopRecords {
     async fn read_evidence(
         &self,
         keys: &MasterKeyRing,
-        admitted: &AdmittedSenderStop<'_>,
+        original: &OriginalSenderStop<'_>,
     ) -> Result<Option<Retained>, SenderStopWriteError> {
         use super::RecordError;
-        let row = tokio::time::timeout(Duration::from_secs(2), self.load(admitted.key.as_str()))
+        let row = tokio::time::timeout(Duration::from_secs(2), self.load(original.key.as_str()))
             .await
             .map_err(|_| SenderStopWriteError::PendingRead)?
             .map_err(|e| match e {
@@ -270,7 +384,7 @@ impl SenderStopRecords {
         row.map(|row| {
             let bytes = seal::open(
                 keys,
-                admitted.key.as_str(),
+                original.key.as_str(),
                 row.stage,
                 row.revision,
                 &row.sealed_evidence.bytes,
@@ -279,15 +393,15 @@ impl SenderStopRecords {
             let evidence: SenderStopEvidence = serde_json::from_slice(&bytes)
                 .map_err(|_| SenderStopWriteError::PendingEvidence)?;
             if evidence.stage() != row.stage
-                || evidence.request.original_key().as_ref() != Ok(&admitted.key)
+                || evidence.request.original_key().as_ref() != Ok(&original.key)
             {
                 return Err(SenderStopWriteError::PendingEvidence);
             }
-            if &evidence.request != admitted.request {
+            if &evidence.request != original.request {
                 return Err(SenderStopWriteError::Conflict);
             }
             evidence
-                .validate(admitted)
+                .validate(original.request)
                 .map_err(|_| SenderStopWriteError::PendingEvidence)?;
             Ok(Retained {
                 evidence,

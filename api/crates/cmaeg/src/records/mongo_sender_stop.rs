@@ -12,7 +12,10 @@ use serde::Deserialize;
 pub use cmaeg_core::seal::sender_stop::SenderStopStage;
 #[path = "mongo_sender_stop_write.rs"]
 mod write;
-pub use write::{AdmittedSenderStop, SenderStopEvidence, SenderStopWrite, SenderStopWriteError};
+pub use write::{
+    AdmittedSenderStop, OriginalSenderStopBarrier, SenderStopEvidence, SenderStopReadGrant,
+    SenderStopRecovery, SenderStopWrite, SenderStopWriteError, VerifiedBarrier,
+};
 
 pub(super) const COLLECTION: &str = "eg_sender_stop_records";
 pub(crate) const MARKER: &str = "sender_stop_records";

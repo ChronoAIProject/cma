@@ -1,8 +1,13 @@
 use super::*;
 use crate::records::mongo::{self, MongoRecords};
 use mongodb::{
+    event::{command::CommandEvent, EventHandler},
     options::{ClientOptions, Credential, IndexOptions},
     Client,
+};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 
 #[tokio::test]
@@ -26,14 +31,23 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     "privileges":[{"resource":{"db":name,"collection":COLLECTION},"actions":RUNTIME_ACTIONS}]})
         .await?;
     let password = uuid::Uuid::new_v4().to_string();
+    let writes = Arc::new(AtomicUsize::new(0));
     let connect = |user: &'static str, grants: Vec<&'static str>| {
         let password = password.clone();
+        let writes = Arc::clone(&writes);
         async move {
             db.run_command(doc! {"createUser":user,"pwd":&password,"roles":grants})
                 .await?;
             let mut options = ClientOptions::parse(uri).await?;
             options.app_name = Some(format!("{name}-{user}"));
             options.retry_writes = Some(false);
+            options.command_event_handler = Some(EventHandler::callback(move |event| {
+                if matches!(event, CommandEvent::Started(ref started)
+                    if matches!(started.command_name.as_str(), "insert" | "update" | "delete" | "findAndModify"))
+                {
+                    writes.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
             options.credential = Some(
                 Credential::builder()
                     .username(user.to_owned())
@@ -87,7 +101,7 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     assert_eq!(legacy.get("channel").await?.blob, b"channel");
     let a = SenderStopRecords::open(&first).await?;
     let b = SenderStopRecords::open(&second).await?;
-    super::write_tests::exercise_writes(&a, &b).await;
+    super::write_tests::exercise_writes(&a, &b, &writes).await;
     super::write_tests::recover_lost_write_acknowledgements(&a, &b, db).await;
     let id = "a".repeat(64);
     let raw = db.collection::<Document>(COLLECTION);
