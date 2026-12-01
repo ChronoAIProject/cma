@@ -75,6 +75,8 @@ pub(crate) use reconciliation::SandboxReconciler;
 #[cfg(test)]
 mod agent_worker_tests;
 #[cfg(test)]
+mod checkpoint_maintenance;
+#[cfg(test)]
 mod worker_tests;
 #[cfg(test)]
 pub(crate) use runtime_mapping::sandbox_spec;
