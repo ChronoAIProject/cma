@@ -5,11 +5,7 @@ import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
-import {
-  blankDocumentMarkdown,
-  readCreationRecovery,
-  writeCreationRecovery,
-} from './creationRecovery';
+import { blankMarkdown, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
@@ -146,7 +142,7 @@ export function DocumentRegistry({
       return;
     const retained = intent ?? {
       title: title.trim(),
-      markdown: blankDocumentMarkdown,
+      markdown: blankMarkdown,
       key: crypto.randomUUID(),
       startedAt: new Date().toISOString(),
     };

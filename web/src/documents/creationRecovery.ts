@@ -14,7 +14,7 @@ const storageError =
   'Document creation recovery needs browser session storage. Restore it before continuing.';
 
 // Document storage requires a nonempty source. A newline renders as a blank document.
-export const blankDocumentMarkdown = '\n';
+export const blankMarkdown = '\n';
 const legacyDocumentMarkdown = '# Untitled\n';
 
 function storageKey(viewer: string) {
@@ -37,7 +37,7 @@ export function readCreationRecovery(viewer: string): {
       (version !== 1 && version !== 2) ||
       !request ||
       (version === 2 &&
-        request.markdown !== blankDocumentMarkdown &&
+        request.markdown !== blankMarkdown &&
         request.markdown !== legacyDocumentMarkdown) ||
       typeof request.title !== 'string' ||
       !request.title.length ||
