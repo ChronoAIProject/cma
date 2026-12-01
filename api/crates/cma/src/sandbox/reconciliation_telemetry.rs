@@ -7,16 +7,14 @@ pub(super) enum Phase {
     Inventory,
     Authority,
     Bindings,
+    OrphanInventory,
     Runtimes,
-    ClaimInventory,
-    Claims,
     HomeInventory,
-    Homes,
     PlatformSpend,
     Policy,
     Candidates,
     Profiles,
-    RuntimeUpdates,
+    ManualUpdate,
     IdlePause,
     Complete,
 }
@@ -27,19 +25,24 @@ impl Phase {
             Self::Inventory => "runtime_inventory",
             Self::Authority => "authority",
             Self::Bindings => "bindings",
+            Self::OrphanInventory => "orphan_inventory",
             Self::Runtimes => "runtime_cleanup",
-            Self::ClaimInventory => "claim_inventory",
-            Self::Claims => "claim_cleanup",
             Self::HomeInventory => "home_inventory",
-            Self::Homes => "home_cleanup",
             Self::PlatformSpend => "platform_spend",
             Self::Policy => "policy",
             Self::Candidates => "maintenance_candidates",
             Self::Profiles => "profiles",
-            Self::RuntimeUpdates => "runtime_updates",
+            Self::ManualUpdate => "manual_update",
             Self::IdlePause => "idle_pause",
             Self::Complete => "complete",
         }
+    }
+
+    pub(super) fn is_orphan_scan(self) -> bool {
+        matches!(
+            self,
+            Self::OrphanInventory | Self::Runtimes | Self::HomeInventory
+        )
     }
 }
 
@@ -119,15 +122,13 @@ impl Drop for Attempt<'_> {
             Phase::Inventory,
             Phase::Authority,
             Phase::Bindings,
+            Phase::OrphanInventory,
             Phase::Runtimes,
-            Phase::ClaimInventory,
-            Phase::Claims,
             Phase::HomeInventory,
-            Phase::Homes,
             Phase::Policy,
             Phase::Candidates,
             Phase::Profiles,
-            Phase::RuntimeUpdates,
+            Phase::ManualUpdate,
             Phase::IdlePause,
         ] {
             let sample = self.samples[phase as usize];

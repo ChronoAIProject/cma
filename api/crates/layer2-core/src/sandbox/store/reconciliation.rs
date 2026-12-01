@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 
-use crate::agent_ownership::WorkScope;
+use crate::agent_ownership::{ScopedCursor, WorkScope};
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
@@ -127,11 +127,52 @@ pub trait SandboxReconciliationStore: SandboxStore {
     async fn sandbox_runtime_authority_in(
         &self,
         _scope: &WorkScope<'_>,
-        _page: &PageRequest,
+        _page: &ScopedCursor<PageRequest>,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
         Err(SandboxStoreError::Unavailable(
             "scoped runtime authority is unavailable".into(),
         ))
+    }
+
+    async fn sandbox_maintenance_candidates_in(
+        &self,
+        scope: &WorkScope<'_>,
+        page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<SandboxId>, SandboxStoreError> {
+        let page = self.sandbox_runtime_authority_in(scope, page).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(|sandbox| sandbox.id).collect(),
+            next: page.next,
+        })
+    }
+
+    /// Verify a durably admitted operation before notifying its executor.
+    async fn has_due_sandbox_operation(
+        &self,
+        _scope: &WorkScope<'_>,
+        _id: &SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
+    /// Wake the scheduler that acquires and executes the fenced operation.
+    fn wake_sandbox_executor(&self) {}
+
+    async fn claim_global_reconciliation(
+        &self,
+        _deployment: &str,
+        _scope: &WorkScope<'_>,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        Ok(None)
+    }
+
+    async fn confirm_global_reconciliation(
+        &self,
+        _deployment: &str,
+        _scope: &WorkScope<'_>,
+        _fence: u64,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
     }
 
     /// Fence the observed Sandbox revision and runtime, read every Agent and exact

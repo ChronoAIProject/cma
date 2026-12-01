@@ -1,8 +1,7 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use futures_util::TryStreamExt;
-use layer2_core::agent_ownership::WorkScope;
+use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{
     validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationHomeReservation,
     ReconciliationSandbox, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
@@ -147,7 +146,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             Ok(Some(reservation)) => reservation,
             Ok(None) => return Ok(false),
             Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, &id, &error) => {
-                return Ok(true)
+                return Ok(true);
             }
             Err(error) => return Err(error),
         };
@@ -188,7 +187,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             Ok(Some(reservation)) => reservation,
             Ok(None) => return Ok(false),
             Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
-                return Ok(true)
+                return Ok(true);
             }
             Err(error) => return Err(error),
         };
@@ -210,8 +209,12 @@ impl SandboxReconciliationStore for MongoSandboxStore {
     async fn sandbox_runtime_authority_in(
         &self,
         scope: &WorkScope<'_>,
-        page: &PageRequest,
+        page: &ScopedCursor<PageRequest>,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        if !scope.accepts_cursor(page) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let page = &page.after;
         if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
@@ -221,8 +224,69 @@ impl SandboxReconciliationStore for MongoSandboxStore {
                 next: None,
             });
         }
-        let buckets: Vec<_> = scope.buckets.iter().copied().map(i32::from).collect();
-        authority_page(self, doc! { "shard_id": { "$in": buckets } }, page, true).await
+        authority_page(self, shard_filter(scope), page, true).await
+    }
+
+    async fn sandbox_maintenance_candidates_in(
+        &self,
+        scope: &WorkScope<'_>,
+        page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<layer2_core::SandboxId>, SandboxStoreError> {
+        if !scope.accepts_cursor(page) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let page = &page.after;
+        if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        if scope.buckets.is_empty() {
+            return Ok(Page {
+                items: Vec::new(),
+                next: None,
+            });
+        }
+        let mut filter = shard_filter(scope);
+        filter.insert("status", doc! { "$in": ["active", "paused"] });
+        let page = authority_page(self, filter, page, true).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(|sandbox| sandbox.id).collect(),
+            next: page.next,
+        })
+    }
+
+    async fn claim_global_reconciliation(
+        &self,
+        deployment: &str,
+        scope: &WorkScope<'_>,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        reconciliation::claim_global(self, deployment, scope).await
+    }
+
+    async fn has_due_sandbox_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        id: &layer2_core::SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        let shard = layer2_core::sandbox_shard_id(id.as_str());
+        if scope.buckets.binary_search(&shard).is_err() {
+            return Ok(false);
+        }
+        self.read_admitted_sandbox_operation(id, shard)
+            .await
+            .map(|context| context.is_some())
+    }
+
+    fn wake_sandbox_executor(&self) {
+        self.sandbox_admitted.notify_one();
+    }
+
+    async fn confirm_global_reconciliation(
+        &self,
+        deployment: &str,
+        scope: &WorkScope<'_>,
+        fence: u64,
+    ) -> Result<bool, SandboxStoreError> {
+        reconciliation::confirm_global(self, deployment, scope, fence).await
     }
 
     async fn recover_runtime_loss(
@@ -240,80 +304,6 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         validate_sandbox_runtime_loss_request(&request)?;
         recover(self, request, None, self.startup_document_containment).await
     }
-}
-
-async fn authority_page(
-    store: &MongoSandboxStore,
-    mut filter: Document,
-    page: &PageRequest,
-    scoped: bool,
-) -> Result<Page<Sandbox>, SandboxStoreError> {
-    if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
-        return Err(SandboxStoreError::InvalidPage);
-    }
-    if let Some(cursor) = &page.cursor {
-        filter.insert("_id", doc! { "$gt": cursor });
-    }
-    let mut cursor = store
-        .sandboxes
-        .find(super::sandbox_quarantine::exclude(
-            crate::store::work_schema::query(filter),
-        ))
-        .sort(doc! { "_id": 1 })
-        .limit(if store.startup_document_containment {
-            0
-        } else {
-            i64::from(page.limit) + 1
-        })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let mut items = Vec::new();
-    while let Some(document) = cursor
-        .try_next()
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-    {
-        if scoped {
-            let id = document.get_str("_id").ok();
-            let bucket = match document.get("shard_id") {
-                Some(mongodb::bson::Bson::Int32(value)) => u64::try_from(*value).ok(),
-                Some(mongodb::bson::Bson::Int64(value)) => u64::try_from(*value).ok(),
-                _ => None,
-            };
-            if id.map(|id| u64::from(layer2_core::sandbox_shard_id(id))) != bucket
-                || bucket.is_none()
-            {
-                return Err(SandboxStoreError::Corrupt(
-                    "stored Sandbox shard disagrees with its identity".into(),
-                ));
-            }
-        }
-        if store.startup_document_containment {
-            if let Some(sandbox) = super::sandbox_quarantine::retained(&store.sandboxes, document)
-                .await
-                .map_err(SandboxStoreError::Unavailable)?
-            {
-                items.push(sandbox);
-                if items.len() > usize::from(page.limit) {
-                    break;
-                }
-            }
-        } else {
-            items.push(read_sandbox(&document)?);
-        }
-    }
-    let has_more = items.len() > usize::from(page.limit);
-    if has_more {
-        items.pop();
-    }
-    let next = has_more.then(|| {
-        items
-            .last()
-            .expect("bounded runtime authority page has a last item")
-            .id
-            .to_string()
-    });
-    Ok(Page { items, next })
 }
 
 async fn recover(

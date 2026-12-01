@@ -4,11 +4,11 @@ use layer3_adapter::SandboxSpec;
 use tokio::time::Instant;
 
 #[path = "reconciliation_sweep_fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 use fixtures::{sandbox, setup, Failure, Output};
 
 #[path = "reconciliation_sweep_policy_tests.rs"]
-mod policy_tests;
+pub(super) mod policy_tests;
 
 async fn complete(reconciler: &SandboxReconciler) -> usize {
     for attempt in 1..=30 {
@@ -22,7 +22,6 @@ async fn complete(reconciler: &SandboxReconciler) -> usize {
 #[tokio::test(start_paused = true)]
 async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates() {
     let (store, reconciler) = setup(8, Duration::from_secs(2)).await;
-    let reconciler = reconciler.with_runtime_version("fixture-image".into());
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()

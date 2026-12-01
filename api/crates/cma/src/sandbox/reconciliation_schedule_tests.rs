@@ -146,9 +146,8 @@ async fn cancellation_during_refresh_retains_both_cursors_and_binding_protection
 
 #[tokio::test(start_paused = true)]
 async fn a_new_hold_during_refresh_blocks_each_retained_admission_boundary() {
-    for phase in [Phase::Profiles, Phase::RuntimeUpdates, Phase::IdlePause] {
+    for phase in [Phase::Profiles, Phase::ManualUpdate, Phase::IdlePause] {
         let (store, reconciler) = setup(1, Duration::ZERO).await;
-        let reconciler = reconciler.with_runtime_version("fixture-image".into());
         // Retain a candidate between its profile/update/pause stages.
         *reconciler.progress.lock().await = Some(Progress {
             sweep: Sweep {

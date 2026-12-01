@@ -6,7 +6,7 @@ use layer2_core::{
 use std::sync::{Arc, Mutex};
 
 #[path = "reconciliation_explicit_update_policy_tests.rs"]
-mod explicit_updates;
+pub(in crate::sandbox::reconciliation::sweep) mod explicit_updates;
 
 struct Settings(Mutex<Option<StoredPlatformSettings>>);
 
@@ -311,9 +311,7 @@ async fn the_platform_spend_phase_pauses_keep_alive_and_agentless_sandboxes() {
 async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_restarted() {
     for stopped in [false, true] {
         let (store, reconciler, settings) = live().await;
-        let reconciler = reconciler
-            .with_runtime_version("fixture-image".into())
-            .with_platform_spend(Arc::new(Platform(Some(stopped))));
+        let reconciler = reconciler.with_platform_spend(Arc::new(Platform(Some(stopped))));
         enable(&settings, now() - Duration::from_secs(1_800), 900);
         assert!(reconciler.run_due(now()).await.unwrap());
         // One binding read per pass; the runtime-update phase reads every
@@ -326,4 +324,119 @@ async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_
         }
         assert_eq!(store.keys("pause").len(), 3);
     }
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
+    use super::fixtures::mongo::*;
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+    use mongodb::bson::{doc, Document};
+    use tokio::time::Instant;
+
+    let (db, store, _) = traced_mongo().await;
+    let persisted = Arc::new(
+        MongoAgentOwnership::open(db.client(), db.name())
+            .await
+            .unwrap(),
+    );
+    let member = |instance_id: &str| Member {
+        instance_id: instance_id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "https://example.invalid".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 8,
+    };
+    let leader = OwnershipCoordinator::register(persisted.clone(), member("fixture-a"))
+        .await
+        .unwrap();
+    let follower = OwnershipCoordinator::register(persisted, member("fixture-b"))
+        .await
+        .unwrap();
+    let route = |coordinator: Arc<OwnershipCoordinator>| {
+        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+        let confirmed = coordinator.subscribe_membership().borrow().clone();
+        router
+            .replace_membership(&confirmed, Instant::now())
+            .unwrap();
+        DispatchRouting::new(coordinator, router)
+    };
+    let routing = route(follower);
+    assert!(!routing.snapshot(Instant::now()).unwrap().is_rank_zero());
+    let store = Arc::new(store);
+    let (candidate, orphan) = reconciler(store.clone(), routing, true).await;
+    finish(&candidate).await;
+    assert!(contains_runtime(&candidate, &orphan).await);
+    assert_eq!(
+        db.collection::<Document>("native_cold_pool_retirements")
+            .count_documents(doc! {"_id.orphan_reconciliation": true})
+            .await
+            .unwrap(),
+        0
+    );
+
+    let routing = route(leader);
+    assert!(routing.snapshot(Instant::now()).unwrap().is_rank_zero());
+    let control = SandboxReconciler::new(
+        store.clone(),
+        candidate.adapter,
+        candidate.policy,
+        "test".into(),
+    )
+    .with_dispatch_routing(routing, store, true);
+    finish(&control).await;
+    assert!(!contains_runtime(&control, &orphan).await);
+    db.drop().await.unwrap();
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn partial_authority() {
+    use super::fixtures::mongo::*;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use mongodb::bson::{doc, Document};
+
+    let (db, store, queries) = traced_mongo().await;
+    for i in 0..34 {
+        insert(&db, &store, i).await;
+    }
+    let rows = db.collection::<Document>("sandboxes");
+    let target = doc! {"_id": "sbx_033"};
+    let damaged = rows
+        .update_one(
+            target.clone(),
+            doc! {"$set": {"record.id": "sbx_malformed"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(damaged.modified_count, 1);
+    queries.lock().unwrap().clear();
+    let (candidate, orphan) = reconciler(Arc::new(store), DispatchRouting::fixture(), false).await;
+    assert!(candidate.run_due(SystemTime::now()).await.is_err());
+    assert!(contains_runtime(&candidate, &orphan).await);
+    let repaired = rows
+        .update_one(target, doc! {"$set": {"record.id": "sbx_033"}})
+        .await
+        .unwrap();
+    assert_eq!(repaired.modified_count, 1);
+    finish(&candidate).await;
+    assert!(!contains_runtime(&candidate, &orphan).await);
+    {
+        let trace = queries.lock().unwrap();
+        let discovery: Vec<_> = trace
+            .iter()
+            .filter_map(|cmd| cmd.get_document("filter").ok())
+            .filter(|filter| {
+                filter.get_document("shard_id").is_ok() && !filter.contains_key("status")
+            })
+            .map(|filter| {
+                filter
+                    .get_document("_id")
+                    .ok()
+                    .and_then(|range| range.get_str("$gt").ok())
+            })
+            .collect();
+        assert_eq!(discovery, [None, Some("sbx_031"), Some("sbx_031")]);
+    }
+    db.drop().await.unwrap();
 }

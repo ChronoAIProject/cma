@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::agent_ownership::WorkScope;
+use crate::agent_ownership::{ScopedCursor, WorkScope};
 use crate::sandbox::store::{
     apply_sandbox_runtime_loss, validate_sandbox_runtime_loss_request, SandboxReconciliationStore,
     SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
@@ -18,9 +18,12 @@ impl SandboxReconciliationStore for InMemorySandboxStore {
     async fn sandbox_runtime_authority_in(
         &self,
         scope: &WorkScope<'_>,
-        request: &PageRequest,
+        request: &ScopedCursor<PageRequest>,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        self.runtime_authority_page(Some(scope.buckets), request)
+        if !scope.accepts_cursor(request) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        self.runtime_authority_page(Some(scope.buckets), &request.after)
     }
 
     async fn recover_runtime_loss(

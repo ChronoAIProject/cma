@@ -68,12 +68,15 @@ impl SandboxReconciler {
                                 if tasks.is_empty() {
                                     let reconciler = Arc::clone(reconciler);
                                     let activity = activity.clone();
+                                    let child_shutdown = shutdown.clone();
                                     tasks.spawn(async move {
                                         let _phase = activity.reconciliation();
                                         // The owned child runs outside the cancellable wait.
                                         // Busy/yield/backoff timing comes from BackgroundWork;
                                         // shutdown still drains its bounded durable operation.
-                                        reconciler.background_work.run_resumable(|| reconciler.run_due(SystemTime::now())).await
+                                        reconciler.background_work.run_resumable(|| {
+                                            reconciler.run_due_supervised(SystemTime::now(), &child_shutdown)
+                                        }).await
                                     });
                                 }
                             }
