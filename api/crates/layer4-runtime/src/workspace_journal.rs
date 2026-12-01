@@ -16,6 +16,8 @@ pub(crate) use inventory::SweepCursor;
 pub(crate) use inventory::{
     has_reclaim_authorization, reclaim_path, run_sweeper, validate_inventory,
 };
+pub(crate) use io::{recover_shared_move, shared_move_lock, SharedMove};
+pub(crate) use validation::{IndexedTrashLedger, LegacyTrash};
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;

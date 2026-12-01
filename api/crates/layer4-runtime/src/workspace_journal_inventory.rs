@@ -12,6 +12,7 @@ use crate::workspace_removal_paths::{
     trash_root, validate_tree,
 };
 
+use super::validation::LegacyTrash;
 use super::{corrupt, io, validate_stored, Record, MAX_JOURNAL_BYTES};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
@@ -33,146 +34,6 @@ pub(crate) fn validate_inventory(
         return Err(corrupt("workspace operation journal identity is invalid"));
     }
     validate_stored(&record, &config.home, config.allow_local_git)
-}
-
-/// Corroborate a predecessor trash key with an exact, retained indexed receipt.
-/// Each lookup is bounded by the operation index and the per-scope receipt cap.
-fn legacy_trash_authorized(
-    database: &Path,
-    home: &Path,
-    path: &Path,
-    operation: &str,
-    source_digest: &str,
-    identity: (u64, u64),
-) -> Result<bool> {
-    use layer3_adapter::wire::v4::{PurgeAgentSlotReceipt, RemoveWorkspaceReceipt};
-    use rusqlite::{Connection, OpenFlags, OptionalExtension};
-    use serde_json::Value;
-
-    let storage_error = |_| crate::workspace_removal_paths::trash_identity_error();
-    let db = Connection::open_with_flags(
-        database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .map_err(storage_error)?;
-    db.busy_timeout(std::time::Duration::ZERO)
-        .map_err(storage_error)?;
-    let entry: Option<(String, String, Vec<u8>)> = db
-        .query_row(
-            "SELECT scope,action,outcome FROM mutation_receipts
-             WHERE operation=? AND generation=zeroblob(8) AND state IN (2,3)",
-            [operation],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(storage_error)?;
-    let Some((scope, action, outcome)) = entry else {
-        return Ok(false);
-    };
-    let Ok(scope_value) = serde_json::from_str::<Value>(&scope) else {
-        return Ok(false);
-    };
-    let Ok(outcome) = serde_json::from_slice::<Value>(&outcome) else {
-        return Ok(false);
-    };
-    let workspace = scope_value["workspace"].as_str();
-    let lineage = || crate::workspace_removal_paths::artifact_workspace(path);
-    match action.as_str() {
-        "remove_workspace"
-            if outcome["kind"] == "completed" && scope_value["kind"] == "workspace" =>
-        {
-            let Ok(receipt) =
-                serde_json::from_value::<RemoveWorkspaceReceipt>(outcome["receipt"].clone())
-            else {
-                return Ok(false);
-            };
-            if receipt.rt_op_id != operation
-                || workspace != Some(receipt.workspace_id.as_str())
-                || lineage()?.as_deref() != workspace
-            {
-                return Ok(false);
-            }
-            removal_source_matches(&db, &scope, &receipt.workspace_id, source_digest)
-        }
-        "initialize_workspace"
-            if outcome["kind"] == "failed"
-                && outcome["code"] == "workspace_initialize_discarded"
-                && scope_value["kind"] == "workspace" =>
-        {
-            Ok(workspace.is_some()
-                && lineage()?.as_deref() == workspace
-                && crate::workspace_removal_intent::legacy_discard_isolated(
-                    home, operation, identity,
-                )?)
-        }
-        "purge_agent_slot"
-            if outcome["kind"] == "completed" && scope_value["kind"] == "agent_slot" =>
-        {
-            let Ok(receipt) =
-                serde_json::from_value::<PurgeAgentSlotReceipt>(outcome["receipt"].clone())
-            else {
-                return Ok(false);
-            };
-            let slot = receipt.slot.as_str();
-            crate::paths::safe_component(slot, "legacy agent slot")?;
-            let source = Path::new(".cma/agents").join(slot).join("home");
-            Ok(receipt.rt_op_id == operation
-                && scope_value["slot"] == slot
-                && path_digest_matches(&source, source_digest))
-        }
-        _ => Ok(false),
-    }
-}
-
-fn removal_source_matches(
-    db: &rusqlite::Connection,
-    scope: &str,
-    workspace_id: &str,
-    digest: &str,
-) -> Result<bool> {
-    use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, InitializeWorkspaceReceipt};
-
-    let storage_error = |_| crate::workspace_removal_paths::trash_identity_error();
-    let mut query = db
-        .prepare(
-            "SELECT action, outcome FROM mutation_receipts
-         WHERE scope IN (?1, '{\"kind\":\"sandbox\"}') AND state=2
-           AND ((scope=?1 AND action='initialize_workspace')
-             OR (scope='{\"kind\":\"sandbox\"}' AND action='bootstrap'))
-         ORDER BY terminal_rank DESC LIMIT 512",
-        )
-        .map_err(storage_error)?;
-    let mut rows = query.query([scope]).map_err(storage_error)?;
-    while let Some(row) = rows.next().map_err(storage_error)? {
-        let action: String = row.get(0).map_err(storage_error)?;
-        let bytes: Vec<u8> = row.get(1).map_err(storage_error)?;
-        let Ok(outcome) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            continue;
-        };
-        let receipt = outcome["receipt"].clone();
-        let workspace = if action == "bootstrap" {
-            serde_json::from_value::<BootstrapRuntimeReceipt>(receipt)
-                .map(|value| value.default_workspace)
-        } else {
-            serde_json::from_value::<InitializeWorkspaceReceipt>(receipt)
-                .map(|value| value.workspace)
-        };
-        if workspace.is_ok_and(|value| {
-            value.workspace_id == workspace_id
-                && crate::paths::safe_component(&value.name, "legacy workspace name").is_ok()
-                && path_digest_matches(Path::new(&value.name), digest)
-        }) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn path_digest_matches(relative: &Path, digest: &str) -> bool {
-    format!(
-        "{:x}",
-        Sha256::digest(relative.as_os_str().as_encoded_bytes())
-    ) == digest
 }
 
 const RECLAIM_PREFIX: &str = "~reclaim-";
@@ -205,11 +66,15 @@ pub(crate) fn has_reclaim_authorization(path: &Path) -> Result<bool> {
 fn reclaim_entry(
     home: &Path,
     root: &Path,
-    database: Option<&Path>,
+    legacy: Option<&LegacyTrash>,
     entry: &fs::DirEntry,
 ) -> Result<bool> {
     let name = entry.file_name();
     let name = name.to_str().ok_or_else(unsafe_path)?;
+    if name.starts_with(".publish-") {
+        super::recover_shared_move(home, root, &entry.path())?;
+        return Ok(false);
+    }
     if name.starts_with(AUTHORIZATION_PREFIX) {
         clean_sweep_authorization(root, &entry.path())?;
         return Ok(false);
@@ -242,29 +107,19 @@ fn reclaim_entry(
         .and_then(|name| name.to_str())
         .ok_or_else(unsafe_path)?;
     let saved = read_cleanup::<String>(&permit)?;
-    let operation_id = if let Some(saved) = saved {
+    if let Some(saved) = saved {
         if !resuming || saved != isolated_name {
             return Err(unsafe_path());
         }
-        operation
     } else {
-        let operation_id =
-            authorize_trash_entry(home, database, &path, operation, digest, (device, inode))?;
+        authorize_trash_entry(legacy, &path, operation, digest, (device, inode))?;
         if !resuming {
             fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
             require_isolated_identity(&isolated, (device, inode), mount)?;
-            authorize_trash_entry(
-                home,
-                database,
-                &isolated,
-                operation,
-                digest,
-                (device, inode),
-            )?;
+            authorize_trash_entry(legacy, &isolated, operation, digest, (device, inode))?;
         }
         save_cleanup(&permit, &isolated_name)?;
-        operation_id
-    };
+    }
 
     // Repair a parent-sync failure after publication of the authorization.
     fs_durability::sync_directory(root).map_err(io_error)?;
@@ -276,7 +131,7 @@ fn reclaim_entry(
     fs_durability::remove_file(&permit).map_err(io_error)?;
     tracing::debug!(
         event = "trash_transition",
-        operation_id,
+        operation_id = normalized_trash_operation(operation),
         device,
         inode,
         outcome = "reclaimed",
@@ -285,22 +140,32 @@ fn reclaim_entry(
     Ok(true)
 }
 
-fn authorize_trash_entry<'a>(
-    home: &Path,
-    database: Option<&Path>,
+fn normalized_trash_operation(name: &str) -> &str {
+    name.strip_prefix("~artifact-")
+        .or_else(|| {
+            name.strip_prefix("workspace-")
+                .and_then(|name| name.split_once('-'))
+                .filter(|(digest, _)| digest.len() == 64)
+                .map(|(_, operation)| operation)
+        })
+        .unwrap_or(name)
+}
+
+fn authorize_trash_entry(
+    legacy: Option<&LegacyTrash>,
     path: &Path,
-    operation: &'a str,
+    operation: &str,
     digest: &str,
     identity: (u64, u64),
-) -> Result<&'a str> {
-    if let Some(operation) = qualified_trash_operation(operation, path)? {
-        return Ok(operation);
+) -> Result<()> {
+    if qualified_trash_operation(operation, path)?.is_some() {
+        return Ok(());
     }
-    let database = database.ok_or_else(unsafe_path)?;
-    if !legacy_trash_authorized(database, home, path, operation, digest, identity)? {
+    let legacy = legacy.ok_or_else(unsafe_path)?;
+    if !legacy.authorizes(path, operation, digest, identity)? {
         return Err(unsafe_path());
     }
-    Ok(operation)
+    Ok(())
 }
 
 fn clean_sweep_authorization(root: &Path, permit: &Path) -> Result<()> {
@@ -351,7 +216,7 @@ impl SweepCursor {
     pub(crate) fn sweep_with_legacy(
         &mut self,
         home: &Path,
-        database: Option<&Path>,
+        legacy: Option<&LegacyTrash>,
         maximum: usize,
     ) -> Result<usize> {
         let root = trash_root(home)?;
@@ -366,7 +231,7 @@ impl SweepCursor {
             };
             match entry
                 .map_err(io_error)
-                .and_then(|entry| reclaim_entry(home, &root, database, &entry))
+                .and_then(|entry| reclaim_entry(home, &root, legacy, &entry))
             {
                 Ok(removed) => reclaimed += usize::from(removed),
                 Err(error) => tracing::warn!(code = error.code, "isolated trash entry refused"),
@@ -379,7 +244,7 @@ impl SweepCursor {
 /// Each pass joins the blocking work before scheduling another.
 pub(crate) async fn run_sweeper(
     home: PathBuf,
-    database: Option<PathBuf>,
+    legacy: Option<std::sync::Arc<LegacyTrash>>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     const BATCH_SIZE: usize = 8;
@@ -389,9 +254,9 @@ pub(crate) async fn run_sweeper(
             break;
         }
         let path = home.clone();
-        let database = database.clone();
+        let legacy = legacy.clone();
         match tokio::task::spawn_blocking(move || {
-            let result = cursor.sweep_with_legacy(&path, database.as_deref(), BATCH_SIZE);
+            let result = cursor.sweep_with_legacy(&path, legacy.as_deref(), BATCH_SIZE);
             (cursor, result)
         })
         .await
@@ -414,5 +279,160 @@ pub(crate) async fn run_sweeper(
                 if result.is_err() || *shutdown.borrow() { break; }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace_source::trash::OwnedPath;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trash_resumed_reclamation_emits_original_operation_id() {
+        use crate::supervisor::Supervisor;
+        use crate::workspace_journal::SharedMove;
+        use crate::workspace_source::trash::atomic_move_to_trash;
+
+        for (relative, workspace) in [
+            ("workspace", Some("original")),
+            (".cma/agents/slot/home", None),
+        ] {
+            let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let live = home.join(relative);
+            fs::create_dir_all(&live).unwrap();
+            if let Some(workspace) = workspace {
+                fs::create_dir_all(live.join(".git/info")).unwrap();
+                fs::write(live.join(".git/info/cma-workspace-id"), workspace).unwrap();
+            }
+            let operation = "trace-fixture";
+            let target = OwnedPath::capture(&home, &live).unwrap();
+            atomic_move_to_trash(&home, &target, operation).unwrap();
+            let pending = SharedMove {
+                relative: relative.into(),
+                workspace: workspace.map(str::to_owned),
+                operation: operation.into(),
+                identity: target.identity(),
+            };
+            let isolated = reclaim_path(&pending.ready(&home.join(".trash")).unwrap()).unwrap();
+            let interrupted = isolated.clone();
+            Supervisor::set_workspace_discard_hook(&isolated, move || {
+                if workspace.is_some() {
+                    fs::remove_dir_all(interrupted.join(".git")).unwrap();
+                }
+                fs_durability::fail_remove_tree_for_test(&interrupted);
+            });
+            assert_eq!(SweepCursor::default().sweep(&home, 1).unwrap(), 0);
+            assert!(isolated.is_dir());
+            let log = home.join("sweep-events");
+            let output = log.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(move || {
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&output)
+                        .unwrap()
+                })
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                assert_eq!(SweepCursor::default().sweep(&home, 8).unwrap(), 1);
+            });
+            let events = fs::read_to_string(log).unwrap();
+            let event = events
+                .lines()
+                .find(|line| line.contains("reclaimed"))
+                .unwrap();
+            assert!(
+                event.contains(&format!("operation_id=\"{operation}\"")),
+                "{event}"
+            );
+            assert!(
+                event.contains(&format!("device={}", pending.identity.0)),
+                "{event}"
+            );
+            assert!(
+                event.contains(&format!("inode={}", pending.identity.1)),
+                "{event}"
+            );
+            fs::remove_dir_all(home).unwrap();
+        }
+    }
+
+    #[test]
+    fn trash_recovers_settled_historical_workspace_sources() {
+        use crate::workspace_journal::{begin, Begin, LegacyTrash};
+        use crate::workspace_removal_paths::trash_destination;
+        use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = crate::config::RuntimeConfig::for_test(home);
+        fs::create_dir(&config.home).unwrap();
+        let root = config.home.join(".trash");
+        fs::create_dir(&root).unwrap();
+        let request = WorkspaceRemoveRequest::new("historical:remove", "retired", "workspace");
+        let Begin::New(ticket) = begin::<WorkspaceRemoveReceipt, _>(
+            &config.state_root,
+            &config.home,
+            config.allow_local_git,
+            &config.sandbox_id,
+            &request.workspace_id,
+            "remove",
+            &request.operation_id,
+            &request.request_sha256,
+            &request,
+        )
+        .unwrap() else {
+            panic!("expected historical remove admission");
+        };
+        ticket
+            .complete(&WorkspaceRemoveReceipt {
+                operation_id: request.operation_id,
+                request_sha256: request.request_sha256,
+                workspace_id: request.workspace_id,
+            })
+            .unwrap();
+        let mut refused = Vec::new();
+        for (source, lineage, eligible) in [
+            ("workspace", "retired", true),
+            (".cma/preparing/retired", "retired", true),
+            (".cma/removing/retired", "retired", true),
+            ("foreign-source", "retired", false),
+            ("workspace", "successor", false),
+        ] {
+            let live = config.home.join(source);
+            fs::create_dir_all(live.join(".git/info")).unwrap();
+            fs::write(live.join(".git/info/cma-workspace-id"), lineage).unwrap();
+            let target = OwnedPath::capture(&config.home, &live).unwrap();
+            let trash = trash_destination(
+                &root,
+                Path::new(source),
+                target.identity(),
+                "retired",
+                None,
+                false,
+            )
+            .unwrap();
+            fs::rename(live, &trash).unwrap();
+            if !eligible {
+                refused.push(trash);
+            }
+        }
+        let legacy = LegacyTrash {
+            config: config.clone(),
+            indexed: None,
+        };
+        assert_eq!(
+            SweepCursor::default()
+                .sweep_with_legacy(&config.home, Some(&legacy), 16)
+                .unwrap(),
+            3
+        );
+        assert!(refused.iter().all(|path| path.is_dir()));
+        fs::remove_dir_all(&config.home).unwrap();
+        fs::remove_dir_all(&config.state_root).unwrap();
     }
 }

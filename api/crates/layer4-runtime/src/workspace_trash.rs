@@ -12,7 +12,9 @@ use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::workspace_journal::run_sweeper;
 #[cfg(test)]
 pub(crate) use crate::workspace_journal::SweepCursor;
-use crate::workspace_journal::{has_reclaim_authorization, reclaim_path};
+use crate::workspace_journal::{
+    has_reclaim_authorization, reclaim_path, shared_move_lock, SharedMove,
+};
 use crate::workspace_removal_paths::{
     artifact_workspace, checked_directory, trash_destination, trash_identity_error as unsafe_path,
     trash_io_error as io_error, trash_root,
@@ -240,7 +242,15 @@ pub(crate) fn atomic_move_to_trash(
     operation_id: &str,
 ) -> Result<()> {
     let root = trash_root(home)?;
-    let workspace = target.workspace.as_deref();
+    let lock = shared_move_lock(&root)?;
+    lock.lock().map_err(io_error)?;
+    let pending = SharedMove {
+        relative: target.relative.clone(),
+        workspace: target.workspace.clone(),
+        operation: operation_id.into(),
+        identity: target.identity(),
+    };
+    let workspace = pending.workspace.as_deref();
     let legacy = trash_destination(
         &root,
         &target.relative,
@@ -249,41 +259,16 @@ pub(crate) fn atomic_move_to_trash(
         None,
         false,
     )?;
-    let ready = if workspace.is_some() {
-        trash_destination(
-            &root,
-            &target.relative,
-            target.identity(),
-            operation_id,
-            workspace,
-            false,
-        )?
-    } else {
-        let name = legacy
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(unsafe_path)?;
-        root.join(format!("~artifact-{name}"))
-    };
+    let ready = pending.ready(&root)?;
     if !path_missing(&ready)? || !path_missing(&reclaim_path(&ready)?)? || !path_missing(&legacy)? {
         return verify_published(&root, &ready, Some(&legacy), target, workspace);
     }
-    let private = trash_destination(
-        &root,
-        &target.relative,
-        target.identity(),
-        operation_id,
-        None,
-        true,
-    )?;
+    let private = pending.private(&root)?;
+    pending.persist(&root)?;
     move_verified(home, target, &private, operation_id, workspace)?;
     #[cfg(all(test, target_os = "linux"))]
     crate::supervisor::Supervisor::run_workspace_discard_hook(&private);
-    let isolated = fs::symlink_metadata(&private).map_err(io_error)?;
-    if !matches_owned(target, &private, &isolated, workspace) {
-        return Err(unsafe_path());
-    }
-    publish_ready(&private, &ready)
+    pending.publish(home, &root)
 }
 
 fn publish_ready(source: &Path, ready: &Path) -> Result<()> {

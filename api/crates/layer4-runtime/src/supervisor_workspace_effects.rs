@@ -265,10 +265,27 @@ impl Supervisor {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             };
             let (shutdown, receiver) = tokio::sync::watch::channel(false);
-            let database = config.state_root.join("mutation-ledger-v2/ledger.sqlite3");
+            let indexed = if let Some(supervisor) = weak.upgrade() {
+                match supervisor.mutations.mutation_ledger() {
+                    Ok(ledger) => ledger.store_id().await.ok(),
+                    Err(_) => None,
+                }
+            } else {
+                return;
+            };
+            let verify = weak.clone();
+            let legacy = crate::workspace_journal::LegacyTrash {
+                config: config.clone(),
+                indexed: indexed.map(|store_id| crate::workspace_journal::IndexedTrashLedger {
+                    store_id,
+                    verify: Box::new(move || {
+                        verify.upgrade().ok_or_else(unconfirmed)?.mutations.verify()
+                    }),
+                }),
+            };
             let worker = tokio::spawn(trash::run_sweeper(
                 config.home.clone(),
-                Some(database),
+                Some(Arc::new(legacy)),
                 receiver,
             ));
             loop {

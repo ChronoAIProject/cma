@@ -282,38 +282,45 @@ mod trash_tests {
     use std::fs;
     use std::path::Path;
 
-    #[test]
-    fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
+    #[tokio::test]
+    async fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
         use crate::workspace_removal_paths::trash_destination;
         use serde_json::json;
 
-        let config = super::config("legacy-trash");
+        let fixture = crate::workspace_source::tests::RecoveryFixture::unstarted();
+        let config = &fixture.config;
+        let selection = crate::ledger_format::select(config).unwrap();
+        crate::persistent_home::initialize(config).unwrap();
+        let ledger = selection.open(config).await.unwrap().unwrap();
+        let legacy_authority = crate::workspace_journal::LegacyTrash {
+            config: config.clone(),
+            indexed: Some(crate::workspace_journal::IndexedTrashLedger {
+                store_id: ledger.store_id().await.unwrap(),
+                verify: Box::new(move || ledger.verify()),
+            }),
+        };
         let home = &config.home;
         let root = home.join(".trash");
         fs::create_dir_all(&root).unwrap();
-        fs::create_dir_all(&config.state_root).unwrap();
-        let database = config.state_root.join("legacy-fixture.sqlite3");
+        let database = config.state_root.join("mutation-ledger-v2/ledger.sqlite3");
         let db = rusqlite::Connection::open(&database).unwrap();
-        db.execute_batch(
-            "CREATE TABLE mutation_receipts (
-                operation TEXT UNIQUE, scope TEXT, action TEXT, generation BLOB,
-                state INTEGER, outcome BLOB, terminal_rank INTEGER
-            );",
-        )
-        .unwrap();
-        let record = |operation: &str, scope: serde_json::Value, action, state, outcome| {
+        let mut rank = 0;
+        let mut record = |operation: &str, scope: serde_json::Value, action, state, outcome| {
+            rank += 1;
+            let scope = scope.to_string();
             db.execute(
-                "INSERT INTO mutation_receipts VALUES (?, ?, ?, zeroblob(8), ?, ?, ?)",
-                rusqlite::params![
-                    operation,
-                    scope.to_string(),
-                    action,
-                    state,
-                    serde_json::to_vec(&outcome).unwrap(),
-                    state
-                ],
+                "INSERT OR IGNORE INTO mutation_scopes(scope,current_fence) VALUES (?,zeroblob(8))",
+                [&scope],
             )
             .unwrap();
+            db.execute(
+                "INSERT INTO mutation_receipts
+                    (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,
+                     admission_rank,descendants,state,terminal_rank,outcome)
+                 VALUES (?,?,?,x'0000000000000001',?,0,0,zeroblob(8),?,0,?,?,?)",
+                rusqlite::params![scope, operation, action, vec![0xaa_u8; 32], rank, state,
+                    rank, serde_json::to_vec(&outcome).unwrap()],
+            ).unwrap();
         };
         let workspace_scope = |id: &str| json!({"kind": "workspace", "workspace": id});
         let legacy = |source: &str, operation: &str, marker: Option<&str>| {
@@ -355,7 +362,7 @@ mod trash_tests {
             }
         }
         record(
-            "init",
+            &"f".repeat(64),
             workspace_scope("removed"),
             "initialize_workspace",
             2,
@@ -363,27 +370,40 @@ mod trash_tests {
                 "workspace": {"workspace_id": "removed", "name": "old-workspace",
                     "path": "old-workspace", "resolved_commit": "fixture"}}}),
         );
-        let discard = "d".repeat(64);
-        let staged = format!(".cma/staging/{discard}/checkout/staged-workspace");
-        let (_, identity) = legacy(&staged, &discard, Some("discarded"));
-        let intent = json!({"rt_op_id": discard, "request_sha256": "a".repeat(64)});
-        let stage = home.join(".cma/staging").join(&discard);
-        for (file, payload) in [
-            ("intent.json", intent.clone()),
-            (
-                "discarded.json",
-                json!({"intent": intent, "checkout": {"state": "Isolated", "identity": identity}}),
-            ),
+        for (lead, matching, recorded_source) in [
+            ('d', true, None),
+            ('c', false, None),
+            ('b', true, Some("wrong-checkout")),
+            ('a', true, Some("staged-workspace")),
         ] {
-            fs::write(stage.join(file), serde_json::to_vec(&payload).unwrap()).unwrap();
+            let discard: String = std::iter::repeat_n(lead, 64).collect();
+            let staged = format!(".cma/staging/{discard}/checkout/staged-workspace");
+            let (retired, identity) = legacy(&staged, &discard, Some("discarded"));
+            let fingerprint = if matching { "a" } else { "b" };
+            let intent = json!({"rt_op_id": discard, "request_sha256": fingerprint.repeat(64)});
+            if !matching || recorded_source == Some("wrong-checkout") {
+                retained.push(retired);
+            }
+            let stage = home.join(".cma/staging").join(&discard);
+            let mut discarded =
+                json!({"intent": intent, "checkout": {"state": "Isolated", "identity": identity}});
+            if let Some(name) = recorded_source {
+                discarded["source_name"] = json!(name);
+            }
+            for (file, payload) in [
+                ("intent.json", intent.clone()),
+                ("discarded.json", discarded),
+            ] {
+                fs::write(stage.join(file), serde_json::to_vec(&payload).unwrap()).unwrap();
+            }
+            record(
+                &discard,
+                workspace_scope("discarded"),
+                "initialize_workspace",
+                3,
+                json!({"kind": "failed", "code": "workspace_initialize_discarded", "detail": "fixture"}),
+            );
         }
-        record(
-            &discard,
-            workspace_scope("discarded"),
-            "initialize_workspace",
-            3,
-            json!({"kind": "failed", "code": "workspace_initialize_discarded", "detail": "fixture"}),
-        );
         let purge = "e".repeat(64);
         legacy(".cma/agents/slot/home", &purge, None);
         record(
@@ -393,6 +413,17 @@ mod trash_tests {
             2,
             json!({"kind": "completed", "receipt": {"rt_op_id": purge, "slot": "slot"}}),
         );
+        drop(db);
+        let original_database = database.with_extension("preserved");
+        fs::rename(&database, &original_database).unwrap();
+        fs::copy(&original_database, &database).unwrap();
+        assert_eq!(
+            SweepCursor::default()
+                .sweep_with_legacy(home, Some(&legacy_authority), 32)
+                .unwrap(),
+            0,
+        );
+        fs::rename(original_database, &database).unwrap();
         for source in [
             ".cma/agents/slot/home",
             "workspace/.worktrees/tree",
@@ -404,15 +435,13 @@ mod trash_tests {
             atomic_move_to_trash(home, &owned, "current-operation").unwrap();
         }
         retained.push(legacy("unproven", "unknown-operation", None).0);
-        drop(db);
         assert_eq!(
             SweepCursor::default()
-                .sweep_with_legacy(home, Some(&database), 32)
+                .sweep_with_legacy(home, Some(&legacy_authority), 32)
                 .unwrap(),
-            6
+            7
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), retained.len());
         assert!(retained.iter().all(|path| path.is_dir()));
-        super::cleanup(&config);
     }
 }

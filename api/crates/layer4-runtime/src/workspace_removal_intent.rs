@@ -46,6 +46,8 @@ pub(crate) enum DiscardRecord {
 pub(crate) struct TrackedDiscard {
     intent: StagingIntent,
     checkout: DiscardCheckout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,10 +97,19 @@ pub(crate) fn read_cleanup<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
     read_staging_json(path).map_err(|error| discard_unconfirmed(error.detail))
 }
 
-fn save_discard(path: &Path, intent: &StagingIntent, checkout: DiscardCheckout) -> Result<()> {
+fn save_discard(
+    path: &Path,
+    intent: &StagingIntent,
+    checkout: DiscardCheckout,
+    source: &Path,
+) -> Result<()> {
     let record = TrackedDiscard {
         intent: intent.clone(),
         checkout,
+        source_name: source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned),
     };
     save_cleanup(path, &record)
 }
@@ -108,6 +119,8 @@ pub(crate) fn legacy_discard_isolated(
     home: &Path,
     operation: &str,
     identity: (u64, u64),
+    fingerprint: &[u8],
+    source_digest: &str,
 ) -> Result<bool> {
     let relative = Path::new(".cma/staging").join(operation);
     let directory = home.join(&relative);
@@ -117,9 +130,32 @@ pub(crate) fn legacy_discard_isolated(
     crate::workspace_removal_paths::checked_directory(home, &relative)?;
     let intent = read_cleanup::<StagingIntent>(&directory.join("intent.json"))?;
     let discard = read_cleanup::<DiscardRecord>(&directory.join("discarded.json"))?;
-    Ok(matches!((intent, discard), (Some(intent), Some(discard))
-        if intent.rt_op_id == operation && discard.matches(&intent)
-            && discard.finished() && discard.identity() == Some(identity)))
+    if fingerprint.len() != 32 {
+        return Ok(false);
+    }
+    let admitted: String = fingerprint
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let (Some(intent), Some(DiscardRecord::Tracked(discard))) = (intent, discard) else {
+        return Ok(false);
+    };
+    if let Some(name) = &discard.source_name {
+        crate::paths::safe_component(name, "discarded checkout name")?;
+        let source = relative.join("checkout").join(name);
+        if format!(
+            "{:x}",
+            Sha256::digest(source.as_os_str().as_encoded_bytes())
+        ) != source_digest
+        {
+            return Ok(false);
+        }
+    }
+    // The predecessor did not store the checkout name. Its exact isolated
+    // inode and admitted fingerprint provide the proof for those records.
+    Ok(intent.matches(operation, &admitted)
+        && discard.intent.matches(operation, &admitted)
+        && matches!(discard.checkout, DiscardCheckout::Isolated { identity: saved } if saved == identity))
 }
 
 pub(crate) fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
@@ -169,7 +205,12 @@ pub(crate) fn settle_discard(
             if !trash::has_legacy_trash_entry(home, &target, operation, workspace_id)? {
                 return Err(discard_unconfirmed("legacy isolation cannot be verified"));
             }
-            save_discard(marker, intent, DiscardCheckout::Isolated { identity })?;
+            save_discard(
+                marker,
+                intent,
+                DiscardCheckout::Isolated { identity },
+                checkout,
+            )?;
             return trash::release_held_trash(home, &target, operation, workspace_id);
         }
     }
@@ -179,10 +220,15 @@ pub(crate) fn settle_discard(
                 "checkout is absent without discard evidence",
             ));
         }
-        return save_discard(marker, intent, DiscardCheckout::Absent);
+        return save_discard(marker, intent, DiscardCheckout::Absent, checkout);
     };
     let identity = target.identity();
-    save_discard(marker, intent, DiscardCheckout::Pending { identity })?;
+    save_discard(
+        marker,
+        intent,
+        DiscardCheckout::Pending { identity },
+        checkout,
+    )?;
     finish_discard(home, checkout, marker, intent, &target, workspace_id)
 }
 
@@ -200,7 +246,12 @@ fn finish_discard(
     if exists(checkout)? {
         return Err(discard_unconfirmed("checkout reappeared during discard"));
     }
-    save_discard(marker, intent, DiscardCheckout::Isolated { identity })?;
+    save_discard(
+        marker,
+        intent,
+        DiscardCheckout::Isolated { identity },
+        checkout,
+    )?;
     trash::release_held_trash(home, target, operation, workspace_id)
 }
 

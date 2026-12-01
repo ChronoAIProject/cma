@@ -355,7 +355,7 @@ fn workspace_removal_reopens_predecessor_isolation_records() {
 #[test]
 fn trash_shared_move_keeps_entry_private_until_verified() {
     use crate::supervisor::Supervisor;
-    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_journal::SharedMove;
     use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
     use std::fs;
 
@@ -369,14 +369,13 @@ fn trash_shared_move_keeps_entry_private_until_verified() {
         }
         let root = home.0.join(".trash");
         let target = OwnedPath::capture(&home.0, &live).unwrap();
-        let private = trash_destination(
-            &root,
-            Path::new(source),
-            target.identity(),
-            "isolate",
-            None,
-            true,
-        )
+        let private = SharedMove {
+            relative: source.into(),
+            workspace: (source == "workspace").then(|| "original".into()),
+            operation: "isolate".into(),
+            identity: target.identity(),
+        }
+        .private(&root)
         .unwrap();
         let observed = private.clone();
         let sweep_home = home.0.clone();
@@ -389,6 +388,41 @@ fn trash_shared_move_keeps_entry_private_until_verified() {
         assert!(!live.exists());
         assert!(!private.exists());
         assert_eq!(SweepCursor::default().sweep(&home.0, 8).unwrap(), 1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trash_shared_move_recovers_private_entries_without_replay() {
+    use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
+    use std::fs;
+
+    for source in [
+        "workspace",
+        ".cma/agents/slot/home",
+        "workspace/.worktrees/tree",
+        "workspace/.git/worktrees/registration",
+    ] {
+        for failed in [io::ErrorKind::Interrupted, io::ErrorKind::Other] {
+            let home = Fixture::new();
+            let live = home.0.join(source);
+            fs::create_dir_all(&live).unwrap();
+            if source == "workspace" {
+                fs::create_dir_all(live.join(".git/info")).unwrap();
+                fs::write(live.join(".git/info/cma-workspace-id"), "original").unwrap();
+            }
+            let target = OwnedPath::capture(&home.0, &live).unwrap();
+            fail_rename_sync_for_test(&live, failed);
+            assert!(atomic_move_to_trash(&home.0, &target, "isolate").is_err());
+            assert!(!live.exists());
+            fs::create_dir_all(&live).unwrap();
+            fs::write(live.join("successor"), "preserved").unwrap();
+            let mut cursor = SweepCursor::default();
+            let reclaimed: usize = (0..3).map(|_| cursor.sweep(&home.0, 8).unwrap()).sum();
+            assert_eq!(reclaimed, 1, "{source}, {failed:?}");
+            assert_eq!(fs::read_dir(home.0.join(".trash")).unwrap().count(), 0);
+            assert_eq!(fs::read(live.join("successor")).unwrap(), b"preserved");
+        }
     }
 }
 
