@@ -1,5 +1,5 @@
 use super::{
-    support::{claimed_fence, validate_runtime_skills, validate_skills},
+    support::{validate_runtime_skills, validate_skills},
     AgentWorker,
 };
 use layer2_core::{
@@ -8,8 +8,8 @@ use layer2_core::{
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
     sandbox::{
-        Agent, AgentLogKind, AgentSkillInstallStatus as Status, SandboxStatus, WorkspaceStatus,
-        WorktreeStatus,
+        Agent, AgentLogKind, AgentSkillInstallStatus as Status, AgentStatus, SandboxStatus,
+        WorkspaceStatus, WorktreeStatus,
     },
 };
 use layer3_adapter::owner_protocol::TransportAuthority;
@@ -31,6 +31,21 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = tokio::time::Instant::now();
+        let fence = self.skill_claim_fence(&agent, now)?;
+        let installation = agent
+            .work
+            .live_skills
+            .last()
+            .filter(|skill| skill.status == Status::Pending)
+            .cloned()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let origin = installation
+            .origin
+            .as_ref()
+            .filter(|origin| {
+                !origin.operation_id.is_empty() && (1..=fence).contains(&origin.originating_fence)
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
         let context = match self.context(&agent).await {
             Ok(context)
                 if (context.sandbox.status == SandboxStatus::Active
@@ -54,14 +69,6 @@ impl AgentWorker {
             &context.workspace,
             &context.worktree,
         )?;
-        let installation = agent.work.live_skills.last().cloned().ok_or_else(|| {
-            SandboxStoreError::Corrupt("skill work has no durable request".into())
-        })?;
-        let origin = installation
-            .origin
-            .as_ref()
-            .filter(|origin| !origin.operation_id.is_empty() && origin.originating_fence > 0)
-            .ok_or(SandboxStoreError::Conflict)?;
         let references = vec![installation.reference.clone()];
         let material = match installation.material {
             Some(material) => vec![material],
@@ -156,10 +163,6 @@ impl AgentWorker {
             None => None,
         };
         let install = skill_request::request(&agent, runtime_skills[0].clone(), previous);
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        if origin.originating_fence > fence {
-            return Err(SandboxStoreError::Conflict);
-        }
         let runtime = context
             .sandbox
             .runtime
@@ -307,13 +310,8 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let delay = self.failure_retry_delay(&agent, failure);
-        self.retry_runtime_hold_at(
-            agent,
-            now,
-            now + delay,
-            failure.class() == layer2_core::sandbox::store::AGENT_RUNTIME_STARTUP_HOLD,
-        )
-        .await
+        self.retry_runtime_hold_at(agent, now, now + delay, failure.is_startup_hold())
+            .await
     }
 
     async fn retry_skill(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
@@ -369,7 +367,7 @@ impl AgentWorker {
                 .expect("present")
                 .preparation_retries += 1;
         }
-        let fence = claimed_fence(&agent, &self.config.holder)?;
+        let fence = self.skill_claim_fence(&agent, now)?;
         next.work
             .retry(&self.config.holder, fence, rfc3339_at(now + decision.delay))
             .map_err(|_| SandboxStoreError::Conflict)?;
@@ -446,12 +444,35 @@ impl AgentWorker {
         Ok(AgentWorkMutation {
             expected_agent_revision: current.revision,
             holder: self.config.holder.clone(),
-            fence: claimed_fence(&current, &self.config.holder)?,
+            fence: self.skill_claim_fence(&current, now)?,
             agent: next,
             worktree: None,
             appended_at: stamp,
             sandbox_event: None,
             agent_logs: logs,
         })
+    }
+
+    fn skill_claim_fence(&self, agent: &Agent, now: SystemTime) -> Result<u64, SandboxStoreError> {
+        if agent.status != AgentStatus::Ready
+            || agent.requested_stop_reason.is_some()
+            || agent.deleted_at.is_some()
+            || agent.operation_lease().is_some()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        agent
+            .work
+            .lease
+            .as_ref()
+            .filter(|lease| {
+                lease.holder == self.config.holder
+                    && lease.fence > 0
+                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expires| {
+                        now < SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(expires)
+                    })
+            })
+            .map(|lease| lease.fence)
+            .ok_or(SandboxStoreError::Conflict)
     }
 }
