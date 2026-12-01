@@ -9,8 +9,10 @@ use crate::store::{
         ApplyError as LifecycleError,
     },
 };
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, SandboxStatus};
 use mongodb::bson;
+
+use super::guarded::{corrupt, write_under_lease};
 
 pub(in crate::store) struct MaintenancePlan(Plan);
 
@@ -70,27 +72,41 @@ pub(in crate::store::sandbox_maintenance) async fn apply(
     if store.sandbox_admission_routing().is_none() {
         let _ = store.install_sandbox_admission_routing_fixture();
     }
-    apply_with_sources(
+    apply_joined(
         store,
         request,
         session,
-        None,
         IntegrityFailurePolicy::Quarantine,
+        Ok(bson::DateTime::now().timestamp_millis()),
     )
     .await
 }
 
-pub(in crate::store::sandbox_maintenance) async fn apply_with_sources(
+pub(in crate::store::sandbox_maintenance) async fn apply_in_transaction(
     store: &MongoSandboxStore,
     request: &MaintenanceRequest,
     session: &mut ClientSession,
-    sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
+) -> Result<MaintenanceReceipt, ApplyError> {
+    let admission_time = match request {
+        MaintenanceRequest::RetainedTransition { admission_time, .. } => admission_time.clone(),
+        _ => Err(SandboxStoreError::Conflict),
+    };
+    apply_joined(store, request, session, failure_policy, admission_time).await
+}
+
+async fn apply_joined(
+    store: &MongoSandboxStore,
+    request: &MaintenanceRequest,
+    session: &mut ClientSession,
+    failure_policy: IntegrityFailurePolicy,
+    admission_time: Result<i64, SandboxStoreError>,
 ) -> Result<MaintenanceReceipt, ApplyError> {
     MaintenancePreparation {
         request,
-        sources,
+        sources: None,
         failure_policy,
+        admission_time,
     }
     .prepare(store, session)
     .await?
@@ -104,6 +120,13 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     session: &mut ClientSession,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
+    let admission_time = match request {
+        MaintenanceRequest::Inactivity(_)
+        | MaintenanceRequest::Rotation(_)
+        | MaintenanceRequest::FleetRotation(..) => Admission::sample_time(store).await,
+        MaintenanceRequest::RetainedTransition { admission_time, .. } => admission_time.clone(),
+        _ => Err(SandboxStoreError::Conflict),
+    };
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -118,6 +141,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         request,
         sources: sources.as_ref(),
         failure_policy,
+        admission_time,
     };
     scope
         .prepare_sandbox_maintenance(store, preparation)
@@ -308,27 +332,52 @@ async fn stage_rotation<'session>(
     sandbox
         .validate()
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
-    let exact_lease = bson::serialize_to_bson(&lease)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let result = store
-        .sandboxes
-        .update_one(
-            doc! {
-                "_id": sandbox.id.as_str(), "status": sandbox.status.as_str(),
-                "op_lease": exact_lease,
-                "revision": signed(sandbox.revision, "maintenance admission revision")
-                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-            },
-            crate::store::work_lease_update::replacement(fields),
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    write_rotation_evidence(store, session, &sandbox, &lease, admission.epoch).await?;
     Ok((session, sandbox))
+}
+
+async fn write_rotation_evidence(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    lease: &ActiveOpLease,
+    owner_epoch: u64,
+) -> Result<(), ApplyError> {
+    let lifecycle = bson::serialize_to_document(&sandbox.lifecycle)
+        .map_err(|error| corrupt(error.to_string()))?;
+    let epoch = signed(owner_epoch, "maintenance owner epoch").map_err(corrupt)?;
+    let predicate = doc! {
+        "owner": sandbox.owner.as_str(),
+        "owner_epoch": epoch,
+        "op_lease": bson::serialize_to_bson(lease).map_err(|error| corrupt(error.to_string()))?,
+        "revision": signed(sandbox.revision, "maintenance admission revision").map_err(corrupt)?,
+        "$expr": { "$and": [
+            { "$in": [{ "$type": "$owner_epoch" }, ["int", "long"]] },
+            { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+            { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
+        ] },
+    };
+    let mut set = doc! {
+        "document_schema_version": crate::store::work_schema::sandbox_version(sandbox),
+    };
+    let mut unset = bson::Document::new();
+    let mut evidence = vec!["runtime_update", "runtime_migration_admission"];
+    if sandbox.status == SandboxStatus::Rotating {
+        evidence.push("home_recovery");
+    }
+    for field in evidence {
+        let path = format!("record.lifecycle.{field}");
+        match lifecycle.get(field) {
+            Some(value) => {
+                set.insert(path, value.clone());
+            }
+            None => {
+                unset.insert(path, "");
+            }
+        }
+    }
+    let mutation = doc! { "$set": set, "$unset": unset };
+    write_under_lease(store, session, sandbox, lease, predicate, mutation).await
 }
 
 fn lifecycle_error(error: LifecycleError) -> ApplyError {
@@ -339,83 +388,5 @@ fn lifecycle_error(error: LifecycleError) -> ApplyError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::{
-        sandbox_maintenance::mongo_integration_tests::database,
-        sandbox_mongo_integration_tests::sandbox_lifecycle_tests::{
-            active_pause_fixture, assert_parked_cohort,
-        },
-    };
-    use layer2_core::sandbox::store::{
-        AgentStore, InactivityPauseCause, SandboxInactivityPauseRequest, SandboxMaintenanceStore,
-        SandboxStore,
-    };
-    use layer2_core::sandbox::AgentStatus;
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn inactivity_parks_segmented_agents_in_the_evidence_transaction() {
-        let (client, name, store) = database().await;
-        store.install_sandbox_admission_routing_fixture().unwrap();
-        let (parent, agents) = active_pause_fixture(&store, "scoped_maintenance").await;
-        let request = SandboxInactivityPauseRequest {
-            sandbox_id: parent.id.clone(),
-            requested_at: "2026-12-01T12:00:00Z".into(),
-            pause_after_seconds: 900,
-            auto_pause_enabled: false,
-            expected_policy_revision: None,
-            cause: InactivityPauseCause::Inactivity,
-        };
-        let mut session = client.start_session().await.unwrap();
-        let staged = attempt(
-            &store,
-            &MaintenanceRequest::Inactivity(request.clone()),
-            &mut session,
-            IntegrityFailurePolicy::ReportOnly,
-        )
-        .await
-        .unwrap();
-        assert_eq!(staged.outcome, SandboxMaintenanceOutcome::Scheduled);
-        assert_eq!(staged.sandbox.status, SandboxStatus::Pausing);
-        let lease = staged.sandbox.in_flight_operation().unwrap();
-        for agent in &agents {
-            let row = store
-                .agents
-                .find_one(doc! { "_id": agent.id.as_str() })
-                .session(&mut session)
-                .await
-                .unwrap()
-                .unwrap();
-            let parked = crate::store::agents::read_agent(&row).unwrap();
-            assert_eq!(parked.status, AgentStatus::Paused);
-            assert_eq!(parked.operation_lease().unwrap().op_id, lease.op_id);
-            assert_eq!(
-                store.get_agent(&agent.id).await.unwrap().as_ref(),
-                Some(agent)
-            );
-        }
-        assert_eq!(
-            store.get_sandbox(&parent.id).await.unwrap().as_ref(),
-            Some(&parent)
-        );
-        session.abort_transaction().await.unwrap();
-
-        assert_eq!(
-            store
-                .schedule_inactivity_pause(request.clone())
-                .await
-                .unwrap(),
-            SandboxMaintenanceOutcome::Scheduled,
-        );
-        let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-        let lease = paused.in_flight_operation().unwrap();
-        assert_parked_cohort(&store, &agents, lease).await;
-        assert_eq!(
-            store.schedule_inactivity_pause(request).await.unwrap(),
-            SandboxMaintenanceOutcome::AlreadyScheduled,
-        );
-        assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(paused));
-        client.database(&name).drop().await.unwrap();
-    }
-}
+#[path = "scoped_tests.rs"]
+mod tests;

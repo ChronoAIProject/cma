@@ -246,6 +246,10 @@ async fn schedule_owned(
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
+            Err(ApplyError::Lifecycle(rejection)) => {
+                let _ = session.abort_guarded().await;
+                return Err(rejection.conflict());
+            }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
                 last_transient = Some(error.to_string());
@@ -358,6 +362,7 @@ async fn preview(
     match result {
         Ok(receipt) => Ok(receipt),
         Err(ApplyError::Domain(error)) => Err(error),
+        Err(ApplyError::Lifecycle(rejection)) => Err(rejection.conflict()),
         Err(ApplyError::Driver(error)) => Err(SandboxStoreError::Unavailable(error.to_string())),
     }
 }

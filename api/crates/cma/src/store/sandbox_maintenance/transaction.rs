@@ -20,19 +20,20 @@ use super::evidence::{
     LogValidation,
 };
 
+mod guarded;
 mod keep_alive;
 mod reconciliation;
 mod request;
 mod scoped;
 use keep_alive::keep_alive_and_fence_policy;
 pub(super) use reconciliation::reconcile;
-use request::Admission;
+pub(super) use request::Admission;
 pub(super) use request::MaintenanceRequest;
 #[cfg(test)]
 pub(super) use scoped::apply;
 pub(in crate::store) use scoped::MaintenancePlan;
 use scoped::NumberedAdmission;
-pub(super) use scoped::{apply_with_sources, attempt};
+pub(super) use scoped::{apply_in_transaction, attempt};
 
 pub(super) struct MaintenanceReceipt {
     pub(super) sandbox: Sandbox,
@@ -58,12 +59,27 @@ impl MaintenanceReceipt {
 pub(in crate::store) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+    Lifecycle(LifecycleRejection),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::store) enum LifecycleRejection {
+    StaleFence,
+    Superseded,
+}
+
+impl LifecycleRejection {
+    pub(super) fn conflict(self) -> SandboxStoreError {
+        tracing::debug!(?self, "Sandbox maintenance lifecycle write refused");
+        SandboxStoreError::Conflict
+    }
 }
 
 pub(in crate::store) struct MaintenancePreparation<'a> {
     request: &'a MaintenanceRequest,
     sources: Option<&'a CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
+    admission_time: Result<i64, SandboxStoreError>,
 }
 
 impl MaintenancePreparation<'_> {
@@ -78,6 +94,7 @@ impl MaintenancePreparation<'_> {
             session,
             self.sources,
             self.failure_policy,
+            self.admission_time,
         )
         .await
     }
@@ -89,6 +106,7 @@ async fn prepare(
     session: &mut ClientSession,
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
+    admission_time: Result<i64, SandboxStoreError>,
 ) -> Result<MaintenancePlan, ApplyError> {
     let document = store
         .sandboxes
@@ -153,7 +171,7 @@ async fn prepare(
         )
         .await?;
     }
-    let admission = Admission::observe(store, &document, &current, request).await;
+    let admission = Admission::observe(store, &document, &current, request, admission_time);
     let issue = |kind| {
         admission
             .as_ref()
@@ -283,6 +301,7 @@ async fn prepare(
         MaintenanceRequest::RetainedTransition {
             request,
             requested_at,
+            ..
         } => {
             if super::evidence::queued_control(store, &current.id, session).await?
                 || !super::evidence::agent_commands_clear(store, &agents, session).await?
@@ -442,30 +461,16 @@ async fn prepare(
             .await
             .map_err(ApplyError::Driver)?;
     }
-    let mut fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
-    if matches!(request, MaintenanceRequest::RetainedTransitionAbort { .. }) {
-        // Dispatch records its permit on this row before touching the runtime.
-        revision_filter.extend(doc! {
-            "status": current.status.as_str(),
-            "op_lease": document.get("op_lease").cloned().ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
-            "owner_epoch": document.get("owner_epoch").cloned().unwrap_or(Bson::Null),
-            "op_runtime_transition_permit": { "$exists": false },
-            "op_revive_dispatch": { "$exists": false },
-        });
-        fields.insert("pending_followup_update", Bson::Null);
-    }
-    let advanced = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(revision_filter),
-            crate::store::work_lease_update::replacement(fields),
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if advanced.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    guarded::persist_candidate(
+        store,
+        session,
+        &current,
+        &document,
+        request,
+        &sandbox,
+        revision_filter,
+    )
+    .await?;
     crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, expected_revision)
         .await?;
     let event = append_in_transaction(

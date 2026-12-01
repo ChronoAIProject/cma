@@ -154,12 +154,14 @@ impl MongoSandboxStore {
         fresh_policy: Option<RetainedRuntimeGrantPolicy<'_>>,
     ) -> Result<RetainedRuntimeTransition, SandboxStoreError> {
         let path = grant_path(&request.grant_id)?;
-        let operation = MaintenanceRequest::RetainedTransition {
-            request: Box::new(request.clone()),
-            requested_at: now_rfc3339(),
-        };
+        let requested_at = now_rfc3339();
         let mut retries = retry::Retries::new();
         while retries.next().await {
+            let operation = MaintenanceRequest::RetainedTransition {
+                request: Box::new(request.clone()),
+                requested_at: requested_at.clone(),
+                admission_time: transaction::Admission::sample_time(self).await,
+            };
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
             let applied = self
@@ -182,8 +184,7 @@ impl MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     match error {
                         ApplyError::Driver(error) if is_confirmed_body_retry(&error) => continue,
-                        ApplyError::Domain(error) => return Err(error),
-                        ApplyError::Driver(error) => return Err(unavailable(error)),
+                        other => return Err(public_error(other)),
                     }
                 }
             };
@@ -245,11 +246,10 @@ impl MongoSandboxStore {
             session,
         )
         .await?;
-        let applied = transaction::apply_with_sources(
+        let applied = transaction::apply_in_transaction(
             self,
             operation,
             session,
-            None,
             IntegrityFailurePolicy::ReportOnly,
         )
         .await?;
@@ -372,6 +372,7 @@ fn public_error(error: ApplyError) -> SandboxStoreError {
     match error {
         ApplyError::Domain(error) => error,
         ApplyError::Driver(error) => unavailable(error),
+        ApplyError::Lifecycle(rejection) => rejection.conflict(),
     }
 }
 

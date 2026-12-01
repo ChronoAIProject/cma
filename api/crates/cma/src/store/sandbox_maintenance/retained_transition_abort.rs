@@ -70,11 +70,10 @@ impl MongoSandboxStore {
                 receipt: Box::new(receipt.clone()),
                 requested_at: now_rfc3339(),
             };
-            let applied = transaction::apply_with_sources(
+            let applied = transaction::apply_in_transaction(
                 self,
                 &operation,
                 session,
-                None,
                 IntegrityFailurePolicy::ReportOnly,
             )
             .await?;

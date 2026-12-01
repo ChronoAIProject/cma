@@ -29,6 +29,7 @@ pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
     RetainedTransition {
         request: Box<RetainedRuntimeTransitionRequest>,
         requested_at: String,
+        admission_time: Result<i64, SandboxStoreError>,
     },
     RetainedTransitionAbort {
         receipt: Box<RetainedRuntimeTransition>,
@@ -141,6 +142,7 @@ fn maintenance_error(error: ApplyError) -> LifecycleError {
     match error {
         ApplyError::Domain(error) => LifecycleError::Domain(error),
         ApplyError::Driver(error) => LifecycleError::Driver(error),
+        ApplyError::Lifecycle(rejection) => LifecycleError::Domain(rejection.conflict()),
     }
 }
 
@@ -171,7 +173,7 @@ impl From<TransactionLogError> for ApplyError {
     }
 }
 
-pub(super) struct Admission {
+pub(in crate::store::sandbox_maintenance) struct Admission {
     pub(super) member: String,
     pub(super) epoch: u64,
     pub(super) id: String,
@@ -179,11 +181,12 @@ pub(super) struct Admission {
 }
 
 impl Admission {
-    pub(super) async fn observe(
+    pub(super) fn observe(
         store: &MongoSandboxStore,
         row: &Document,
         sandbox: &Sandbox,
         request: &MaintenanceRequest,
+        admission_time: Result<i64, SandboxStoreError>,
     ) -> Result<Self, SandboxStoreError> {
         let (scope, key) = match request {
             MaintenanceRequest::Inactivity(_) => {
@@ -220,16 +223,21 @@ impl Admission {
             scope,
             &format!("{}:{}:{key}", sandbox.id.as_str(), sandbox.revision),
         );
-        let at_ms = store
-            .sandbox_phases(sandbox.status.as_str())
-            .server_time_ms()
-            .await?;
         Ok(Self {
             member,
             epoch,
             id,
-            at_ms,
+            at_ms: admission_time?,
         })
+    }
+
+    pub(in crate::store::sandbox_maintenance) async fn sample_time(
+        store: &MongoSandboxStore,
+    ) -> Result<i64, SandboxStoreError> {
+        store
+            .sandbox_phases(layer2_core::sandbox::SandboxStatus::Active.as_str())
+            .server_time_ms()
+            .await
     }
 
     pub(super) fn operation_id(&self, sandbox: &Sandbox, kind: MajorOpKind) -> String {
