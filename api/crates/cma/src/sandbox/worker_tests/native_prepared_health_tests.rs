@@ -1,8 +1,8 @@
 use super::*;
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeInspection, RuntimeStatusRequest,
+    AgentSlot, ConversationChannel, ConversationUpdate, RuntimeInspection, RuntimeStatusRequest,
 };
 use std::collections::VecDeque;
 
@@ -131,19 +131,28 @@ impl HostedBackend for CoherentBackend {
         self.backend.exchange(handle, request).await
     }
 
-    async fn open_agent(
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        assert!(resume.is_some(), "health must verify the original session");
+    ) -> layer3_adapter::Result<ConversationChannel> {
         self.probe.reconnects.fetch_add(1, Ordering::SeqCst);
         apply_fault(&self.probe.session_faults).await?;
         self.backend
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
 
