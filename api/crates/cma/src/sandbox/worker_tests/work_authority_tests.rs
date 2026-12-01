@@ -8,24 +8,139 @@ mod b1_mongo_contracts {
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::fenced_rollback;
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
+    };
+    use crate::sandbox::worker::SandboxReceiverCustody;
     use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::agent_ownership::WorkScope;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::sandbox::Sandbox;
+    use layer3_adapter::wire::v4::{
+        RotateCredentialReceipt, RotateCredentialRequest, RotateCredentialResponse, RuntimeIdentity,
+    };
     use mongodb::bson::{self, doc};
+
+    struct ActiveCredentialReceiver;
+
+    #[async_trait::async_trait]
+    impl SandboxReceiverCustody for ActiveCredentialReceiver {
+        async fn confirm_epoch(
+            &self,
+            _: &WorkScope<'_>,
+            _: &OperationContext,
+        ) -> Result<Option<u64>, SandboxStoreError> {
+            panic!("credential maintenance must not claim a Sandbox lifecycle operation");
+        }
+
+        async fn confirm_active_credential_receiver(
+            &self,
+            scope: &WorkScope<'_>,
+            sandbox: &Sandbox,
+            owner_epoch: u64,
+        ) -> Result<Option<CredentialReceiverProof>, SandboxStoreError> {
+            assert_eq!(scope.member_instance_id, "fixture-member");
+            assert_eq!(owner_epoch, 2);
+            let binding = sandbox.runtime.as_ref().unwrap();
+            Ok(Some(CredentialReceiverProof {
+                runtime: RuntimeIdentity {
+                    sandbox_id: sandbox.id.to_string(),
+                    generation: binding.provision_generation.unwrap(),
+                    boot_id: binding.boot_id.clone().unwrap(),
+                    home_identity: "fixture-home".into(),
+                },
+                owner_epoch,
+            }))
+        }
+    }
+
+    struct CredentialDeliveryAdapter(mongodb::Collection<bson::Document>);
+
+    #[async_trait::async_trait]
+    impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            Default::default()
+        }
+
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+            panic!("credential maintenance must retain the existing runtime");
+        }
+
+        async fn resources(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("credential maintenance uses confirmed receiver custody");
+        }
+
+        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("credential maintenance must retain the existing runtime");
+        }
+
+        async fn rotate_credential(
+            &self,
+            handle: &layer3_adapter::RuntimeHandle,
+            request: &RotateCredentialRequest,
+        ) -> layer3_adapter::Result<RotateCredentialResponse> {
+            let runtime = &request.provenance.as_ref().unwrap().runtime;
+            assert_eq!(handle.0, "credential-test-runtime");
+            assert_eq!(runtime.generation, 3);
+            assert_eq!(runtime.boot_id, "b".repeat(32));
+            assert_eq!(request.request.credential.custody_generation, Some(2));
+            let row = self
+                .0
+                .find_one(doc! { "_id": &runtime.sandbox_id })
+                .await
+                .unwrap()
+                .unwrap();
+            let grant = row.get_document("credential_maintenance").unwrap();
+            assert_eq!(grant.get_str("member").unwrap(), "fixture-member");
+            assert_eq!(grant.get_i64("owner_epoch").unwrap(), 2);
+            let keys = layer2_core::DeterministicKeyTree::new(
+                &runtime.sandbox_id,
+                "credential-maintenance:2",
+                request.authority_fence,
+            );
+            assert_eq!(
+                request.request.rt_op_id,
+                keys.supervisor_operation_key("rotate_credential").as_str(),
+            );
+            Ok(RotateCredentialResponse::new(
+                request.authority_fence,
+                RotateCredentialReceipt {
+                    rt_op_id: request.request.rt_op_id.clone(),
+                    installed: true,
+                },
+            ))
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn active_credential_publication_preserves_runtime_and_retires_old_custody() {
         use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::sandbox::credential::CredentialMaterial;
         use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
             RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxStatus,
             SandboxWorkStep,
         };
+        use sha2::{Digest, Sha256};
+        use std::sync::Arc;
         use std::time::{Duration, SystemTime};
 
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        fixture
+            .rows
+            .delete_one(doc! { "_id": fixture.ctx.resource_id() })
+            .await
+            .unwrap();
         let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         let at = layer2_core::rfc3339_at(SystemTime::now());
         let boot_id = "b".repeat(32);
@@ -34,6 +149,27 @@ mod b1_mongo_contracts {
         let routing = DispatchRouting::fixture();
         let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
         let work_scope = placement.work_scope().unwrap();
+        let store = Arc::new(fixture.store.clone());
+        let worker = super::SandboxWorker::new(
+            harness.worker_dependencies(
+                store.clone(),
+                Arc::new(CredentialDeliveryAdapter(fixture.rows.clone())),
+                harness.credentials.clone(),
+            ),
+            super::SandboxWorkerConfig::new(
+                "fixture-unscoped-holder",
+                "test",
+                super::runtime_image(),
+                harness.policy.clone(),
+            ),
+        );
+        worker
+            .install_scoped_operations(
+                store,
+                ActiveCredentialReceiver,
+                fenced_rollback::unused_revive_effects(&fixture),
+            )
+            .unwrap();
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
             sandbox.status = SandboxStatus::Active;
@@ -68,11 +204,20 @@ mod b1_mongo_contracts {
                 grant_fingerprint: scope.clone(),
             };
             let previous = authority(1, format!("provided-{}", "a".repeat(64)));
-            let pending = authority(2, format!("provided-{}", "b".repeat(64)));
+            let value = "synthetic-credential-delivery";
+            let pending = authority(2, format!("provided-{:x}", Sha256::digest(value)));
             sandbox.credential.current = Some(previous.clone());
             sandbox.credential.pending = Some(pending.clone());
             sandbox.credential.key_generation = 2;
             sandbox.credential.delivered = true;
+            harness.credentials.restore(CredentialMaterial {
+                source: sandbox.credential.source.clone(),
+                github_route: None,
+                sandbox_id: sandbox.id.clone(),
+                owner: sandbox.owner.clone(),
+                authority: pending.clone(),
+                value: crate::auth::persistence::SecretValue::new(value.into()),
+            });
             fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
             let lease = ActiveOpLease::successor(
                 None,
@@ -127,21 +272,13 @@ mod b1_mongo_contracts {
                 .claim_credential_maintenance(&sandbox, &stale)
                 .await
                 .unwrap());
-            assert!(fixture
-                .store
-                .claim_credential_maintenance(&sandbox, &grant)
-                .await
-                .unwrap());
-            assert!(!fixture
-                .store
-                .claim_credential_maintenance(&sandbox, &grant)
-                .await
-                .unwrap());
-            assert!(fixture
-                .store
-                .commit_credential_maintenance(&sandbox, &grant, &pending, at.clone())
-                .await
-                .unwrap());
+            assert_eq!(
+                worker
+                    .run_due_in(SystemTime::now(), &routing)
+                    .await
+                    .unwrap(),
+                1
+            );
             let delivered = fixture
                 .store
                 .get_sandbox(&sandbox.id)
@@ -163,21 +300,17 @@ mod b1_mongo_contracts {
                         .unwrap(),
                     1
                 );
-                assert!(fixture
-                    .store
-                    .claim_credential_maintenance(&delivered, &grant)
-                    .await
-                    .unwrap());
-                assert!(fixture
-                    .store
-                    .complete_managed_credential_cleanup(
-                        &delivered,
-                        &grant,
-                        &previous.provider_key_id,
-                        at.clone(),
-                    )
-                    .await
-                    .unwrap());
+                assert_eq!(
+                    worker
+                        .run_due_in(SystemTime::now(), &routing)
+                        .await
+                        .unwrap(),
+                    1
+                );
+                assert_eq!(
+                    harness.actions.snapshot(),
+                    [format!("revoke:{}", previous.provider_key_id)]
+                );
             } else {
                 assert!(delivered.credential.revoke_debt.is_empty());
             }
