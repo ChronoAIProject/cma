@@ -411,6 +411,8 @@ pub(super) mod binding_fixture {
                     "data": {
                         "failCommands": ["commitTransaction"],
                         "appName": &name,
+                        "blockConnection": true,
+                        "blockTimeMS": 200_i32,
                         "writeConcernError": {
                             "code": 50_i32,
                             "codeName": "MaxTimeMSExpired",
@@ -424,8 +426,10 @@ pub(super) mod binding_fixture {
         } else {
             None
         };
+        let publishing_at = Instant::now();
         let result = publisher.publish_binding(&scope, observation()).await;
         if let Some(initial_failures) = initial_failures {
+            assert!(publishing_at.elapsed() >= std::time::Duration::from_millis(200));
             let reply = admin
                 .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
                 .await

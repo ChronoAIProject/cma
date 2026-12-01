@@ -14,7 +14,7 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 use tokio::{sync::watch, time::Instant};
 
 #[path = "reconciliation_startup_batch.rs"]
@@ -27,6 +27,18 @@ pub(super) mod targets;
 const BINDING_CONCURRENCY: usize = 8;
 const PAGE_SIZE: u16 = 32;
 const PAGE_ADMISSION: Duration = Duration::from_secs(8);
+const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
+pub(super) const STORE_STEP: Duration = Duration::from_secs(5);
+
+pub(super) async fn bound_store_step<T>(
+    budget: Duration,
+    name: &'static str,
+    operation: impl Future<Output = Result<T, SandboxStoreError>>,
+) -> Result<T, SandboxStoreError> {
+    tokio::time::timeout(budget, operation)
+        .await
+        .map_err(|_| SandboxStoreError::Unavailable(format!("{name} deadline exceeded")))?
+}
 
 #[async_trait::async_trait]
 pub(super) trait ScopedBindingStore: Send + Sync {
@@ -70,7 +82,12 @@ impl SandboxReconciler {
         if !scope_is_current(routing, &scope, shutdown) {
             return Ok(StartupPage::AuthorityLost);
         }
-        let position = StartupCheckpoint::load(members, &scope).await?;
+        let position = bound_store_step(
+            STORE_STEP,
+            "startup checkpoint read",
+            StartupCheckpoint::load(members, &scope),
+        )
+        .await?;
         if !scope_is_current(routing, &scope, shutdown) {
             return Ok(StartupPage::AuthorityLost);
         }
@@ -86,7 +103,12 @@ impl SandboxReconciler {
             if !scope_is_current(routing, &scope, shutdown) {
                 return Ok(StartupPage::AuthorityLost);
             }
-            StartupCheckpoint::advance(members, &scope, after, next.as_ref()).await?;
+            bound_store_step(
+                STORE_STEP,
+                "startup checkpoint publication",
+                StartupCheckpoint::advance(members, &scope, after, next.as_ref()),
+            )
+            .await?;
             if !scope_is_current(routing, &scope, shutdown) {
                 return Ok(StartupPage::AuthorityLost);
             }
@@ -108,19 +130,33 @@ impl SandboxReconciler {
         if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
             return Ok(StartupPage::AuthorityLost);
         }
-        let admit_until = Instant::now() + PAGE_ADMISSION;
         let request = ScopedCursor {
             placement_revision: scope.placement_revision,
             after: PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?,
         };
-        let page = self
-            .store
-            .sandbox_runtime_authority_in(scope, &request)
-            .await?;
+        self.settle_discovered_binding_page(
+            scope,
+            &request.after,
+            self.store.sandbox_runtime_authority_in(scope, &request),
+            publisher,
+            &current,
+        )
+        .await
+    }
+
+    async fn settle_discovered_binding_page(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &PageRequest,
+        discover: impl Future<Output = Result<Page<Sandbox>, SandboxStoreError>>,
+        publisher: &dyn ScopedBindingStore,
+        current: &(impl Fn() -> bool + Sync),
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let page = bound_store_step(PAGE_DISCOVERY, "startup binding discovery", discover).await?;
         if !current() {
             return Ok(StartupPage::AuthorityLost);
         }
-        validate_page(scope, &request.after, &page)?;
+        validate_page(scope, request, &page)?;
         let limit = match targets::independent(page.items.iter(), &[]) {
             Ok(handles)
                 if self
@@ -133,11 +169,12 @@ impl SandboxReconciler {
             _ => 1,
         };
         let _holds_report = self.binding_holds.report_on_drop();
+        let admit_until = Instant::now() + PAGE_ADMISSION;
         let report = batch::run(
             page.items.iter(),
             limit,
             || !current() || Instant::now() >= admit_until,
-            |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, &current),
+            |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, current),
         )
         .await;
         tracing::debug!(

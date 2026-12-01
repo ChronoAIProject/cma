@@ -182,6 +182,87 @@ async fn serial_fallback_preserves_row_order_and_first_error_boundary() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn slow_discovery_preserves_admission_and_revalidates_scope() {
+    use super::super::{BindingObservation, Publication, SandboxReconciler, ScopedBindingStore};
+    use super::super::{StartupPage, WorkScope, PAGE_ADMISSION};
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::store::sandbox_admission_mongo_integration_tests::sandbox;
+    use layer2_core::sandbox::{
+        lifecycle::ActiveOpLease,
+        store::{InMemorySandboxStore, Page, PageRequest},
+        Sandbox, SandboxPolicy, SandboxStoreError,
+    };
+    use layer2_core::SandboxId;
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use std::sync::Arc;
+    use tokio::time::{sleep, Instant};
+
+    struct NoBinding;
+
+    #[async_trait::async_trait]
+    impl ScopedBindingStore for NoBinding {
+        async fn observed_lease(
+            &self,
+            _: &WorkScope<'_>,
+            _: &Sandbox,
+        ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+            panic!("the fixture row has no binding");
+        }
+
+        async fn publish_binding(
+            &self,
+            _: &WorkScope<'_>,
+            _: BindingObservation<'_>,
+        ) -> Result<Publication, SandboxStoreError> {
+            panic!("the fixture row has no binding");
+        }
+
+        fn wake_sandbox(&self, _: &SandboxId) {
+            panic!("the fixture row has no binding");
+        }
+    }
+
+    let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let reconciler = SandboxReconciler::new(
+        Arc::new(InMemorySandboxStore::default()),
+        Arc::new(adapter),
+        Arc::new(SandboxPolicy::default()),
+        "fixture".into(),
+    );
+    let routing = DispatchRouting::fixture();
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let request = PageRequest::new(1, Some("sbx_previous".into())).unwrap();
+    let row = sandbox("sbx_successor", "fixture-launch");
+    let discover = || async {
+        sleep(PAGE_ADMISSION + Duration::from_secs(1)).await;
+        Ok(Page {
+            items: vec![row.clone()],
+            next: Some(row.id.to_string()),
+        })
+    };
+    let stable = reconciler
+        .settle_discovered_binding_page(&scope, &request, discover(), &NoBinding, &|| true)
+        .await
+        .unwrap();
+    let StartupPage::Settled { next: Some(next) } = stable else {
+        panic!("slow discovery must leave a full admission window");
+    };
+    assert_eq!(next.after, row.id.as_str());
+    assert_eq!(next.placement_revision, scope.placement_revision);
+
+    let expires_at = Instant::now() + PAGE_ADMISSION;
+    let expired = reconciler
+        .settle_discovered_binding_page(&scope, &request, discover(), &NoBinding, &|| {
+            Instant::now() < expires_at
+        })
+        .await
+        .unwrap();
+    assert!(matches!(expired, StartupPage::AuthorityLost));
+    assert_eq!(request.cursor.as_deref(), Some("sbx_previous"));
+}
+
 #[cfg(test)]
 pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
     use super::super::super::{

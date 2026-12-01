@@ -3,7 +3,7 @@ use crate::{
     agent_manager::shard_router::DispatchRouting,
     sandbox::reconciliation::{
         authority::active_member,
-        startup::{scope_is_current, ScopedBindingStore},
+        startup::{bound_store_step, scope_is_current, ScopedBindingStore, STORE_STEP},
     },
     store::{
         commit_transaction, start_transaction, transaction_terminal::GuardedTerminal, CommitOutcome,
@@ -88,9 +88,13 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
         if !scope_is_current(self.routing, scope, self.shutdown) {
             return Ok(Publication::Superseded);
         }
-        let mut session = self.client.start_session().await.map_err(mongo_error)?;
-        start_transaction(&mut session).await.map_err(mongo_error)?;
-        let result = async {
+        let mut session = bound_store_step(STORE_STEP, "binding transaction start", async {
+            let mut session = self.client.start_session().await.map_err(mongo_error)?;
+            start_transaction(&mut session).await.map_err(mongo_error)?;
+            Ok(session)
+        })
+        .await?;
+        let result = bound_store_step(STORE_STEP, "binding transaction write", async {
             if let Some(members) = self.members {
                 let identity = doc! { "_id": scope.member_instance_id };
                 // Opening with a read avoids leaving a member write locked when
@@ -124,22 +128,35 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
             } else {
                 Publication::Superseded
             })
-        }
+        })
         .await;
         if !matches!(result, Ok(Publication::Published)) {
-            session.abort_guarded().await.map_err(mongo_error)?;
+            bound_store_step(STORE_STEP, "binding transaction abort", async {
+                session.abort_guarded().await.map_err(mongo_error)
+            })
+            .await?;
             return result;
         }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Publication::Published),
-            CommitOutcome::Unknown(error) => {
-                if observation.committed(self.sandboxes).await? {
-                    Ok(Publication::Published)
-                } else {
-                    Err(mongo_error(error))
+        // An interrupted terminal reply can still have committed the write.
+        let uncertain =
+            match tokio::time::timeout(STORE_STEP, commit_transaction(&mut session)).await {
+                Ok(CommitOutcome::Committed) => return Ok(Publication::Published),
+                Ok(CommitOutcome::Unknown(error)) => mongo_error(error),
+                Ok(CommitOutcome::Retry(error) | CommitOutcome::Failed(error)) => {
+                    return Err(mongo_error(error));
                 }
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(mongo_error(error)),
+                Err(_) => SandboxStoreError::Unavailable("binding commit deadline exceeded".into()),
+            };
+        if bound_store_step(
+            STORE_STEP,
+            "binding publication readback",
+            observation.committed(self.sandboxes),
+        )
+        .await?
+        {
+            Ok(Publication::Published)
+        } else {
+            Err(uncertain)
         }
     }
 

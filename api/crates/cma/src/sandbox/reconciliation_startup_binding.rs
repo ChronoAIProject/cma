@@ -2,7 +2,7 @@
 #[cfg(test)]
 use super::super::corrupt;
 use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
-use super::{BindingObservation, Publication, ScopedBindingStore};
+use super::{bound_store_step, BindingObservation, Publication, ScopedBindingStore, STORE_STEP};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;
@@ -57,7 +57,12 @@ impl SandboxReconciler {
             hold.refused();
             return Ok(true);
         };
-        let lease = publisher.observed_lease(scope, sandbox).await?;
+        let lease = bound_store_step(
+            STORE_STEP,
+            "startup binding lease read",
+            publisher.observed_lease(scope, sandbox),
+        )
+        .await?;
         if !current() {
             return Ok(false);
         }
