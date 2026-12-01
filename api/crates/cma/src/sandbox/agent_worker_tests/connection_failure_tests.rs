@@ -181,7 +181,7 @@ async fn runtime_capacity_retry_preserves_reopen_receipts_and_resumes_the_same_c
         let (fixture, receiver, updated) = retained_after_metadata().await;
         let harness = &fixture.scope.harness;
         let original = fixture.settled_fence(&updated.id).await;
-        let target = Harness::<crate::store::MongoSandboxStore>::target(&updated);
+        let target = Harness::target(&updated);
         receiver.refuse(
             ReceiverEffect::Attach,
             AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
@@ -211,7 +211,7 @@ async fn reconnect_failure_after_recorded_metadata_retries_without_losing_progre
     let (fixture, receiver, updated) = retained_after_metadata().await;
     let harness = &fixture.scope.harness;
     let original = fixture.settled_fence(&updated.id).await;
-    let target = Harness::<crate::store::MongoSandboxStore>::target(&updated);
+    let target = Harness::target(&updated);
     receiver.refuse(
         ReceiverEffect::Attach,
         AdapterError::Unavailable("reconnect did not complete".into()),

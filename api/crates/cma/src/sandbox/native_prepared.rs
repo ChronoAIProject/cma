@@ -7,7 +7,6 @@ use layer3_adapter::wire::v4::{
     BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeRequest, CommandPlan,
     MutationProvenance, RuntimeIdentity,
 };
-use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{
     AdapterError, HomeVolumePolicy, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
     RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
@@ -18,8 +17,10 @@ mod hierarchy;
 mod ready;
 mod refill;
 mod worker;
-use crate::store::native_prepared::{NativePreparedClaim, NativePreparedWorkspaceProof};
+use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
+pub(crate) use hierarchy::prepared_worktree_branch;
+pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
 pub(crate) use worker::NativePreparedWorker;
 
 /// The durable caller owns target bounds, leases, retries, and publication.
@@ -44,38 +45,17 @@ pub(crate) async fn prepare_step_with_proof(
     home_policy: &HomeVolumePolicy,
     workspace_proof: Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
-    let operation_id = format!("native-preparation:{}", record.id);
-    prepare_step_in(
+    prepare_claim(
         adapter,
         deployment_id,
         record,
         home_policy,
-        workspace_proof,
         PreparationAuthority {
-            operation_id: &operation_id,
+            operation_id: &format!("native-preparation:{}", record.id),
             originating_fence: 1,
-            current_fence: 1,
+            write_fence: 1,
         },
-    )
-    .await
-}
-
-pub(super) async fn prepare_claimed_step(
-    adapter: &dyn SandboxAdapter,
-    deployment_id: &str,
-    claim: &NativePreparedClaim,
-) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
-    prepare_step_in(
-        adapter,
-        deployment_id,
-        &claim.record,
-        &claim.plan.home_policy,
-        claim.workspace_proof.clone(),
-        PreparationAuthority {
-            operation_id: claim.operation_id(),
-            originating_fence: claim.originating_fence(),
-            current_fence: claim.claim_fence(),
-        },
+        workspace_proof,
     )
     .await
 }
@@ -84,66 +64,16 @@ pub(super) async fn prepare_claimed_step(
 struct PreparationAuthority<'a> {
     operation_id: &'a str,
     originating_fence: u64,
-    current_fence: u64,
+    write_fence: u64,
 }
 
-impl PreparationAuthority<'_> {
-    fn effect_key(&self, record: &WarmSandbox, action: &str) -> String {
-        DeterministicKeyTree::new(
-            record.id.as_str(),
-            self.operation_id,
-            self.originating_fence,
-        )
-        .supervisor_operation_key(action)
-        .to_string()
-    }
-
-    fn request<P>(
-        &self,
-        record: &WarmSandbox,
-        workspace_id: Option<String>,
-        payload: P,
-    ) -> layer3_adapter::Result<FencedRequest<P>> {
-        let missing = || rejected("native preparation needs the original runtime and Home");
-        if self.originating_fence == 0 || self.current_fence < self.originating_fence {
-            return Err(rejected("native preparation has an invalid claim fence"));
-        }
-        let binding = record.runtime.as_ref().ok_or_else(missing)?;
-        let boot_id = binding
-            .boot_id
-            .clone()
-            .filter(|_| binding.valid_boot_id())
-            .ok_or_else(missing)?;
-        let generation = binding.provision_generation.ok_or_else(missing)?;
-        let home = record
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or_else(missing)?;
-        Ok(FencedRequest::new_v4(
-            self.current_fence,
-            payload,
-            MutationProvenance {
-                originating_fence: self.originating_fence,
-                runtime: RuntimeIdentity {
-                    sandbox_id: record.id.to_string(),
-                    generation,
-                    home_identity: home.identity()?,
-                    boot_id,
-                },
-                workspace_id,
-            },
-        ))
-    }
-}
-
-async fn prepare_step_in(
+async fn prepare_claim(
     adapter: &dyn SandboxAdapter,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
-    mut workspace_proof: Option<NativePreparedWorkspaceProof>,
     authority: PreparationAuthority<'_>,
+    mut workspace_proof: Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
     if let Some(proof) = &workspace_proof {
         proof
@@ -155,8 +85,8 @@ async fn prepare_step_in(
         deployment_id,
         record,
         home_policy,
-        &mut workspace_proof,
         authority,
+        &mut workspace_proof,
     )
     .await?;
     if next.state == WarmSandboxState::Retiring {
@@ -175,8 +105,8 @@ async fn prepare_step_inner(
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
-    workspace_proof: &mut Option<NativePreparedWorkspaceProof>,
     authority: PreparationAuthority<'_>,
+    workspace_proof: &mut Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<WarmSandbox> {
     validate_plan(record)?;
     if !matches!(
@@ -228,9 +158,10 @@ async fn prepare_step_inner(
             .as_ref()
             .and_then(|home| home.attachment())
             .map(Box::new);
-        let handle = adapter
-            .provision_runtime(&RuntimeProvisionRequest::new(1, spec.clone()))
-            .await?;
+        let request = RuntimeProvisionRequest::new(1, spec.clone()).with_native_allocation_key(
+            DeterministicKeyTree::runtime_allocation_name(record.id.as_str()),
+        );
+        let handle = adapter.provision_runtime(&request).await?;
         let status =
             super::runtime_attachment::provisioned_runtime_status(adapter, &spec, &handle, 1)
                 .await?
@@ -263,25 +194,38 @@ async fn prepare_step_inner(
     };
     if record.installed_request_sha256.is_none() {
         next.installed_request_sha256 =
-            Some(bootstrap_prepared(adapter, record, &handle, authority).await?);
+            Some(bootstrap_prepared(adapter, &handle, record, authority).await?);
         return Ok(next);
     }
-    hierarchy::prepare_step(adapter, &mut next, &handle, workspace_proof, authority).await?;
+    hierarchy::prepare_step(adapter, &mut next, &handle, authority, workspace_proof).await?;
     Ok(next)
 }
 
 async fn bootstrap_prepared(
     adapter: &dyn SandboxAdapter,
-    record: &WarmSandbox,
     handle: &RuntimeHandle,
+    record: &WarmSandbox,
     authority: PreparationAuthority<'_>,
 ) -> layer3_adapter::Result<String> {
+    let invalid = || rejected("prepared Bootstrap requires exact admitted authority");
+    if authority.operation_id.is_empty()
+        || authority.originating_fence == 0
+        || authority.write_fence < authority.originating_fence
+    {
+        return Err(invalid());
+    }
+    let keys = DeterministicKeyTree::new(
+        record.id.as_str(),
+        authority.operation_id,
+        authority.originating_fence,
+    );
     let execution = record.plan.execution;
-    let request: BootstrapPreparedRuntimeRequest = authority.request(
-        record,
-        None,
+    let request = BootstrapPreparedRuntimeRequest::new_v4(
+        authority.write_fence,
         BootstrapPreparedRuntimePayload {
-            rt_op_id: authority.effect_key(record, "bootstrap_prepared_runtime"),
+            rt_op_id: keys
+                .supervisor_operation_key("bootstrap_prepared_runtime")
+                .to_string(),
             install: CommandPlan {
                 commands: record
                     .plan
@@ -294,10 +238,21 @@ async fn bootstrap_prepared(
                 output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
             },
         },
-    )?;
+        MutationProvenance {
+            originating_fence: authority.originating_fence,
+            runtime: prepared_runtime_identity(record)?,
+            workspace_id: None,
+        },
+    );
     let response = adapter.bootstrap_prepared_runtime(handle, &request).await?;
     let receipt = response.receipt;
-    if response.authority_fence != request.authority_fence
+    let valid_digest = |digest: &str| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    };
+    if response.authority_fence != authority.write_fence
         || receipt.rt_op_id != request.request.rt_op_id
         || receipt.install_request_sha256 != installation_digest(&request.request.install)
         || receipt.install_commands.len() != request.request.install.commands.len()
@@ -305,7 +260,12 @@ async fn bootstrap_prepared(
             .install_commands
             .iter()
             .enumerate()
-            .any(|(index, command)| command.index as usize != index || command.exit_code != 0)
+            .any(|(index, command)| {
+                command.index as usize != index
+                    || command.exit_code != 0
+                    || !valid_digest(&command.stdout_sha256)
+                    || !valid_digest(&command.stderr_sha256)
+            })
     {
         return Err(rejected(
             "prepared Bootstrap receipt does not prove installation",
@@ -317,26 +277,44 @@ async fn bootstrap_prepared(
 pub(super) fn installation_digest(plan: &CommandPlan) -> String {
     use sha2::{Digest, Sha256};
 
-    // Match the runtime's durable install intent, including its execution limits.
+    // Match the runtime's durable installation intent.
     let mut digest = Sha256::new();
     digest.update(b"chrono.install.request.v2\0");
     digest.update(plan.timeout_seconds.to_be_bytes());
     digest.update(plan.total_timeout_seconds.to_be_bytes());
     digest.update(plan.output_limit_bytes.to_be_bytes());
-    digest.update(
-        u32::try_from(plan.commands.len())
-            .unwrap_or(u32::MAX)
-            .to_be_bytes(),
-    );
+    let length = |value: usize| u32::try_from(value).unwrap_or(u32::MAX).to_be_bytes();
+    digest.update(length(plan.commands.len()));
     for command in &plan.commands {
-        digest.update(
-            u32::try_from(command.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
+        digest.update(length(command.len()));
         digest.update(command.as_bytes());
     }
     format!("{:x}", digest.finalize())
+}
+
+fn prepared_runtime_identity(record: &WarmSandbox) -> layer3_adapter::Result<RuntimeIdentity> {
+    let invalid = || rejected("prepared effect requires the bound runtime and home");
+    let binding = record.runtime.as_ref().ok_or_else(invalid)?;
+    let generation = binding
+        .provision_generation
+        .filter(|generation| *generation > 0)
+        .ok_or_else(invalid)?;
+    let boot_id = binding
+        .boot_id
+        .clone()
+        .filter(|_| binding.valid_boot_id())
+        .ok_or_else(invalid)?;
+    let home = record
+        .home
+        .as_deref()
+        .and_then(SandboxHome::attachment)
+        .ok_or_else(invalid)?;
+    Ok(RuntimeIdentity {
+        sandbox_id: record.id.to_string(),
+        generation,
+        home_identity: home.identity()?,
+        boot_id,
+    })
 }
 
 /// Native Claim/member cleanup is persisted before releasing its exact home.
@@ -471,8 +449,7 @@ fn validate_plan(record: &WarmSandbox) -> layer3_adapter::Result<()> {
         || sandbox.model_access != ModelAccess::ChronoaiManaged
         || !sandbox.software_install_commands.is_empty()
         || !valid_environment(sandbox)
-        || !workspace.profile.content.preparation_commands().is_empty()
-        || !workspace.profile.content.credential_commands().is_empty()
+        || !workspace.profile.content.setup_commands.is_empty()
         || !matches!(&workspace.profile.content.location, WorkspaceLocation::Directory { name } if name == "workspace")
         || workspace.profile.content.workspace_name().ok().as_deref() != Some("workspace")
         || !agent.content.skills.is_empty()

@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
+mod retained_connection;
+pub(crate) use retained_connection::{
+    ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
+};
+
 pub(super) mod discovery;
 mod discovery_probe;
 #[cfg(test)]

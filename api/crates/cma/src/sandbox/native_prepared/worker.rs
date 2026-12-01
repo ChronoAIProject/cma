@@ -261,8 +261,19 @@ impl NativePreparedWorker {
                     .await
                     .map(|next| (next, None))
             } else {
-                super::prepare_claimed_step(self.adapter.as_ref(), &self.deployment_id, &claim)
-                    .await
+                super::prepare_claim(
+                    self.adapter.as_ref(),
+                    &self.deployment_id,
+                    &claim.record,
+                    &claim.plan.home_policy,
+                    super::PreparationAuthority {
+                        operation_id: claim.operation_id(),
+                        originating_fence: claim.originating_fence(),
+                        write_fence: claim.claim_fence(),
+                    },
+                    claim.workspace_proof.clone(),
+                )
+                .await
             }
         };
         tokio::pin!(operation);
