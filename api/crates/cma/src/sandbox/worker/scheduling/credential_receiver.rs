@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::worker::WORK_BATCH_SIZE;
 
 pub(in crate::sandbox::worker) struct RegisteredCredentialReceiver {
     store: Arc<MongoSandboxStore>,
@@ -34,12 +35,12 @@ impl RegisteredCredentialReceiver {
                 .due_credential_deliveries(
                     scope,
                     after.map(|cursor| &cursor.after),
-                    super::WORK_BATCH_SIZE,
+                    WORK_BATCH_SIZE,
                 )
                 .await?;
             *cursor = rows
                 .last()
-                .filter(|_| rows.len() == usize::from(super::WORK_BATCH_SIZE))
+                .filter(|_| rows.len() == usize::from(WORK_BATCH_SIZE))
                 .map(|(sandbox, _)| ScopedCursor {
                     placement_revision: scope.placement_revision,
                     after: sandbox.id.clone(),

@@ -1031,6 +1031,99 @@ mod b1_mongo_contracts {
             1
         );
         fixture.drop_database().await;
+        assert_create_mint_custody().await;
+    }
+
+    async fn assert_create_mint_custody() {
+        use crate::sandbox::credential::tests::{
+            sandbox as managed_sandbox, RoutedCredentialProvider,
+        };
+        use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin};
+        use crate::store::MongoSandboxCredentialStore;
+        use layer2_core::sandbox::store::SandboxStore as _;
+        use std::sync::Arc;
+        use std::time::SystemTime;
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let sandbox = managed_sandbox();
+        fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
+        let custody = Arc::new(
+            MongoSandboxCredentialStore::open_maintenance_fixture(
+                &fixture.client,
+                &fixture.rows.namespace().db,
+            )
+            .await,
+        );
+        let provider = RoutedCredentialProvider::new(custody.clone()).await;
+        let mut ctx = fixture.ctx.clone();
+        ctx.sandbox_id = sandbox.id.clone();
+        ctx.lease = ActiveOpLease::successor(
+            None,
+            "fixture-create-custody".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-owner-a".into(),
+            fixture
+                .store
+                .sandbox_phases("provisioning")
+                .server_time_ms()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        fixture.rows.update_one(doc! { "_id": sandbox.id.as_str() }, doc! { "$set": {
+            "owner_epoch": 1_i64, "runtime_generation": 5_i64,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+            "op_quiescence_target": bson::serialize_to_document(&ctx.quiescence_target).unwrap(),
+            "op_lease": bson::serialize_to_document(&ctx.lease).unwrap(),
+        }}).await.unwrap();
+        let origin = Origin {
+            resource: DebtResource::Sandbox(sandbox.id.clone()),
+            sandbox_id: sandbox.id.clone(),
+            owner_id: sandbox.owner.clone(),
+            op_id: ctx.lease.op_id.clone(),
+            op_fence: ctx.lease.originating_fence(),
+            write_fence: ctx.lease.op_fence,
+        };
+        let mut tx = fixture.client.start_session().await.unwrap();
+        tx.start_transaction().await.unwrap();
+        let key = ctx.keys().credential_issuance_key();
+        fixture
+            .store
+            .outbox_debts()
+            .put_guard(&mut tx, &origin, &key, fixture.now_ms)
+            .await
+            .unwrap();
+        tx.commit_guarded().await.unwrap();
+
+        let issued = provider
+            .controller
+            .issue_for_create(&custody, &sandbox, &ctx, SystemTime::now())
+            .await
+            .unwrap();
+        let replay = provider
+            .controller
+            .issue_for_create(&custody, &sandbox, &ctx, SystemTime::now())
+            .await
+            .unwrap();
+        assert_eq!(issued.authority, replay.authority);
+        assert_eq!(issued.authority.generation, 1);
+        assert_eq!(issued.value.expose(), replay.value.expose());
+        tx.start_transaction().await.unwrap();
+        for expected in [replay.authority.clone(), {
+            let mut mismatched = replay.authority.clone();
+            mismatched.provider_state_version += 1;
+            mismatched
+        }] {
+            let result = custody
+                .accepted_create_mint_in_session(&mut tx, &sandbox, &ctx, &expected)
+                .await;
+            assert_eq!(result.is_ok(), expected == replay.authority);
+        }
+        tx.abort_guarded().await.unwrap();
+        let requests = provider.mint_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["name"], format!("cma:test:{}", key.as_str()));
+        fixture.drop_database().await;
     }
 
     #[tokio::test]
