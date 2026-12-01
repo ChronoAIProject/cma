@@ -384,7 +384,7 @@ mod open_replay_tests {
                                 RestartAgentPayload {
                                     rt_op_id: "e".repeat(64),
                                     agent: ReopenAgent {
-                                        agent_id: slot,
+                                        agent_id: slot.clone(),
                                         conversation_id: opened.receipt.conversation_id,
                                         launch: request.request.launch.clone(),
                                         cwd: resource.worktree_path,
@@ -423,6 +423,20 @@ mod open_replay_tests {
             assert!(matches!(
                 adapter.open_agent_complete(&handle, &request).await,
                 Err(AdapterError::Unavailable(_))
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+            let lower_fence = envelope(
+                &receiver,
+                Some("workspace-id"),
+                4,
+                StopAgentPayload {
+                    rt_op_id: "c".repeat(64),
+                    slot,
+                },
+            );
+            assert!(matches!(
+                adapter.stop_agent(&handle, &lower_fence).await,
+                Err(AdapterError::StaleFence { current_fence: 5 })
             ));
             assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
         }

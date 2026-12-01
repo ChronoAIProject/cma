@@ -147,10 +147,11 @@ impl MutationLedger {
                 return Err(superseded());
             }
             if cached.receiver == receiver {
+                // A replay check can refuse a settled outcome after admitting its fence.
+                scope_ledger.current_fence = authority_fence;
                 if let Ok(stored) = &cached.result {
                     replay(runtime, stored)?;
                 }
-                scope_ledger.current_fence = authority_fence;
                 tracing::debug!(
                     action,
                     authority_fence,
