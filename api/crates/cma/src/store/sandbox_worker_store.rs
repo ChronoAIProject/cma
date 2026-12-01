@@ -7,7 +7,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::SandboxStatus;
 use layer2_core::SandboxId;
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::doc;
 
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, CommitOutcome, MongoSandboxStore,

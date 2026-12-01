@@ -2,10 +2,10 @@ use super::scheduling::placement_accepts;
 use super::{SandboxWorker, WORK_BATCH_SIZE};
 use crate::agent_manager::shard_router::DispatchRouting;
 use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxStoreError, SandboxWorkerStore, WorkAuthority, WORK_LEASE_SECONDS,
 };
-use layer2_core::{rfc3339_at, SandboxId};
 use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
