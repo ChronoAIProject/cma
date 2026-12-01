@@ -2,9 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
-use layer3_adapter::{
-    AgentLaunch, AgentSlot, InstallRequest, RestoreBootstrapReceipt, RestoreBootstrapRequest,
-};
+use layer3_adapter::{AgentLaunch, AgentSlot, InstallRequest};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
@@ -29,6 +27,10 @@ mod agent_resources;
 mod agent_validation;
 #[path = "supervisor_attachment.rs"]
 mod attachment;
+#[path = "supervisor_batch_v4.rs"]
+mod batch_v4;
+#[path = "supervisor_bootstrap_v4.rs"]
+mod bootstrap_v4;
 #[path = "supervisor_browser.rs"]
 mod browser;
 #[path = "supervisor_execute.rs"]
@@ -36,8 +38,6 @@ mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
 pub(crate) use guards::MutationExecutor;
-#[path = "supervisor_mutations.rs"]
-mod mutations;
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -61,6 +61,7 @@ pub(crate) enum Phase {
 struct AgentProcess {
     launch: AgentLaunch,
     bridge: Arc<Bridge>,
+    slot: Option<Arc<agent::slot_v4::SlotProcess>>,
 }
 
 pub(crate) struct Supervisor {
@@ -73,7 +74,6 @@ pub(crate) struct Supervisor {
     // Only a fresh runtime may prepare unowned work. Recovered homes require
     // renewed owner credentials even when their installation receipt survives.
     allow_unowned_preparation: bool,
-    restore_bootstrap: RwLock<Option<RestoreBootstrapReceipt>>,
     operation_gate: Arc<Mutex<()>>,
     credential: CredentialHolder,
     agents: RwLock<BTreeMap<AgentSlot, AgentProcess>>,
@@ -245,36 +245,6 @@ impl Supervisor {
         if let Err(error) = crate::persistent_home::verify(&self.config) {
             return error.response(operation);
         }
-        if let RequestFrame::ProveAgentProcessClosed(proof) = request {
-            return match self.prove_agent_process_closed(proof).await {
-                Ok(proof) => ResponseFrame::ProveAgentProcessClosed(proof),
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::CloseConfirmedAgentOpen(request) = request {
-            return match self.close_confirmed_agent_open(request).await {
-                Ok(receipt) => receipt,
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::FenceAgentRestart(request) = request {
-            return match self.fence_agent_restart(request).await {
-                Ok(receipt) => ResponseFrame::FenceAgentRestart(receipt),
-                Err(error) => error.response(operation),
-            };
-        }
-        let _restart_writer = match &request {
-            RequestFrame::OpenAgent(open) if open.restart_runtime.is_some() => {
-                match self.removal_writer_guard() {
-                    Ok(writer) => writer,
-                    Err(error) => return error.response(operation),
-                }
-            }
-            _ => None,
-        };
-        if let Err(error) = self.authorize_mutation(&request).await {
-            return error.response(operation);
-        }
         if let Err(error) = self.recover_journals_locked().await {
             return error.response(operation);
         }
@@ -291,35 +261,6 @@ impl Supervisor {
             *self.phase.write().await = Phase::Installed;
         }
         Ok(ResponseFrame::Install(receipt))
-    }
-
-    async fn bootstrap_restore(&self, request: RestoreBootstrapRequest) -> Result<ResponseFrame> {
-        let receipt = crate::restore_bootstrap::admit(&self.config, &request)?;
-        let mut phase = self.phase.write().await;
-        let mut bootstrap = self.restore_bootstrap.write().await;
-        if bootstrap
-            .as_ref()
-            .is_some_and(|existing| existing != &receipt)
-        {
-            return Err(RuntimeError::rejected(
-                "restore_bootstrap_conflict",
-                "runtime lifecycle carries another restore bootstrap identity",
-            ));
-        }
-        match *phase {
-            Phase::Provisioned => *phase = Phase::RestorePending,
-            Phase::RestorePending | Phase::RestoreCredentialed | Phase::Credentialed => {}
-            Phase::Installed
-                if self.config.home_identity.is_some() && bootstrap.as_ref() == Some(&receipt) => {}
-            Phase::Installed => {
-                return Err(RuntimeError::rejected(
-                    "install_mode_conflict",
-                    "ordinary installation already completed for this runtime",
-                ))
-            }
-        }
-        *bootstrap = Some(receipt.clone());
-        Ok(ResponseFrame::BootstrapRestore(receipt))
     }
 
     async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
@@ -375,6 +316,12 @@ impl Supervisor {
             .read()
             .await
             .get(&AgentSlot::new(agent_id))
+            .filter(|agent| {
+                agent
+                    .slot
+                    .as_ref()
+                    .is_none_or(|slot| slot.accepting_attachments())
+            })
             .map(|agent| Arc::clone(&agent.bridge))
     }
 
