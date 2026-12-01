@@ -5,10 +5,7 @@ use super::{
     WorkspaceStatus, WorkspaceWorkStep,
 };
 use crate::{profiles::content_digest, Caller, Capability, SubjectId};
-use layer3_adapter::{
-    WorkspacePrepareRecoveryRequest, WorkspaceReceipt, WorkspaceRequest,
-    WorkspaceSource as RuntimeSource,
-};
+use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeSource};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,18 +37,6 @@ pub struct WorkspacePrepareRecovery {
     pub binding_sha256: String,
     pub original: WorkspaceRequest,
     pub attempts: Vec<WorkspacePrepareRecoveryAttempt>,
-}
-
-impl WorkspacePrepareRecovery {
-    pub fn current_request(&self) -> Option<WorkspacePrepareRecoveryRequest> {
-        let mut attempts = self.attempts.iter().rev();
-        let current = attempts.next()?;
-        Some(WorkspacePrepareRecoveryRequest::new(
-            current.operation_id.clone(),
-            self.original.clone(),
-            attempts.next().map(|attempt| attempt.operation_id.clone()),
-        ))
-    }
 }
 
 impl Workspace {
@@ -153,17 +138,12 @@ impl Workspace {
         Ok(())
     }
 
-    /// Store implementations call under the parent and Workspace admission fence.
-    /// Child-absence checks belong to the same transaction, never to a prior read.
-    pub fn admit_prepare_recovery(
-        &mut self,
-        parent: &Sandbox,
+    /// Read a previously accepted recovery for this actor and operation.
+    pub fn prepare_recovery_replay(
+        &self,
         caller: &Caller,
         operation_id: &str,
-        has_agents: bool,
-        has_worktrees: bool,
-        now: String,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<Option<&WorkspacePrepareRecoveryAttempt>, SandboxStoreError> {
         let admin = caller.authorization.allows(Capability::ControlAnySandbox);
         if !admin
             && (!caller.authorization.allows(Capability::UseOwnSandboxes)
@@ -180,13 +160,30 @@ impl Workspace {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
         self.validate_prepare_recovery_binding()?;
-        if self.work.prepare_recovery.as_ref().is_some_and(|recovery| {
-            recovery.attempts.iter().any(|attempt| {
-                attempt.operation_id == operation_id && attempt.requested_by == caller.subject
-            })
-        }) {
-            return Ok(());
+        let Some(recovery) = &self.work.prepare_recovery else {
+            return Ok(None);
+        };
+        let attempt = recovery
+            .attempts
+            .iter()
+            .find(|attempt| attempt.operation_id == operation_id);
+        match attempt {
+            Some(attempt) if attempt.requested_by != caller.subject => {
+                Err(SandboxStoreError::WorkspaceRecoveryConflict)
+            }
+            attempt => Ok(attempt),
         }
+    }
+
+    /// Check aggregate prerequisites for a new recovery after checking for replay.
+    /// The admitting store also proves the failed preparation was discarded and
+    /// reacquires the name under the same transaction as the child-absence checks.
+    pub fn prepare_recovery_failure(
+        &self,
+        parent: &Sandbox,
+        has_agents: bool,
+        has_worktrees: bool,
+    ) -> Result<&TypedFailure, SandboxStoreError> {
         if parent.id != self.sandbox_id
             || parent.owner != self.owner
             || parent.status != SandboxStatus::Active
@@ -250,18 +247,35 @@ impl Workspace {
         {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
-        let failure = self
-            .failed
-            .clone()
+        self.failed
+            .as_ref()
             .filter(|failure| failure.class != Self::REMOVAL_SANDBOX_PAUSED_CLASS)
-            .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
+            .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)
+    }
+
+    /// Store implementations call under the parent and Workspace admission fence.
+    /// Child-absence checks belong to the same transaction, never to a prior read.
+    pub fn admit_prepare_recovery(
+        &mut self,
+        parent: &Sandbox,
+        caller: &Caller,
+        operation_id: &str,
+        has_agents: bool,
+        has_worktrees: bool,
+        now: String,
+    ) -> Result<(), SandboxStoreError> {
+        if self
+            .prepare_recovery_replay(caller, operation_id)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let failure = self
+            .prepare_recovery_failure(parent, has_agents, has_worktrees)?
+            .clone();
         let mut recovery = match &self.work.prepare_recovery {
             Some(value) => {
                 if value.attempts.len() >= 64
-                    || value
-                        .attempts
-                        .iter()
-                        .any(|a| a.operation_id == operation_id)
                     || value
                         .attempts
                         .last()

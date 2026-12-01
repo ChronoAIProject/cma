@@ -1,5 +1,6 @@
 use crate::sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep};
-use layer3_adapter::AgentRestartRuntime;
+
+use super::agent_restart::AgentRuntimeLineage;
 
 /// Eligibility for a provider absence check. The retained receipt identifies the
 /// last generation, but only the provider can confirm that it has disappeared.
@@ -25,7 +26,7 @@ pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> boo
 pub fn missing_runtime_restart_teardown_is_eligible(
     agent: &Agent,
     sandbox: &Sandbox,
-    source_runtime: &AgentRestartRuntime,
+    source_runtime: &AgentRuntimeLineage,
 ) -> bool {
     let Some(generation) = missing_runtime_parent_generation(sandbox) else {
         return false;
@@ -51,10 +52,10 @@ pub fn missing_runtime_restart_teardown_is_eligible(
             .is_some_and(|agent_generation| agent_generation > 0)
         && agent.sandbox_id == sandbox.id
         && agent.owner == sandbox.owner
-        && source_runtime.runtime.validate().is_ok()
-        && source_runtime.runtime.sandbox_id == sandbox.id.as_str()
-        && source_runtime.runtime.generation == generation
-        && home_identity.as_ref() == Some(&source_runtime.runtime.home_identity)
+        && source_runtime.sandbox_id == sandbox.id
+        && source_runtime.generation == generation
+        && home_identity.as_ref() == Some(&source_runtime.home_identity)
+        && !source_runtime.boot_id.trim().is_empty()
 }
 
 fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
@@ -98,7 +99,7 @@ mod tests {
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-        RuntimeStatusRequest, RUNTIME_CONTRACT_LABEL,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
     };
 
     fn native_vct_home(id: &crate::SandboxId, generation: u64) -> SandboxHome {
@@ -121,7 +122,10 @@ mod tests {
                     image: RuntimeImage {
                         uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                         labels: std::collections::BTreeMap::from([
-                            (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                            (
+                                RUNTIME_CONTRACT_LABEL.into(),
+                                RUNTIME_CONTRACT_VERSION.into(),
+                            ),
                             ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                             ("dev.chrono.cma.home-layout".into(), "2".into()),
                         ]),
@@ -174,7 +178,7 @@ mod tests {
         home
     }
 
-    fn restart_teardown_fixture() -> (Agent, Sandbox, AgentRestartRuntime) {
+    fn restart_teardown_fixture() -> (Agent, Sandbox, AgentRuntimeLineage) {
         let mut parent = sandbox();
         let home = native_vct_home(&parent.id, 1);
         let home_identity = home.attachment().unwrap().identity().unwrap();
@@ -191,12 +195,10 @@ mod tests {
             operation_id: "open-2".into(),
             request_sha256: "b".repeat(64),
         });
-        let source = AgentRestartRuntime {
-            runtime: RuntimeStatusRequest {
-                sandbox_id: parent.id.to_string(),
-                generation: 1,
-                home_identity,
-            },
+        let source = AgentRuntimeLineage {
+            sandbox_id: parent.id.clone(),
+            generation: 1,
+            home_identity,
             boot_id: "a".repeat(32),
         };
         (child, parent, source)
@@ -253,7 +255,7 @@ mod tests {
             })
             .unwrap();
         let mut legacy_source = source.clone();
-        legacy_source.runtime.home_identity = legacy.attachment().unwrap().identity().unwrap();
+        legacy_source.home_identity = legacy.attachment().unwrap().identity().unwrap();
         legacy_home.lifecycle.home = Some(Box::new(legacy));
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
@@ -262,7 +264,7 @@ mod tests {
         ));
 
         let mut wrong_generation = source.clone();
-        wrong_generation.runtime.generation = 2;
+        wrong_generation.generation = 2;
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
             &parent,
@@ -270,7 +272,7 @@ mod tests {
         ));
 
         let mut wrong_home = source.clone();
-        wrong_home.runtime.home_identity = "wrong-home-identity".into();
+        wrong_home.home_identity = "wrong-home-identity".into();
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &child,
             &parent,

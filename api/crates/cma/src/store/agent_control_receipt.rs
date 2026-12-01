@@ -16,9 +16,16 @@ pub(super) const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
 pub(super) const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 const CONTROL_OPERATION_PREFIX: &str = "ctl_";
 
+mod owner_stop;
+pub(super) use owner_stop::{observe_owner_stop_receipt, read_owner_stop_acknowledgement};
+
 #[path = "agent_restart_control_predecessor.rs"]
 mod restart;
 pub(super) use restart::{restore_owner_stop, FIELD as RESTART_PREDECESSOR_FIELD};
+
+pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
+    read_owner_stop_acknowledgement(row, agent).is_ok_and(|receipt| receipt.is_some())
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -241,8 +248,9 @@ pub(super) fn consume_restart_predecessor(
     };
     if request.reason != layer2_core::sandbox::AgentStopReason::Owner
         || receipts.delete.is_some()
+        || acceptance.source.stop.operation_id != stop.operation_id
         || layer2_core::seconds_from_rfc3339(&request.requested_at).is_none_or(|requested_at| {
-            layer2_core::seconds_from_rfc3339(&acceptance.source.predecessor_close.completed_at)
+            layer2_core::seconds_from_rfc3339(&acceptance.source.stop.completed_at)
                 .is_none_or(|closed_at| closed_at < requested_at)
         })
     {
@@ -289,48 +297,6 @@ pub(super) fn read_control_receipts(
         return Err(corrupt("stored agent control receipts are out of order"));
     }
     Ok(StoredControlReceipts { stop, delete })
-}
-
-pub(super) async fn observe_owner_stop_receipt(
-    store: &super::sandbox_mongo::MongoSandboxStore,
-    agent: &Agent,
-) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
-    use layer2_core::sandbox::store::SandboxStoreError;
-    use mongodb::bson::doc;
-
-    let revision = super::sandbox_mongo::signed(agent.revision, "owner Stop revision")
-        .map_err(SandboxStoreError::Corrupt)?;
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str(), "revision": revision})
-        .projection(doc! {(STOP_RECEIPT_FIELD): 1})
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(row
-        .as_ref()
-        .is_some_and(|row| has_owner_stop_receipt(row, agent)))
-}
-
-pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
-    let Ok(StoredControlReceipts {
-        stop: Some(receipt),
-        ..
-    }) = read_control_receipts(row, agent)
-    else {
-        return false;
-    };
-    let ControlRequest::Stop(request) = receipt.request else {
-        return false;
-    };
-    let Some(requested) = layer2_core::seconds_from_rfc3339(&request.requested_at) else {
-        return false;
-    };
-    request.reason == layer2_core::sandbox::AgentStopReason::Owner
-        && agent.work.receipts.iter().any(|close| {
-            close.step == layer2_core::sandbox::AgentWorkStep::CloseProcess
-                && layer2_core::seconds_from_rfc3339(&close.completed_at)
-                    .is_some_and(|completed| completed >= requested)
-        })
 }
 
 fn receipt_belongs_to_agent(receipt: &ControlReceipt, agent: &Agent) -> bool {

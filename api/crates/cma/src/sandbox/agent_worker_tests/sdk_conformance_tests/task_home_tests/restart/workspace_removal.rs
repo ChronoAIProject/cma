@@ -53,22 +53,19 @@ async fn exercise_workspace_removal(segmented: bool) {
         .await
         .unwrap();
 
-    let close_proofs = Arc::new(AtomicUsize::new(0));
-    let restart_supported = Arc::new(AtomicBool::new(true));
+    let runtime_boundary = Arc::new(RuntimeBoundary {
+        backend: harness.backend.clone(),
+        prompts: Arc::default(),
+        lose_prompt_response: false,
+        stop_receipts: Arc::default(),
+        restart_attempts: AtomicUsize::default(),
+        restart_supported: Arc::new(AtomicBool::new(true)),
+        replay_restart_history: false,
+        touch_sandbox_on_restart: None,
+        restarted_sessions: Arc::default(),
+    });
     let adapter = Arc::new(skill_home::with_bound_home(
-        CodexAdapter::new(
-            Arc::new(RuntimeBoundary {
-                backend: harness.backend.clone(),
-                prompts: Arc::new(Mutex::new(Vec::new())),
-                lose_prompt_response: false,
-                close_proofs: Some(close_proofs.clone()),
-                restart_supported: restart_supported.clone(),
-                close_refusal: Arc::new(Mutex::new(None)),
-                replay_restart_history: false,
-                touch_sandbox_on_restart: None,
-            }),
-            CodexSandboxSpec::default(),
-        ),
+        CodexAdapter::new(runtime_boundary.clone(), CodexSandboxSpec::default()),
         sandbox.lifecycle.home.as_deref().unwrap(),
     ));
     harness.adapter = adapter.clone();
@@ -185,22 +182,26 @@ async fn exercise_workspace_removal(segmented: bool) {
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.conversation.active_turn, None);
-    assert_eq!(close_proofs.load(Ordering::SeqCst), 1);
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     budget.assert_settled_once(&store).await;
 
     // AdmitRestart must stay strictly Ready-only while the Workspace is Removing.
     let restart = AgentRestartService::new(
         store.clone(),
         Arc::new(RestartObservation {
-            adapter: adapter.clone(),
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: store.clone(),
         }),
     );
     assert_eq!(
         restart.restart(&caller, &agent.id, "reject-removing").await,
         Err(AgentServiceError::ControlConflict)
     );
-    assert_eq!(close_proofs.load(Ordering::SeqCst), 1);
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
+    assert!(runtime_boundary
+        .restarted_sessions
+        .lock()
+        .unwrap()
+        .is_empty());
 
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
