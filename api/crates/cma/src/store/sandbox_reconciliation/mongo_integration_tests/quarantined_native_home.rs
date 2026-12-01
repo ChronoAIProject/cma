@@ -35,19 +35,20 @@ impl InventoryCursor<NativePoolClaim> for ClaimCursor {
     }
 }
 
-struct HomeCursor(Arc<Homes>);
+#[derive(Clone)]
+struct RoutedHomes(Arc<Homes>);
+
 #[async_trait::async_trait]
-impl InventoryCursor<HomeVolumeAttachment> for HomeCursor {
+impl InventoryCursor<HomeVolumeAttachment> for RoutedHomes {
     async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
         self.0.inventory().await.map(Some)
     }
 }
 
-struct RoutedHomes(Arc<Homes>);
 #[async_trait::async_trait]
 impl HomeVolumeStore for RoutedHomes {
     fn inventory_cursor(&self) -> Option<Box<dyn InventoryCursor<HomeVolumeAttachment>>> {
-        Some(Box::new(HomeCursor(self.0.clone())))
+        Some(Box::new(self.clone()))
     }
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
         self.0.inventory().await
@@ -233,6 +234,10 @@ impl MongoSandboxStore {
             claim.request.home.sandbox_id = "sbx_foreign_claim".into();
             claim.request.home.volume_id = "home_foreign_claim".into();
             attachment.request.sandbox_id = "sbx_foreign_home".into();
+            let origin = attachment.receipt.native_authority.as_mut().unwrap();
+            origin.claim.request.home = attachment.request.clone();
+            attachment.receipt.request_sha256 = attachment.request.computed_sha256();
+            attachment.validate_for("sbx_foreign_home").unwrap();
         }
         self.sandboxes.insert_one(inserted).await.unwrap();
         let homes = Arc::new(Homes::default());
