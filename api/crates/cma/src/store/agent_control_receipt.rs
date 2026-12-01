@@ -11,6 +11,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, SandboxStatus};
 use mongodb::bson::{doc, Document};
+use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
 
 use super::agent_control_lineage::ControlSnapshot;
@@ -377,7 +378,9 @@ impl OwnerStopAcknowledgement {
             conversation_id: agent
                 .conversation
                 .conversation_id
-                .clone()
+                .as_ref()
+                .filter(|conversation| !conversation.trim().is_empty())
+                .cloned()
                 .ok_or(SandboxStoreError::Conflict)?,
             receipt: acknowledgement.clone(),
         })
@@ -413,6 +416,9 @@ impl MongoSandboxStore {
             return Err(GuardedWriteError::Invalid(
                 "owner Stop must publish Stopped".into(),
             ));
+        }
+        if agent.requested_stop_reason != Some(AgentStopReason::Owner) {
+            return Ok(TransitionOutcome::Superseded);
         }
         if fields
             .keys()
@@ -474,6 +480,7 @@ impl MongoSandboxStore {
         let row = self.agents
             .find_one(doc! {"_id": agent.id.as_str(), "owner": agent.owner.as_str(), "revision": revision})
             .projection(doc! {(OWNER_STOP_ACKNOWLEDGEMENT): 1, "op_lease": 1})
+            .read_concern(ReadConcern::majority())
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .ok_or(SandboxStoreError::Conflict)?;
