@@ -37,7 +37,8 @@ async fn measured_claim_preserves_member_and_fences_prior_generation() {
     capture.release_measured(&first).await.unwrap();
     assert!(capture.claim_measured(key).await.unwrap().is_none());
     capture.release_measured(&second).await.unwrap();
-    assert!(capture.claim_measured(key).await.unwrap().is_some());
+    let third = capture.claim_measured(key).await.unwrap().unwrap();
+    capture.exercise_malformed_measured_lease(key, &third).await;
     fixture.db.drop().await.unwrap();
 }
 
