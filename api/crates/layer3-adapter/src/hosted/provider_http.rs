@@ -191,7 +191,17 @@ pub(in crate::hosted) async fn serve_retained_attachment(
             if pinned {
                 query.push_str(&format!("&streamId={stream_id}"));
             }
-            assert_eq!(request.uri().query(), Some(query.as_str()));
+            let parameters = |query: &str| {
+                let mut pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes())
+                    .into_owned()
+                    .collect();
+                pairs.sort_unstable();
+                pairs
+            };
+            assert_eq!(
+                parameters(request.uri().query().unwrap()),
+                parameters(&query)
+            );
             assert_eq!(request.headers()["x-cma-runtime-token"], token);
             Ok(response)
         })
