@@ -93,6 +93,50 @@ async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandb
         .unwrap()
 }
 
+pub(in crate::store) async fn hot_notifying_fixture() -> (
+    mongodb::Client,
+    String,
+    Arc<MongoSandboxStore>,
+    AgentAccessRecord,
+) {
+    let (client, name, store, approved) = super::super::tests::approved_fixture().await;
+    let lease = approved.lease.as_ref().unwrap();
+    let applied = store
+        .grant_live_access_request_services(lease)
+        .await
+        .unwrap();
+    assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
+    let mut sandbox = sandbox(&store, &applied).await;
+    sandbox.credential.key_generation += 1;
+    let credential = sandbox.credential.current.as_mut().unwrap();
+    credential.generation = sandbox.credential.key_generation;
+    credential.provider_key_id = "notification-delivered-key".into();
+    sandbox.validate().unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": sandbox_replacement_fields(&sandbox).unwrap()},
+        )
+        .await
+        .unwrap();
+
+    let mut progress = applied.progress.clone();
+    progress.delivered_runtime = sandbox.runtime.clone();
+    progress.delivered_credential = sandbox.credential.current.clone();
+    let notifying = store
+        .advance_access_request(
+            lease,
+            AgentAccessPhase::Updating,
+            AgentAccessPhase::Notifying,
+            progress,
+        )
+        .await
+        .unwrap();
+    assert_eq!(notifying.phase, AgentAccessPhase::Notifying);
+    (client, name, store, notifying)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_captures_the_proved_revive_fence() {

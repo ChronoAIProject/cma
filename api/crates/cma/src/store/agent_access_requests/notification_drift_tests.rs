@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_access_requests::grant::tests::hot_notifying_fixture;
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::agent_io::{
@@ -38,15 +39,6 @@ async fn insert_command(store: &MongoSandboxStore, command: &AdmittedAgentComman
         .unwrap();
 }
 
-async fn capture_absent_operation_fence(store: &MongoSandboxStore, record: &mut AgentAccessRecord) {
-    record.progress.sandbox_operation_fence = Some(0);
-    store
-        .agent_access_requests
-        .replace_one(doc! {"_id": &record.id}, document(record).unwrap())
-        .await
-        .unwrap();
-}
-
 async fn install_new_operation_fence(store: &MongoSandboxStore, record: &AgentAccessRecord) {
     let operation = ActiveOpLease::successor(
         None,
@@ -71,8 +63,7 @@ async fn install_new_operation_fence(store: &MongoSandboxStore, record: &AgentAc
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_refuses_new_operation_fence_before_intent() {
-    let (client, name, store, mut record) = notifying_fixture().await;
-    capture_absent_operation_fence(&store, &mut record).await;
+    let (client, name, store, record) = hot_notifying_fixture().await;
     let sandbox = current_sandbox(&store, &record).await;
     install_new_operation_fence(&store, &record).await;
     assert_eq!(current_sandbox(&store, &record).await, sandbox);
@@ -95,32 +86,8 @@ async fn mongo_notification_refuses_new_operation_fence_before_intent() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
     for already_admitted in [false, true] {
-        let (client, name, store, approved) = super::super::super::tests::approved_fixture().await;
-        let lease = approved.lease.as_ref().unwrap();
-        let applied = store
-            .grant_live_access_request_services(lease)
-            .await
-            .unwrap();
-        assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
-        let mut sandbox = current_sandbox(&store, &applied).await;
-        sandbox.credential.key_generation += 1;
-        let credential = sandbox.credential.current.as_mut().unwrap();
-        credential.generation = sandbox.credential.key_generation;
-        credential.provider_key_id = "notification-delivered-key".into();
-        put_sandbox(&store, &sandbox).await;
-
-        let mut progress = applied.progress.clone();
-        progress.delivered_runtime = sandbox.runtime.clone();
-        progress.delivered_credential = sandbox.credential.current.clone();
-        store
-            .advance_access_request(
-                lease,
-                AgentAccessPhase::Updating,
-                AgentAccessPhase::Notifying,
-                progress,
-            )
-            .await
-            .unwrap();
+        let (client, name, store, record) = hot_notifying_fixture().await;
+        let lease = record.lease.as_ref().unwrap();
         let selected = store.prepare_access_notification(lease).await.unwrap();
         assert_eq!(selected.phase, AgentAccessPhase::Notifying);
         let (agent, sandbox) = store
@@ -242,7 +209,7 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_revocation() {
-    let (client, name, store, record) = notifying_fixture().await;
+    let (client, name, store, record) = hot_notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();
     let mut active = current_sandbox(&store, &record).await;
     let baseline = vec![
@@ -330,7 +297,7 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_changed_runtime_after_intent_is_terminal_without_dispatch() {
-    let (client, name, store, record) = notifying_fixture().await;
+    let (client, name, store, record) = hot_notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();
     let selected = store.prepare_access_notification(lease).await.unwrap();
     let mut sandbox = current_sandbox(&store, &record).await;
@@ -351,8 +318,7 @@ async fn mongo_notification_changed_runtime_after_intent_is_terminal_without_dis
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_prewrite_turn_retry_stops_after_lifecycle_changed() {
-    let (client, name, store, mut record) = notifying_fixture().await;
-    capture_absent_operation_fence(&store, &mut record).await;
+    let (client, name, store, record) = hot_notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();
     set_turn(&store, &record, Some(17)).await;
     let selected = store.prepare_access_notification(lease).await.unwrap();
@@ -390,8 +356,7 @@ async fn mongo_notification_preserves_uncertain_and_confirmed_admission_after_li
         AgentOperationDelivery::RecoveryRequired,
         AgentOperationDelivery::WriteConfirmed,
     ] {
-        let (client, name, store, mut record) = notifying_fixture().await;
-        capture_absent_operation_fence(&store, &mut record).await;
+        let (client, name, store, record) = hot_notifying_fixture().await;
         let lease = record.lease.as_ref().unwrap();
         set_turn(&store, &record, Some(19)).await;
         let selected = store.prepare_access_notification(lease).await.unwrap();
@@ -439,7 +404,7 @@ async fn mongo_notification_preserves_uncertain_and_confirmed_admission_after_li
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_ordinary_rotation_remains_retryable() {
-    let (client, name, store, record) = notifying_fixture().await;
+    let (client, name, store, record) = hot_notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();
     let mut rotating = current_sandbox(&store, &record).await;
     let runtime = rotating.runtime.clone().unwrap();
