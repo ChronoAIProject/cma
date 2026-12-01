@@ -44,6 +44,7 @@ impl Fixture {
             .unwrap()
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) async fn start_before_sweeper(&self) -> Arc<Supervisor> {
         let prepared =
             Supervisor::prepare_supervisor(self.config.clone(), SupervisorBoundary::default())
@@ -490,6 +491,8 @@ async fn old_workspace_tombstone_keeps_a_same_name_successor() {
     );
 }
 
+// These cases use authenticated Stop to prove finality for the original writers.
+#[cfg(target_os = "linux")]
 mod batch {
     use std::collections::BTreeMap;
     use std::sync::Arc;
