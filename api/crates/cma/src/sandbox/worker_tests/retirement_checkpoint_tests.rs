@@ -151,9 +151,26 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     let retirement_at = SystemTime::now();
     let agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
     harness.store.create_agent(agent.clone()).await.unwrap();
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let retirement_at_ms = i64::try_from(
+        retirement_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        format!("retire:{}", active.id),
+        MajorOpKind::RetireSandbox,
+        "test".into(),
+        retirement_at_ms,
+    )
+    .unwrap();
     let mut retiring = active.clone();
     retiring
-        .begin_retirement(rfc3339_at(retirement_at))
+        .begin_retirement(rfc3339_at(retirement_at), lease)
         .unwrap();
     harness
         .store
