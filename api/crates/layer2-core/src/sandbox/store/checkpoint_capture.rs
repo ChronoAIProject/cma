@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::sandbox::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxAgentActivity, SandboxCheckpointCapturePhase,
-    SandboxEventKind, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
+    SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -131,10 +131,7 @@ pub(super) fn validate_capture_mutation(
 ) -> Result<(), SandboxStoreError> {
     if mutation.agent_scope != SandboxLifecycleAgentScope::Touched
         || !mutation.agents.is_empty()
-        || mutation.events
-            != [SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }]
+        || !mutation.events.is_empty()
     {
         return Err(invalid());
     }

@@ -52,9 +52,7 @@ fn mutation(current: &Sandbox, next: Sandbox, at: &str) -> SandboxLifecycleMutat
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: at.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     }
 }
 
@@ -244,9 +242,7 @@ async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atom
                     expected_revision: current.revision,
                     sandbox: Box::new(forged),
                     event_at: RELEASED.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunLifecycleOperation,
-                    },
+                    event: SandboxEventKind::Created,
                 })
                 .await,
             Err(SandboxStoreError::Conflict)
@@ -329,14 +325,7 @@ mod lease_and_retry {
                 assert_eq!(renewed.authority().writer_resume_generation, 1);
                 assert!(renewed.checkpoint_epoch().is_none());
                 assert_eq!(value.lifecycle.checkpoints, current.lifecycle.checkpoints);
-                let mut retry = mutation(&current, value.clone());
-                retry.events = vec![SandboxEventKind::WorkStepFailed {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                    failure: TypedFailure {
-                        class: "retryable".into(),
-                        detail: "late retry".into(),
-                    },
-                }];
+                let retry = mutation(&current, value.clone());
                 crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &retry).unwrap();
                 let mut forged = retry.clone();
                 match forged.sandbox.lifecycle.operation.as_mut().unwrap() {
