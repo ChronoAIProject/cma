@@ -127,6 +127,37 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
 }
 
 #[tokio::test]
+async fn outstanding_capture_defers_native_recovery_inspection() {
+    let (store, caller, id) = fixture();
+    let evidence = inspector(&store, false, false);
+    let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
+    let before = {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.get_mut(&id).unwrap();
+        sandbox.lifecycle.checkpoint_capture = Some(
+            serde_json::from_value(serde_json::json!({
+                "capture_id": "a".repeat(64),
+                "started_at": NOW,
+                "runtime": sandbox.runtime,
+                "checkpoint_epoch": 1,
+                "phase": "resume_writers",
+                "work": { "ready_at": NOW, "next_fence": 1, "attempts": 0 }
+            }))
+            .unwrap(),
+        );
+        sandbox.validate().unwrap();
+        sandbox.clone()
+    };
+
+    let result = service.assess(&caller, &id).await.unwrap();
+
+    assert_eq!(result.disposition, D::AuthorityChanged);
+    assert!(!result.admission_enabled);
+    assert_eq!(evidence.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(before));
+}
+
+#[tokio::test]
 async fn authorization_precedes_child_history_and_native_inspection() {
     let (store, mut caller, id) = fixture();
     let evidence = inspector(&store, false, false);

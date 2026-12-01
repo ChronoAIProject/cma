@@ -1,36 +1,68 @@
 use super::*;
+use crate::sandbox::agent_worker::ScheduleOutcome;
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::agent_io::{
     AgentCommand, AgentCommandService, AgentCommandStore, AgentResponseStatus, CommandSubmission,
     CommandSubmissionSource,
 };
+use layer2_core::sandbox::store::{
+    AgentConversationStore, AgentLogStore, AgentMessageCheckpoint, AgentMessageSnapshot,
+    AgentStore, Page, SandboxStoreError,
+};
+use layer2_core::sandbox::{AgentLogEntry, AgentUpdateOutcome};
 use layer3_adapter::{
     PromptIdentity, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate,
 };
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
 
-use super::super::active_recovery_tests::recorder;
-use super::super::first_message_cases::memory_ready_first_message;
+use crate::sandbox::agent_worker_tests::first_message_cases::enable_startup_budget;
+use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture;
 
 const SETUP: &str = "Report Workspace readiness";
 const APPEND: &str = "Reply to the owner";
 
-#[tokio::test]
-async fn setup_output_conflict_releases_original_queued_append() {
-    tokio::time::timeout(Duration::from_secs(8), exercise_setup_output_conflict())
+pub(super) async fn setup_output_conflict_releases_original_queued_append() {
+    tokio::time::timeout(Duration::from_secs(25), exercise_setup_output_conflict())
         .await
         .expect("recovery must release the queued append without a sweep");
 }
 
 async fn exercise_setup_output_conflict() {
-    let (h, agent, original, fence) = memory_ready_first_message(SETUP).await;
-    let setup_id = original.envelope.command_id.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let fixture = Fixture::new(mongodb::Client::with_uri_str(&uri).await.unwrap()).await;
+    enable_startup_budget(&fixture.database).await;
+    let h = &fixture.harness;
+    let admitted = fixture.admit("sdk-setup-output", Some(SETUP)).await;
+
+    assert_eq!(
+        fixture.run_startup(&admitted.id).await,
+        ScheduleOutcome::Completed
+    );
+    let agent = fixture.stored(&admitted.id).await;
+    let command = fixture.command(&agent).await.unwrap();
+    let setup_id = layer2_core::ids::AgentCommandId(command.get_str("_id").unwrap().to_owned());
+    let original = h
+        .store
+        .get_command(&setup_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .receipt;
     let target = Harness::target(&agent);
-    let store = Arc::new(recorder::Store {
-        inner: h.store.clone(),
-        cursor: 1,
-        fault: AtomicU8::new(2),
+    let owner = fixture.authority(&agent).await;
+    let fence = h
+        .store
+        .read_runtime_attachment(&owner.token, None)
+        .await
+        .unwrap()
+        .unwrap()
+        .attachment
+        .authority_fence;
+    fixture.detach(&owner);
+    let stale_recording = Arc::new(CheckpointConflict {
+        store: h.store.clone(),
+        armed: AtomicBool::new(true),
         entered: Notify::new(),
         release: Notify::new(),
     });
@@ -58,28 +90,39 @@ async fn exercise_setup_output_conflict() {
         }
     });
     let (send, updates) = mpsc::channel(2);
-    let old = h
-        .registry
-        .attach(
-            agent.id.clone(),
-            target.conversation_id.clone(),
-            target.runtime_generation,
-            fence,
-            agent.capabilities.clone(),
-            input,
-            updates,
-            DurableAgentUpdateRecorder::new(store.clone()),
-        )
+    owner
+        .run(async {
+            let old = h
+                .registry
+                .attach(
+                    agent.id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    fence,
+                    agent.capabilities.clone(),
+                    input,
+                    updates,
+                    DurableAgentUpdateRecorder::new(stale_recording.clone()),
+                )
+                .unwrap();
+            h.registry.publish_and_activate(&old).unwrap();
+        })
+        .await
         .unwrap();
-    h.registry.publish_and_activate(&old).unwrap();
     let (event, mut stale_acknowledgements) = output(&target, 1, None);
     send.send(event).await.unwrap();
-    store.entered.notified().await;
+    stale_recording.entered.notified().await;
 
     let first_worker = command_worker_for_startup(&h, "setup-command").await;
     let dispatch = tokio::spawn({
         let setup_id = setup_id.clone();
-        async move { first_worker.run_scheduled(&setup_id).await }
+        let owner = owner.clone();
+        async move {
+            owner
+                .run(first_worker.run_scheduled(&setup_id))
+                .await
+                .unwrap()
+        }
     });
     setup_written.notified().await;
     let working = h.stored(&agent.id).await;
@@ -111,14 +154,18 @@ async fn exercise_setup_output_conflict() {
         .await
         .unwrap();
     let command_id = admitted.receipt.command_id;
-    command_worker.run_scheduled(&command_id).await.unwrap();
+    owner
+        .run(command_worker.run_scheduled(&command_id))
+        .await
+        .unwrap()
+        .unwrap();
     let queued = h.store.get_command(&command_id).await.unwrap().unwrap();
     assert_eq!(queued.status, AgentResponseStatus::Queued);
     assert!(queued.work.dispatch.is_none());
 
     // The initial write definitively conflicts after setup becomes active. The
     // recorder must reject the stale assembly and leave the receipt unacked.
-    store.release.notify_one();
+    stale_recording.release.notify_one();
     send.closed().await;
     assert!(stale_acknowledgements.recv().await.is_none());
     assert!(!h.registry.target_is_attached(&target));
@@ -136,27 +183,18 @@ async fn exercise_setup_output_conflict() {
 
     // Reconnect the same conversation. The new writer can receive the owner
     // append only after recovered output settles the original setup turn.
-    let input = ConversationInputSender::spawn(1, |_| async { Ok(()) });
-    let (replayed, updates) = mpsc::channel(2);
-    let replacement = h
-        .registry
-        .attach(
-            agent.id.clone(),
-            target.conversation_id.clone(),
-            target.runtime_generation,
-            fence + 1,
-            agent.capabilities.clone(),
-            input,
-            updates,
-            h.updates.clone(),
-        )
-        .unwrap();
-    h.registry.publish_and_activate(&replacement).unwrap();
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(h.registry.resolve(&target).is_some());
+    assert_eq!(fixture.open_calls(), 1);
+    let slot = AgentSlot::new(agent.id.as_str());
     let recovered = h.stored(&agent.id).await;
     assert_eq!(Harness::target(&recovered), target);
     assert_eq!(recovered.conversation.active_turn, Some(setup_turn));
     let (event, mut ack) = output(&target, 1, None);
-    replayed.send(event).await.unwrap();
+    h.backend
+        .send_agent_update(&h.runtime, &slot, event)
+        .await
+        .unwrap();
     assert_eq!(ack.recv().await.unwrap().cursor, 1);
     let terminal = ConversationUpdate::TurnEndedForPrompt {
         prompt_id: PromptIdentity::new(
@@ -167,14 +205,25 @@ async fn exercise_setup_output_conflict() {
         response: layer3_adapter::PromptResponse::new(layer3_adapter::TurnStopReason::EndTurn),
     };
     let (event, mut ack) = output(&target, 2, Some(terminal));
-    replayed.send(event).await.unwrap();
+    h.backend
+        .send_agent_update(&h.runtime, &slot, event)
+        .await
+        .unwrap();
     assert_eq!(ack.recv().await.unwrap().cursor, 2);
-    command_worker.run_scheduled(&setup_id).await.unwrap();
+    owner
+        .run(command_worker.run_scheduled(&setup_id))
+        .await
+        .unwrap()
+        .unwrap();
     let completed = h.store.get_command(&setup_id).await.unwrap().unwrap();
     assert_eq!(completed.receipt, original);
     assert_eq!(completed.status, AgentResponseStatus::Completed);
     for _ in 0..2 {
-        command_worker.run_scheduled(&command_id).await.unwrap();
+        owner
+            .run(command_worker.run_scheduled(&command_id))
+            .await
+            .unwrap()
+            .unwrap();
     }
     let append = h.store.get_command(&command_id).await.unwrap().unwrap();
     assert_eq!(append.receipt, queued.receipt);
@@ -194,6 +243,120 @@ async fn exercise_setup_output_conflict() {
         .collect();
     assert_eq!(messages, [SETUP, APPEND]);
     assert_eq!(setup_writes.load(Ordering::SeqCst), 1);
+    let accepted = h.backend.prompt_acceptances();
+    let [append] = accepted.as_slice() else {
+        panic!(
+            "expected one append through the recovered runtime, observed {}",
+            accepted.len()
+        );
+    };
+    assert_eq!(append.slot, slot);
+    assert_eq!(
+        append.conversation_id,
+        layer3_adapter::ConversationId::new(target.conversation_id.as_str())
+    );
+    assert!(matches!(append.content.as_slice(),
+        [layer3_adapter::ContentBlock::Text(text)] if text.text == APPEND));
+    fixture.database.drop().await.unwrap();
+}
+
+// Hold one checkpoint CAS while the setup command changes the Agent snapshot.
+// Recovery then uses the fixture's regular recorder and Mongo store.
+struct CheckpointConflict {
+    store: Arc<crate::store::MongoSandboxStore>,
+    armed: AtomicBool,
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait::async_trait]
+impl AgentStore for CheckpointConflict {
+    async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.create_agent(agent).await
+    }
+    async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.store.get_agent(id).await
+    }
+    async fn save_agent(&self, revision: u64, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.save_agent(revision, agent).await
+    }
+    async fn list_agents(
+        &self,
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Agent>, SandboxStoreError> {
+        self.store.list_agents(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentLogStore for CheckpointConflict {
+    async fn append_agent_log(
+        &self,
+        id: &AgentId,
+        at: String,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        self.store.append_agent_log(id, at, kind).await
+    }
+    async fn agent_log(
+        &self,
+        id: &AgentId,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.agent_log(id, after, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentConversationStore for CheckpointConflict {
+    async fn agent_message_snapshot(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentMessageSnapshot>, SandboxStoreError> {
+        self.store.agent_message_snapshot(id).await
+    }
+    async fn agent_message_checkpoint(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
+        self.store.agent_message_checkpoint(id).await
+    }
+    async fn commit_agent_message_update(
+        &self,
+        current: Agent,
+        previous: Option<AgentMessageCheckpoint>,
+        next: AgentMessageCheckpoint,
+        mutation: Option<AgentConversationMutation>,
+    ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
+        if next
+            .output
+            .as_ref()
+            .is_some_and(|source| source.cursor == 1)
+            && self.armed.swap(false, Ordering::SeqCst)
+        {
+            self.entered.notify_one();
+            self.release.notified().await;
+            return Err(SandboxStoreError::Conflict);
+        }
+        self.store
+            .commit_agent_message_update(current, previous, next, mutation)
+            .await
+    }
+
+    async fn commit_agent_conversation(
+        &self,
+        mutation: AgentConversationMutation,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.commit_agent_conversation(mutation).await
+    }
+    async fn pending_agent_approvals(
+        &self,
+        id: &AgentId,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.pending_agent_approvals(id).await
+    }
 }
 
 fn output(
