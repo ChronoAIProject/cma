@@ -99,7 +99,11 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
         matches!(&entry.kind, AgentLogKind::TurnFailed { failure, .. } if failure.class == "agent_log_capacity_exceeded")
     } else { matches!(entry.kind, AgentLogKind::TurnCompleted { .. }) }));
     let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let replacement = DurableAgentUpdateRecorder::new(peer);
+    assert_eq!(
+        saved.conversation.last_seq,
+        full.conversation.last_seq + u64::try_from(outcome.appended.len()).unwrap()
+    );
+    let replacement = DurableAgentUpdateRecorder::new(peer.clone());
     let replay = replacement
         .record_update(
             &full.id,
@@ -126,7 +130,16 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
             .await
             .is_err());
     }
-    assert_eq!(store.get_agent(&full.id).await.unwrap(), Some(saved));
+    assert_eq!(peer.get_agent(&full.id).await.unwrap(), Some(saved));
+    for entry in &outcome.appended {
+        assert_eq!(
+            peer.agent_log_entry(&full.id, entry.seq)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(entry)
+        );
+    }
     assert_eq!(
         fingerprint(&store, &full.id, full.conversation.last_seq).await,
         history
