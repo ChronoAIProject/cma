@@ -77,7 +77,7 @@ async fn read(
     authority: Option<Extension<OwnerSessionAuthority>>,
 ) -> Response {
     if method.is_some()
-        || !authority.is_some_and(|Extension(authority)| authority.subject() == &caller.subject)
+        || authority.is_none_or(|Extension(authority)| authority.subject() != &caller.subject)
     {
         let status = StatusCode::FORBIDDEN;
         return super::problem_response(
