@@ -111,8 +111,12 @@ async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effe
 }
 
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture as StartupFixture;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget};
-use layer2_core::AgentCommandId;
+use layer3_adapter::{
+    ContentBlock, ContentChunk, MessageId, PromptResponse, SessionUpdate, TurnStopReason,
+};
 
 const FIRST_PROMPT: &str = "Run the original SDK startup task";
 
@@ -170,6 +174,13 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
     );
     let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
     let conversation = settled.agents[&slot].to_string();
+    let opens = harness.backend.open_agent_complete_observations();
+    assert!(opens.len() >= 2);
+    assert!(opens.iter().all(|call| {
+        call.handle == harness.runtime
+            && call.request.request.rt_op_id == effect.as_str()
+            && call.request.request.resources.agent_id == slot
+    }));
     assert_eq!(
         ready.conversation.conversation_id.as_deref(),
         Some(conversation.as_str())
@@ -189,9 +200,8 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
         1
     );
 
-    let probe = runtime_tests::RuntimeProbe::gated();
-    let (router, commands) =
-        conversation_router_with_probe(harness, Some(probe.clone()), "sdk-startup-command").await;
+    let (router, _) = conversation_router_with_probe(harness, None, "sdk-startup-route").await;
+    let commands = command_worker_for_startup(harness, "sdk-startup-command").await;
     let authority = fixture
         .coordinator
         .acquire(&agent.id)
@@ -208,15 +218,15 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
         .await
         .unwrap()
         .unwrap();
-    let inputs = probe.inputs();
-    assert_eq!(inputs.len(), 1);
-    assert_eq!(inputs[0].0.conversation_id, conversation);
-    let ConversationInput::RecoverablePrompt { content, .. } = &inputs[0].1 else {
-        panic!("startup command lacks its recoverable native prompt identity");
+    let inputs = harness.backend.prompt_acceptances();
+    let [prompt] = inputs.as_slice() else {
+        panic!("expected exactly one accepted startup prompt")
     };
-    assert!(content.iter().any(|block| matches!(block,
-        layer3_adapter::ContentBlock::Text(text) if text.text == FIRST_PROMPT
-    )));
+    assert_eq!(prompt.conversation_id.as_str(), conversation);
+    assert_eq!(prompt.slot, slot);
+    assert!(
+        matches!(prompt.content.as_slice(), [ContentBlock::Text(text)] if text.text == FIRST_PROMPT)
+    );
     let bound = harness
         .store
         .get_command(&command_id)
@@ -224,8 +234,28 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
         .unwrap()
         .unwrap();
     assert_eq!(bound.receipt.envelope.command_id, command_id);
-    assert!(bound.work.dispatch.is_some());
-    probe.release_reply();
+    let dispatch = bound.work.dispatch.unwrap();
+    assert_eq!(
+        prompt.prompt_id,
+        layer3_adapter::PromptIdentity::new(
+            &conversation,
+            dispatch.runtime_generation,
+            dispatch.turn_sequence
+        )
+    );
+    for update in [
+        ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            ContentChunk::new(ContentBlock::from("Original startup answer"))
+                .message_id(MessageId::new("startup-answer")),
+        )),
+        ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+    ] {
+        harness
+            .backend
+            .send_agent_update(&harness.runtime, &slot, update)
+            .await
+            .unwrap();
+    }
     sdk_read(router, &ready, true).await;
     fixture.database.drop().await.unwrap();
 }
@@ -279,12 +309,11 @@ async fn c3c_sdk_stale_open_cannot_publish_after_stop() {
     assert_eq!(command.get_str("status").unwrap(), "interrupted");
     assert!(!command.contains_key("startup_release_fence"));
     assert!(fixture.wake.is_empty());
-    let probe = runtime_tests::RuntimeProbe::gated();
-    let (router, commands) =
-        conversation_router_with_probe(harness, Some(probe.clone()), "sdk-stopped-command").await;
+    let (router, _) = conversation_router_with_probe(harness, None, "sdk-stopped-route").await;
+    let commands = command_worker_for_startup(harness, "sdk-stopped-command").await;
     let id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
     commands.run_one(&id).await.unwrap();
-    assert!(probe.inputs().is_empty());
+    assert!(harness.backend.prompt_acceptances().is_empty());
     sdk_read(router, &current, false).await;
     fixture.database.drop().await.unwrap();
 }
