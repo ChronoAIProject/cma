@@ -376,7 +376,7 @@ impl AgentWorker {
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<crate::sandbox::worker::fenced_timeout::Outcome, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::Outcome;
+        use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
 
         let source = store.scoped_restart_source(agent, lease).await?;
@@ -439,7 +439,14 @@ impl AgentWorker {
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
         if offered.require(agent.capabilities.iter()).is_err() {
             return Ok(
-                match store.reserve_scoped_restart_rollback(agent, lease).await? {
+                match store
+                    .reserve_scoped_restart_rollback(
+                        agent,
+                        lease,
+                        Some(RollbackCause::EffectRefused),
+                    )
+                    .await?
+                {
                     TransitionOutcome::Applied => Outcome::AwaitingQuiescence,
                     TransitionOutcome::StaleFence => Outcome::StaleFence,
                     TransitionOutcome::Superseded => Outcome::Superseded,

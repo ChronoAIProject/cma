@@ -298,7 +298,10 @@ impl AgentWorker {
         {
             return Ok(Outcome::Superseded);
         }
-        match store.reserve_scoped_restart_rollback(agent, lease).await? {
+        match store
+            .reserve_scoped_restart_rollback(agent, lease, None)
+            .await?
+        {
             TransitionOutcome::Applied => {}
             TransitionOutcome::StaleFence => return Ok(Outcome::StaleFence),
             TransitionOutcome::Superseded => return Ok(Outcome::Superseded),

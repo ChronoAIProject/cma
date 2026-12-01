@@ -16,7 +16,7 @@ use crate::store::{
         transaction_scope::TransactionScope,
         writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     },
-    sandbox_mongo::MongoSandboxStore,
+    sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
 use layer2_core::sandbox::{
@@ -197,29 +197,35 @@ impl MongoSandboxStore {
         &self,
         agent: &Agent,
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        cause: Option<crate::sandbox::worker::fenced_timeout::RollbackCause>,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::RollbackCause;
         use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
-        use layer2_core::sandbox::lifecycle::MajorOpKind;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
         if lease.op_kind != MajorOpKind::RestartAgent {
             return Err(SandboxStoreError::Conflict);
         }
+        let deadline = match (lease.phase, cause) {
+            (OpExecPhase::Executing, Some(RollbackCause::Deadline)) => {
+                doc! {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}
+            }
+            (OpExecPhase::Executing, Some(RollbackCause::EffectRefused))
+            | (OpExecPhase::FencingRollback, None) => doc! {"$literal": true},
+            _ => return Err(SandboxStoreError::Conflict),
+        };
         let higher = lease
             .op_fence
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        let revision =
-            signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?;
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
-        let authority =
-            signed(higher, "Restart rollback authority").map_err(SandboxStoreError::Corrupt)?;
-        let origin = signed(lease.originating_fence(), "original Restart fence")
-            .map_err(SandboxStoreError::Corrupt)?;
         let reservation = doc! {
             "operation_id": &lease.op_id,
-            "originating_fence": origin,
+            "originating_fence": signed(lease.originating_fence(), "original Restart fence")
+                .map_err(SandboxStoreError::Corrupt)?,
             "write_fence": fence,
-            "authority_fence": authority,
+            "authority_fence": signed(higher, "Restart rollback authority")
+                .map_err(SandboxStoreError::Corrupt)?,
             "action_key": lease.effect_keys(agent.id.as_str()).supervisor_operation_key(RESTART_ROLLBACK_STOP).as_str(),
         };
         let mut tx = self
@@ -240,20 +246,15 @@ impl MongoSandboxStore {
                 "sandbox_id": agent.sandbox_id.as_str(),
                 "workspace_id": agent.workspace_id.as_str(),
                 "worktree_id": agent.worktree_id.as_str(),
-                "revision": revision,
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.op_kind": "restart_agent",
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.deadline_at_ms": lease.deadline_at_ms,
-                "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
+                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+                "$expr": {"$and": [
+                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    deadline,
+                ]},
             },
             doc! {"$set": {"op_lease.phase": "fencing_rollback", RESTART_ROLLBACK_RESERVATION: &reservation}},
-        ).await.map_err(|error| match error {
-            cma_am_mongo_primitives::guarded::GuardedWriteError::Mongo(error) => rollback_db_error(error),
-            cma_am_mongo_primitives::guarded::GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
-        })?;
+        ).await.map_err(guard_failure)?;
         if result != TransitionOutcome::Applied {
             tx.abort_guarded().await.map_err(rollback_db_error)?;
             return Ok(result);
@@ -303,7 +304,6 @@ impl MongoSandboxStore {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::{
             agent_control_lineage::matches_retained_runtime, agents::agent_replacement_fields,
-            sandbox_mongo::record_bson,
         };
         use cma_am_mongo_primitives::guarded::{
             check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,

@@ -11,7 +11,7 @@ impl AgentWorker {
     > {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
-            ExecError, OperationResource, Outcome, QuiescenceTarget,
+            ExecError, OperationResource, Outcome, QuiescenceTarget, RollbackCause,
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -53,7 +53,14 @@ impl AgentWorker {
                 .ok_or(ExecError::InvalidDeadline)?;
             if now_ms >= lease.deadline_at_ms {
                 return Ok(
-                    match store.reserve_scoped_restart_rollback(&agent, lease).await? {
+                    match store
+                        .reserve_scoped_restart_rollback(
+                            &agent,
+                            lease,
+                            Some(RollbackCause::Deadline),
+                        )
+                        .await?
+                    {
                         TransitionOutcome::Applied => Outcome::AwaitingQuiescence,
                         TransitionOutcome::StaleFence => Outcome::StaleFence,
                         TransitionOutcome::Superseded => Outcome::Superseded,
