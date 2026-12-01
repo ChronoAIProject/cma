@@ -29,12 +29,12 @@ async fn replicas(f: &Fixture) -> (Vec<Server>, usize, OwnershipToken) {
         .destination(&f.agent.id, &f.agent.created_at)
         .await
         .unwrap();
-    let token = destination.authority.token;
+    let token = &destination.authority.token;
     let owner = usize::from(token.instance_id == "observation-1");
     let token = OwnershipToken {
         protocol: PROTOCOL_VERSION,
-        agent_id: token.agent_id,
-        instance_id: token.instance_id,
+        agent_id: token.agent_id.clone(),
+        instance_id: token.instance_id.clone(),
         epoch: token.epoch,
     };
     (replicas, owner, token)
