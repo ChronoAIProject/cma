@@ -318,6 +318,7 @@ async fn assert_retryable_cleanup(fixture: &RecoveryFixture, request: &serde_jso
 #[cfg(target_os = "linux")]
 async fn recovery_with_paused_sweep() -> (RecoveryFixture, fs::File) {
     let mut fixture = RecoveryFixture::unstarted();
+    crate::persistent_home::initialize(&fixture.config).unwrap();
     let sweeper_lock = OpenOptions::new()
         .write(true)
         .create_new(true)
