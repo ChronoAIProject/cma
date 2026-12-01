@@ -1,98 +1,16 @@
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{AgentId, SandboxId};
+use crate::ids::AgentId;
 use crate::sandbox::agent_io::AdmissionReceipt;
 use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
-};
+use crate::sandbox::{Agent, AgentLogKind, Sandbox, SandboxEventKind, Workspace, Worktree};
 use async_trait::async_trait;
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::SystemTime;
+use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-#[derive(Clone, Copy, Default)]
-pub enum StartupWorkFilter<'a> {
-    #[default]
-    All,
-    Exclude(&'a BTreeSet<SandboxId>),
-    Probe(&'a SandboxId),
-}
-
-impl StartupWorkFilter<'_> {
-    pub const STEPS: [AgentWorkStep; 6] = [
-        AgentWorkStep::InstallSkill,
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-    ];
-
-    pub fn can_hold(agent: &Agent) -> bool {
-        // An unreconciled lease or cleanup debt can represent an effect that
-        // has already started. Keep these and explicit controls eligible.
-        Self::STEPS.contains(&agent.work.step)
-            && agent.work.lease.is_none()
-            && agent.work.cleanup_debt.is_empty()
-    }
-
-    pub fn includes(self, agent: &Agent) -> bool {
-        match self {
-            Self::All => true,
-            Self::Exclude(sandboxes) => {
-                !sandboxes.contains(&agent.sandbox_id) || !Self::can_hold(agent)
-            }
-            Self::Probe(sandbox_id) => &agent.sandbox_id == sandbox_id && Self::can_hold(agent),
-        }
-    }
-}
-
-/// Identifies the pending task associated with a local acquisition refusal.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PendingAgentWork {
-    pub step: AgentWorkStep,
-    pub status: AgentStatus,
-    pub ready_at: String,
-    pub attempts: u32,
-    pub next_fence: u64,
-    pub control_revision: Option<u64>,
-}
-
-impl PendingAgentWork {
-    pub fn from_agent(agent: &Agent) -> Option<Self> {
-        let work = &agent.work;
-        let startup =
-            agent.status == AgentStatus::Starting && agent.requested_stop_reason.is_none();
-        (startup || work.step.is_pending()).then(|| Self {
-            step: work.step,
-            status: agent.status,
-            ready_at: work.ready_at.clone(),
-            attempts: work.attempts,
-            next_fence: work.next_fence,
-            control_revision: (startup || !AgentWorkStep::RECEIVER_PACED.contains(&work.step))
-                .then_some(agent.revision),
-        })
-    }
-}
-
-/// Advisory filters applied to current work before the discovery result limit.
-#[derive(Clone, Copy)]
-pub struct AgentWorkDiscovery<'a> {
-    pub receiver_holds: &'a BTreeSet<AgentId>,
-    pub startup: StartupWorkFilter<'a>,
-    pub acquisition_cooldowns: Option<&'a BTreeMap<AgentId, PendingAgentWork>>,
-}
-
-impl<'a> AgentWorkDiscovery<'a> {
-    pub fn new(receiver_holds: &'a BTreeSet<AgentId>, startup: StartupWorkFilter<'a>) -> Self {
-        Self {
-            receiver_holds,
-            startup,
-            acquisition_cooldowns: None,
-        }
-    }
-}
+mod discovery;
+pub use discovery::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
 
 #[derive(Debug, Clone)]
 pub struct VersionedWorktree {
@@ -208,6 +126,30 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
         Err(SandboxStoreError::InvalidTransaction("scoped startup claim is unsupported").into())
     }
+    async fn due_skills_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _now: SystemTime,
+        _limit: u16,
+        _receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped skill discovery is unsupported",
+        ))
+    }
+
+    async fn claim_skill_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<AgentId>,
+        _now: SystemTime,
+        _lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped skill claim is unsupported",
+        ))
+    }
+
     async fn startup_custody(
         &self,
         _claim: &AgentStartupClaim,

@@ -1,13 +1,22 @@
 //! Exercise the real worker publication seam and Mongo authority after channel negotiation.
-use super::*;
 use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
+use crate::sandbox::agent_worker::support::AgentContext;
+use crate::sandbox::agent_worker::AgentWorker;
 use crate::sandbox::agent_worker::{AgentWorkerConfig, AgentWorkerDependencies};
 use crate::sandbox::live_agents::LiveAgentRegistry;
+use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
+use layer2_core::sandbox::store::{
+    AgentWorkMutation, AgentWorkerStore, PreparedAgentOpenContext, SandboxStoreError,
+    VersionedWorktree,
+};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, SandboxEventKind, WorktreeStatus};
 use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder, FirstMessageRecord};
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, RuntimeHandle};
 use std::sync::Arc;
+use std::time::SystemTime;
 mod connection;
 mod publication_contention;
 mod runtime;
@@ -19,10 +28,6 @@ struct Fixture {
     worker: Arc<AgentWorker>,
     agent: Agent,
     context: AgentContext,
-    attachment: LiveAgentAttachment,
-    evidence: RequestEvidence,
-    _updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    sends: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Fixture {
@@ -76,32 +81,6 @@ impl Fixture {
             },
             AgentWorkerConfig::new("open-worker", "test"),
         );
-        let (sender, receiver) = tokio::sync::mpsc::channel(4);
-        let sends = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let sent = sends.clone();
-        let attachment = worker
-            .dependencies
-            .registry
-            .attach(
-                agent.id.clone(),
-                agent.work.warm_conversation_id.clone().unwrap(),
-                1,
-                agent.work.lease.as_ref().unwrap().fence,
-                agent.capabilities.clone(),
-                ConversationInputSender::spawn(4, move |_| {
-                    sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    async { Ok(()) }
-                }),
-                receiver,
-                worker.dependencies.updates.clone(),
-            )
-            .unwrap();
-        let debt = &agent.work.cleanup_debt[0];
-        let evidence = RequestEvidence {
-            step: debt.step,
-            operation_id: debt.operation_id.clone(),
-            request_sha256: debt.request_sha256.clone(),
-        };
         Self {
             client,
             name,
@@ -109,29 +88,92 @@ impl Fixture {
             worker,
             agent,
             context,
-            attachment,
-            evidence,
-            _updates: sender,
-            sends,
         }
     }
     async fn publish(&self) -> Result<bool, SandboxStoreError> {
-        let now = SystemTime::UNIX_EPOCH
-            + std::time::Duration::from_secs(
-                layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap(),
-            );
-        self.worker
-            .publish_prepared_open_ready(
-                &self.agent,
-                &self.context,
-                &self.evidence,
-                &self.attachment,
-                now,
+        let observed = PreparedAgentOpenContext {
+            sandbox: self.context.sandbox.clone(),
+            workspace: self.context.workspace.clone(),
+            worktree: self.context.worktree.clone(),
+        };
+        self.store
+            .commit_prepared_agent_open_ready(
+                retained_ready_proposal(&self.agent, &observed.worktree, "2026-09-05T00:00:00Z"),
+                observed,
             )
             .await
     }
+
     async fn cleanup(self) {
         self.client.database(&self.name).drop().await.unwrap();
+    }
+}
+
+use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
+// Seed the pre-cutover work position only when replaying retained rows.
+fn retained_position<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    serde_json::from_value(serde_json::Value::String(name.to_owned())).unwrap()
+}
+
+fn retained_ready_proposal(
+    claimed: &Agent,
+    worktree: &layer2_core::sandbox::Worktree,
+    at: &str,
+) -> AgentWorkMutation {
+    let mut next = claimed.clone();
+    let lease = claimed.work.lease.as_ref().unwrap();
+    if let Some(debt) = next.work.cleanup_debt.pop() {
+        next.work
+            .receipts
+            .push(layer2_core::sandbox::AgentWorkReceipt {
+                step: debt.step,
+                operation_id: debt.operation_id,
+                request_sha256: debt.request_sha256,
+                completed_at: at.to_owned(),
+            });
+    }
+    let conversation_id = next.work.warm_conversation_id.clone().unwrap();
+    next.conversation.conversation_id = Some(conversation_id.clone());
+    next.conversation.runtime_generation = Some(1);
+    next.work
+        .advance(
+            &lease.holder,
+            lease.fence,
+            retained_position("publish_connection"),
+            at.to_owned(),
+        )
+        .unwrap();
+    next.transition(AgentStatus::Ready, at.to_owned(), None)
+        .unwrap();
+    let mut tree = worktree.clone();
+    tree.transition(WorktreeStatus::Ready).unwrap();
+    let logs = vec![
+        AgentLogKind::ConversationOpened {
+            conversation_id,
+            runtime_generation: 1,
+        },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        },
+    ];
+    next.conversation.last_seq += u64::try_from(logs.len()).unwrap();
+    AgentWorkMutation {
+        expected_agent_revision: claimed.revision,
+        holder: lease.holder.clone(),
+        fence: lease.fence,
+        appended_at: at.to_owned(),
+        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: claimed.id.clone(),
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        }),
+        agent: next,
+        worktree: Some(VersionedWorktree {
+            expected_revision: worktree.revision,
+            worktree: tree,
+        }),
+        agent_logs: logs,
     }
 }
 
@@ -524,140 +566,4 @@ async fn c3d_stale_skill_or_prepared_result_cannot_publish() {
         Some(before)
     );
     fixture.database.drop().await.unwrap();
-}
-
-struct PreparedTransferFixture {
-    database: mongodb::Database,
-    store: MongoSandboxStore,
-    custody: Arc<crate::store::MongoSandboxCredentialStore>,
-    operation: crate::sandbox::worker::fenced_timeout::OperationContext,
-    parent: layer2_core::sandbox::Sandbox,
-    lineage: crate::sandbox::worker::native_create::PreparedCreateLineage,
-    credential: layer2_core::sandbox::SandboxCredentialAuthority,
-    result: layer3_adapter::wire::v4::PrepareAgentResourcesResponse,
-    agent_id: layer2_core::AgentId,
-    at: String,
-}
-
-impl PreparedTransferFixture {
-    async fn new() -> Self {
-        use crate::sandbox::credential::tests::RoutedCredentialProvider;
-        use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
-        use layer2_core::sandbox::SandboxStatus;
-        use layer3_adapter::wire::v4::{
-            PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
-        };
-
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-        let name = format!("cma_c3d_transfer_{}", uuid::Uuid::new_v4().simple());
-        let database = client.database(&name);
-        let mut profiles = crate::store::MongoProfileStore::open(&client, &name)
-            .await
-            .unwrap();
-        profiles
-            .seed_default_profiles(
-                &crate::store::DefaultProfileSpec {
-                    cpu_millis: 1_000,
-                    memory_mib: 1_024,
-                    agent_model: "fixture-model".into(),
-                    agent_effort: ThinkingEffort::High,
-                },
-                ProfileCapacityBounds {
-                    min_cpu_millis: 100,
-                    max_cpu_millis: 8_000,
-                    min_memory_mib: 128,
-                    max_memory_mib: 16_384,
-                },
-                &[],
-            )
-            .await
-            .unwrap();
-        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        store.install_sandbox_admission_routing_fixture().unwrap();
-        let custody = Arc::new(store.create_credential_custody_fixture().await);
-        let provider = RoutedCredentialProvider::new(custody.clone()).await;
-        let (_, mut admitted, _, _) =
-            crate::sandbox::agent_worker_tests::context_overlap_fixture::parents().await;
-        admitted.status = SandboxStatus::Provisioning;
-        admitted.credential.current = None;
-        admitted.credential.pending = None;
-        admitted.credential.delivered = false;
-        admitted.credential.key_generation = 0;
-        let admitted = store.claimed_prepared_create_fixture(admitted).await;
-        let at = layer2_core::now_rfc3339();
-        let operation = store
-            .stage_prepared_create_fixture(&admitted, &at, true)
-            .await;
-        let parent = store
-            .read_executing_create(&operation)
-            .await
-            .unwrap()
-            .unwrap();
-        let lineage = store
-            .read_owned_prepared_create(&parent)
-            .await
-            .unwrap()
-            .unwrap();
-        let material = provider
-            .controller
-            .issue_for_create(&custody, &parent, &operation, SystemTime::now())
-            .await
-            .unwrap();
-        let workspace = &lineage.reserved.workspaces[0];
-        let member = &workspace.agents[0];
-        let agent_id = member.id.clone();
-        let result = PrepareAgentResourcesResponse::new(
-            operation.lease.op_fence,
-            PrepareAgentResourcesReceipt {
-                rt_op_id: operation
-                    .keys()
-                    .supervisor_operation_key("prepare_agent_resources")
-                    .to_string(),
-                resources: PreparedAgentResources {
-                    agent_id: layer3_adapter::AgentSlot::new(agent_id.as_str()),
-                    worktree_path: "/home/cma/workspace/.worktrees/wt-1".into(),
-                    branch: crate::sandbox::native_prepared::prepared_worktree_branch(
-                        parent.id.as_str(),
-                    ),
-                    base_commit: workspace.resolved_commit.clone().unwrap(),
-                    home: format!("/home/cma/.cma/agents/{agent_id}/home"),
-                },
-                conversation_id: layer3_adapter::ConversationId::new(
-                    member.conversation_id.as_deref().unwrap(),
-                ),
-                output_stream_id: uuid::Uuid::from_u128(1),
-            },
-        );
-        Self {
-            database,
-            store,
-            custody,
-            operation,
-            parent,
-            lineage,
-            credential: material.authority,
-            result,
-            agent_id,
-            at,
-        }
-    }
-
-    fn result(&self) -> crate::sandbox::worker::native_create::PreparedCreateReceipt {
-        crate::sandbox::worker::native_create::PreparedCreateReceipt {
-            parent: self.parent.clone(),
-            lineage: self.lineage.clone(),
-            credential: self.credential.clone(),
-            resources: self.result.clone(),
-        }
-    }
-
-    async fn command(&self) -> mongodb::bson::Document {
-        use mongodb::bson::{doc, Document};
-
-        let commands = self.database.collection::<Document>("agent_commands");
-        let filter = doc! {"agent_id": self.agent_id.as_str()};
-        assert_eq!(commands.count_documents(filter.clone()).await.unwrap(), 1);
-        commands.find_one(filter).await.unwrap().unwrap()
-    }
 }
