@@ -302,6 +302,24 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
 }
 
 #[tokio::test]
+async fn v4_workspace_failed_initialize_cannot_certify_published_original() {
+    let home = root("v4-published-initialize");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    let error = staging::discard(&config, &request).unwrap_err();
+    assert_eq!(error.code, "workspace_cleanup_unconfirmed");
+    assert!(error.retryable);
+    assert!(home.join("notes/.git").is_dir());
+    assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 0);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
 async fn v4_workspace_remove_kills_children_before_rename() {
     use layer3_adapter::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
     use layer3_adapter::AgentSlot;

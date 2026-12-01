@@ -189,6 +189,7 @@ pub(super) async fn prepare_checkpoint(
 /// available to refuse ambiguous setup replays.
 pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePayload) -> Result<()> {
     validate(payload)?;
+    super::require_unpublished_workspace(config, payload)?;
     let directory = config.home.join(".cma/staging").join(&payload.rt_op_id);
     if !exists(&directory)? {
         return Ok(());
@@ -236,7 +237,7 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     }
     let owned = super::trash::OwnedPath::capture(&config.home, &checkout)?;
     super::trash::atomic_move_to_trash(&config.home, &owned, &payload.rt_op_id)?;
-    Ok(())
+    super::require_unpublished_workspace(config, payload)
 }
 
 impl Stage {
