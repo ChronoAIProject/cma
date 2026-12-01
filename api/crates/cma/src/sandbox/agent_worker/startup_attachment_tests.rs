@@ -12,8 +12,8 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentLogStore, AgentMessageCheckpoint,
     AgentMessageSnapshot, AgentStore, Page, PageRequest, SandboxCheckpointMutation,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStore, WorkspaceStore,
-    WorktreeStore,
+    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStore, SandboxStoreError,
+    WorkspaceStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationIntent,

@@ -40,6 +40,10 @@ pub(super) struct InterleavingBackend {
 }
 
 impl InterleavingBackend {
+    pub(super) fn matching_calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
     async fn completed(&self, operation: StartupEffect) {
         if operation != self.operation || self.calls.fetch_add(1, Ordering::SeqCst) != 0 {
             return;
@@ -264,6 +268,7 @@ async fn first_prompt_attached_before_sign_in_notice_preserves_both_logs() {
         .await
         .unwrap();
     let current = harness.stored(&agent.id).await;
+    assert_eq!(backend.matching_calls(), 1);
     assert_eq!(current, agent);
     assert_eq!(
         current.conversation.first_message.as_ref().unwrap().text,
