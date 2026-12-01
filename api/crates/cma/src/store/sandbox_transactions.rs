@@ -518,14 +518,24 @@ async fn reconcile(
                 return Ok(false);
             }
             let sandbox = read_sandbox(&row)?;
-            Ok(sandbox.id == receipt.sandbox_id
-                && sandbox.owner == receipt.owner
-                && sandbox.retirement_released_owner_slot()
-                && matches!(
-                    sandbox.status,
-                    layer2_core::sandbox::SandboxStatus::Retiring
-                        | layer2_core::sandbox::SandboxStatus::Retired
-                ))
+            let Some(lease) = sandbox.operation_lease() else {
+                return Ok(false);
+            };
+            let seal = atomic_retire::Seal::read(&row, &sandbox.id, &sandbox.owner, lease)
+                .map_err(|error| match error {
+                    ApplyError::Domain(error) => error,
+                    ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
+                })?;
+            Ok(seal.receipt == *receipt
+                && match sandbox.status {
+                    layer2_core::sandbox::SandboxStatus::Retiring => {
+                        row.get_str("status").ok() == Some("retiring")
+                    }
+                    layer2_core::sandbox::SandboxStatus::Retired => {
+                        row.get_str("status").ok() == Some("retired")
+                    }
+                    _ => false,
+                })
         }
         _ => Err(SandboxStoreError::Corrupt(
             "transaction receipt kind does not match its command".into(),
