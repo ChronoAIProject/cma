@@ -72,7 +72,7 @@ pub(super) fn initialize(
     request: &InitializeWorkspacePayload,
     refuse_source: impl FnOnce() -> crate::Result<()>,
 ) -> crate::Result<InitializeWorkspaceReceipt> {
-    super::state::require_credential(runtime)?;
+    super::state::require_workspace_initialization(runtime, request)?;
     super::bootstrap::validate_commands(&request.setup)?;
     let workspace = plan(runtime, &request.workspace)?;
     refuse_source()?;

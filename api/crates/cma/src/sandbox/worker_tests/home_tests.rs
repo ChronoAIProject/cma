@@ -31,17 +31,33 @@ impl Homes {
         self.disks.lock().unwrap().clear();
     }
     pub(super) fn new(harness: &Harness) -> Arc<Self> {
-        Self::for_cluster(harness, "local")
+        Self::with_store(harness.store.clone(), harness.backend.clone())
     }
+
+    pub(super) fn with_store(
+        authority: Arc<InMemorySandboxStore>,
+        backend: InMemoryHostedBackend,
+    ) -> Arc<Self> {
+        Self::with_store_for_cluster(authority, backend, "local")
+    }
+
     fn for_cluster(harness: &Harness, cluster: &str) -> Arc<Self> {
+        Self::with_store_for_cluster(harness.store.clone(), harness.backend.clone(), cluster)
+    }
+
+    fn with_store_for_cluster(
+        authority: Arc<InMemorySandboxStore>,
+        backend: InMemoryHostedBackend,
+        cluster: &str,
+    ) -> Arc<Self> {
         Arc::new(Self {
             scope: layer3_adapter::HomeVolumeScope::from_authority(
                 "kubernetes-pvc-v1",
                 &[cluster, "runtime", "deployment"],
             )
             .unwrap(),
-            authority: harness.store.clone(),
-            backend: harness.backend.clone(),
+            authority,
+            backend,
             disks: Mutex::new(BTreeMap::new()),
             prepare_calls: AtomicUsize::new(0),
             lose_response: AtomicBool::new(false),

@@ -33,8 +33,20 @@ impl SandboxWorker {
 }
 
 impl SandboxWorker {
+    fn fixture_dispatch_routing(&self) -> DispatchRouting {
+        if self
+            .scoped_operations
+            .get()
+            .is_some_and(|work| work.use_fixture_worker_member())
+        {
+            DispatchRouting::fixture_for(&self.config.holder)
+        } else {
+            DispatchRouting::fixture()
+        }
+    }
+
     pub(crate) async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
-        self.run_due_in(now, &DispatchRouting::fixture()).await
+        self.run_due_in(now, &self.fixture_dispatch_routing()).await
     }
 
     /// Run one claimed item behind a boxed boundary so callers do not inherit
@@ -51,9 +63,9 @@ impl SandboxWorker {
     async fn run_one_inner(
         &self,
         id: &SandboxId,
-        _now: SystemTime,
+        now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        self.run_fixture_operation(id, &DispatchRouting::fixture())
+        self.run_fixture_operation(id, &self.fixture_dispatch_routing(), now)
             .await
     }
 }

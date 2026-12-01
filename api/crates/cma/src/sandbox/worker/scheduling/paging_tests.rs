@@ -57,6 +57,7 @@ impl ScopedSandboxOperations for Pages {
         _: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        _: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if self.claim_error {
             return Err(SandboxStoreError::Corrupt("stored claim is invalid".into()));
@@ -101,6 +102,7 @@ impl ScopedSandboxOperations for Pages {
         &self,
         _: &SandboxWorker,
         claim: &OperationContext,
+        _: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
         assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
         self.executed.fetch_add(1, Ordering::Relaxed);
@@ -113,7 +115,9 @@ impl ScopedSandboxOperations for Pages {
 
 #[tokio::test(start_paused = true)]
 async fn single_manager_claims_the_next_sandbox_after_a_delayed_first_page() {
-    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO)
+        .await
+        .worker_without_numbered_fixture();
     let delay = Duration::from_secs(1);
     let pages = Arc::new(Pages {
         first_row_delay: Some(delay),
@@ -134,7 +138,9 @@ async fn single_manager_claims_the_next_sandbox_after_a_delayed_first_page() {
 
 #[tokio::test]
 async fn due_sweep_continues_after_one_sandbox_returns_a_store_error() {
-    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO)
+        .await
+        .worker_without_numbered_fixture();
     let pages = Arc::new(Pages {
         first_row_error: true,
         ..Pages::default()
@@ -193,7 +199,9 @@ async fn diagnostics_preserve_errors_at_the_scoped_claim_and_execution_boundarie
 
 #[tokio::test]
 async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
-    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO)
+        .await
+        .worker_without_numbered_fixture();
     let pages = Arc::new(Pages::default());
     assert!(worker.scoped_operations.set(pages.clone()).is_ok());
     assert_eq!(
