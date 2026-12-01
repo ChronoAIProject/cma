@@ -20,7 +20,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, i64_field_matches, is_duplicate_key, nullable, record_bson, signed,
     string_field_matches, wait_for_reconciliation,
 };
-use super::work_schema::{add_runtime_generation, runtime_generation_matches};
+use super::work_schema::{add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches};
 
 impl MongoSandboxStore {
     /// A commit can take effect before it becomes majority-visible. Wait for a
@@ -376,7 +376,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
             "retained Sandbox is quarantined".into(),
         ));
     }
-    let sandbox: Sandbox =
+    let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
@@ -419,6 +419,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     crate::store::legacy_finalization::validate_document(document, &sandbox).map_err(|_| {
         SandboxStoreError::Corrupt("Channel retirement finalization is inconsistent".into())
     })?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     Ok(sandbox)
 }
 

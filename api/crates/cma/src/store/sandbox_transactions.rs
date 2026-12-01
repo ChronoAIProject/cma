@@ -106,36 +106,15 @@ mod operation_renewal {
             };
             let mut predicate = self.filters(ctx, renewed.phase, true)?;
             predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-            let current = collection
-                .find_one(predicate)
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?;
-            if current.is_none() {
-                // R1 preserves this lease as it advances the operation phase.
-                if ctx.lease.phase != OpExecPhase::Executing {
-                    return Ok(Confirmed::Superseded);
-                }
+            let mutation = doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } };
+            let mut outcome = self.write_phase_where(ctx, session, predicate, mutation.clone()).await?;
+            if outcome == Confirmed::Superseded && renewed.phase == OpExecPhase::Executing {
+                // A concurrent R1 can preserve the lease while advancing its phase.
                 let mut rollback = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
                 rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-                if collection
-                    .find_one(rollback)
-                    .session(&mut *session)
-                    .await
-                    .map_err(unavailable)?
-                    .is_none()
-                {
-                    return Ok(Confirmed::Superseded);
-                }
+                outcome = self.write_phase_where(ctx, session, rollback, mutation).await?;
                 renewed.phase = OpExecPhase::FencingRollback;
             }
-            let outcome = self
-                .write_phase(
-                    ctx,
-                    session,
-                    doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
-                )
-                .await?;
             Ok(match outcome {
                 Confirmed::Applied(()) => Confirmed::Applied(renewed),
                 Confirmed::Replayed(()) => Confirmed::Replayed(renewed),
