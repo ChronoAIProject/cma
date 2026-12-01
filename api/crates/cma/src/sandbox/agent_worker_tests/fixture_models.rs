@@ -5,8 +5,9 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
-    OpenAgentCompleteReceipt, OpenAgentCompleteResponse, PreparedAgentResources,
-    PurgeAgentSlotReceipt, PurgeAgentSlotResponse, WorktreeTarget,
+    MutationProvenance, OpenAgentCompleteReceipt, OpenAgentCompleteResponse,
+    PreparedAgentResources, PurgeAgentSlotReceipt, PurgeAgentSlotResponse, RuntimeIdentity,
+    WorktreeTarget,
 };
 use layer3_adapter::{AgentSlot, ConversationId};
 
@@ -53,21 +54,22 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         .context
         .keys()
         .supervisor_operation_key("open_agent_complete");
+    let expected = PreparedAgentResources {
+        agent_id: AgentSlot::new("agent-fixture"),
+        worktree_path: "/home/cma/workspace/.worktrees/worktree".into(),
+        branch: "cma/worktree".into(),
+        base_commit: "a".repeat(40),
+        home: "/home/cma/.cma/agents/agent-fixture/home".into(),
+    };
     let original = OpenAgentCompleteResponse::new(
         9,
         OpenAgentCompleteReceipt {
             rt_op_id: key.as_str().into(),
-            resources: PreparedAgentResources {
-                agent_id: AgentSlot::new("agent-fixture"),
-                worktree_path: "/fixture/worktree".into(),
-                branch: "worktree".into(),
-                base_commit: "a".repeat(40),
-                home: "/fixture/home".into(),
-            },
+            resources: expected.clone(),
             conversation_id: ConversationId::new("conversation-fixture"),
         },
     );
-    assert!(claim.verify_open_reply(original.clone()).is_ok());
+    assert!(claim.verify_open_reply(original.clone(), &expected).is_ok());
     claim.context.lease = claim
         .context
         .lease
@@ -81,9 +83,11 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         panic!("expected an Agent slot")
     };
     *authority_fence += 1;
-    assert!(claim.verify_open_reply(original.clone()).is_err());
-    let mut replay = OpenAgentCompleteResponse::new(10, original.receipt);
-    let verified = claim.verify_open_reply(replay.clone()).unwrap();
+    assert!(claim
+        .verify_open_reply(original.clone(), &expected)
+        .is_err());
+    let replay = OpenAgentCompleteResponse::new(10, original.receipt);
+    let verified = claim.verify_open_reply(replay.clone(), &expected).unwrap();
     let proof = verified.proof();
     assert_eq!(
         proof.agent_id.as_str(),
@@ -103,13 +107,56 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         replay.receipt.resources.base_commit
     );
     let mut incomplete = replay.clone();
-    incomplete.receipt.resources.branch.clear();
-    assert!(claim.verify_open_reply(incomplete).is_err());
-    let mut incomplete = replay.clone();
     incomplete.receipt.conversation_id = ConversationId::new(" ");
-    assert!(claim.verify_open_reply(incomplete).is_err());
-    replay.receipt.resources.agent_id = AgentSlot::new("another-agent");
-    assert!(claim.verify_open_reply(replay).is_err());
+    assert!(claim.verify_open_reply(incomplete, &expected).is_err());
+    let mutations: [fn(&mut PreparedAgentResources); 5] = [
+        |resources| resources.agent_id = AgentSlot::new("another-agent"),
+        |resources| resources.worktree_path = "/home/cma/other/.worktrees/worktree".into(),
+        |resources| resources.branch = "cma/other".into(),
+        |resources| resources.base_commit = "b".repeat(40),
+        |resources| resources.home = "/home/cma/.cma/agents/another-agent/home".into(),
+    ];
+    for mutate in mutations {
+        let mut foreign_reply = replay.clone();
+        mutate(&mut foreign_reply.receipt.resources);
+        assert!(claim.verify_open_reply(foreign_reply, &expected).is_err());
+    }
+}
+
+#[test]
+fn scoped_worker_rejects_foreign_mutation_provenance_after_takeover() {
+    let mut claim = scoped_start_claim();
+    claim.context.lease = claim
+        .context
+        .lease
+        .take_over("member-b".into(), 6_000)
+        .unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: 1,
+        runtime: RuntimeIdentity {
+            sandbox_id: "sandbox-fixture".into(),
+            generation: 3,
+            home_identity: "home-fixture".into(),
+            boot_id: "boot-fixture".into(),
+        },
+        workspace_id: Some("workspace-fixture".into()),
+    };
+    assert!(claim.matches_provenance(&provenance, 10));
+    assert!(claim.matches_provenance(&provenance, 11));
+    let mutations: [fn(&mut MutationProvenance); 6] = [
+        |provenance| provenance.originating_fence = 2,
+        |provenance| provenance.runtime.sandbox_id = "another-sandbox".into(),
+        |provenance| provenance.runtime.generation += 1,
+        |provenance| provenance.runtime.home_identity = "another-home".into(),
+        |provenance| provenance.runtime.boot_id = "another-boot".into(),
+        |provenance| provenance.workspace_id = Some("another-workspace".into()),
+    ];
+    for mutate in mutations {
+        let mut foreign = provenance.clone();
+        mutate(&mut foreign);
+        assert!(!claim.matches_provenance(&foreign, 10));
+        assert!(!claim.matches_provenance(&foreign, 11));
+    }
 }
 
 #[test]
