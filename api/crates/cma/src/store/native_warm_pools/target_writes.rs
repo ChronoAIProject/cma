@@ -139,19 +139,32 @@ impl MongoNativeWarmPools {
         filter.extend(
             doc! {"retired":{"$ne":true},"lease_until":{"$lte":now},"reconcile_after":{"$lte":now}},
         );
+        filter.insert(
+            "$expr",
+            doc! {"$and": [
+                {"$in": [{"$type": "$lease_fence"}, ["missing", "int", "long"]]},
+                {"$lt": [{"$ifNull": ["$lease_fence", 0_i64]}, i64::MAX]},
+                {"$gte": [{"$ifNull": ["$lease_fence", 0_i64]}, 0_i64]},
+            ]},
+        );
         if let Some(id) = id {
             filter.insert("_id", id);
         }
         if !include_retiring {
             filter.insert("retiring", doc! {"$ne":true});
         }
-        let lease = uuid::Uuid::new_v4().to_string();
         let lease_until = DateTime::from_millis(now.timestamp_millis() + 60_000);
-        let update = doc! {"$set": {"lease": &lease, "lease_until": lease_until}};
+        // Match existing writers on the string lease. Derive it from the
+        // target revision and a counter advanced by the claim itself.
+        let update = vec![
+            doc! {"$set": {"lease_fence": {"$add": [{"$ifNull": ["$lease_fence", 0_i64]}, 1_i64]}}},
+            doc! {"$set": {
+                "lease": {"$concat": ["target:", {"$toString": "$revision"}, ":", {"$toString": "$lease_fence"}]},
+                "lease_until": lease_until,
+            }},
+        ];
         if self.startup_document_containment {
-            return self
-                .claim_decodable(filter, update, lease, lease_until)
-                .await;
+            return self.claim_decodable(filter, &update).await;
         }
         self.targets
             .find_one_and_update(filter, update)
@@ -166,9 +179,7 @@ impl MongoNativeWarmPools {
     async fn claim_decodable(
         &self,
         filter: Document,
-        update: Document,
-        lease: String,
-        lease_until: DateTime,
+        update: &[Document],
     ) -> Result<Option<PoolTarget>, WarmPoolError> {
         let rows = self.targets.clone_with_type::<Document>();
         let mut due = rows
@@ -187,16 +198,14 @@ impl MongoNativeWarmPools {
             if scanned > MAX_TARGETS {
                 return Err(WarmPoolError::Unavailable);
             }
-            let Ok(mut target) = decode_target(&row) else {
+            let Ok(target) = decode_target(&row) else {
                 crate::store::schema::log_held_document(COLLECTION, row.get("_id"));
                 continue;
             };
             let mut exact = filter.clone();
             exact.insert("_id", &target.id);
-            if claim_inspected(&rows, exact, &row, &update).await? {
-                target.lease = Some(lease);
-                target.lease_until = lease_until;
-                return Ok(Some(target));
+            if let Some(claimed) = claim_inspected(&rows, exact, &row, update).await? {
+                return decode_target(&claimed).map(Some);
             }
         }
         Ok(None)
@@ -209,8 +218,8 @@ async fn claim_inspected(
     rows: &Collection<Document>,
     exact: Document,
     inspected: &Document,
-    update: &Document,
-) -> Result<bool, WarmPoolError> {
+    update: &[Document],
+) -> Result<Option<Document>, WarmPoolError> {
     let mut session = rows
         .client()
         .start_session()
@@ -222,23 +231,21 @@ async fn claim_inspected(
         .write_concern(WriteConcern::majority())
         .await
         .map_err(|_| WarmPoolError::Unavailable)?;
-    let result: mongodb::error::Result<bool> = async {
+    let result: mongodb::error::Result<Option<Document>> = async {
         let current = rows.find_one(exact.clone()).session(&mut session).await?;
         if current.as_ref() != Some(inspected) {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(rows
-            .update_one(exact, update.clone())
+        rows.find_one_and_update(exact, update.to_vec())
+            .return_document(ReturnDocument::After)
             .session(&mut session)
-            .await?
-            .matched_count
-            == 1)
+            .await
     }
     .await;
     match result {
-        Ok(true) => match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(true),
-            CommitOutcome::Retry(_) => Ok(false),
+        Ok(Some(claimed)) => match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(Some(claimed)),
+            CommitOutcome::Retry(_) => Ok(None),
             CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => Err(WarmPoolError::Unavailable),
         },
         other => {
@@ -247,8 +254,8 @@ async fn claim_inspected(
                 .await
                 .map_err(|_| WarmPoolError::Unavailable)?;
             match other {
-                Ok(false) => Ok(false),
-                Err(error) if is_transient(&error) => Ok(false),
+                Ok(_) => Ok(None),
+                Err(error) if is_transient(&error) => Ok(None),
                 _ => Err(WarmPoolError::Unavailable),
             }
         }
