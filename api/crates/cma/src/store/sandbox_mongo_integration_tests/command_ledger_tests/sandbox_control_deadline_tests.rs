@@ -49,14 +49,14 @@ async fn queued_pause_and_retirement_deadlines_survive_application_and_store_res
         f.store.sandbox_controls.update_one(doc! {"_id":record.envelope.command_id.as_str()}, doc! {"$set": {
             "record.admitted_at": &record.admitted_at, "record.queue_deadline": &record.queue_deadline, "queue_deadline": &record.queue_deadline,
         }}).await.unwrap();
-        // Prior operation completion is logged while the control is queued.
+        // A credential event is logged while the control is queued.
         // Admission precedes this event; application must not backdate the next.
         f.store
             .append_sandbox_event(
                 &f.parent.id,
                 layer2_core::rfc3339_at(now - Duration::from_secs(50)),
-                layer2_core::sandbox::SandboxEventKind::WorkStepCompleted {
-                    step: layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation,
+                layer2_core::sandbox::SandboxEventKind::CredentialChanged {
+                    key_generation: f.parent.credential.key_generation,
                 },
             )
             .await
