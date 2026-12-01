@@ -72,7 +72,7 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRuntimeLineage, AgentWorkPublicationLineage},
-            AgentStatus, AgentStopReason,
+            AgentStatus, AgentStopReason, SandboxEventKind,
         };
 
         if lease.op_kind != MajorOpKind::StopAgent
@@ -176,6 +176,24 @@ impl MongoSandboxStore {
             tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(outcome);
         }
+        crate::store::sandbox_events::append_in_transaction(
+            self,
+            &mut tx,
+            &agent.sandbox_id,
+            stopped.updated_at.clone(),
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: agent.id.clone(),
+                from: AgentStatus::Stopping,
+                to: AgentStatus::Stopped,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+            crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+                scoped_unavailable(error)
+            }
+        })?;
         match commit_transaction(&mut tx).await {
             CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
             CommitOutcome::Unknown(_) => {

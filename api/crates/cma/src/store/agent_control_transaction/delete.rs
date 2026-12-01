@@ -15,7 +15,7 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
-    AgentStatus, SandboxStatus, WorktreeStatus,
+    AgentStatus, SandboxEventKind, SandboxStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
 use mongodb::bson::Document;
@@ -285,6 +285,35 @@ impl MongoSandboxStore {
         .map_err(guard_error)?;
         if result == TransitionOutcome::Applied {
             settle_removed_worktree(self, tx, &snapshot, lease).await?;
+            for event in [
+                (snapshot.worktree.status != WorktreeStatus::Removed).then(|| {
+                    SandboxEventKind::WorktreeRemoved {
+                        workspace_id: current.workspace_id.clone(),
+                        worktree_id: current.worktree_id.clone(),
+                    }
+                }),
+                Some(SandboxEventKind::AgentDeleted {
+                    agent_id: current.id.clone(),
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    tx,
+                    &current.sandbox_id,
+                    at.into(),
+                    event,
+                )
+                .await
+                .map_err(|error| match error {
+                    crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+                    crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+                        unavailable_store(error)
+                    }
+                })?;
+            }
         }
         Ok(result)
     }
