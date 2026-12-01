@@ -1,116 +1,89 @@
-//! Drive admitted pauses through the real fenced store using fixture receipts.
+//! Complete the admitted inactivity Pause with a fixture suspension receipt.
 use super::*;
-use layer2_core::sandbox::store::{
-    SandboxCheckpointAgentGuard, SandboxCheckpointMutation, SandboxLifecycleAgentMutation,
-    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
-    SandboxMutationGuard, SandboxWorkerStore,
-};
-use layer2_core::sandbox::SandboxWorkStep;
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
 
 pub(super) async fn complete(store: &MongoSandboxStore, id: &SandboxId) {
+    let pausing = store.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    let context = store
+        .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(context.lease.phase, OpExecPhase::Executing);
+    assert_eq!(pausing.operation_lease(), Some(&context.lease));
     let agent = store
         .get_agent(&AgentId(format!("agt_{id}")))
         .await
         .unwrap()
         .unwrap();
-    let checkpoint = crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::checkpoint_for_agents(std::slice::from_ref(&agent), 1);
-    for stage in 0..4 {
-        let claimed = store
-            .claim_sandbox_work(
-                id,
-                "pause-worker",
-                LATER.into(),
-                crate::store::sandbox_mongo_integration_tests::work_lease_deadline(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let fence = claimed.work.lease.as_ref().unwrap().fence;
-        let mut next = claimed.clone();
-        if stage == 0 {
-            next.publish_lifecycle_checkpoint(
-                checkpoint.clone(),
-                "pause-worker",
-                fence,
-                LATER.into(),
-            )
-            .unwrap();
-            store
-                .publish_sandbox_checkpoint(SandboxCheckpointMutation {
-                    guard: SandboxMutationGuard::capture(&claimed),
-                    sandbox: next,
-                    agents: vec![SandboxCheckpointAgentGuard::capture(&agent)],
-                    nonblocking: false,
-                    checkpoint: checkpoint.clone(),
-                    appended_at: LATER.into(),
-                })
-                .await
-                .unwrap();
-            continue;
-        }
-        let mut agents = Vec::new();
-        let mut events = Vec::new();
-        match stage {
-            1 => {
-                next.complete_lifecycle_agent_pause("pause-worker", fence, LATER.into())
-                    .unwrap();
-                let mut paused = agent.clone();
-                paused
-                    .transition(AgentStatus::Paused, LATER.into(), None)
-                    .unwrap();
-                paused.conversation.last_seq += 1;
-                agents.push(SandboxLifecycleAgentMutation {
-                    expected_revision: agent.revision,
-                    agent: paused,
-                    logs: vec![AgentLogKind::StatusChanged {
-                        from: AgentStatus::Ready,
-                        to: AgentStatus::Paused,
-                    }],
-                });
-                events.push(SandboxEventKind::AgentStatusChanged {
-                    agent_id: agent.id.clone(),
+    assert_eq!(agent.status, AgentStatus::Paused);
+    let before = store.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        before
+            .iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
                     from: AgentStatus::Ready,
-                    to: AgentStatus::Paused,
-                });
-            }
-            2 => next
-                .complete_lifecycle_runtime_teardown("pause-worker", fence, LATER.into())
-                .unwrap(),
-            _ => {
-                next.publish_lifecycle_paused("pause-worker", fence, LATER.into())
-                    .unwrap();
-                events.push(SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Pausing,
-                    to: SandboxStatus::Paused,
-                });
-            }
-        }
-        if stage < 3 {
-            events.push(SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            });
-        }
+                    to: AgentStatus::Paused
+                }
+            ))
+            .count(),
+        1
+    );
+    let runtime = pausing.runtime.as_ref().unwrap();
+    let recovery = pausing.retained_home_recovery().unwrap();
+    let proof = layer2_core::profiles::content_digest(&(runtime, &recovery.home_identity)).unwrap();
+    let at = layer2_core::now_rfc3339();
+    assert!(matches!(
         store
-            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-                guard: SandboxMutationGuard::capture(&claimed),
-                sandbox: next,
-                agents,
-                agent_scope: if stage == 1 {
-                    SandboxLifecycleAgentScope::AllLive
-                } else {
-                    SandboxLifecycleAgentScope::Touched
-                },
-                appended_at: LATER.into(),
-                events,
+            .publish_retained_pause(&context, &proof, |current| {
+                assert_eq!(current, &pausing);
+                let mut paused = current.clone();
+                paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
+                paused.lifecycle.operation = None;
+                paused
+                    .transition(SandboxStatus::Paused, at, None)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                paused
+                    .validate()
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                Ok(paused)
             })
             .await
-            .unwrap();
-    }
+            .unwrap(),
+        Confirmed::Applied(())
+    ));
+    assert!(matches!(
+        store
+            .publish_retained_pause(&context, &proof, |_| panic!("Pause receipt must replay"))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    ));
     let paused = store.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none() && paused.work.lease.is_none());
+    assert_eq!(paused.lifecycle.home, pausing.lifecycle.home);
+    assert_eq!(paused.lifecycle.suspended_runtime.as_deref(), Some(runtime));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+    assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), before);
+    let events = store.sandbox_events(id, 0, 100).await.unwrap();
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap().unwrap().status,
-        AgentStatus::Paused
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Pausing,
+                    to: SandboxStatus::Paused
+                }
+            ))
+            .count(),
+        1
     );
 }
