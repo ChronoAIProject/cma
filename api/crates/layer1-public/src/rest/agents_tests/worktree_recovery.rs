@@ -33,17 +33,11 @@ pub(in crate::rest) async fn recovery_fixture() -> Fixture {
     worktree.path = "/home/cma/project/.worktrees/wt-1".into();
     worktree.branch = "cma/wt-1".into();
     worktree.status = WorktreeStatus::Failed;
-    let request = layer3_adapter::WorktreeRequest::new(
-        "worktree:project:wt-1:add:v1",
-        "project",
-        "wt-1",
-        worktree.base_commit.clone(),
-    );
-    agent.work.cleanup_debt = vec![layer2_core::sandbox::AgentCleanupDebt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-    }];
+    // Retain the recorded add fingerprint for the failed checkout above.
+    agent.work.cleanup_debt = vec![layer2_core::sandbox::AgentCleanupDebt::worktree(
+        "worktree:project:wt-1:add:v1".into(),
+        "5fdcbff91d9cca58de823be4af89e358b74dc1f440c10ef1c71b8f186b99a008".into(),
+    )];
     f.store.create_worktree(worktree).await.unwrap();
     f.store.create_agent(agent.clone()).await.unwrap();
     f.store
