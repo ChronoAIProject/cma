@@ -54,7 +54,9 @@ impl ScopedAgentConnections for ScopedConnections {
         now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
         let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
-        worker.reconcile_scoped_connections(scope, now).await
+        worker
+            .reconcile_scoped_connections(self.store.as_ref(), scope, now)
+            .await
     }
 
     async fn reconcile_slice_in(
@@ -65,7 +67,7 @@ impl ScopedAgentConnections for ScopedConnections {
     ) -> Result<bool, SandboxStoreError> {
         let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
         worker
-            .reconcile_scoped_connection_slice(scope, now, sweep)
+            .reconcile_scoped_connection_slice(self.store.as_ref(), scope, now, sweep)
             .await
     }
 
