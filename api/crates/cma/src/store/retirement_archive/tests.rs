@@ -4,8 +4,9 @@ use crate::retirement_archive::{
     tests::{qualify, request, Custody, Temp},
     verify,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
-use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, SandboxHome, SandboxWorkStep};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, SandboxHome};
 use layer3_adapter::{permanent_custody::PermanentCustody, HomeVolumePolicy, HomeVolumeReceipt};
 
 #[path = "backup_compatibility_tests.rs"]
@@ -41,8 +42,10 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     let mut request = request(&temp);
     request.sandbox_id = "sbx_retirement_fixture".into();
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(&request.sandbox_id);
-    sandbox.status = SandboxStatus::Retiring;
-    sandbox.work.step = SandboxWorkStep::StopAgents;
+    sandbox
+        .begin_retirement(layer2_core::now_rfc3339())
+        .unwrap();
+    request.expected_revision = sandbox.revision;
     let mut home = SandboxHome::reserve(
         &sandbox.id,
         HomeVolumePolicy {
@@ -65,7 +68,20 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     request.home_identity = home.attachment().unwrap().identity().unwrap();
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.validate().unwrap();
-    let source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
+    let mut source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        request.operation_id.clone(),
+        MajorOpKind::RetireSandbox,
+        "fixture-manager".into(),
+        1_000,
+    )
+    .unwrap();
+    source.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    source.insert("owner_slot_released", true);
     let event = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: sandbox.id,
         seq: 1,
@@ -325,7 +341,11 @@ async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_re
         .unwrap()
         .unwrap();
     assert_eq!(resumed.status, SandboxStatus::Retiring);
-    assert_eq!(resumed.work.step, SandboxWorkStep::StopAgents);
+    assert!(resumed.allows_retirement_credential_recovery());
+    assert_eq!(
+        resumed.work.lease.as_ref().unwrap().fence,
+        parent.work.next_fence
+    );
     assert_eq!(
         resumed.lifecycle.retirement_archive,
         parent.lifecycle.retirement_archive
