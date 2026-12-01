@@ -433,7 +433,7 @@ async fn startup_rows(db: &Database, claim: &AgentStartupClaim) -> Vec<Vec<Docum
             doc! {"_id": claim.first_command_hold.as_deref().unwrap()},
         ),
     ] {
-        let matched = db
+        let matched: Vec<Document> = db
             .collection::<Document>(collection)
             .find(filter)
             .sort(doc! {"_id": 1})

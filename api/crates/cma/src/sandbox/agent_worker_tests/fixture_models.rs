@@ -462,7 +462,7 @@ pub(super) async fn exercise_failed_startup(
             }
             check_replay_funding(&fixture.database, &claim, async || {
                 let outcome = custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await;
-                assert!(!matches!(outcome, Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))));
+                assert!(matches!(outcome, Err(SandboxStoreError::Corrupt(_))), "{outcome:?}");
             }).await;
             check_binding_changes(&fixture.database, &claim, async || {
                 assert!(matches!(
