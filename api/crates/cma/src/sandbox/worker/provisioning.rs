@@ -12,10 +12,10 @@ use layer2_core::sandbox::{
 };
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
-    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
-    MutationProvenance, RuntimeIdentity, WorkspacePlan,
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, MutationProvenance,
+    RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{RuntimeCredential, RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
+use layer3_adapter::{RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
 
 use crate::sandbox::credential::CredentialMaterial;
 
@@ -146,11 +146,7 @@ impl SandboxWorker {
             1,
             BootstrapRuntimePayload {
                 rt_op_id,
-                credential: CredentialPlan {
-                    value: RuntimeCredential::new(material.value.expose()),
-                    custody_generation: Some(material.authority.generation),
-                    github_route: material.github_route,
-                },
+                credential: material.into_runtime_plan(),
                 install: CommandPlan {
                     commands: parent.profile.content.software_install_commands.clone(),
                     timeout_seconds: execution.command_timeout_seconds,
