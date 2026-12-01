@@ -2,9 +2,8 @@ use futures_util::TryStreamExt;
 use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::profiles::private_sandbox_profile_id;
 use layer2_core::released_runtime::ReleasedLane;
-use layer2_core::sandbox::{
-    store::SandboxStoreError, Sandbox, SandboxOrigin, SandboxStatus, SandboxWorkStep,
-};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, SandboxOrigin, SandboxStatus};
 use layer2_core::StoreError;
 use layer3_adapter::ReleasedRuntime;
 use mongodb::{bson::Document, Database};
@@ -74,12 +73,7 @@ fn resolve_unpinned_agent_release(
 ) -> Result<ReleaseDecision, SandboxStoreError> {
     // Only initial provisioning honors the repository-qualified creation
     // digest; later managed revivals and updates follow the current lane.
-    if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-        || sandbox.lifecycle.operation.is_some()
-        || sandbox.lifecycle.custom_runtime.is_some()
-        || sandbox.lifecycle.runtime_image_origin.is_some()
-    {
+    if !initial_provisioning(sandbox) || sandbox.lifecycle.runtime_image_origin.is_some() {
         return Ok(ReleaseDecision::None);
     }
     if operation.owner != sandbox.owner.as_str()
@@ -185,6 +179,15 @@ fn resolve_unpinned_agent_release(
     }
 }
 
+fn initial_provisioning(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Provisioning
+        && sandbox.runtime.is_none()
+        && sandbox.lifecycle.custom_runtime.is_none()
+        && sandbox.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
+        })
+}
+
 pub(in crate::store) async fn admitted_release(
     database: &Database,
     lanes: Option<&MongoReleasedRuntimes>,
@@ -197,12 +200,7 @@ pub(in crate::store) async fn admitted_release(
     if pinned_image.is_some() && lanes.is_none() {
         return Ok(None);
     }
-    if pinned_image.is_none()
-        && (sandbox.status != SandboxStatus::Provisioning
-            || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-            || sandbox.lifecycle.operation.is_some()
-            || sandbox.lifecycle.custom_runtime.is_some())
-    {
+    if pinned_image.is_none() && !initial_provisioning(sandbox) {
         return Ok(None);
     }
     let operations = majority_collection::<LifecycleRecord>(database, COLLECTION);

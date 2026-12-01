@@ -4,9 +4,10 @@ use layer2_core::ids::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 use layer2_core::profiles::{
     content_digest, AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
 };
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialState,
-    SandboxLimits, SandboxSignInState, SandboxWorkState, ServiceConnectionSelection,
+    SandboxLimits, SandboxSignInState, ServiceConnectionSelection,
 };
 use mongodb::bson::{spec::BinarySubtype, Binary, DateTime};
 use serde_json::json;
@@ -37,7 +38,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         software_install_commands: vec![],
         environment_variables: vec![],
     };
-    let sandbox = Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId("sbx_repo_qualified".into()),
         owner,
         name: "repo-qualified".into(),
@@ -71,7 +72,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
             max_agents_per_workspace: 16,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: crate::store::agent_access_fixtures::sandbox("release").work,
         revision: 1,
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -79,6 +80,14 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         retired_at: None,
         purge_after: None,
     };
+    let at = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "fixture-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-manager".into(),
+        at,
+    ));
     sandbox.validate().unwrap();
     sandbox
 }
@@ -268,9 +277,16 @@ fn unpinned_release_ignores_non_repository_and_post_provisioning_and_refuses_tam
     );
     let mut active = sandbox.clone();
     active.status = SandboxStatus::Active;
-    active.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     assert_eq!(
         resolve_unpinned_agent_release(&active, &valid_row, true).unwrap(),
+        ReleaseDecision::None
+    );
+    let mut rollback = sandbox.clone();
+    let mut lease = sandbox.operation_lease().unwrap().clone();
+    lease.phase = OpExecPhase::FencingRollback;
+    rollback.hydrate_operation_lease(Some(lease));
+    assert_eq!(
+        resolve_unpinned_agent_release(&rollback, &valid_row, true).unwrap(),
         ReleaseDecision::None
     );
 
