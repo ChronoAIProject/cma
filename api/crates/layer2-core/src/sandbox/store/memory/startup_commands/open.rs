@@ -1,5 +1,6 @@
 use super::super::agent_lifecycle::startup::{self, MemoryAgentStartup};
 use super::*;
+use crate::ids::WorktreeId;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupReady};
 use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload, RuntimeIdentity};
 use std::sync::Arc;
@@ -10,6 +11,8 @@ pub(in crate::sandbox::store) struct StartupOpen {
     digest: String,
     runtime_id: String,
     provenance: MutationProvenance,
+    worktree_id: WorktreeId,
+    worktree_path: String,
 }
 
 fn provenance(claim: &AgentStartupClaim) -> Option<(String, MutationProvenance)> {
@@ -48,7 +51,9 @@ impl StartupOpen {
     fn matches_claim(&self, claim: &AgentStartupClaim) -> bool {
         provenance(claim).is_some_and(|(runtime, provenance)| {
             runtime == self.runtime_id && provenance == self.provenance
-        }) && self.payload.resources.worktree.workspace == claim.workspace.name
+        }) && self.worktree_id == claim.worktree.id
+            && self.worktree_path == claim.worktree.path
+            && targets_worktree(&self.payload, claim)
     }
 
     pub(in crate::sandbox::store::memory) fn matches_ready(
@@ -58,6 +63,13 @@ impl StartupOpen {
     ) -> bool {
         self.matches_claim(claim) && self.digest == proof.open_request_sha256
     }
+}
+
+fn targets_worktree(payload: &OpenAgentCompletePayload, claim: &AgentStartupClaim) -> bool {
+    payload.resources.worktree.workspace == claim.workspace.name
+        && payload.resources.worktree.name == claim.worktree.name
+        && payload.resources.base == claim.worktree.base_commit
+        && Some(&payload.resources.base) == claim.workspace.resolved_commit.as_ref()
 }
 
 fn live_startup<'a>(
@@ -97,9 +109,7 @@ impl InMemorySandboxStore {
             .supervisor_operation_key("open_agent_complete");
         if payload.rt_op_id != key.as_str()
             || payload.resources.agent_id.as_str() != claim.agent.id.as_str()
-            || payload.resources.worktree.workspace != claim.workspace.name
-            || payload.resources.worktree.name != claim.worktree.name
-            || Some(&payload.resources.base) != claim.workspace.resolved_commit.as_ref()
+            || !targets_worktree(payload, claim)
         {
             return Err(SandboxStoreError::InvalidTransaction(
                 "invalid Agent startup Open request",
@@ -116,6 +126,8 @@ impl InMemorySandboxStore {
             digest: digest.clone(),
             runtime_id,
             provenance,
+            worktree_id: claim.worktree.id.clone(),
+            worktree_path: claim.worktree.path.clone(),
         };
         match &current.open {
             Some(existing) if existing.as_ref() != &pin => return Err(SandboxStoreError::Conflict),

@@ -95,7 +95,7 @@ fn fixture_payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
 #[tokio::test]
 async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_authority() {
     use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
-    use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
+    use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore, WorktreeStore};
     use std::time::{Duration, SystemTime};
     let store = super::super::agent_admission_tests::ready_store(2).await;
     let mut admission = super::super::agent_admission_tests::admission("routed-open");
@@ -225,6 +225,66 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
                     .unwrap()
                     .lease_until_ms = 1;
             }
+            let mut renamed_tree = claim.worktree.clone();
+            renamed_tree.name = "wt-999".into();
+            renamed_tree.path = format!(
+                "{}/{}",
+                claim.worktree.path.rsplit_once('/').unwrap().0,
+                renamed_tree.name
+            );
+            renamed_tree.branch = format!("cma/{}", renamed_tree.name);
+            renamed_tree.revision += 1;
+            store
+                .save_worktree(claim.worktree.revision, renamed_tree.clone())
+                .await
+                .unwrap();
+            let renamed = take()
+                .await
+                .map_err(|error| error.store_error)
+                .unwrap()
+                .unwrap();
+            assert_eq!(renamed.worktree, renamed_tree);
+            assert_eq!(renamed.workspace, claim.workspace);
+            assert_eq!(renamed.sandbox, claim.sandbox);
+            assert_eq!(
+                renamed.lease.originating_fence(),
+                claim.lease.originating_fence()
+            );
+            assert_eq!(
+                store.startup_open_payload(&renamed),
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(
+                store.pin_startup_open(&renamed, &fixture_payload(&renamed)),
+                Err(SandboxStoreError::Conflict)
+            );
+            let mut renamed_proof = proof.clone();
+            renamed_proof.authority_fence = renamed.lease.op_fence;
+            renamed_proof.worktree_path.clone_from(&renamed_tree.path);
+            renamed_proof.worktree_branch =
+                format!("cma/{}-{}", renamed_tree.name, renamed_proof.effect_key);
+            assert_eq!(
+                store
+                    .publish_startup_ready(&renamed, &renamed_proof, &at)
+                    .await
+                    .unwrap(),
+                AgentStartupPublication::Superseded
+            );
+            let mut restored_tree = claim.worktree.clone();
+            restored_tree.revision = renamed_tree.revision + 1;
+            store
+                .save_worktree(renamed_tree.revision, restored_tree)
+                .await
+                .unwrap();
+            store
+                .lock()
+                .agent_startup
+                .get_mut(&agent.id)
+                .unwrap()
+                .lease
+                .as_mut()
+                .unwrap()
+                .lease_until_ms = 1;
             let taken = take()
                 .await
                 .map_err(|error| error.store_error)
