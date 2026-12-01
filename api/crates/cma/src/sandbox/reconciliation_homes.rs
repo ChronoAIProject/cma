@@ -14,10 +14,7 @@ use std::{
 };
 use tokio::time::Instant;
 
-use super::{
-    authority::Authority, binding_holds::BindingResources, corrupt, provider_error,
-    SandboxReconciler,
-};
+use super::{binding_holds::BindingResources, corrupt, provider_error, SandboxReconciler};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OrphanLease {
@@ -45,7 +42,6 @@ pub(super) struct HomeInventory {
 }
 
 enum HomeInventoryPhase {
-    CaptureAuthority(Authority),
     ListClaims(Option<Box<dyn InventoryCursor<NativePoolClaim>>>),
     ListHomes(Option<Box<dyn InventoryCursor<HomeVolumeAttachment>>>),
     Reclaim,
@@ -87,18 +83,11 @@ pub(super) enum HomeInventoryStep {
 }
 
 impl HomeInventory {
-    pub(super) fn new(lease: OrphanLease) -> Self {
-        let phase = HomeInventoryPhase::CaptureAuthority(Authority::default());
-        #[cfg(test)]
-        let phase = if lease.fence == 0 {
-            HomeInventoryPhase::ListClaims(None)
-        } else {
-            phase
-        };
+    pub(super) fn new(lease: OrphanLease, custody: BindingResources) -> Self {
         Self {
             lease,
-            custody: BindingResources::default(),
-            phase,
+            custody,
+            phase: HomeInventoryPhase::ListClaims(None),
             claims: VecDeque::new(),
             homes: VecDeque::new(),
             runtime_scan: None,
@@ -135,17 +124,6 @@ impl HomeInventory {
         }
 
         match &mut self.phase {
-            HomeInventoryPhase::CaptureAuthority(authority) => {
-                let page = reconciler
-                    .store
-                    .sandbox_runtime_authority(&authority.request)
-                    .await?;
-                if authority.accept(page)? {
-                    self.custody =
-                        BindingResources::from_global_authority(authority.items.values(), &[]);
-                    self.phase = HomeInventoryPhase::ListClaims(None);
-                }
-            }
             HomeInventoryPhase::ListClaims(cursor) => {
                 if let Some(pools) = reconciler.adapter.native_pools() {
                     if cursor.is_none() {

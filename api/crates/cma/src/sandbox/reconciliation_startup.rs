@@ -109,7 +109,10 @@ impl SandboxReconciler {
             return Ok(StartupPage::AuthorityLost);
         }
         let admit_until = Instant::now() + PAGE_ADMISSION;
-        let request = PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?;
+        let request = ScopedCursor {
+            placement_revision: scope.placement_revision,
+            after: PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?,
+        };
         let page = self
             .store
             .sandbox_runtime_authority_in(scope, &request)
@@ -117,7 +120,7 @@ impl SandboxReconciler {
         if !current() {
             return Ok(StartupPage::AuthorityLost);
         }
-        validate_page(scope, &request, &page)?;
+        validate_page(scope, &request.after, &page)?;
         let limit = match targets::independent(page.items.iter(), &[]) {
             Ok(handles)
                 if self

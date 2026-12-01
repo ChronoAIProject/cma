@@ -197,8 +197,8 @@ async fn rank_change_invalidates_late_provision_proof_before_home_release() {
         fence: 8,
     };
     let authority = ConfirmedLeader(Mutex::new(Some(original.clone())));
-    let mut inventory = HomeInventory::new(original);
-    for _ in 0..3 {
+    let mut inventory = HomeInventory::new(original, Default::default());
+    for _ in 0..2 {
         assert_eq!(
             inventory.advance(&reconciler, &authority).await.unwrap(),
             HomeInventoryStep::Yielded
@@ -234,7 +234,7 @@ async fn rank_change_invalidates_late_provision_proof_before_home_release() {
     assert_eq!(*native.calls.lock().unwrap(), [0]);
     assert!(local.removed.lock().unwrap().is_empty());
 
-    let mut inventory = HomeInventory::new(successor);
+    let mut inventory = HomeInventory::new(successor, Default::default());
     for _ in 0..20 {
         if inventory.advance(&reconciler, &authority).await.unwrap() == HomeInventoryStep::Complete
         {
@@ -263,7 +263,7 @@ async fn interrupted_runtime_inventory_resumes_before_releasing_a_home() {
         fence: 1,
     };
     let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
-    let mut inventory = HomeInventory::new(lease);
+    let mut inventory = HomeInventory::new(lease, Default::default());
     let (release, gate) = tokio::sync::oneshot::channel();
     let scans = Arc::new(AtomicUsize::new(0));
     let scans_in_provider = Arc::clone(&scans);

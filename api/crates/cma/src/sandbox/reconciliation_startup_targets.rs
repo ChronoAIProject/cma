@@ -105,6 +105,7 @@ fn claim(aliases: &mut Aliases, claim: &NativePoolClaim) -> Result<(), &'static 
 pub(super) mod mongo_fixture {
     use super::inventory_fixture::{policy, Homes, InventoryFailure};
     use crate::sandbox::reconciliation::{
+        binding_holds::BindingResources,
         homes::{HomeInventory, HomeInventoryStep, OrphanLease, OrphanLeaseCheck},
         SandboxReconciler,
     };
@@ -126,7 +127,6 @@ pub(super) mod mongo_fixture {
     };
     use mongodb::bson::{doc, DateTime, Document};
     use std::sync::Arc;
-
     struct HomeAuthority {
         members: MongoAgentOwnership,
         store: MongoSandboxStore,
@@ -202,8 +202,7 @@ pub(super) mod mongo_fixture {
             Arc::new(SandboxPolicy::default()),
             "fixture".into(),
         );
-        let mut inventory = HomeInventory::new(leader.clone());
-
+        let mut inventory = HomeInventory::new(leader.clone(), BindingResources::default());
         match case {
             HomeCase::MultiRoute => {
                 *native.failure.lock().unwrap() = Some((0, InventoryFailure::Corrupt));
@@ -248,6 +247,11 @@ pub(super) mod mongo_fixture {
                     .begin(&sandbox, &[])
                     .unwrap()
                     .raced();
+                let durable = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+                inventory = HomeInventory::new(
+                    leader,
+                    BindingResources::from_global_authority([&durable], &[]),
+                );
                 finish(&mut inventory, &reconciler, &authority).await;
                 assert_eq!(
                     *local.removed.lock().unwrap(),
@@ -258,16 +262,19 @@ pub(super) mod mongo_fixture {
                 assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
             }
             HomeCase::LeaderChange => {
-                let mut nonleader = HomeInventory::new(OrphanLease {
-                    member_instance_id: "second-manager".into(),
-                    ..leader.clone()
-                });
+                let mut nonleader = HomeInventory::new(
+                    OrphanLease {
+                        member_instance_id: "second-manager".into(),
+                        ..leader.clone()
+                    },
+                    BindingResources::default(),
+                );
                 assert_eq!(
                     nonleader.advance(&reconciler, &authority).await.unwrap(),
                     HomeInventoryStep::AuthorityLost
                 );
                 assert!(local.calls.lock().unwrap().is_empty());
-                for _ in 0..3 {
+                for _ in 0..2 {
                     assert_eq!(
                         inventory.advance(&reconciler, &authority).await.unwrap(),
                         HomeInventoryStep::Yielded
@@ -290,7 +297,12 @@ pub(super) mod mongo_fixture {
                     HomeInventoryStep::AuthorityLost
                 );
                 assert!(local.removed.lock().unwrap().is_empty());
-                finish(&mut HomeInventory::new(successor), &reconciler, &authority).await;
+                finish(
+                    &mut HomeInventory::new(successor, BindingResources::default()),
+                    &reconciler,
+                    &authority,
+                )
+                .await;
                 assert_eq!(*local.calls.lock().unwrap(), [0, 0, 1]);
                 assert_eq!(local.removed.lock().unwrap().len(), 2);
                 assert_eq!(native.removed.lock().unwrap().len(), 1);
@@ -298,7 +310,6 @@ pub(super) mod mongo_fixture {
         }
         db.drop().await.unwrap();
     }
-
     fn work_scope(member: &str, placement_revision: u64) -> WorkScope<'_> {
         WorkScope {
             member_instance_id: member,
@@ -307,7 +318,6 @@ pub(super) mod mongo_fixture {
             placement_revision,
         }
     }
-
     async fn claim(
         store: &MongoSandboxStore,
         member: &str,
@@ -324,7 +334,6 @@ pub(super) mod mongo_fixture {
             fence,
         }
     }
-
     async fn finish(
         inventory: &mut HomeInventory,
         reconciler: &SandboxReconciler,
@@ -339,7 +348,6 @@ pub(super) mod mongo_fixture {
         }
         panic!("complete provider inventory did not settle in the expected number of steps");
     }
-
     pub(in crate::sandbox::reconciliation::startup) async fn multi_route_inventory() {
         run_homes(HomeCase::MultiRoute).await;
     }
