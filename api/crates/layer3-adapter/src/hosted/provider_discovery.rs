@@ -269,12 +269,15 @@ impl ProviderHostedControlTransport {
                         ));
                     }
                 }
-                previous.identity.authority_fence = previous.identity.authority_fence.max(fence);
-                let accepted = state
-                    .attachment_order
-                    .get_mut(&key)
-                    .expect("receipt has an order");
-                accepted.accepted_fence = accepted.accepted_fence.max(fence);
+                if fence > previous.identity.authority_fence {
+                    previous.identity.authority_fence = fence;
+                    let accepted = state
+                        .attachment_order
+                        .get_mut(&key)
+                        .expect("receipt has an order");
+                    accepted.accepted_fence = fence;
+                    state.advance_slot_epoch(&key);
+                }
                 return Ok(());
             }
             if current == Some(order) {

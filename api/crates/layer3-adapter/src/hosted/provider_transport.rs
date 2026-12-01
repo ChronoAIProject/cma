@@ -95,8 +95,10 @@ struct AttachmentReceipt {
 
 #[derive(Default)]
 struct AttachmentOrder {
+    // Retained through Purge so a delayed reply cannot republish that slot.
     accepted: Option<(u64, u64)>,
     accepted_fence: u64,
+    // Retries share the first local dispatch order within the originating fence.
     issued: BTreeMap<(u64, String, String), u64>,
 }
 
