@@ -686,13 +686,22 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
 #[tokio::test]
 async fn sandbox_lifecycle_routes_project_conflicts_and_conceal_foreign_ids() {
     let fixture = fixture(10);
-    let mut retiring = stored_sandbox("sbx_retiring", "owner", SandboxStatus::Retiring, 4);
-    retiring
-        .work
-        .schedule(SandboxWorkStep::StopAgents, NOW.into());
+    let active = stored_sandbox("sbx_retiring", "owner", SandboxStatus::Active, 4);
     let foreign = paused_sandbox("sbx_foreign_lifecycle", "foreign");
-    fixture.store.create_sandbox(retiring).await.unwrap();
+    fixture.store.create_sandbox(active).await.unwrap();
     fixture.store.create_sandbox(foreign).await.unwrap();
+    let (status, retiring) = json_response(
+        &fixture.router,
+        authenticated(
+            Method::DELETE,
+            "/api/v1/sandboxes/sbx_retiring",
+            None,
+            Some("retire-before-lifecycle-commands"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{retiring}");
+    assert_eq!(retiring["status"], "retiring");
 
     for (operation, code) in [
         ("pause", "sandbox_not_active"),
