@@ -1,6 +1,7 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxMutationGuard;
-use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus};
 use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -52,21 +53,21 @@ impl AgentUpdateRecorder for Recorder {
 }
 
 fn guard() -> AgentReopenGuard {
+    let mut sandbox = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+        "sbx_reopen",
+        "launch-reopen",
+    );
+    sandbox.status = SandboxStatus::Reviving;
+    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "revive-reopen".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        1,
+    ));
     AgentReopenGuard {
         owner_restart: None,
-        sandbox: SandboxMutationGuard {
-            sandbox_id: layer2_core::SandboxId("sbx_reopen".into()),
-            owner: layer2_core::SubjectId::new("owner"),
-            expected_revision: 1,
-            status: SandboxStatus::Reviving,
-            work_step: SandboxWorkStep::RunLifecycleOperation,
-            lease: None,
-            operation: None,
-            runtime: None,
-            checkpoint_capture: None,
-            background_checkpoint: None,
-            checkpoint_epoch_high_water: 0,
-        },
+        sandbox: SandboxMutationGuard::capture(&sandbox),
         agent_fence: 2,
         native_conversation_id: "original".into(),
         runtime_generation: 5,
