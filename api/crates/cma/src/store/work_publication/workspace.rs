@@ -76,7 +76,7 @@ pub(in crate::store) async fn claim_operation(
     ))
 }
 
-pub(in crate::store) async fn commit_initialization(
+pub(in crate::store) async fn commit_effect(
     store: &MongoSandboxStore,
     claimed: &Workspace,
     parent: &Sandbox,
@@ -89,7 +89,7 @@ pub(in crate::store) async fn commit_initialization(
     let mut tx = store.client.start_session().await.map_err(unavailable)?;
     start_transaction(&mut tx).await.map_err(unavailable)?;
     let initialized =
-        match publish_initialized(store, &mut tx, claimed, parent, lease, initialized, at).await {
+        match publish_effect(store, &mut tx, claimed, parent, lease, initialized, at).await {
             Ok(initialized) => initialized,
             Err(error) => {
                 let _ = tx.abort_guarded().await;
@@ -110,7 +110,8 @@ pub(in crate::store) async fn commit_initialization(
                     "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
                         .map_err(SandboxStoreError::Corrupt)?,
                     "op_lease.owner_member": &lease.owner_member,
-                    "status": "ready",
+                    "status": mongodb::bson::serialize_to_bson(&initialized.status)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
                 })
                 .read_concern(ReadConcern::majority())
                 .await
@@ -129,9 +130,9 @@ pub(in crate::store) async fn commit_initialization(
     }
 }
 
-/// Publish the verified initialize receipt while the runtime and operation
+/// Publish the verified Workspace effect while the runtime and operation
 /// that supplied it still have custody of this Workspace.
-async fn publish_initialized(
+async fn publish_effect(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
     claimed: &Workspace,
@@ -144,8 +145,16 @@ async fn publish_initialized(
     let now = mongodb::bson::DateTime::parse_rfc3339_str(at)
         .map_err(|_| domain(SandboxStoreError::Conflict))?
         .timestamp_millis();
-    if lease.op_kind != MajorOpKind::CreateWorkspace
-        || lease.phase != OpExecPhase::Executing
+    let (from, operation, terminal) = match (claimed.status, lease.op_kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
+            ("preparing", "create_workspace", WorkspaceStatus::Ready)
+        }
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
+            ("removing", "remove_workspace", WorkspaceStatus::Removed)
+        }
+        _ => return Err(domain(SandboxStoreError::Conflict)),
+    };
+    if lease.phase != OpExecPhase::Executing
         || now >= lease.deadline_at_ms
         || claimed.id != initialized.id
         || claimed.sandbox_id != initialized.sandbox_id
@@ -190,7 +199,7 @@ async fn publish_initialized(
         .find_one(doc! {
             "_id": id,
             "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": "create_workspace",
+            "op_lease.op_kind": operation,
             "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
                 .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
             "op_lease.owner_member": &lease.owner_member,
@@ -211,11 +220,16 @@ async fn publish_initialized(
     if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed) {
         return Err(domain(SandboxStoreError::Conflict));
     }
+    if terminal == WorkspaceStatus::Removed
+        && !crate::store::workspace_removal::validate_removal_children(store, claimed, tx).await?
+    {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
     initialized
         .work
         .schedule(WorkspaceWorkStep::None, at.to_owned());
     initialized
-        .transition(WorkspaceStatus::Ready, at.to_owned(), None)
+        .transition(terminal, at.to_owned(), None)
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let fields =
         crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
@@ -224,7 +238,7 @@ async fn publish_initialized(
         tx,
         id,
         lease.op_fence,
-        "preparing",
+        from,
         doc! {"$set":fields},
     )
     .await
@@ -232,19 +246,25 @@ async fn publish_initialized(
     if outcome != TransitionOutcome::Applied {
         return Err(domain(SandboxStoreError::Conflict));
     }
-    crate::store::sandbox_events::append_in_transaction(
-        store,
-        tx,
-        &parent.id,
-        at.to_owned(),
+    let workspace_id = initialized.id.clone();
+    let event = if terminal == WorkspaceStatus::Ready {
         SandboxEventKind::WorkspaceReady {
-            workspace_id: initialized.id.clone(),
+            workspace_id,
             resolved_commit: initialized.resolved_commit.clone().ok_or_else(|| {
                 domain(SandboxStoreError::Corrupt(
                     "initialized Workspace commit is missing".into(),
                 ))
             })?,
-        },
+        }
+    } else {
+        SandboxEventKind::WorkspaceRemoved { workspace_id }
+    };
+    crate::store::sandbox_events::append_in_transaction(
+        store,
+        tx,
+        &parent.id,
+        at.to_owned(),
+        event,
     )
     .await?;
     Ok(initialized)

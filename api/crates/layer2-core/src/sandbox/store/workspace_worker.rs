@@ -18,6 +18,16 @@ pub struct WorkspacePreparationCompletion {
 /// Durable workspace lifecycle discovery and lease fencing.
 #[async_trait]
 pub trait WorkspaceWorkerStore: Send + Sync {
+    /// Read current custody and the fence that originally admitted the operation.
+    async fn workspace_operation(
+        &self,
+        _workspace: &Workspace,
+    ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace operation custody is unavailable",
+        ))
+    }
+
     /// Convert an in-flight removal when the persisted parent proves it is offline.
     async fn settle_paused_workspace_work(
         &self,
@@ -38,6 +48,19 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     ) -> Result<Workspace, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
             "fenced Workspace initialization publication is unavailable",
+        ))
+    }
+
+    /// Publish completion after the runtime confirms the requested removal.
+    async fn publish_workspace_removal(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace removal publication is unavailable",
         ))
     }
 

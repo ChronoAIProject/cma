@@ -433,7 +433,7 @@ async fn lock_workspace(
     }
 }
 
-async fn validate_removal_children(
+pub(super) async fn validate_removal_children(
     store: &MongoSandboxStore,
     workspace: &Workspace,
     session: &mut mongodb::ClientSession,

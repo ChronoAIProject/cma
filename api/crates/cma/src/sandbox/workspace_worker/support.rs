@@ -1,9 +1,26 @@
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, TypedFailure, Workspace};
 use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 use layer3_adapter::{
     AdapterError, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
 };
+use std::time::{Duration, SystemTime};
+
+pub(super) fn workspace_effect_budget(
+    lease: &ActiveOpLease,
+) -> Result<Duration, SandboxStoreError> {
+    if lease.phase != OpExecPhase::Executing {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let deadline_ms =
+        u64::try_from(lease.deadline_at_ms).map_err(|_| SandboxStoreError::Conflict)?;
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_millis(deadline_ms))
+        .ok_or(SandboxStoreError::Conflict)?
+        .duration_since(SystemTime::now())
+        .map_err(|_| SandboxStoreError::Conflict)
+}
 
 pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, SandboxStoreError> {
     workspace
@@ -59,7 +76,7 @@ pub(super) fn workspace_mutation_provenance(
             home_identity,
             boot_id,
         },
-        workspace_id: Some(workspace.id.to_string()),
+        workspace_id: None,
     })
 }
 
@@ -152,6 +169,9 @@ impl WorkerFailure {
 
 pub(super) fn failure(error: AdapterError) -> WorkerFailure {
     match error {
+        AdapterError::StaleFence { .. } => {
+            WorkerFailure::retryable("Workspace runtime authority changed")
+        }
         AdapterError::AccessRevoked => WorkerFailure::terminal(
             "workspace_access_revoked",
             "current runtime authority was revoked",

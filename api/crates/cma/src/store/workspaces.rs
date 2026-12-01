@@ -1,6 +1,7 @@
 //! Mongo persistence for workspace aggregates.
 
 use futures_util::TryStreamExt;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::ids::{SandboxId, WorkspaceId};
 use layer2_core::sandbox::store::{
     Page, PageRequest, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
@@ -185,6 +186,51 @@ pub(super) fn workspace_replacement_fields(
     let mut document = workspace_document(workspace)?;
     document.remove("_id");
     Ok(document)
+}
+
+pub(super) fn scoped_claim_filter(
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<Workspace>,
+    lease_expires_at: &str,
+) -> Result<Document, SandboxStoreError> {
+    let expected = &candidate.id;
+    let revision =
+        signed(expected.revision, "Workspace revision").map_err(SandboxStoreError::Corrupt)?;
+    let envelope = workspace_replacement_fields(expected)?;
+    let record = envelope
+        .get_document("record")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let work = record
+        .get_document("work")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let parent = candidate.sandbox_id.as_str();
+    let shard = i32::from(candidate.shard_id);
+    Ok(super::work_schema::query(doc! {"$and":[
+        {
+            "_id": expected.id.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "shard_id": {"$eq":shard, "$in":shard_ids(scope)},
+            "sandbox_id": parent,
+            "owner": expected.owner.as_str(),
+            "revision": revision,
+            "status": envelope.get("status").cloned().unwrap_or(Bson::Null),
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and":[
+                {"$eq":["$shard_id", shard]},
+                {"$eq":["$sandbox_id", {"$literal": parent}]},
+                {"$eq":["$record.sandbox_id", {"$literal": parent}]},
+                {"$eq":["$record.owner", {"$literal": expected.owner.as_str()}]},
+                {"$eq":["$record.revision", revision]},
+                {"$eq":["$record.work", {"$literal": work.clone()}]},
+            ]},
+        },
+        super::work_claim_authority::eligible(lease_expires_at)?,
+    ]}))
+}
+
+pub(super) fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
+    scope.buckets.iter().copied().map(i32::from).collect()
 }
 
 fn origin_fields(origin: &WorkspaceOrigin) -> (&'static str, Bson, Bson) {

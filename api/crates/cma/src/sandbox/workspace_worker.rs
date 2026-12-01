@@ -25,13 +25,12 @@ use self::support::{
 mod execution;
 mod failure_settlement;
 mod observations;
-mod prepare_recovery;
 mod prepared;
 mod profile;
 mod removal;
 mod setup;
 mod support;
-use self::observations::{INSPECTION_FAILURE, INVALID_RECEIPT};
+
 pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
 const WORK_BATCH_SIZE: u16 = 50;
@@ -141,65 +140,6 @@ impl WorkspaceWorker {
         }
     }
 
-    async fn prepare(
-        &self,
-        workspace: Workspace,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let workspace = self.pin_execution(workspace).await?;
-        if self.transfer_prepared(&workspace, now).await? {
-            return Ok(());
-        }
-        let (sandbox, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(failure) => {
-                return self
-                    .handle_failure(workspace, failure.observed(INSPECTION_FAILURE), now)
-                    .await;
-            }
-        };
-        let request = workspace.original_prepare_request()?;
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        let call = self
-            .dependencies
-            .adapter
-            .prepare_workspace(&runtime, &request);
-        let (reply, observation) = self.observe_prepare_rpc(call).await;
-        match reply {
-            Ok(receipt) if valid_prepare_receipt(&request, &receipt, &workspace.path) => {
-                let mut next = workspace;
-                if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
-                | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } =
-                    &mut next.source
-                {
-                    *source_commit = receipt.source_commit;
-                }
-                if next
-                    .record_resolved_commit(receipt.resolved_commit)
-                    .is_err()
-                {
-                    return self
-                        .handle_failure(next, WorkerFailure::invalid_prepare_receipt(), now)
-                        .await;
-                }
-                self.advance(next, WorkspaceWorkStep::Setup, now).await
-            }
-            Ok(_) => {
-                self.handle_failure(workspace, WorkerFailure::invalid_prepare_receipt(), now)
-                    .await
-            }
-            Err(error) => {
-                self.handle_prepare_failure(
-                    workspace,
-                    failure(error).observed_rpc(observation, observations::Stage::PrepareRpc),
-                    now,
-                    &sandbox,
-                )
-                .await
-            }
-        }
-    }
-
     async fn runtime(
         &self,
         workspace: &Workspace,
@@ -245,17 +185,6 @@ impl WorkspaceWorker {
                 "parent sandbox is retiring or retired",
             ));
         }
-        if sandbox.owner == workspace.owner
-            && workspace.status == WorkspaceStatus::Removing
-            && sandbox.lifecycle.checkpoint_capture.is_none()
-            && !sandbox.retirement_archive_pending()
-            && sandbox.status == SandboxStatus::Paused
-        {
-            return Err(WorkerFailure::terminal(
-                Workspace::REMOVAL_SANDBOX_PAUSED_CLASS,
-                Workspace::PAUSED_REMOVAL_RECOVERY,
-            ));
-        }
         if sandbox.owner != workspace.owner
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || !matches!(
@@ -283,37 +212,6 @@ impl WorkspaceWorker {
         );
         let attached = attached.map_err(failure)?;
         Ok((sandbox, attached))
-    }
-
-    async fn advance(
-        &self,
-        mut workspace: Workspace,
-        step: WorkspaceWorkStep,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let expected = workspace.revision;
-        let fence = claimed_fence(&workspace, &self.config.holder)?;
-        let from = workspace.work.step;
-        workspace
-            .work
-            .advance(&self.config.holder, fence, step, rfc3339_at(now))
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        let id = workspace.id.clone();
-        let result = self
-            .dependencies
-            .store
-            .save_workspace(expected, workspace)
-            .await;
-        tracing::debug!(
-            workspace_id = %id,
-            step = ?from,
-            next_step = ?step,
-            claim_fence = fence,
-            store_result = authority::workspace_store_result(result.as_ref().err()),
-            "Workspace step publication ended"
-        );
-        result
     }
 
     async fn mark_ready(

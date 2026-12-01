@@ -7,7 +7,6 @@ use layer3_adapter::wire::v4::{
 
 impl WorkspaceWorker {
     /// Build the same immutable initialize body after an acknowledgment is lost.
-    #[allow(dead_code, reason = "fenced initialize adapter handoff")]
     pub(crate) fn initialize_request(
         workspace: &Workspace,
         parent: &Sandbox,
@@ -55,7 +54,6 @@ impl WorkspaceWorker {
         ))
     }
 
-    #[allow(dead_code, reason = "fenced initialize adapter handoff")]
     pub(crate) fn initialized_workspace(
         mut workspace: Workspace,
         request: &InitializeWorkspaceRequest,
@@ -112,73 +110,236 @@ impl WorkspaceWorker {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(workspace)
     }
-    pub(super) async fn setup(
+    pub(super) async fn initialize(
         &self,
         workspace: Workspace,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let workspace = self.pin_execution(workspace).await?;
-        let (_, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(failure) => return self.handle_failure(workspace, failure, now).await,
-        };
-        let execution = workspace
-            .work
-            .execution
-            .expect("execution policy was persisted");
-        let request = WorkspaceSetupRequest::with_timeouts(
-            workspace.operation_id(WorkspaceWorkStep::Setup),
-            workspace.id.to_string(),
-            workspace.name.clone(),
-            workspace.profile.content.preparation_commands(),
-            execution.command_timeout_seconds,
-            execution.total_timeout_seconds,
-            layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        );
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        match self
+        if self.transfer_prepared(&workspace, now).await? {
+            return Ok(());
+        }
+        let (lease, _) = self
             .dependencies
-            .adapter
-            .run_workspace_setup(&runtime, &request)
-            .await
-        {
-            Ok(receipt) if valid_setup_receipt(&request, &receipt) => {
-                let commands = workspace.profile.content.credential_commands();
-                if !commands.is_empty() {
-                    let binding = WorkspaceSetupRequest::with_timeouts(
-                        format!("workspace:{}:credential-setup:v1", workspace.id),
-                        workspace.id.to_string(),
-                        workspace.name.clone(),
-                        commands,
-                        execution.command_timeout_seconds,
-                        execution.total_timeout_seconds,
-                        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-                    );
-                    layer2_core::sandbox::store::WorkAuthority::current()?;
-                    match self
-                        .dependencies
-                        .adapter
-                        .run_workspace_setup(&runtime, &binding)
-                        .await
-                    {
-                        Ok(receipt) if valid_setup_receipt(&binding, &receipt) => (),
-                        Ok(_) => {
-                            return self
-                                .handle_failure(workspace, WorkerFailure::invalid_receipt(), now)
-                                .await
-                        }
-                        Err(error) => {
-                            return self.handle_failure(workspace, failure(error), now).await
-                        }
-                    }
-                }
-                self.mark_ready(workspace, now).await
+            .store
+            .workspace_operation(&workspace)
+            .await?;
+        let (parent, runtime) = match self.runtime(&workspace).await {
+            Ok(value) => value,
+            Err(error) => {
+                return self
+                    .handle_failure(
+                        workspace,
+                        error.observed(super::observations::INSPECTION_FAILURE),
+                        now,
+                    )
+                    .await;
             }
-            Ok(_) => {
-                self.handle_failure(workspace, WorkerFailure::invalid_receipt(), now)
-                    .await
+        };
+        let request = Self::initialize_request(&workspace, &parent, &lease)?;
+        let budget = super::support::workspace_effect_budget(&lease)?;
+        layer2_core::sandbox::store::WorkAuthority::current()?;
+        let (reply, observation) = tokio::time::timeout(
+            budget,
+            self.observe_prepare_rpc(
+                self.dependencies
+                    .adapter
+                    .initialize_workspace(&runtime, &request),
+            ),
+        )
+        .await
+        .map_err(|_| {
+            SandboxStoreError::Unavailable(
+                "Workspace initialization deadline elapsed with staging unconfirmed".into(),
+            )
+        })?;
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(layer3_adapter::AdapterError::StaleFence { .. }) => {
+                return Err(SandboxStoreError::Conflict)
             }
-            Err(error) => self.handle_failure(workspace, failure(error), now).await,
+            Err(error) => {
+                // Keep the name reserved until the runtime confirms staging finality.
+                tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
+                return self
+                    .handle_prepare_failure(
+                        workspace,
+                        WorkerFailure::retryable("Workspace initialization receipt is unavailable")
+                            .observed_rpc(observation, super::observations::Stage::PrepareRpc),
+                        now,
+                        &parent,
+                    )
+                    .await;
+            }
+        };
+        let initialized = match Self::initialized_workspace(workspace.clone(), &request, reply) {
+            Ok(initialized) => initialized,
+            Err(_) => {
+                let mut failure = WorkerFailure::invalid_prepare_receipt();
+                failure.retryable = true;
+                return self
+                    .handle_prepare_failure(workspace, failure, now, &parent)
+                    .await;
+            }
+        };
+        self.dependencies
+            .store
+            .publish_workspace_initialization(
+                &workspace,
+                &parent,
+                &lease,
+                initialized,
+                &rfc3339_at(SystemTime::now()),
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reply_loss_fixture {
+    use super::*;
+    use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
+    use layer3_adapter::wire::FencedReceipt;
+    use layer3_adapter::{
+        AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
+        ConversationUpdate, ResourceReading, RuntimeAdoptionRequest, RuntimeInspection,
+        RuntimeLifecycle, RuntimeObservation, SandboxSpec,
+    };
+    use std::sync::Mutex;
+
+    type RecordedRequests = Arc<Mutex<Vec<InitializeWorkspaceRequest>>>;
+
+    struct Runtime {
+        inspection: RuntimeInspection,
+        requests: RecordedRequests,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for Runtime {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("Workspace worker provisioned a runtime")
+        }
+
+        async fn inspect_runtime(
+            &self,
+            _: &RuntimeAdoptionRequest,
+        ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+            Ok(Some(self.inspection.clone()))
+        }
+
+        async fn initialize_workspace(
+            &self,
+            handle: &RuntimeHandle,
+            request: &InitializeWorkspaceRequest,
+        ) -> layer3_adapter::Result<InitializeWorkspaceResponse> {
+            assert_eq!(handle, &self.inspection.observation.handle);
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request.clone());
+            if requests.len() == 1 {
+                return Err(AdapterError::Unavailable(
+                    "fixture lost the committed reply".into(),
+                ));
+            }
+            let original = &requests[0];
+            assert_eq!(request.request, original.request);
+            assert_eq!(request.provenance, original.provenance);
+            assert!(request.authority_fence > original.authority_fence);
+            let plan = &original.request.workspace;
+            Ok(FencedReceipt::new(
+                request.authority_fence,
+                InitializeWorkspaceReceipt {
+                    rt_op_id: original.request.rt_op_id.clone(),
+                    workspace: PublishedWorkspace {
+                        workspace_id: plan.workspace_id.clone(),
+                        name: plan.name.clone(),
+                        path: format!("/home/cma/{}", plan.name),
+                        resolved_commit: "c".repeat(40),
+                        source_commit: None,
+                    },
+                    setup_commands: Vec::new(),
+                },
+            ))
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<ConversationChannel> {
+            panic!("Workspace worker reconnected an Agent")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+            panic!("Workspace worker sampled runtime resources")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("Workspace worker tore down the runtime")
+        }
+    }
+
+    impl WorkspaceWorker {
+        pub(crate) fn initialize_reply_loss_fixture(
+            store: Arc<dyn WorkspaceLifecycleStore>,
+            parent: &Sandbox,
+        ) -> (Arc<Self>, RecordedRequests) {
+            let binding = parent.runtime.as_ref().unwrap();
+            let generation = binding.provision_generation.unwrap();
+            let home_identity = parent
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap();
+            let observation = RuntimeObservation {
+                sandbox_id: parent.id.to_string(),
+                generation,
+                handle: RuntimeHandle(binding.runtime_id.clone()),
+                image_sha256: "fixture-image-digest".into(),
+                spec_fingerprint: "fixture-spec-fingerprint".into(),
+                runtime_contract: "4".into(),
+                lifecycle: RuntimeLifecycle {
+                    state: "running".into(),
+                    reason: None,
+                },
+            };
+            let status = serde_json::from_value(serde_json::json!({
+                "sandbox_id": parent.id.as_str(),
+                "generation": generation,
+                "home_identity": home_identity,
+                "boot_id": binding.boot_id.as_deref().unwrap(),
+                "installation_ready": true,
+                "credential_ready": true,
+                "restore_pending": false,
+                "agent_processes": 0,
+            }))
+            .unwrap();
+            let inspection = RuntimeInspection {
+                observation,
+                status: Some(status),
+            };
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let adapter = Arc::new(Runtime {
+                inspection,
+                requests: requests.clone(),
+            });
+            let mut config = WorkspaceWorkerConfig::new("fixture-workspace-initialize", "test");
+            config.retry_delay = Duration::ZERO;
+            (
+                Self::new(WorkspaceWorkerDependencies { store, adapter }, config),
+                requests,
+            )
         }
     }
 }

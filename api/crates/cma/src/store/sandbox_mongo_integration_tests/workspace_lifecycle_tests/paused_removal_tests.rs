@@ -54,17 +54,12 @@ fn retain_test_home(parent: &mut Sandbox) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_initialize_reply_loss() {
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
-    use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
-    use layer3_adapter::wire::FencedReceipt;
-
     let (client, name) = database("workspace_initialize_reply_loss").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let mut parent = sandbox("sbx_initialize_replay");
     retain_test_home(&mut parent);
     parent.runtime = Some(RuntimeBinding {
-        boot_id: Some("fixture-boot".into()),
+        boot_id: Some("a".repeat(32)),
         runtime_id: "fixture-runtime".into(),
         runtime_version: "fixture-image".into(),
         provision_generation: Some(1),
@@ -83,126 +78,58 @@ async fn c2_workspace_initialize_reply_loss() {
     let mut proposed = workspace(&parent, "wks_initialize_replay", "project");
     proposed.work.execution = Some(Default::default());
     let mut admission = workspace_admission(proposed.clone());
-    let now = rfc3339_at(SystemTime::now());
-    admission.event_at.clone_from(&now);
+    admission.event_at = rfc3339_at(SystemTime::now());
     store.admit_workspace(admission).await.unwrap();
     let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let claim = |member: &'static str| {
-        let store = &store;
-        async move {
-            let scope = WorkScope {
-                member_instance_id: member,
-                buckets: &[bucket],
-                protocol: PROTOCOL_VERSION,
-                placement_revision: 1,
-            };
-            let now = SystemTime::now();
-            let at = rfc3339_at(now);
-            let until = rfc3339_at(now + Duration::from_secs(15));
-            let page = store
-                .due_workspace_work_in(&scope, &at, None, 1)
-                .await
-                .unwrap();
-            let claimed = store
-                .claim_workspace_work_in(&scope, &page.candidates[0], at, until)
-                .await
-                .unwrap()
-                .unwrap();
-            let row = store
-                .workspaces
-                .find_one(doc! {"_id": claimed.id.as_str()})
-                .await
-                .unwrap()
-                .unwrap();
-            let lease =
-                mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone())
-                    .unwrap();
-            (claimed, lease)
-        }
-    };
-    let (original, original_lease) = claim("fixture-first").await;
-    let first = WorkspaceWorker::initialize_request(&original, &parent, &original_lease).unwrap();
-    let cached = InitializeWorkspaceReceipt {
-        rt_op_id: first.request.rt_op_id.clone(),
-        workspace: PublishedWorkspace {
-            workspace_id: original.id.to_string(),
-            name: original.name.clone(),
-            path: original.path.clone(),
-            resolved_commit: "c".repeat(40),
-            source_commit: None,
-        },
-        setup_commands: vec![],
-    };
-    assert_eq!(
-        store
-            .get_workspace(&proposed.id)
+    let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+
+    assert!(worker
+        .run_one(&proposed.id, SystemTime::now())
+        .await
+        .unwrap());
+    let pending = store.get_workspace(&proposed.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, WorkspaceStatus::Preparing);
+    assert_eq!(pending.work.attempts, 1);
+    let read_lease = || async {
+        let row = store
+            .workspaces
+            .find_one(doc! {"_id": proposed.id.as_str()})
             .await
             .unwrap()
-            .unwrap()
-            .status,
-        WorkspaceStatus::Preparing
-    );
-
-    // Simulate the original worker disappearing after the runtime cached the
-    // receipt. Advance both persisted lease clocks without sleeping.
+            .unwrap();
+        row.get_document("op_lease").unwrap().clone()
+    };
+    let original_lease = read_lease().await;
     store
         .workspaces
         .update_one(
-            doc! {"_id": original.id.as_str()},
-            doc! {"$set": {
-                "op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": NOW,
-                "record.work.lease.expires_at": NOW,
-            }},
+            doc! {"_id": proposed.id.as_str()},
+            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
         )
         .await
         .unwrap();
-    let (successor, successor_lease) = claim("fixture-second").await;
-    let retry = WorkspaceWorker::initialize_request(&successor, &parent, &successor_lease).unwrap();
-    assert_eq!(retry.request, first.request);
-    assert_eq!(retry.provenance, first.provenance);
-    assert!(retry.authority_fence > first.authority_fence);
-    assert_eq!(
-        successor_lease.deadline_at_ms,
-        original_lease.deadline_at_ms
-    );
 
-    let stale = WorkspaceWorker::initialized_workspace(
-        original.clone(),
-        &first,
-        FencedReceipt::new(first.authority_fence, cached.clone()),
-    )
-    .unwrap();
-    assert_eq!(
-        store
-            .publish_workspace_initialization(
-                &original,
-                &parent,
-                &original_lease,
-                stale,
-                &rfc3339_at(SystemTime::now())
-            )
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let initialized = WorkspaceWorker::initialized_workspace(
-        successor.clone(),
-        &retry,
-        FencedReceipt::new(retry.authority_fence, cached),
-    )
-    .unwrap();
-    let ready = store
-        .publish_workspace_initialization(
-            &successor,
-            &parent,
-            &successor_lease,
-            initialized,
-            &rfc3339_at(SystemTime::now()),
-        )
+    assert!(worker
+        .run_one(&proposed.id, SystemTime::now())
         .await
-        .unwrap();
+        .unwrap());
+    let ready = store.get_workspace(&proposed.id).await.unwrap().unwrap();
     assert_eq!(ready.status, WorkspaceStatus::Ready);
     assert_eq!(ready.resolved_commit, Some("c".repeat(40)));
-    assert_eq!(store.get_workspace(&ready.id).await.unwrap(), Some(ready));
+    let successor_lease = read_lease().await;
+    assert_eq!(
+        original_lease["deadline_at_ms"],
+        successor_lease["deadline_at_ms"]
+    );
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].request, requests[1].request);
+    assert_eq!(requests[0].provenance, requests[1].provenance);
+    assert!(requests[1].authority_fence > requests[0].authority_fence);
+    let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &proposed.id
+    )).count(), 1);
     client.database(&name).drop().await.unwrap();
 }
 

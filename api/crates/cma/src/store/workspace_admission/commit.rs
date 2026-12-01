@@ -5,7 +5,103 @@ use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
+use layer2_core::agent_ownership::ScopedCandidate;
 use mongodb::options::{ReadConcern, WriteConcern};
+
+pub(in crate::store) async fn admitted_candidate(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+) -> Result<Option<ScopedCandidate<Workspace>>, SandboxStoreError> {
+    let row = store
+        .workspaces
+        .find_one(doc! {
+            "_id": id.as_str(),
+            "op_lease": {"$type": "object"},
+        })
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    Ok(row
+        .as_ref()
+        .map(read_workspace)
+        .transpose()?
+        .map(|workspace| ScopedCandidate {
+            shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
+            sandbox_id: workspace.sandbox_id.clone(),
+            id: workspace,
+            placement_revision: 0,
+        }))
+}
+
+pub(in crate::store) async fn operation(
+    store: &MongoSandboxStore,
+    workspace: &Workspace,
+) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+    let work = crate::store::work_claim_authority::workspace_claim(workspace)?;
+    let row = store.workspaces.find_one(doc! {"$and": [
+        work,
+        {
+            "revision": signed(workspace.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
+            "$expr": { "$and": [
+                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
+            ]},
+        },
+    ]})
+        .projection(doc! {"op_lease": 1})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let lease = row
+        .get_document("op_lease")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let active: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let originating_fence = match lease.get("admitted_fence") {
+        None => active.op_fence,
+        Some(Bson::Int64(value)) => {
+            u64::try_from(*value).map_err(|_| SandboxStoreError::Conflict)?
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    if originating_fence == 0 || originating_fence > active.op_fence {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok((active, originating_fence))
+}
+
+pub(in crate::store) async fn renew_workspace_operation(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+) -> Result<bool, SandboxStoreError> {
+    let claim = crate::store::work_claim_authority::workspace_claim(claimed)?;
+    let duration_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let result = store
+        .workspaces
+        .update_one(
+            doc! {"$and": [
+                claim,
+                {"$or": [
+                    {"op_lease": {"$exists": false}},
+                    {"$expr": {"$and": [
+                        {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
+                        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    ]}},
+                ]},
+            ]},
+            vec![doc! {"$set": {"op_lease": {"$cond": [
+                {"$eq": [{"$type": "$op_lease"}, "missing"]},
+                "$$REMOVE",
+                {"$mergeObjects": ["$op_lease", {"lease_until_ms": {"$max": [
+                    "$op_lease.lease_until_ms",
+                    {"$add": [{"$toLong": "$$NOW"}, duration_ms]},
+                ]}}]},
+            ]}}}],
+        )
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    Ok(result.matched_count == 1)
+}
 
 async fn start_paused_settlement(
     session: &mut mongodb::ClientSession,

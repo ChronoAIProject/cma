@@ -5,7 +5,6 @@ use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::ids::WorkspaceId;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
@@ -21,7 +20,9 @@ use super::sandbox_mongo::{
 use super::sandboxes::read_sandbox;
 use super::transaction_terminal::GuardedTerminal as _;
 use super::work_schema;
-use super::workspaces::{read_workspace, workspace_replacement_fields};
+use super::workspaces::{
+    read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
+};
 
 pub(super) mod orphan;
 use orphan::OrphanDeferral;
@@ -30,6 +31,13 @@ type DueKey = (String, WorkspaceId);
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
+    async fn workspace_operation(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<(layer2_core::sandbox::lifecycle::ActiveOpLease, u64), SandboxStoreError> {
+        super::workspace_admission::commit::operation(self, workspace).await
+    }
+
     async fn settle_paused_workspace_work(
         &self,
         workspace: &Workspace,
@@ -50,16 +58,34 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         &self,
         claimed: &Workspace,
         parent: &Sandbox,
-        lease: &ActiveOpLease,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         initialized: Workspace,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::work_publication::workspace::commit_initialization(
+        super::work_publication::workspace::commit_effect(
             self,
             claimed,
             parent,
             lease,
             initialized,
+            at,
+        )
+        .await
+    }
+
+    async fn publish_workspace_removal(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        super::work_publication::workspace::commit_effect(
+            self,
+            claimed,
+            parent,
+            lease,
+            claimed.clone(),
             at,
         )
         .await
@@ -152,10 +178,8 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         }
         let expected = &candidate.id;
         let mut claimed = expected.clone();
-        if self.renewable_work {
-            claimed.work.authority_protocol =
-                Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-        }
+        claimed.work.authority_protocol =
+            Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
         claimed
             .work
             .claim(
@@ -280,7 +304,13 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         _now: &str,
         requested_until: &str,
     ) -> Result<Option<layer2_core::sandbox::store::WorkLeaseGrant>, SandboxStoreError> {
-        super::work_lease_parent::grant(self, claimed, requested_until, true).await
+        let grant = super::work_lease_parent::grant(self, claimed, requested_until, true).await?;
+        if grant.is_some()
+            && !super::workspace_admission::commit::renew_workspace_operation(self, claimed).await?
+        {
+            return Ok(None);
+        }
+        Ok(grant)
     }
 
     async fn claim_workspace_work(
@@ -290,6 +320,19 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Workspace>, SandboxStoreError> {
+        if let Some(candidate) =
+            super::workspace_admission::commit::admitted_candidate(self, id).await?
+        {
+            let scope = WorkScope {
+                member_instance_id: holder,
+                protocol: PROTOCOL_VERSION,
+                buckets: &[candidate.shard_id],
+                placement_revision: candidate.placement_revision,
+            };
+            return self
+                .claim_workspace_work_in(&scope, &candidate, now, lease_expires_at)
+                .await;
+        }
         let mut retried_parent = false;
         for _ in 0..TRANSACTION_ATTEMPTS {
             let Some(mut workspace) = self.get_workspace(id).await? else {
@@ -411,11 +454,9 @@ impl MongoSandboxStore {
             Err(error) if super::sandbox_mongo::is_transient(&error) => return Ok(None),
             Err(error) => return Err(unavailable(error)),
         }
-        if self.renewable_work || workspace.work.authority_protocol.is_some() {
-            work_schema::floor::retain(self, session)
-                .await
-                .map_err(unavailable)?;
-        }
+        work_schema::floor::retain(self, session)
+            .await
+            .map_err(unavailable)?;
         match self
             .workspaces
             .find_one_and_update(filter, update)
@@ -446,51 +487,6 @@ impl MongoSandboxStore {
             Err(error) => Err(unavailable(error)),
         }
     }
-}
-
-fn scoped_claim_filter(
-    scope: &WorkScope<'_>,
-    candidate: &ScopedCandidate<Workspace>,
-    lease_expires_at: &str,
-) -> Result<Document, SandboxStoreError> {
-    let expected = &candidate.id;
-    let revision =
-        signed(expected.revision, "Workspace revision").map_err(SandboxStoreError::Corrupt)?;
-    let envelope = workspace_replacement_fields(expected)?;
-    let record = envelope
-        .get_document("record")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let work = record
-        .get_document("work")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let parent = candidate.sandbox_id.as_str();
-    let shard = i32::from(candidate.shard_id);
-    Ok(work_schema::query(doc! {"$and":[
-        {
-            "_id": expected.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "shard_id": {"$eq":shard, "$in":shard_ids(scope)},
-            "sandbox_id": parent,
-            "owner": expected.owner.as_str(),
-            "revision": revision,
-            "status": envelope.get("status").cloned().unwrap_or(Bson::Null),
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "$expr": {"$and":[
-                {"$eq":["$shard_id", shard]},
-                {"$eq":["$sandbox_id", {"$literal": parent}]},
-                {"$eq":["$record.sandbox_id", {"$literal": parent}]},
-                {"$eq":["$record.owner", {"$literal": expected.owner.as_str()}]},
-                {"$eq":["$record.revision", revision]},
-                {"$eq":["$record.work", {"$literal": work.clone()}]},
-            ]},
-        },
-        super::work_claim_authority::eligible(lease_expires_at)?,
-    ]}))
-}
-
-fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
-    scope.buckets.iter().copied().map(i32::from).collect()
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
