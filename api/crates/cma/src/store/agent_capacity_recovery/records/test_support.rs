@@ -1,8 +1,8 @@
 //! Synthetic codec/receipt fixtures; these do not grant admission authority.
 use layer2_core::sandbox::agent_capacity_recovery::state::{
-    RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
+    OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
 };
-use layer2_core::sandbox::{Agent, OriginalOpenReceipt, RuntimeBinding};
+use layer2_core::sandbox::{Agent, RuntimeBinding};
 use layer2_core::AgentId;
 pub(in crate::store) const NOW: &str = "2026-11-11T00:00:00Z";
 

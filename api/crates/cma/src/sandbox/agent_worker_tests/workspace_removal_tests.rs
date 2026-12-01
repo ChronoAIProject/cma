@@ -232,11 +232,24 @@ fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
 
 #[tokio::test]
 async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop() {
+    use super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
+
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let first = harness.admit("first", Vec::new()).await;
     let second = harness.admit("second", Vec::new()).await;
-    let first = harness.drive_ready(&first.id).await;
-    let second = harness.drive_ready(&second.id).await;
+    for agent in [&first, &second] {
+        let claim = claim_memory_startup(&harness, agent).await;
+        let receipt = memory_startup_receipt(&harness, &claim).await;
+        harness
+            .store
+            .publish_startup_ready(&claim, &receipt, &rfc3339_at(SystemTime::now()))
+            .await
+            .unwrap();
+    }
+    let first = harness.stored(&first.id).await;
+    let second = harness.stored(&second.id).await;
+    assert_eq!(first.status, AgentStatus::Ready);
+    assert_eq!(second.status, AgentStatus::Ready);
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     let workspace = &harness.workspace;
@@ -266,7 +279,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
         (first, AgentStopReason::Operator),
         (second, AgentStopReason::Owner),
     ] {
-        let fence = agent.work.next_fence + 1;
+        let fence = agent.operation_fence().max(agent.work.next_fence) + 1;
         let rt_op_id =
             layer2_core::DeterministicKeyTree::new(agent.id.as_str(), "fixture-stop", fence)
                 .supervisor_operation_key("stop_agent")
