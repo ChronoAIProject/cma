@@ -292,7 +292,7 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
             worker.run_scheduled(id).await.unwrap(),
             Duration::from_secs(1)
         );
-        let queued = store.get_command(id).await.unwrap().unwrap();
+        let mut queued = store.get_command(id).await.unwrap().unwrap();
         assert_eq!(queued.receipt, original.receipt);
         assert_eq!(queued.queue_deadline, original.queue_deadline);
         assert!(queued.work.lease.is_none() && queued.work.dispatch.is_none());
@@ -308,6 +308,8 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
                 successor.run_scheduled(id).await.unwrap(),
                 Duration::from_secs(1)
             );
+            // Each attempt takes and then releases its own durable claim.
+            queued.revision += 2;
             assert_eq!(store.get_command(id).await.unwrap(), Some(queued.clone()));
         }
         assert_eq!(execution.attempts.load(Ordering::SeqCst), 3);
