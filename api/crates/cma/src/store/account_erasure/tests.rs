@@ -50,10 +50,7 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     sandbox.runtime = None;
     sandbox.credential.current = None;
     sandbox.credential.delivered = false;
-    sandbox.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        NOW.into(),
-    );
+    idle_fixture_sandbox(&mut sandbox);
     put(
         db,
         "sandboxes",
@@ -61,6 +58,191 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     )
     .await;
 }
+
+pub(super) fn idle_fixture_sandbox(sandbox: &mut layer2_core::sandbox::Sandbox) {
+    sandbox.work = layer2_core::sandbox::SandboxWorkState::new(
+        layer2_core::sandbox::SandboxWorkStep::None,
+        NOW.into(),
+    );
+}
+
+pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbox::Sandbox) {
+    sandbox.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+    sandbox.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
+            &sandbox.id,
+        ),
+    ));
+}
+
+pub(super) async fn publish_fixture_workspace_ready(
+    store: &crate::store::MongoSandboxStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    id: &layer2_core::WorkspaceId,
+) -> layer2_core::sandbox::Workspace {
+    use layer2_core::sandbox::store::{
+        ClaimedWork, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, WORK_LEASE_SECONDS,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let begun = tokio::time::Instant::now();
+    let clock = SystemTime::now();
+    let now = layer2_core::rfc3339_at(clock);
+    let expires = layer2_core::rfc3339_at(clock + Duration::from_secs(WORK_LEASE_SECONDS));
+    let claimed = store
+        .claim_workspace_work(id, "fixture-workspace-worker", now.clone(), expires.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = WorkAuthority::new(ClaimedWork::Workspace(Box::new(claimed.clone())), begun)
+        .with_parent(parent.clone())
+        .unwrap();
+    let published = store
+        .scope_workspace_publication(Box::pin(authority.run(
+            async {
+                let (lease, _) = store.workspace_operation(&claimed).await?;
+                store
+                    .pin_workspace_effect_target(&claimed, &lease, parent, &[])
+                    .await?;
+                let mut initialized = claimed.clone();
+                initialized.record_resolved_commit("a".repeat(40)).unwrap();
+                let ready = store
+                    .publish_workspace_initialization(&claimed, parent, &lease, initialized, &now)
+                    .await?;
+                Ok(ready.status == layer2_core::sandbox::WorkspaceStatus::Ready)
+            },
+            || store.renew_workspace_authority(&claimed, &now, &expires),
+        )))
+        .await
+        .unwrap();
+    assert!(published);
+    store.get_workspace(id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn d5_outbox_erasure_preserves_a_parent_with_missing_expected_settlement() {
+    use crate::store::account_deletions::MongoAccountDeletionStore;
+    use crate::store::outbox_debts::{
+        DebtRef, DebtResource, ExpectedDebtGroup, ExpectedDebtGroups, Origin,
+        RetirementNoEffectProof,
+    };
+    use layer2_core::{
+        account_deletion::AccountDeletionStore,
+        sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+        CompensationDebtKind, SandboxId,
+    };
+
+    let db = database().await;
+    let subject = SubjectId::new("acct:missing-evidence");
+    let id = SandboxId::new("sbx_missing_evidence");
+    sandbox(&db, subject.as_str(), id.as_str()).await;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "retire-test".into(),
+        MajorOpKind::RetireSandbox,
+        "member-test".into(),
+        0,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::Executing;
+    let origin = Origin {
+        resource: DebtResource::Sandbox(id.clone()),
+        sandbox_id: id.clone(),
+        owner_id: subject.clone(),
+        op_id: lease.op_id.clone(),
+        op_fence: lease.op_fence,
+        write_fence: lease.op_fence,
+    };
+    let missing = |kind| ExpectedDebtGroup::Debts {
+        debts: vec![DebtRef {
+            key: origin.debt_key(kind),
+            kind,
+            origin_fence: origin.op_fence,
+        }],
+    };
+    let groups = ExpectedDebtGroups {
+        credential: missing(CompensationDebtKind::CredentialRevoke),
+        channel: missing(CompensationDebtKind::ChannelUnbind),
+        home: missing(CompensationDebtKind::HomeStorageRelease),
+    };
+    let fence = i64::try_from(origin.op_fence).unwrap();
+    db.collection::<Document>("sandboxes").update_one(doc! {"_id": id.as_str()}, doc! {"$set": {
+        "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+        "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(&groups).unwrap(),
+        "retirement_seal": {"receipt": {"sandbox_id": id.as_str(), "owner": subject.as_str(),
+            "op_id": &origin.op_id, "op_fence": fence, "accepted_at_ms": 0_i64}},
+        "owner_slot_released": true,
+        "owner_slot_release_origin": {"op_id": &origin.op_id, "op_fence": fence},
+        "shard_id": i32::from(origin.shard_id()),
+    }}).await.unwrap();
+    let batch = super::erase_records(
+        &db,
+        &[Target {
+            subject: &subject,
+            inventory: &ErasureInventory::default(),
+        }],
+        &mut Cursor::default(),
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert!(batch.has_more && batch.waiting);
+    assert!(batch.deleted.is_empty());
+    assert_eq!(count(&db, "sandboxes").await, 1);
+
+    let kinds = [
+        CompensationDebtKind::CredentialRevoke,
+        CompensationDebtKind::ChannelUnbind,
+        CompensationDebtKind::HomeStorageRelease,
+    ];
+    let proofs = kinds.map(|kind| RetirementNoEffectProof {
+        kind,
+        evidence_id: origin
+            .key_tree()
+            .compensation_effect_key(kind, "no_effect", subject.as_str())
+            .to_string(),
+        owner_id: subject.clone(),
+        sandbox_id: id.clone(),
+        op_id: origin.op_id.clone(),
+        origin_fence: origin.op_fence,
+    });
+    let [credential, channel, home] = proofs.each_ref().map(|proof| ExpectedDebtGroup::NoEffect {
+        evidence_id: proof.evidence_id.clone(),
+    });
+    let groups = ExpectedDebtGroups {
+        credential,
+        channel,
+        home,
+    };
+    let parents = db.collection::<Document>("sandboxes");
+    parents.update_one(doc! {"_id": id.as_str()}, doc! {"$set": {
+        "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(&groups).unwrap(),
+        "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&proofs).unwrap(),
+    }}).await.unwrap();
+    let deletions = MongoAccountDeletionStore::open(&db).await.unwrap();
+    deletions
+        .request(&subject, "fixture-account-erasure", NOW)
+        .await
+        .unwrap();
+    once(&db, &subject, &ErasureInventory::default(), NOW)
+        .await
+        .unwrap();
+    let row = parents
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document("quota_release_acknowledgement").unwrap(),
+        &doc! {"op_id": &origin.op_id, "origin_fence": fence}
+    );
+    let counts = drain(&db, subject.as_str(), &mut ErasureInventory::default()).await;
+    assert_eq!(counts.get("sandboxes"), Some(&1));
+    assert_eq!(count(&db, "account_deletions").await, 1);
+    db.drop().await.unwrap();
+}
+
 pub(in crate::store) async fn drain(
     db: &Database,
     owner: &str,

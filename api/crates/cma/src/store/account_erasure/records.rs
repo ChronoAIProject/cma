@@ -220,6 +220,38 @@ async fn run(
             cursor.advance();
             continue;
         }
+        if entry.collection == cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS {
+            if !super::sandbox_claims::confirm_page(
+                db,
+                contexts,
+                options
+                    .sandbox_claim_operations
+                    .filter(|_| options.sandbox_claims),
+            )
+            .await?
+            {
+                batch.waiting = true;
+                batch.has_more = true;
+                return Ok(());
+            }
+            for context in contexts.iter() {
+                match guards::erase_debt_page(db, context).await? {
+                    Some(0) => {}
+                    Some(deleted) => {
+                        *batch.deleted.entry(entry.collection.into()).or_default() += deleted;
+                        batch.has_more = true;
+                        return Ok(());
+                    }
+                    None => {
+                        batch.waiting = true;
+                        batch.has_more = true;
+                        return Ok(());
+                    }
+                }
+            }
+            cursor.advance();
+            continue;
+        }
         let rules: Vec<_> = entry
             .rules
             .iter()

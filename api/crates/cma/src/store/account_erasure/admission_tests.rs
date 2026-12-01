@@ -234,11 +234,10 @@ async fn profile_and_trigger_publication_cannot_add_fenced_child_pins() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_workspace_survives()
 {
-    use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
+    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{
         AgentOrigin, AgentService, CreateAgent, CreateInlineWorkspace, CreateWorkspace,
-        InlineWorkspaceSource, WorkspaceService, WorkspaceStatus, WorkspaceWorkState,
-        WorkspaceWorkStep,
+        InlineWorkspaceSource, WorkspaceService,
     };
     let seed = seeded("erasure_workspace_agent_pins").await;
     let db = seed.client.database(&seed.database);
@@ -251,6 +250,7 @@ async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_
         "sbx_pin_parent",
     );
     parent.owner = SubjectId::new("visitor");
+    super::tests::retain_workspace_fixture_runtime(&mut parent);
     store.create_sandbox(parent.clone()).await.unwrap();
     let caller = Caller::new(
         parent.owner.clone(),
@@ -294,20 +294,12 @@ async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_
             .await
             .unwrap();
     }
-    let mut workspace = workspaces
+    let workspace = workspaces
         .create(&caller, &parent.id, request)
         .await
         .unwrap();
-    let expected = workspace.revision;
-    workspace.revision += 1;
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-    store
-        .save_workspace(expected, workspace.clone())
-        .await
-        .unwrap();
+    let workspace =
+        super::tests::publish_fixture_workspace_ready(&store, &parent, &workspace.id).await;
     let agents = AgentService::new(
         store.clone(),
         seed.profiles.clone(),

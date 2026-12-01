@@ -115,6 +115,8 @@ pub(super) async fn remove(
     }
     let removed = if entry.collection == "agent_log" {
         erase_source_log(db, rows, ids, filter).await?
+    } else if entry.collection == "sandboxes" {
+        super::sandbox_claims::erase_sandbox_page(db, filter).await?
     } else {
         majority_collection::<Document>(db, entry.collection)
             .delete_many(filter)

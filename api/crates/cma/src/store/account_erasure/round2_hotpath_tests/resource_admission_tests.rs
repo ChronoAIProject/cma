@@ -140,10 +140,9 @@ impl layer2_core::sandbox::AgentRuntimeRegistry for NoRuntime {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
-    use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
+    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{
-        AgentOrigin, AgentService, CreateAgent, CreateWorkspace, WorkspaceService, WorkspaceStatus,
-        WorkspaceWorkState, WorkspaceWorkStep,
+        AgentOrigin, AgentService, CreateAgent, CreateWorkspace, WorkspaceService,
     };
     let seed = seeded("round2_hotpath_workspace_agent").await;
     let observed = Commands::default();
@@ -157,6 +156,7 @@ async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
         "sbx_readonly_parent",
     );
     parent.owner = SubjectId::new("visitor");
+    super::super::tests::retain_workspace_fixture_runtime(&mut parent);
     store.create_sandbox(parent.clone()).await.unwrap();
     let caller = Caller::new(
         parent.owner.clone(),
@@ -164,7 +164,7 @@ async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
     );
     let workspaces = WorkspaceService::new(store.clone(), seed.profiles.clone());
     observed.clear();
-    let mut workspace = workspaces
+    let workspace = workspaces
         .create(
             &caller,
             &parent.id,
@@ -176,16 +176,8 @@ async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
         .await
         .unwrap();
     observed.assert_writes(&[]);
-    let expected = workspace.revision;
-    workspace.revision += 1;
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-    store
-        .save_workspace(expected, workspace.clone())
-        .await
-        .unwrap();
+    let workspace =
+        super::super::tests::publish_fixture_workspace_ready(&store, &parent, &workspace.id).await;
     let agents = AgentService::new(
         store,
         seed.profiles.clone(),
