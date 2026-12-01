@@ -32,9 +32,15 @@ impl CaptureStore {
         if !key.starts_with(&keys::prefix("stream", &self.config.namespace)) {
             return Err(corrupt());
         }
-        // The counter elects the holder atomically and stays unique for the
-        // stream even when a previous claimant resumes after its lease expired.
+        // The serving member identifies the worker. The counter fences each
+        // claim, including a new claim by the same member after expiry.
         let next = doc! {"$add":["$lease_generation",1_i64]};
+        let holder = match self.measured_member.as_deref() {
+            Some(member) => doc! {"$literal":member},
+            // Offline repair and retained single-member assembly use the
+            // claim generation as their holder identity.
+            None => doc! {"$toString":&next},
+        };
         let row = self
             .collection(INVENTORY)
             .find_one_and_update(
@@ -43,10 +49,8 @@ impl CaptureStore {
                     {"$in":[{"$type":"$lease_generation"},["int","long"]]},
                     {"$lte":["$lease_until","$$NOW"]},
                 ]}},
-                vec![
-                    doc! {"$set":{"lease_holder":{"$toString":&next},"lease_generation":next,
-                    "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]}}},
-                ],
+                vec![doc! {"$set":{"lease_holder":holder,"lease_generation":next,
+                "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]}}}],
             )
             .return_document(ReturnDocument::After)
             .await

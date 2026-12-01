@@ -8,6 +8,41 @@ use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn measured_claim_preserves_member_and_fences_prior_generation() {
+    let fixture = Fixture::new(true).await;
+    fixture.parent("measured-claim-owner").await;
+    let capture = fixture
+        .capture()
+        .with_measured_member(Some("$fixture-member"));
+    capture.discover_measured().await.unwrap();
+    let keys = capture.next_measured_page().await.unwrap();
+    let [key] = keys.as_slice() else {
+        panic!("expected one measured stream");
+    };
+    let first = capture.claim_measured(key).await.unwrap().unwrap();
+    let inventory = fixture.db.collection::<Document>(INVENTORY);
+    let stream = doc! {"lease_generation":{"$exists":true}};
+    let row = inventory.find_one(stream.clone()).await.unwrap().unwrap();
+    assert_eq!(row.get_str("lease_holder").unwrap(), "$fixture-member");
+    let first_generation = row.get_i64("lease_generation").unwrap();
+
+    capture.release_measured(&first).await.unwrap();
+    let second = capture.claim_measured(key).await.unwrap().unwrap();
+    let row = inventory.find_one(stream).await.unwrap().unwrap();
+    assert_eq!(row.get_str("lease_holder").unwrap(), "$fixture-member");
+    assert_eq!(
+        row.get_i64("lease_generation").unwrap(),
+        first_generation + 1
+    );
+    capture.release_measured(&first).await.unwrap();
+    assert!(capture.claim_measured(key).await.unwrap().is_none());
+    capture.release_measured(&second).await.unwrap();
+    assert!(capture.claim_measured(key).await.unwrap().is_some());
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
     let fixture = Fixture::new(true).await;
     let parent = fixture.parent("usage-callback-owner").await;
