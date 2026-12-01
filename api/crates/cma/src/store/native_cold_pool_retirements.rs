@@ -130,7 +130,11 @@ impl MongoColdPoolRetirements {
             .map_err(|_| unavailable("claim cold pool sweep"))?;
         let Some(row) = row else { return Ok(None) };
         let lease: SweepLease = bson::deserialize_from_document(row).map_err(|_| malformed())?;
-        if lease.document_schema_version != VERSION || lease.generation < 1 {
+        if lease.id != id
+            || lease.lease_owner != member_instance_id
+            || lease.document_schema_version != VERSION
+            || lease.generation < 1
+        {
             return Err(malformed());
         }
         Ok(Some(lease))
@@ -297,10 +301,19 @@ fn malformed() -> StoreError {
 }
 
 fn sweep_fence(lease: &SweepLease) -> Document {
+    // The journal uses this exact claim when it first issues a provider key.
+    // A successor may settle that key from the journal under its own claim.
     doc! {
         "_id": &lease.id, "document_schema_version": VERSION,
         "lease_owner": &lease.lease_owner, "generation": lease.generation,
-        "$expr": {"$gt": ["$lease_until", "$$NOW"]},
+        "lease_started_at": lease.lease_started_at,
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$lease_owner"}, "string"]},
+            {"$in": [{"$type": "$generation"}, ["int", "long"]]},
+            {"$eq": [{"$type": "$lease_started_at"}, "date"]},
+            {"$eq": [{"$type": "$lease_until"}, "date"]},
+            {"$gt": ["$lease_until", "$$NOW"]},
+        ]},
     }
 }
 
