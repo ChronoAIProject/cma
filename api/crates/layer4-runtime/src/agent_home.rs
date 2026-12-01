@@ -72,17 +72,20 @@ pub(crate) async fn stage_home(
     client: &reqwest::Client,
     plan: &AgentHomePlan,
 ) -> Result<StagedHome> {
-    stage_home_plan(config, client, plan, false).await
+    let (stage, _) = create_home_stage(config, plan, false)?;
+    let mut cleanup = Cleanup::new(stage.staging.clone());
+    populate_home_stage(config, client, plan, &stage).await?;
+    cleanup.disarm();
+    Ok(stage)
 }
 
-pub(crate) async fn stage_home_plan(
+pub(crate) fn create_home_stage(
     config: &RuntimeConfig,
-    client: &reqwest::Client,
     plan: &AgentHomePlan,
     adopting: bool,
-) -> Result<StagedHome> {
+) -> Result<(StagedHome, u32)> {
     safe_component(plan.agent_id.as_str(), "agent id")?;
-    let planned = validate_plan(plan)?;
+    validate_plan(plan)?;
     let target = config.agent_home(plan.agent_id.as_str());
     let agent_root = target.parent().expect("an agent home has a parent");
     ensure_parents(&config.home, agent_root)?;
@@ -92,56 +95,47 @@ pub(crate) async fn stage_home_plan(
             "agent home already exists",
         ));
     }
-    let staging = staging_path(config, plan.agent_id.as_str(), &plan.operation_id);
-    if entry_exists(&staging, "inspect agent home staging path")? {
-        return Err(RuntimeError::rejected(
-            "agent_home_staging_conflict",
-            "agent home staging path already exists",
-        ));
+    for attempt in 0..=u32::MAX {
+        let staging =
+            adoption_stage_path(config, plan.agent_id.as_str(), &plan.operation_id, attempt);
+        match crate::fs_durability::create_dir(&staging) {
+            Ok(()) => return Ok((StagedHome { staging, target }, attempt)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A crash before recording the inode leaves no authority to reuse
+                // this entry. Reserve a fresh one without touching it.
+            }
+            Err(error) => return Err(home_io("create staged agent home")(error)),
+        }
     }
-    let mut cleanup = Cleanup::new(staging.clone());
-    crate::fs_durability::create_dir(&staging).map_err(home_io("create staged agent home"))?;
+    Err(RuntimeError::rejected(
+        "agent_home_staging_conflict",
+        "agent home staging path already exists",
+    ))
+}
 
+pub(crate) async fn populate_home_stage(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    plan: &AgentHomePlan,
+    stage: &StagedHome,
+) -> Result<()> {
+    let planned = validate_plan(plan)?;
     for file in &plan.files {
-        write_file(&staging, file)?;
+        write_file(&stage.staging, file)?;
     }
     for skill in &plan.skills {
-        let destination = staging.join("skills").join(&skill.id);
-        ensure_parents(&staging, destination.parent().unwrap())?;
+        let destination = stage.staging.join("skills").join(&skill.id);
+        ensure_parents(&stage.staging, destination.parent().unwrap())?;
         crate::skills::install_prepared(config, client, skill, &destination).await?;
     }
     for link in &plan.symlinks {
-        write_symlink(&staging, &target, &config.home, link)?;
+        write_symlink(&stage.staging, &stage.target, &config.home, link)?;
     }
-    verify_materialized(&staging, &planned)?;
-    cleanup.disarm();
-    Ok(StagedHome { staging, target })
+    verify_materialized(&stage.staging, &planned)
 }
 
-pub(crate) fn preflight_materialize(config: &RuntimeConfig, plan: &AgentHomePlan) -> Result<()> {
-    safe_component(plan.agent_id.as_str(), "agent id")?;
-    validate_plan(plan)?;
-    let target = config.agent_home(plan.agent_id.as_str());
-    let parent = target.parent().expect("an agent home has a parent");
-    if existing_parents_are_directories(&config.home, parent)? {
-        if entry_exists(&target, "inspect existing agent home")? {
-            return Err(RuntimeError::rejected(
-                "agent_home_exists",
-                "agent home already exists",
-            ));
-        }
-        let staging = staging_path(config, plan.agent_id.as_str(), &plan.operation_id);
-        if entry_exists(&staging, "inspect agent home staging path")? {
-            return Err(RuntimeError::rejected(
-                "agent_home_staging_conflict",
-                "agent home staging path already exists",
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn recover_materialization(
+#[cfg(test)]
+fn recover_materialization(
     config: &RuntimeConfig,
     agent_id: &str,
     operation_id: &str,
@@ -430,6 +424,20 @@ pub(crate) fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id:
         .parent()
         .expect("an agent home has a parent")
         .join(format!(".home-staging-{name}"))
+}
+
+pub(crate) fn adoption_stage_path(
+    config: &RuntimeConfig,
+    agent_id: &str,
+    operation_id: &str,
+    attempt: u32,
+) -> PathBuf {
+    let base = staging_path(config, agent_id, operation_id);
+    if attempt == 0 {
+        base
+    } else {
+        base.with_extension(attempt.to_string())
+    }
 }
 
 fn real_directory_or_absent(path: &Path, label: &str) -> Result<bool> {

@@ -120,6 +120,51 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+    let supervisor = std::process::id() as i32;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)?;
+    tokio::time::sleep(POLL).await;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_fallback_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    siblings: &[(i32, u64)],
+) -> Result<(), String> {
+    let mut ancestors = BTreeSet::new();
+    let mut next = supervisor;
+    while next > 0 && ancestors.insert(next) {
+        let current = table
+            .get(&next)
+            .ok_or("supervisor ancestry changed during slot scan")?;
+        next = current.parent;
+    }
+    let verified = siblings
+        .iter()
+        .filter_map(|&(pid, started)| {
+            let root = table.get(&pid)?;
+            if root.started == started && root.session == pid && root.group == pid {
+                Some((pid, started))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    if table.iter().any(|(pid, record)| {
+        !matches!(record.state, 'Z' | 'X')
+            && !ancestors.contains(pid)
+            && !verified
+                .iter()
+                .any(|&(root, started)| record.session == root && record.started >= started)
+    }) {
+        return Err("unattributed live processes prevent process-zero proof by session".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn require_no_other_processes(supervisor: i32) -> Result<(), String> {
     let mut processes = Vec::new();
     for pid in unexpected_live_processes(&process_table()?, supervisor) {
