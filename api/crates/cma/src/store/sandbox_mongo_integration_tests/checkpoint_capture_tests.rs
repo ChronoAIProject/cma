@@ -5,6 +5,8 @@ use layer2_core::sandbox::store::{
 };
 
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, insert_agent, ready_agent,
 };
@@ -25,7 +27,7 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
     let (client, name) = database("capture_profile_priority").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = active_sandbox("sbx_capture_profile_priority");
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent.clone()).await.unwrap();
     let mut agent = ready_agent(&parent, "agt_capture_profile_priority");
     let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
@@ -77,9 +79,9 @@ async fn runtime_writer_claims_require_persisted_parent_authority() {
     let (client, name) = database("writer_missing_parent").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = active_sandbox("sbx_missing_writer_parent");
-    let mut agent = ready_agent(&parent, "agt_missing_writer_parent");
-    agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
+    let agent = ready_agent(&parent, "agt_missing_writer_parent");
     insert_agent(&store, &agent, NOW).await;
+    let agent = schedule_stop_writer(&store, agent, None).await;
     let workspace = workspace(&parent, agent.workspace_id.as_str(), "project");
     store.create_workspace(workspace.clone()).await.unwrap();
     assert_eq!(
@@ -151,13 +153,64 @@ async fn checkpoint_capture_begin_requires_every_agent_log_to_match_its_head() {
 
 async fn capture_fixture(store: &MongoSandboxStore, suffix: &str) -> (Sandbox, Workspace, Agent) {
     let mut parent = active_sandbox(&format!("sbx_capture_{suffix}"));
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent.clone()).await.unwrap();
     let agent = ready_agent(&parent, &format!("agt_capture_{suffix}"));
     let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
     store.create_workspace(workspace.clone()).await.unwrap();
     insert_agent(store, &agent, QUIET_AT).await;
     (parent, workspace, agent)
+}
+
+async fn schedule_stop_writer(
+    store: &MongoSandboxStore,
+    mut agent: Agent,
+    expiry: Option<&str>,
+) -> Agent {
+    agent
+        .request_stop(AgentStopReason::Owner, NOW.into())
+        .unwrap();
+    agent.work.ready_at = NOW.into();
+    let mut lease = ActiveOpLease::successor(
+        agent.operation_lease(),
+        format!("capture-stop-{}", agent.id),
+        MajorOpKind::StopAgent,
+        if expiry.is_some() {
+            "old"
+        } else {
+            crate::store::agent_control_transaction::CONTROL_UNCLAIMED
+        }
+        .into(),
+        mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+            .unwrap()
+            .timestamp_millis(),
+    )
+    .unwrap();
+    lease.lease_until_ms = expiry.map_or(0, |expiry| {
+        mongodb::bson::DateTime::parse_rfc3339_str(expiry)
+            .unwrap()
+            .timestamp_millis()
+    });
+    agent.hydrate_operation_lease(Some(lease.clone()));
+    let mut fields = agent_replacement_fields(&agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    assert_eq!(
+        store
+            .agents
+            .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+    agent
 }
 
 fn mutation(current: &Sandbox, next: Sandbox, at: &str) -> SandboxLifecycleMutation {
@@ -167,9 +220,7 @@ fn mutation(current: &Sandbox, next: Sandbox, at: &str) -> SandboxLifecycleMutat
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: at.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: vec![],
     }
 }
 
@@ -192,7 +243,7 @@ async fn advance_capture(store: &MongoSandboxStore, current: &mut Sandbox, next:
 async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgement() {
     let (client, name) = database("capture_writer_debt").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, mut workspace, mut agent) = capture_fixture(&store, "writer_debt").await;
+    let (parent, mut workspace, agent) = capture_fixture(&store, "writer_debt").await;
     let stale_input = begin_stored_conversation_turn(&store, agent.clone()).await;
     let request = begin(&parent);
     store
@@ -242,21 +293,18 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
         Err(SandboxStoreError::SandboxNotReady)
     );
 
-    let revision = agent.revision;
-    agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
-    agent.revision += 1;
-    store.save_agent(revision, agent.clone()).await.unwrap();
+    let agent = schedule_stop_writer(&store, agent, None).await;
     let revision = workspace.revision;
     workspace
         .transition(WorkspaceStatus::Removing, NOW.into(), None)
         .unwrap();
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     store
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
     let revision = current.revision;
-    current.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    current.work.ready_at = NOW.into();
     current.revision += 1;
     store.save_sandbox(revision, current.clone()).await.unwrap();
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;
@@ -268,7 +316,7 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
     advance_capture(&store, &mut current, claimed).await;
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;
     let capture = current.lifecycle.checkpoint_capture.as_ref().unwrap();
-    let token = capture.authority.writer_resume_token.clone();
+    let capture_id = capture.capture_id.clone();
     let fence = capture.work.lease.as_ref().unwrap().fence;
     let mut releasing = current.clone();
     releasing
@@ -281,9 +329,8 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority
-            .writer_resume_token,
-        token
+            .capture_id,
+        capture_id
     );
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;
 
@@ -375,24 +422,17 @@ async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work(
         ("workspace", false),
         ("workspace", true),
     ] {
-        let (parent, mut workspace, mut agent) =
+        let (parent, mut workspace, agent) =
             capture_fixture(&store, &format!("{kind}_{expired}")).await;
         if kind == "agent" {
-            let revision = agent.revision;
-            agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
-            if expired {
-                agent.work.claim("old".into(), NOW, MINUTE.into()).unwrap();
-            }
-            agent.revision += 1;
-            store.save_agent(revision, agent).await.unwrap();
+            schedule_stop_writer(&store, agent, expired.then_some(MINUTE)).await;
         } else {
             let revision = workspace.revision;
-            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+            workspace.work = WorkspaceWorkState::new(NOW.into());
             workspace.status = WorkspaceStatus::Removing;
             if expired {
                 workspace
-                    .work
-                    .claim("old".into(), NOW, MINUTE.into())
+                    .claim_work("old".into(), NOW, MINUTE.into())
                     .unwrap();
             }
             workspace.revision += 1;
@@ -453,8 +493,9 @@ async fn assert_generic_save_rejected(store: &MongoSandboxStore, current: &Sandb
                 expected_revision: current.revision,
                 sandbox: Box::new(next),
                 event_at: NOW.into(),
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation
+                event: SandboxEventKind::StatusChanged {
+                    from: current.status,
+                    to: current.status,
                 },
             })
             .await,

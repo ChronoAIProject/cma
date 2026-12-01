@@ -1,7 +1,7 @@
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_execution_support::invalid_execution;
 use super::{
-    RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxImageRotationPhase,
-    SandboxLifecycleOperation, SandboxModelError, SandboxRevivePhase, SandboxStatus,
+    RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxStatus,
 };
 use crate::profiles::content_digest;
 use crate::seconds_from_rfc3339;
@@ -66,7 +66,7 @@ impl Sandbox {
         Ok(())
     }
 
-    /// Publish replacement authority before delivering it to a revived runtime.
+    /// Record replacement service authority for the bound runtime during Revive.
     pub fn replace_lifecycle_service_access_credential(
         &mut self,
         authority: SandboxCredentialAuthority,
@@ -74,33 +74,40 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
+        self.validate()?;
         if !self.needs_service_access_credential()
             || self.credential.pending.is_some()
             || self.credential.next_generation() != Some(authority.generation)
-            || !matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::CredentialDelivery,
-                    ..
-                }) | Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: SandboxImageRotationPhase::CredentialDelivery,
-                    ..
-                })
-            )
+            || self.runtime.as_ref().is_none_or(|runtime| {
+                runtime.provision_generation != Some(self.lifecycle.runtime_generation_high_water)
+                    || self.lifecycle.runtime_generation_high_water == 0
+            })
+            || self.in_flight_operation().is_none_or(|lease| {
+                lease.op_kind != MajorOpKind::ReviveSandbox
+                    || lease.phase != OpExecPhase::Executing
+                    || lease.owner_member != holder
+                    || lease.op_fence != fence
+            })
+            || seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid_execution());
         }
-        self.apply_claimed(holder, fence, at.clone(), at.clone(), |next| {
-            if let Some(previous) = next.credential.current.take() {
-                if previous.provider_key_id == authority.provider_key_id {
-                    return Err(invalid_execution());
-                }
-                next.credential.queue_revoke(previous.provider_key_id, at);
+        let mut next = self.clone();
+        if let Some(previous) = next.credential.current.take() {
+            if previous.provider_key_id == authority.provider_key_id {
+                return Err(invalid_execution());
             }
-            next.credential.key_generation = authority.generation;
-            next.credential.current = Some(authority);
-            next.credential.delivered = true;
-            Ok(())
-        })
+            next.credential
+                .queue_revoke(previous.provider_key_id, at.clone());
+        }
+        next.credential.key_generation = authority.generation;
+        next.credential.current = Some(authority);
+        next.credential.delivered = true;
+        next.work.reset_schedule(at.clone());
+        next.updated_at = at;
+        next.revision = next.revision.checked_add(1).ok_or_else(invalid_execution)?;
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 }

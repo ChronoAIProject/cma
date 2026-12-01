@@ -2,9 +2,7 @@ use super::*;
 use crate::sandbox::lifecycle_tests::lease;
 mod parked_runtime_update;
 mod predecessor;
-use crate::sandbox::{
-    lifecycle_test_support, SandboxLifecycleOperation, SandboxReviveCause, SandboxRevivePhase,
-};
+use crate::sandbox::{lifecycle_test_support, SandboxReviveCause, SandboxReviveFailureClass};
 
 fn at(offset: u64) -> SystemTime {
     UNIX_EPOCH
@@ -70,10 +68,15 @@ fn durable_admission_bounds_observation_without_cancelling_slow_reopen() {
     assert!(overdue.continuing);
     assert_eq!(overdue.retry_after_seconds, Some(5));
     assert!(overdue.actions.contains(&SandboxLifecycleAction::Retire));
-    if let Some(SandboxLifecycleOperation::Revive { phase, .. }) = &mut sandbox.lifecycle.operation
-    {
-        *phase = SandboxRevivePhase::ConversationReopen;
-    }
+    let writer = sandbox.in_flight_operation().unwrap();
+    assert_eq!(writer.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(writer.phase, OpExecPhase::Executing);
+    let takeover = writer
+        .take_over("replacement-member".into(), writer.lease_until_ms)
+        .unwrap();
+    assert!(takeover.op_fence > writer.op_fence);
+    assert_eq!(takeover.deadline_at_ms, writer.deadline_at_ms);
+    sandbox.hydrate_operation_lease(Some(takeover));
     sandbox.updated_at = crate::rfc3339_at(at(200));
     sandbox.work.ready_at = crate::rfc3339_at(at(230));
     sandbox.work.attempts = 10;
@@ -87,8 +90,10 @@ fn durable_admission_bounds_observation_without_cancelling_slow_reopen() {
         );
     }
     assert_eq!(sandbox.status, SandboxStatus::Reviving);
-    sandbox.lifecycle.cancel_operation();
-    sandbox.status = SandboxStatus::Active;
+    sandbox
+        .transition(SandboxStatus::Active, crate::rfc3339_at(at(200)), None)
+        .unwrap();
+    assert!(sandbox.in_flight_operation().is_none());
     assert!(SandboxLifecycleResult::observe(&sandbox, None, at(200), true).is_none());
 }
 
@@ -96,23 +101,20 @@ fn failed_sandbox() -> (Sandbox, SandboxLifecycleResult) {
     let mut sandbox = lifecycle_test_support::sandbox();
     crate::sandbox::lifecycle_execution_tests::seed_pause(&mut sandbox, None);
     let admission = SandboxLifecycleResult::observe(&sandbox, None, at(0), true).unwrap();
+    let operation = sandbox.in_flight_operation().unwrap().clone();
+    assert_eq!(operation.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(operation.phase, OpExecPhase::Executing);
+    // Model the persisted failure this read projection must still handle.
+    let failed_at = crate::rfc3339_at(at(2));
+    let failure = SandboxReviveFailureClass::RestoreFailed
+        .typed_failure("runtime rejected lifecycle operation");
+    sandbox.lifecycle.cancel_operation();
     sandbox
-        .work
-        .claim(
-            "worker".into(),
-            &crate::rfc3339_at(at(1)),
-            crate::rfc3339_at(at(60)),
-        )
+        .transition(SandboxStatus::Failed, failed_at.clone(), Some(failure))
         .unwrap();
-    let fence = sandbox.work.lease.as_ref().unwrap().fence;
-    sandbox
-        .fail_lifecycle(
-            "runtime rejected lifecycle operation".into(),
-            "worker",
-            fence,
-            crate::rfc3339_at(at(2)),
-        )
-        .unwrap();
+    sandbox.work.settle(failed_at);
+    assert!(sandbox.in_flight_operation().is_none());
+    assert_eq!(sandbox.operation_lease(), Some(&operation));
     sandbox.validate().unwrap();
     (sandbox, admission)
 }
@@ -126,7 +128,8 @@ fn failed_lifecycle_writer_remains_readable_by_the_predecessor() {
     .expect("a rolling predecessor must read a newly failed lifecycle");
     let mut old_writer = serde_json::to_value(&sandbox).unwrap();
     old_writer["lifecycle"] = serde_json::to_value(predecessor).unwrap();
-    let new_reader: Sandbox = serde_json::from_value(old_writer).unwrap();
+    let mut new_reader: Sandbox = serde_json::from_value(old_writer).unwrap();
+    new_reader.hydrate_operation_lease(sandbox.operation_lease().cloned());
     new_reader.validate().unwrap();
     assert_eq!(new_reader, sandbox);
 }
@@ -282,11 +285,14 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
             to: SandboxStatus::Pausing,
         },
     };
-    for status in [
-        SandboxStatus::Pausing,
-        SandboxStatus::Reviving,
-        SandboxStatus::Rotating,
+    let pause = sandbox.operation_lease().unwrap().clone();
+    for (status, kind) in [
+        (SandboxStatus::Pausing, MajorOpKind::PauseSandbox),
+        (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox),
+        (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage),
     ] {
+        let operation = lease(None, &pause.op_id, kind, &event.appended_at);
+        sandbox.hydrate_operation_lease(Some(operation));
         event.kind = SandboxEventKind::StatusChanged {
             from: SandboxStatus::Active,
             to: status,
@@ -296,6 +302,12 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
         assert_eq!(Some(admission.operation_id), original.operation_id);
         assert_eq!(Some(admission.requested_at), original.started_at);
     }
+    sandbox.hydrate_operation_lease(Some(pause));
+    assert!(SandboxLifecycleAdmission::from_history(&sandbox, &[event.clone()], &[]).is_none());
+    event.kind = SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Active,
+        to: SandboxStatus::Pausing,
+    };
     let settled = crate::sandbox::SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq: 1,

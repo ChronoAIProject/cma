@@ -4,8 +4,7 @@ use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxEventStore, 
 use layer2_core::sandbox::{
     Agent, AgentEffect, AgentLogKind, AgentOperationDelivery, AgentOperationIntent,
     AgentOperationRecord, AgentStatus, AgentStopReason, RuntimeBinding,
-    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind,
-    SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxPausePhase, SandboxReviveCause,
+    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind, SandboxReviveCause,
     SandboxRotationIdentity, SandboxStatus, TypedFailure,
 };
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};

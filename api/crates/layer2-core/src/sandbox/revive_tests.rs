@@ -1,26 +1,39 @@
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::*;
 
 #[test]
-fn revive_phase_order_is_complete_deterministic_and_has_no_install_step() {
-    assert_eq!(
-        SandboxRevivePhase::first(),
-        SandboxRevivePhase::CheckpointVerification
-    );
-    for phases in SANDBOX_REVIVE_PHASE_ORDER.windows(2) {
-        assert_eq!(phases[0].next(), Some(phases[1]));
-    }
-    assert_eq!(SandboxRevivePhase::PublishActive.next(), None);
+fn revive_lease_has_only_execution_and_fenced_rollback_on_the_wire() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "revive-sandbox".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        20_000,
+    )
+    .unwrap();
+    let mut rollback = admitted.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
 
-    let wire = serde_json::to_string(&SANDBOX_REVIVE_PHASE_ORDER).unwrap();
-    assert_eq!(
-        wire,
-        concat!(
-            "[\"checkpoint_verification\",\"runtime_provisioning\",",
-            "\"credential_delivery\",\"home_restore\",\"conversation_reopen\",",
-            "\"queued_message_delivery\",\"publish_active\"]"
-        )
-    );
-    assert!(!wire.contains("install"));
+    for (lease, phase) in [(admitted, "executing"), (rollback, "fencing_rollback")] {
+        let wire = serde_json::to_value(&lease).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "op_id": "revive-sandbox",
+                "op_kind": "revive_sandbox",
+                "op_fence": 1,
+                "owner_member": "member-a",
+                "lease_until_ms": 25_000,
+                "deadline_at_ms": 110_000,
+                "phase": phase,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<ActiveOpLease>(wire).unwrap(),
+            lease
+        );
+    }
+    assert!(serde_json::from_value::<OpExecPhase>(serde_json::json!("install")).is_err());
 }
 
 #[test]
@@ -49,46 +62,31 @@ fn every_required_entry_point_has_a_stable_revive_cause() {
 }
 
 #[test]
-fn revive_failures_are_classified_by_the_phase_that_failed() {
-    for phase in [
-        SandboxRevivePhase::CheckpointVerification,
-        SandboxRevivePhase::HomeRestore,
-        SandboxRevivePhase::ConversationReopen,
-        SandboxRevivePhase::QueuedMessageDelivery,
-        SandboxRevivePhase::PublishActive,
+fn revive_failure_classes_preserve_stable_codes_and_diagnostic_detail() {
+    for (class, code, detail) in [
+        (
+            SandboxReviveFailureClass::RestoreFailed,
+            "restore_failed",
+            "retained home could not be restored",
+        ),
+        (
+            SandboxReviveFailureClass::ProvisioningFailed,
+            "provisioning_failed",
+            "successor runtime could not be provisioned",
+        ),
+        (
+            SandboxReviveFailureClass::RuntimeLost,
+            "runtime_lost",
+            "no complete checkpoint",
+        ),
     ] {
+        assert_eq!(class.as_str(), code);
         assert_eq!(
-            phase.failure_class(),
-            SandboxReviveFailureClass::RestoreFailed
+            class.typed_failure(detail),
+            TypedFailure {
+                class: code.into(),
+                detail: detail.into(),
+            }
         );
     }
-    for phase in [
-        SandboxRevivePhase::RuntimeProvisioning,
-        SandboxRevivePhase::CredentialDelivery,
-    ] {
-        assert_eq!(
-            phase.failure_class(),
-            SandboxReviveFailureClass::ProvisioningFailed
-        );
-    }
-
-    assert_eq!(
-        SandboxReviveFailureClass::RestoreFailed.as_str(),
-        "restore_failed"
-    );
-    assert_eq!(
-        SandboxReviveFailureClass::ProvisioningFailed.as_str(),
-        "provisioning_failed"
-    );
-    assert_eq!(
-        SandboxReviveFailureClass::RuntimeLost.as_str(),
-        "runtime_lost"
-    );
-    assert_eq!(
-        SandboxReviveFailureClass::RuntimeLost.typed_failure("no complete checkpoint"),
-        TypedFailure {
-            class: "runtime_lost".into(),
-            detail: "no complete checkpoint".into(),
-        }
-    );
 }

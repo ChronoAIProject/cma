@@ -15,9 +15,8 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     let (mut parent, mut tree, claimed) =
         claimed_agent_work_fixture(&store, "missing_runtime").await;
     let (_, _, unrelated) = claimed_agent_work_fixture(&store, "other_parent").await;
-    let mut child = claimed;
-    child.conversation.conversation_id = Some("retained-conversation".into());
-    child.conversation.runtime_generation = Some(1);
+    let mut child = ready_publication_claim(claimed, "retained-conversation");
+    let predecessor = child.operation_lease().cloned().unwrap();
     child.status = AgentStatus::Ready;
     child.ready_at = Some(NOW.into());
     let now = SystemTime::now();
@@ -27,7 +26,7 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
         .unwrap();
     child.work.settle(at.clone());
     let lease = ActiveOpLease::successor(
-        None,
+        Some(&predecessor),
         "fixture-missing-runtime-stop".into(),
         MajorOpKind::StopAgent,
         "worker".into(),
@@ -45,11 +44,16 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
         .unwrap();
     assert_eq!(result.matched_count, 1);
     child.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(
+        store.get_agent(&child.id).await.unwrap().as_ref(),
+        Some(&child)
+    );
     tree.transition(WorktreeStatus::Ready).unwrap();
     replace_worktree_fixture(&store, &tree).await;
 
     let home = native_home(&parent.id);
     parent.lifecycle.home = Some(Box::new(home.clone()));
+    parent.runtime = None;
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.credential.current = None;
     parent.credential.delivered = false;
@@ -115,6 +119,7 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     assert_eq!(closed.status, AgentStatus::Deleted);
     assert_eq!(closed.worktree_id, child.worktree_id);
     assert!(closed.work.lease.is_none());
+    assert!(closed.operation_lease().is_none());
     assert_eq!(
         peer.get_agent(&unrelated.id).await.unwrap(),
         Some(unrelated)

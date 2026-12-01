@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail, SandboxLifecycle, SandboxStatus } from '../api/types';
 import { agentClient } from '../test/agent';
-import { sandboxFixture, parkedRuntimeResultFixture } from '../test/hierarchy';
+import { sandboxFixture } from '../test/hierarchy';
 import { useSandboxInput } from './sandboxInput';
 
 afterEach(() => {
@@ -12,7 +12,24 @@ afterEach(() => {
 
 it('keeps a parked parent input-gated and observes it no sooner than five seconds', async () => {
   vi.useFakeTimers();
-  const readSandbox = vi.fn(async () => parkedRuntimeResultFixture('revive'));
+  const sandbox = transitioning('reviving', {
+    opId: 'parked-revive',
+    opKind: 'revive_sandbox',
+    phase: 'executing',
+  });
+  const readSandbox = vi.fn(async () => ({
+    ...sandbox,
+    lifecycle: {
+      ...sandbox.lifecycle!,
+      result: {
+        state: 'failed' as const,
+        code: 'runtime_update_parked',
+        operationId: 'parked-revive',
+        continuing: false,
+        actions: ['observe' as const],
+      },
+    },
+  }));
   const client = agentClient({ readSandbox });
   const { result, unmount } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
   await act(async () => {});
@@ -34,7 +51,6 @@ function transitioning(
 
 it.each([
   'provisioning',
-  'installing',
   'pausing',
   'reviving',
   'rotating',
@@ -54,12 +70,12 @@ it.each([
   },
 );
 
-it('keeps input available during live credential delivery even when Pause is ineligible', async () => {
-  const sandbox = transitioning('credential_rotating');
+it('keeps input available on an Active Sandbox even when Pause is ineligible', async () => {
+  const sandbox = transitioning('active');
   const client = agentClient({
     readSandbox: async () => ({
       ...sandbox,
-      lifecycle: { ...sandbox.lifecycle!, pause: { allowed: false, reason: 'work_in_progress' } },
+      lifecycle: { ...sandbox.lifecycle!, pause: { allowed: false, reason: 'not_active' } },
     }),
   });
   const { result } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
@@ -68,13 +84,13 @@ it('keeps input available during live credential delivery even when Pause is ine
   expect(result.current.resourceAvailability).toEqual({ state: 'live', runtimeVersion: '1.2.3' });
 });
 
-it('still holds input when an explicit pause overlaps credential delivery', async () => {
+it('still holds input when an admitted pause is present on the last Active observation', async () => {
   const client = agentClient({
     readSandbox: async () =>
-      transitioning('credential_rotating', {
-        purpose: 'pause',
-        phase: 'pause_agents',
-        startedAt: '2026-09-08T00:00:00Z',
+      transitioning('active', {
+        opKind: 'pause_sandbox',
+        phase: 'executing',
+        opId: 'pause-operation',
       }),
   });
   const { result } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1').inputAvailability);
@@ -84,23 +100,21 @@ it('still holds input when an explicit pause overlaps credential delivery', asyn
 });
 
 it.each([
-  ['pause', 'capture_and_publish_checkpoint', 'Pausing'],
-  ['pause', 'pause_agents', 'Pausing'],
-  ['pause', 'teardown_runtime', 'Pausing'],
-  ['pause', 'publish_paused', 'Pausing'],
-  ['revive', 'home_restore', 'Resuming'],
-  ['revive', 'publish_active', 'Resuming'],
-  ['image_rotation', 'home_restore', 'Updating runtime'],
-  ['image_rotation', 'publish_active', 'Updating runtime'],
+  ['pause_sandbox', 'executing', 'Pausing'],
+  ['pause_sandbox', 'fencing_rollback', 'Pausing'],
+  ['revive_sandbox', 'executing', 'Resuming'],
+  ['revive_sandbox', 'fencing_rollback', 'Resuming'],
+  ['update_sandbox_image', 'executing', 'Updating runtime'],
+  ['update_sandbox_image', 'fencing_rollback', 'Updating runtime'],
 ] as const)(
   'holds input for %s/%s even while the status still says Active',
-  async (purpose, phase, label) => {
+  async (opKind, phase, label) => {
     const client = agentClient({
       readSandbox: async () =>
         transitioning('active', {
-          purpose,
+          opKind,
           phase,
-          startedAt: '2026-09-08T00:00:00Z',
+          opId: 'current-operation',
         }),
     });
     const { result } = renderHook(
@@ -112,7 +126,7 @@ it.each([
   },
 );
 
-it.each(['work_in_progress', 'checkpoint_in_progress', 'not_paused', undefined] as const)(
+it.each(['work_in_progress', 'not_paused', undefined] as const)(
   'holds paused revival when public eligibility refuses it with %s',
   async (reason) => {
     const sandbox = sandboxFixture('paused');
@@ -131,7 +145,7 @@ it.each(['work_in_progress', 'checkpoint_in_progress', 'not_paused', undefined] 
   },
 );
 
-it.each(['checkpoint_in_progress', 'work_in_progress'] as const)(
+it.each(['work_in_progress'] as const)(
   'holds input for the explicitly reported %s blocker without an operation projection',
   async (reason) => {
     const sandbox = sandboxFixture();
@@ -165,20 +179,17 @@ it('does not use unrelated Pause ineligibility as Active message eligibility', a
 
 it('follows operator Pause and Resume at the lifecycle cadence and permits only settled states', async () => {
   vi.useFakeTimers();
-  const operation = (purpose: 'pause' | 'revive', phase: string) => ({
-    purpose,
-    phase,
-    startedAt: '2026-09-08T00:00:00Z',
-  });
+  const operation = (
+    opKind: 'pause_sandbox' | 'revive_sandbox',
+    phase: 'executing' | 'fencing_rollback',
+  ) => ({ opKind, phase, opId: opKind });
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockResolvedValueOnce(
-      transitioning('pausing', operation('pause', 'capture_and_publish_checkpoint')),
-    )
-    .mockResolvedValueOnce(transitioning('pausing', operation('pause', 'teardown_runtime')))
+    .mockResolvedValueOnce(transitioning('pausing', operation('pause_sandbox', 'executing')))
+    .mockResolvedValueOnce(transitioning('pausing', operation('pause_sandbox', 'fencing_rollback')))
     .mockResolvedValueOnce(sandboxFixture('paused'))
-    .mockResolvedValueOnce(transitioning('reviving', operation('revive', 'home_restore')))
+    .mockResolvedValueOnce(transitioning('reviving', operation('revive_sandbox', 'executing')))
     .mockRejectedValueOnce(new Error('read unavailable'))
     .mockResolvedValue(sandboxFixture());
   const client = agentClient({ readSandbox });

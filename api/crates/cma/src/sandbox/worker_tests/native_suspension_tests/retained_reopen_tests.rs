@@ -113,31 +113,21 @@ pub(super) async fn restored_reopen_with_settings(
         ))
         .await
         .unwrap();
-    for _ in 0..10 {
-        let current = fixture.harness.stored(&active.id).await;
-        if matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::ConversationReopen,
-                ..
-            })
-        ) {
-            break;
-        }
-        now += Duration::from_secs(6);
-        fixture.step(&active.id, now, &runtime_image()).await;
-    }
+    // Op 7 runs the provider resume and reopen batch under the same lease.
+    // Let the caller hold the receiver reply before guarded publication.
     let current = fixture.harness.stored(&active.id).await;
-    assert!(matches!(
-        current.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::ConversationReopen,
-            ..
-        })
-    ));
+    assert!(revive_admitted(&current));
+    let lease = current.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(current.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(
+        current.retained_runtime_binding().unwrap().runtime_version,
+        paused.retained_runtime_binding().unwrap().runtime_version
+    );
     if inactivity {
         eprintln!(
-            "Reviving -> ConversationReopen logical={}s wall={}ms",
+            "Revive admitted for batch logical={}s wall={}ms",
             now.duration_since(revive_at).unwrap().as_secs(),
             wall_clock.elapsed().as_millis()
         );

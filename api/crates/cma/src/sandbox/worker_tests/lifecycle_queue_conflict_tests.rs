@@ -1,12 +1,12 @@
 use super::*;
 
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-use layer2_core::sandbox::{
-    Agent, AgentMessageAssembly, AgentUpdateRecorder, SandboxLifecycleOperation, SandboxRevivePhase,
-};
+use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 use layer3_adapter::{AvailableCommandsUpdate, ConversationUpdate, SessionUpdate};
 
-use super::lifecycle_queue_tests::{begin_queue_phase, ready_agent};
+use super::lifecycle_queue_tests::{admit_revive_fixture, ready_agent};
 
 async fn claimed_queue(harness: &Harness) -> (Sandbox, Agent, SystemTime) {
     let created = harness.create().await;
@@ -15,7 +15,7 @@ async fn claimed_queue(harness: &Harness) -> (Sandbox, Agent, SystemTime) {
     let agent = ready_agent(&created, now);
     harness.store.create_agent(agent.clone()).await.unwrap();
     let at = now + Duration::from_secs(1);
-    begin_queue_phase(harness, &created.id, at).await;
+    admit_revive_fixture(harness, &created.id, at).await;
     let claimed = harness
         .store
         .claim_sandbox_work(
@@ -66,7 +66,7 @@ async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_re
         .await
         .unwrap();
     let requests = harness.backend.requests().await;
-    let authority = claimed.lifecycle.operation.clone();
+    let authority = claimed.operation_lease().unwrap().clone();
 
     harness
         .worker
@@ -75,9 +75,13 @@ async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_re
         .unwrap();
 
     let retry = harness.stored(&claimed.id).await;
-    assert_eq!(retry.lifecycle.operation, authority);
+    let retained = retry.in_flight_operation().unwrap();
+    assert_eq!(retained.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(retained.phase, OpExecPhase::Executing);
+    assert_eq!(retained.op_id, authority.op_id);
+    assert_eq!(retained.originating_fence(), authority.originating_fence());
+    assert_eq!(retained.deadline_at_ms, authority.deadline_at_ms);
     assert_eq!(retry.runtime, claimed.runtime);
-    assert_eq!(retry.work.step, claimed.work.step);
     assert_eq!(retry.work.next_fence, claimed.work.next_fence);
     assert_eq!(retry.work.attempts, claimed.work.attempts + 1);
     assert!(retry.work.lease.is_none());
@@ -102,14 +106,13 @@ async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_re
 
     let retry_at = now + Duration::from_secs(5);
     harness.run(&claimed.id, retry_at).await;
-    assert!(matches!(
-        harness.stored(&claimed.id).await.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::PublishActive,
-            ..
-        })
-    ));
-    harness.run(&claimed.id, retry_at).await;
+    let published_parent = harness.stored(&claimed.id).await;
+    assert_eq!(published_parent.status, SandboxStatus::Active);
+    assert!(published_parent.in_flight_operation().is_none());
+    assert_eq!(
+        published_parent.operation_lease().unwrap().op_id,
+        authority.op_id
+    );
     assert_eq!(
         harness.stored(&claimed.id).await.status,
         SandboxStatus::Active

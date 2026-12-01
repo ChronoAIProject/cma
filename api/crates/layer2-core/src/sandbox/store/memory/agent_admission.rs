@@ -1,7 +1,9 @@
 use super::agent_lifecycle::startup::stage_startup;
 use super::*;
 use crate::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
-use crate::sandbox::{AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus};
+use crate::sandbox::{
+    AgentOrigin, SandboxEventKind, SandboxReviveCause, SandboxStatus, WorkspaceStatus,
+};
 
 #[async_trait]
 impl AgentAdmissionStore for InMemorySandboxStore {
@@ -167,12 +169,15 @@ impl InMemorySandboxStore {
                 );
             }
             if matches!(admission.origin, AgentOrigin::Trigger { .. }) {
+                let revive_lease = (sandbox.status == SandboxStatus::Paused)
+                    .then(|| super::retained_reopen::revive_lease(&sandbox))
+                    .transpose()?;
                 let mut next_sandbox = sandbox.clone();
                 let revival = next_sandbox
-                    .record_creation_admission_with_managed_runtime(
+                    .record_creation_admission(
                         SandboxReviveCause::TriggerLaunch,
-                        self.managed_runtime_version().as_deref(),
                         admission.event_at.clone(),
+                        revive_lease,
                     )
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                 candidate
@@ -272,11 +277,14 @@ impl InMemorySandboxStore {
             | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
             AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
         };
+        let revive_lease = (next_sandbox.status == SandboxStatus::Paused)
+            .then(|| super::retained_reopen::revive_lease(&next_sandbox))
+            .transpose()?;
         let revival = admission.record_parent_admission(
             &mut next_sandbox,
             &workspace,
             cause,
-            self.managed_runtime_version().as_deref(),
+            revive_lease,
         )?;
         candidate
             .sandboxes

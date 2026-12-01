@@ -5,25 +5,26 @@ import {
   type SandboxRuntimeObservation,
 } from './parkedRuntimeUpdate';
 
-type Purpose = NonNullable<SandboxLifecycle['operation']>['purpose'];
+type OperationKind = NonNullable<SandboxLifecycle['operation']>['opKind'];
 
 export type SandboxStatusObservation = SandboxRuntimeObservation;
 
 const operationStatus = {
-  pause: 'pausing',
-  revive: 'reviving',
-  image_rotation: 'rotating',
-} as const satisfies Record<Purpose, SandboxStatus>;
+  claim_prepared_sandbox: 'provisioning',
+  provision_sandbox: 'provisioning',
+  pause_sandbox: 'pausing',
+  revive_sandbox: 'reviving',
+  update_sandbox_image: 'rotating',
+  retire_sandbox: 'retiring',
+} as const satisfies Record<OperationKind, SandboxStatus>;
 
 const groups = {
   active: 'live',
   paused: 'paused',
   failed: 'needs_attention',
   provisioning: 'changing',
-  installing: 'changing',
   pausing: 'changing',
   reviving: 'changing',
-  credential_rotating: 'changing',
   rotating: 'changing',
   retiring: 'deleting',
   retired: 'hidden',
@@ -39,8 +40,8 @@ function effectiveStatus(
   if (status === 'failed') return status;
   // The current operation can precede its raw status transition. A previous
   // outcome or a queued runtime update does not describe an operation in flight.
-  const purpose = lifecycle?.operation?.purpose;
-  return purpose === undefined ? status : operationStatus[purpose];
+  const kind = lifecycle?.operation?.opKind;
+  return kind === undefined ? status : operationStatus[kind];
 }
 
 /** Apply the same status word, tone and inventory group to the facts a caller can see. */

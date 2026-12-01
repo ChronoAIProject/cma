@@ -1,5 +1,7 @@
 use super::*;
 use crate::resource_access::ResourceActor;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::AgentProvenanceStore;
 
 #[tokio::test]
@@ -168,7 +170,14 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
     ));
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let revision = parent.revision;
-    parent.begin_retirement(crate::now_rfc3339()).unwrap();
+    let at = crate::now_rfc3339();
+    let custody = lease(
+        parent.operation_lease(),
+        "retire-agent-service-parent",
+        MajorOpKind::RetireSandbox,
+        &at,
+    );
+    parent.begin_retirement(at, custody).unwrap();
     store.save_sandbox(revision, parent).await.unwrap();
     assert!(matches!(
         service

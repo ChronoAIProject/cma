@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, WorktreeStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorktreeStatus};
 
 pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
@@ -20,7 +20,7 @@ pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle)
         || agent.requested_stop_reason.is_some()
         || agent.stopped_at.is_some()
         || agent.deleted_at.is_some()
-        || !parent_may_open(sandbox)
+        || sandbox.status != SandboxStatus::Active
         || workspace.status != layer2_core::sandbox::WorkspaceStatus::Ready
         || !tree_ready
         || tree.agent_id.as_ref() != Some(&agent.id)
@@ -105,30 +105,4 @@ pub(super) fn new_agent(agent: &Agent) -> bool {
         && agent.ready_at.is_none()
         && agent.conversation.conversation_id.is_none()
         && live_start_fence(agent).is_some()
-}
-
-fn parent_may_open(sandbox: &Sandbox) -> bool {
-    use layer2_core::sandbox::{
-        SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase, SandboxStatus,
-    };
-    match (sandbox.status, sandbox.lifecycle.operation.as_ref()) {
-        (SandboxStatus::Active, _) => true,
-        (SandboxStatus::Reviving, Some(SandboxLifecycleOperation::Revive { phase, .. })) => {
-            matches!(
-                phase,
-                SandboxRevivePhase::ConversationReopen
-                    | SandboxRevivePhase::QueuedMessageDelivery
-                    | SandboxRevivePhase::PublishActive
-            )
-        }
-        (SandboxStatus::Rotating, Some(SandboxLifecycleOperation::ImageRotation { phase, .. })) => {
-            matches!(
-                phase,
-                SandboxImageRotationPhase::ConversationReopen
-                    | SandboxImageRotationPhase::QueuedMessageDelivery
-                    | SandboxImageRotationPhase::PublishActive
-            )
-        }
-        _ => false,
-    }
 }

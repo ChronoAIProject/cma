@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{Sandbox, SandboxLifecycleOperation, SandboxStatus};
+use super::{Sandbox, SandboxStatus};
 
 mod admission;
 pub use admission::SandboxLifecycleAdmission;
@@ -306,16 +306,6 @@ fn stalled_runtime_rotation(sandbox: &Sandbox) -> bool {
         && sandbox
             .in_flight_operation()
             .is_some_and(|lease| lease.phase == OpExecPhase::FencingRollback)
-}
-
-impl SandboxLifecycleOperation {
-    pub const fn purpose_name(&self) -> &'static str {
-        match self {
-            Self::Pause { .. } => "pause",
-            Self::Revive { .. } => "revive",
-            Self::ImageRotation { .. } => "image_rotation",
-        }
-    }
 }
 
 pub fn runtime_update_parked(sandbox: &Sandbox) -> bool {

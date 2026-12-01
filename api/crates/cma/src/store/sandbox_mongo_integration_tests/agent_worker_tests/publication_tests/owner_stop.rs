@@ -85,7 +85,18 @@ async fn check_owner_stop_fences(
         client = Client::with_options(options).unwrap();
     }
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = ready_conversation_fixture(&store, "stop_settlement").await;
+    let mut startup = claim_startup_fixture(&store, "stop_settlement").await;
+    super::ensure_startup_runtime(&store, &mut startup.sandbox).await;
+    let ready =
+        super::prepare_startup_ready(&store, &startup, "conversation-stop-settlement").await;
+    assert_eq!(
+        store
+            .publish_startup_ready(&startup, &ready, NOW)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed,
+    );
+    let mut agent = store.get_agent(&startup.agent.id).await.unwrap().unwrap();
     store
         .agent_log
         .delete_many(doc! {"agent_id": agent.id.as_str()})

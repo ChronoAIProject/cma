@@ -51,8 +51,10 @@ async fn renewed_snapshot_reconciles_lost_commit_acknowledgement_after_expiry() 
             expected_revision: revision,
             sandbox: Box::new(original.clone()),
             event_at: at(0),
-            event: SandboxEventKind::WorkStepCompleted {
-                step: original.work.step,
+            // The publication appends one event while retaining the active claim.
+            event: SandboxEventKind::StatusChanged {
+                from: original.status,
+                to: original.status,
             },
         })
         .await;
