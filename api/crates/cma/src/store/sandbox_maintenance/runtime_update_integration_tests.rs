@@ -262,7 +262,7 @@ async fn runtime_update_mongo_fence_conflicts_with_a_turn_after_idle_snapshot() 
         .await
         .unwrap();
     let result = store
-        .stage_active_image_update(&mut session, &sandbox, request())
+        .stage_active_image_update(&mut session, &sandbox, request(), None)
         .await;
     assert!(matches!(result, Err(UpdateError::Driver(error)) if is_transient(&error)));
     session.abort_transaction().await.unwrap();

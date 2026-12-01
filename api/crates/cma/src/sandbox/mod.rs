@@ -17,6 +17,7 @@ mod home;
 mod home_native;
 mod live_agent_stopper;
 mod live_agents;
+mod native_image_update;
 pub(crate) mod native_prepared;
 mod policy;
 mod provenance_backfill;
