@@ -252,8 +252,12 @@ impl SandboxStore for InMemorySandboxStore {
     ) -> Result<Sandbox, SandboxStoreError> {
         let mut state = self.lock();
         #[cfg(test)]
-        if let Some(expected) = &state.expected_recovery_release {
-            assert_eq!(request.released_runtime.as_ref(), Some(expected));
+        if state
+            .expected_recovery_release
+            .as_ref()
+            .is_some_and(|expected| request.released_runtime.as_ref() != Some(expected))
+        {
+            return Err(SandboxStoreError::Conflict);
         }
         unpublished_recovery::admit(&mut state, request)
     }

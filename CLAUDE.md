@@ -427,7 +427,8 @@ the original conversations on the same PVC/home. IDs and original pool/claim/hom
 authority remain unchanged. An initially paused Sandbox returns to paused unless
 new owner work supersedes that intent. Failures retain their exact phase and
 pinned target for retry; a recovery stalled at conversation reopen on a
-superseded target is retried on the latest runtime instead. Custom-image
+superseded target offers the latest qualified image for explicit Retry. Retry
+admission requires the exact confirmed image and rejects a changed target. Custom-image
 Sandboxes are excluded.
 
 An owner/control/message/creation revival from Paused uses the latest managed

@@ -188,13 +188,34 @@ async fn compiled_reset_replays_after_loss_restart_gate_closure_and_preserves_ch
     controls.lose_once.store(true, Ordering::SeqCst);
     gateway.reset(id, "repair", &body(), 503).await;
     assert_eq!(gateway.provider.reset_count(), 1);
+    gateway
+        .records()
+        .update_one(
+            doc! {"_id":before.get_str("_id").unwrap()},
+            doc! {"$set":{"version":2_i64}},
+        )
+        .await
+        .unwrap();
+    let advanced = gateway.record(&channel).await;
     gateway.restart().await;
     let receipt = gateway.reset(id, "repair", &body(), 200).await;
     assert_eq!(receipt["reset"]["state"], "reserved");
+    assert_eq!(receipt["reset"]["incarnation"], 1);
+    assert_eq!(gateway.provider.reset_count(), 1);
+    let mut changed = body();
+    changed["expected_agent_id"] = "agt_different".into();
+    assert_eq!(
+        gateway.reset(id, "repair", &changed, 409).await["detail"],
+        "partition_reset_key_conflict"
+    );
+    gateway.reset(id, "unknown-key", &body(), 409).await;
+    assert_eq!(gateway.provider.reset_count(), 1);
     controls.enabled.store(false, Ordering::SeqCst);
     assert_eq!(gateway.reset(id, "repair", &body(), 200).await, receipt);
+    let mut current = body();
+    current["expected_version"] = 2.into();
     assert_eq!(
-        gateway.reset(id, "new-key", &body(), 409).await["detail"],
+        gateway.reset(id, "new-key", &current, 409).await["detail"],
         "partition_reset_disabled"
     );
     let inspected = gateway.inspect(id, "repair-fixture", "default").await;
@@ -204,7 +225,7 @@ async fn compiled_reset_replays_after_loss_restart_gate_closure_and_preserves_ch
     );
     assert_eq!(inspected["mapping"]["incarnation"], 1);
     assert_eq!(gateway.inspect(id, "healthy", "default").await, healthy);
-    assert_eq!(gateway.record(&channel).await, before);
+    assert_eq!(gateway.record(&channel).await, advanced);
     assert_eq!(gateway.records().count_documents(doc! {}).await.unwrap(), 1);
     *controls.response.lock().unwrap() = Some((200, json!({"state":"ready"})));
     gateway.reset(id, "repair", &body(), 503).await;
@@ -219,7 +240,15 @@ async fn compiled_reset_replays_after_loss_restart_gate_closure_and_preserves_ch
     assert!(requests
         .iter()
         .all(|r| r.authorization.as_deref() == Some("Bearer cma-service")));
-    assert_eq!(requests[1].body, requests[2].body);
+    let mut lookup: Value = serde_json::from_str(&requests[2].body).unwrap();
+    assert_eq!(
+        lookup.as_object_mut().unwrap().remove("receipt_only"),
+        Some(json!(true))
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[1].body).unwrap(),
+        lookup
+    );
     assert_eq!(requests[1].idempotency_key, requests[2].idempotency_key);
     assert_eq!(requests[1].idempotency_key.as_ref().unwrap().len(), 64);
     gateway.close().await;
@@ -351,7 +380,10 @@ async fn compiled_reset_reports_committed_snapshot_and_refuses_changed_retry_aut
     gate.add_permits(1);
     let committed = response(pending.await.unwrap().unwrap(), 200).await;
     assert_eq!(committed["reset"]["state"], "reserved");
-    gateway.reset(id, "snapshot", &reset_body, 409).await;
+    assert_eq!(
+        gateway.reset(id, "snapshot", &reset_body, 200).await,
+        committed
+    );
     let mut changed_version = reset_body.clone();
     changed_version["expected_version"] = 2.into();
     assert_eq!(
@@ -423,7 +455,11 @@ async fn compiled_reset_reports_committed_snapshot_and_refuses_changed_retry_aut
             )
             .await;
     }
-    assert_eq!(gateway.provider.requests().len(), calls);
+    let requests = gateway.provider.requests();
+    assert_eq!(requests.len(), calls + 2);
+    assert!(requests[calls..].iter().all(|request| {
+        serde_json::from_str::<Value>(&request.body).unwrap()["receipt_only"] == true
+    }));
     assert_eq!(gateway.provider.reset_count(), 2);
     gateway.close().await;
 }

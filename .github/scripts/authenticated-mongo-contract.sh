@@ -147,13 +147,15 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 # Explicit selection keeps replica delivery tests environmental in normal unit
 # runs while requiring their real authenticated Mongo execution in this gate.
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=turns::routed::recovery_tests::provider_outcome::live_scope_loss_after_provider_start_counts_one_refused_attempt)'
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::replica_tool_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::replica_legacy_tool_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::compatibility_mongo_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_relay::mongo_tests::)'
+  -E 'package(=cmaeg) and kind(lib) and (test(~turns::routed::tool_relay::mongo_tests::) or test(~turns::routed::stream_relay::mongo_tests::))'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_effects::mongo_)'
 

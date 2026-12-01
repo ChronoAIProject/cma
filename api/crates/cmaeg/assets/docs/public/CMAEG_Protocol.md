@@ -425,35 +425,14 @@ instead of failing startup. An explicit `true` on a dependent is validated as
 before. The graduated gates are:
 
 - `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`
-- `CMAEG_DISCORD_CARD_EDITS_ENABLED`
-- `CMAEG_DISCORD_CARD_EFFECTS_ENABLED`
-- `CMAEG_DISCORD_FORMS_ENABLED`
-- `CMAEG_DISCORD_INTERACTIONS_ENABLED`
-- `CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED`
-- `CMAEG_DISCORD_MULTISELECT_ENABLED`
-- `CMAEG_DISCORD_REACTIONS_ENABLED`
 - `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
 - `CMAEG_GITHUB_ENABLED`
 - `CMAEG_MULTI_CONSUMER_WRITES_ENABLED`
 - `CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED`
-- `CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED`
 - `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`
-- `CMAEG_NATIVE_DISCORD_EDITS_ENABLED`
 - `CMAEG_NATIVE_DISCORD_ENABLED`
 - `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_EDITS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED`
-- `CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED`
-- `CMAEG_NATIVE_DISCORD_WRITES_ENABLED`
 - `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
@@ -719,6 +698,9 @@ string itself for signing as described in §6.
 Every top-level field above is required. `credentials.agent_key` is required;
 `channel_key` is optional for custom sources and required for relay sources.
 `hmac_secrets` defaults to `[]`; entries are `{key_id,secret}` with unique IDs.
+New HMAC credential IDs and references contain 1–512 UTF-8 bytes without
+leading or trailing Unicode whitespace. The gateway compares the exact IDs.
+Provider slugs use 1–32 lowercase ASCII letters, digits or underscores.
 Agent/channel credentials contain 1–16384 printable non-space ASCII bytes;
 HMAC IDs contain 1–512 bytes and secrets 1–4096 bytes. Public replies never echo
 these credentials. A provider slug MUST be in the operator's allowlist and match
@@ -741,6 +723,8 @@ requires `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`, routed recovery/admission,
 routing authoring, a Custom source and providers configured for response replay.
 Discovery exposes `relay_authoring.custom_durable_execution_enabled` plus
 `response_recovery_providers`; these advertise configuration, not live health.
+`relay_authoring.routed_custom_sync_enabled` advertises the configured replica
+delivery capability for new routed Custom event streams.
 The saved definition carries the immutable marker and default-only routing in
 one definition write. The new default consumer explicitly accepts non-human
 events without changing its binding, credential or reply destinations.
@@ -937,7 +921,12 @@ Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
 `answer_response_id` matches the consumer's `response_id`. Use `produced_at`
 for exact-time metrics. Buffering, failed and uncorrelated receipts provide no
-production bound.
+production bound. Side-message delivery facts have a stable `effect_id` even
+when a send outcome is unknown. Delivery facts may also include
+`confirmed_part_ids` for accepted message parts. In a single consumer's
+Activity record, use the exact platform message ID and destination to associate
+authenticated feedback with its send. Feedback for an accepted part does not
+confirm the outcome of the whole message. Historical records omit these fields.
 
 PUT replaces policy, not a merge patch. Omitted/null `credentials` retains all
 credentials. A supplied patch has optional `agent_key`, `channel_key` and
@@ -1046,6 +1035,15 @@ The result contains `consumer_id`, `transport_conversation_id`, and `mapping`
 with `binding_id`, `generation`, canonical `conversation_id`, `agent_id`,
 conversation `state`, nullable `agent_status`, and optional `incarnation` (absent or zero means no reset). A null Agent status means
 the retained mapping has no Agent record; `deleted` means a tombstone remains.
+The top-level `reset_advice` object contains `eligible` and a nullable `reason`.
+`eligible: true` with `reason: null` means the current mapping passed the
+server's read-only reset eligibility checks. When `eligible` is false, `reason`
+is a partition reset refusal code, such as `partition_reset_disabled`,
+`partition_reset_cleanup_pending`, or `partition_reset_parents_unavailable`.
+`partition_reset_eligibility_unknown` covers unavailable advice and operations
+whose eligibility cannot be determined from the source mapping, including
+profile transfers. The reset request checks the Channel version, current
+authority, and admission conditions again.
 An `existing_agent` target resolves its canonical shared conversation alias.
 Inspection never reserves, recreates, deletes, or rebinds an Agent. A 404 can
 mean no mapping exists in the current binding generation. Provider managers
@@ -1069,8 +1067,9 @@ reset. Worker credentials are refused. `X-CMAEG-Owner` may select an organizatio
 through the existing owner authentication path; both its subject and owner kind
 must match the channel.
 
-1. Inspect the partition and retain its exact raw partition key and current
-   mapped Agent ID. Read the channel's current version.
+1. Inspect the partition and use `reset_advice.eligible` to decide whether to
+   offer a new reset. Retain its exact raw partition key and current mapped
+   Agent ID. Read the channel's current version.
 2. Send `POST /v1/channels/{channel_id}/partition/resets` with exactly one
    `Idempotency-Key` containing 1–128 visible ASCII bytes (no whitespace), and
    the request below. Unknown fields, including profile or scope overrides,
@@ -1139,12 +1138,11 @@ not affect replay. Omitted and null `consumer_id` are equivalent; explicitly
 sending `"default"` is a different request representation. Keep that choice
 unchanged on retries.
 
-A concurrent channel edit can occur after the initial version check. A committed
-response describes the authorized snapshot and is returned even if channel
-metadata subsequently changes. A retry after version, owner, consumer, provider,
-or default-binding changes may refuse before CMA can look up its receipt.
-Inspect and reconcile the prior operation; do not silently refresh the version,
-change its scope, or generate another key to work around an uncertain result.
+A committed response describes the authorized snapshot. After a metadata edit,
+the original key and request can recover the committed receipt under the same
+current owner, consumer and binding authority. A stale version with no matching
+receipt returns 409. An authority change can prevent recovery. Keep the original
+version, scope and key while reconciling an uncertain operation.
 
 Recognized reset refusals return HTTP 409, `Problem.code=conflict`, and exactly
 one of these fixed values in `Problem.detail`:
@@ -2077,15 +2075,23 @@ budget expires before this waiter is confirmed, the request returns 202 JSON and
 admission and provider work continue. It does not open an unowned stream that
 could remain empty when a concurrent duplicate is resolved.
 
-For an admitted ordinary stream in replica mode, the original ingress observes
-the primary target once per second while its waiter remains live. A confirmed
-terminal state or lost terminal delivery closes that waiter with a content-free
-`cmaeg.failed` / `sync_delivery_lost` control. Status reads, including access to a
-shared pool of 32 observers, have a two-second bound; failed observation closes
-only the connection with `sync_delivery_observation_unavailable` uncertainty.
-Neither control changes durable delivery evidence or retries the provider or
-answer. Queued and executing work has no new total stream deadline. Explicit
-media-continuation streams retain their existing separate lifetime contract.
+Fresh Custom streams admitted through durable routing or the profile
+compatibility path require replica delivery. Without it, ingress returns 503
+`provider_unavailable` with detail `routed_sync_delivery_unavailable` before new
+execution admission. The same requirement applies to an event that selects the
+synchronous stream without setting the durable Custom channel marker.
+
+For an admitted ordinary routed stream, the original ingress observes the
+primary target once per second while its waiter remains live. If the durable
+target expires before starting, the waiter receives `cmaeg.failed` with detail
+`event_expired_before_start`. Other terminal states without confirmed stream
+delivery close the waiter with `sync_delivery_lost`. Status reads, including
+access to a shared pool of 32 observers, have a two-second bound. A failed
+observation closes the connection with `sync_delivery_observation_unavailable`
+while durable work can continue. These controls preserve durable delivery
+evidence and do not retry provider work or answers. Queued and executing work
+has no new total stream deadline. Media-continuation streams retain their
+existing lifetime contract.
 
 Legacy Custom retries using `cma_codex` read the provider's original admitted event under the
 channel's current credential before starting work. Missing CloudEvent `time`
@@ -2689,7 +2695,8 @@ Send a side message with `POST /v1/events/{event_ref}/side-messages`, a body
 of `{"text":"I’m checking that now."}`, and one 1–128 visible ASCII byte
 `Idempotency-Key`. Use it for progress or other text that should leave the
 automatic answer and failure notice eligible for delivery. The Gateway keeps
-the original chat and thread and uses a separate delivery receipt. Retry with
+the original chat and thread, labels the outgoing text as progress, and uses a
+separate delivery receipt. Retry with
 the exact key and body. A changed body under the same key returns 409. A
 pending or unknown delivery retains that key without retrying the platform send.
 
@@ -2728,13 +2735,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each
@@ -3959,6 +3966,8 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 <!-- openapi-operations:start -->
 | Operation | operationId |
 | --- | --- |
+| `GET /v1/admin/effective-config` | `read` |
+| `HEAD /v1/admin/effective-config` | `head` |
 | `POST /v1/callbacks/{channel_id}` | `receiveRelayCallback` |
 | `GET /v1/channels` | `listChannels` |
 | `POST /v1/channels` | `createChannel` |
@@ -5157,19 +5166,15 @@ requests, retained only in the encrypted channel blob, and omitted from public
 channel responses and diagnostics. An absent token field is omitted from old
 blobs and creation fingerprints. The source requires MESSAGE_CONTENT plus guild
 or direct-message intents; unsupported intent bits and malformed bot IDs or
-credentials are refused. `CMAEG_NATIVE_DISCORD_WRITES_ENABLED`, a [graduated gate](#graduated-rollout-gates)
-with default `true`, is independent of dynamic source writes. It gates introduction and changes to
-native source metadata or its credential; unchanged retained settings and removal
-remain possible while the flag is off. All serving and rollback readers must
-support the shape before enabling new writes.
+credentials are refused. Native source and credential writes still follow the
+channel's authorization, source validation and applicable routing authoring
+requirements.
 
 Owners may separately opt in to incoming reaction changes by adding
 `GUILD_MESSAGE_REACTIONS` (`1024`) and/or `DIRECT_MESSAGE_REACTIONS` (`8192`) to
 the corresponding enabled message scope. The default intent mask remains 37377.
-`CMAEG_DISCORD_REACTIONS_ENABLED` (a [graduated gate](#graduated-rollout-gates), default `true`) gates new or
-changed reaction settings,
-confirmed outbound receipts and new reaction intake; authenticated authoring
-discovery exposes optional `native_discord_reactions_enabled` in `/v1`.
+Authenticated authoring discovery exposes optional
+`native_discord_reactions_enabled` in `/v1`.
 Reaction add/remove/all/emoji-clear notifications use
 `cma.message.reaction.updated.v1` with delta semantics, verified actors where
 available and no invented native time. They retain original consumer/thread
@@ -5344,14 +5349,10 @@ remain compatible.
 
 ### Native Discord thread metadata and replies
 
-`CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED` is a [graduated gate](#graduated-rollout-gates) and
-defaults to `true`; explicit `false` stops new metadata writes. Once every
-serving and rollback reader understands the optional `native_channel` evidence
-in native inbox bodies and optional `reply.thread_id` inside sealed event
-references, operators may enable new metadata writes. The existing source and
-runtime activation gates remain independent. Disabling metadata writes preserves
-replay and reply authority already issued; reverting to an incompatible reader
-is unsafe while the new inbox bodies remain retained.
+Native Discord intake records verified thread metadata as optional
+`native_channel` evidence in inbox bodies and optional `reply.thread_id` in
+sealed event references. Source and runtime activation still govern intake.
+Serving and rollback readers must support these retained shapes.
 
 For each new admitted native message, the journal calls authenticated Discord
 `GET /channels/{channel_id}` at the fixed official API v10 origin. The already
@@ -5390,9 +5391,8 @@ is never an outbound destination. Single-part editable text/link replies retain
 their normal exact-channel edit authority. Updates cannot add routing fields.
 Old reply references serialize identically when thread evidence is absent.
 
-Native buttons and choice controls can use that same retained existing
-thread when native interaction issuance is enabled (and named consumer issuance
-is enabled when applicable). A fresh authenticated channel preflight must match
+Native buttons and choice controls can use that same retained existing thread.
+Named consumer issuance must be enabled when applicable. A fresh authenticated channel preflight must match
 the sealed event's exact thread before a card is persisted. The card retains an
 optional thread identity with channel ID, type, guild and parent. Each fresh
 component click verifies those exact facts through an authenticated channel read
@@ -5418,14 +5418,12 @@ https://discord.com/developers/docs/resources/channel#get-channel.
 
 ### Native Discord text edits
 
-`CMAEG_NATIVE_DISCORD_EDITS_ENABLED` is a [graduated gate](#graduated-rollout-gates) and defaults
-to true. Once every serving and rollback reader supports the additive sealed destination, enabling it advertises
-`capabilities.edit=true` on native Discord event contexts and issues an opaque
+Eligible native Discord event contexts advertise `capabilities.edit=true`.
+Confirmed delivery can issue an opaque
 `message_ref` for a confirmed single-part text/link reply. Public REST
 `updateMessage` and its MCP tool retain their existing request and response
 shapes. Native-media messages, multiple text parts, cards, controls, partial
-delivery and uncertain delivery never receive this authority. Disabling the
-flag stops new issuance; already issued references remain usable.
+delivery and uncertain delivery never receive this edit authority.
 
 The encrypted reference binds the exact native bot, channel and returned message
 ID, plus the current CMA channel record, owner, source policy and consumer's
@@ -5454,16 +5452,11 @@ The existing message capabilities, delete and reaction REST/MCP operations also
 accept newly issued native Discord message references. The optional sealed
 `discord_message.effects` window binds issuance and expiry for at most 24 hours;
 legacy edit-only references omit it without changing their serialized form.
-`CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED` is a [graduated gate](#graduated-rollout-gates), defaults to
-true and requires `CMAEG_NATIVE_DISCORD_EDITS_ENABLED` for text-reference
-issuance. Media-reference issuance instead requires
-`CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED`, also graduated and default-on. All serving and rollback
-readers must understand this field before writers are enabled. Disabling either
-issuance switch does not revoke previously authorized effects. Editing a message
-preserves its original effect window and cannot extend it.
+Serving and rollback readers must support the sealed effects window. Editing a
+message preserves its original effect window and cannot extend it.
 
-Confirmed single-part ordinary text/link replies and, behind the separate media
-gate, native uploads contained in one exact Discord message can issue this
+Confirmed single-part ordinary text/link replies and native uploads contained
+in one exact Discord message can issue this
 authority. Media references carry `discord_message.effects_only=true`; they
 cannot update content or attachments. Text destinations omit the field and keep
 their serialized identity. One upload message can contain up to four files,
@@ -5513,12 +5506,9 @@ thread, message boundary, page, or limit. The maximum is 20 messages strictly
 before the sealed event's original native message, returned in chronological
 order. This is current reference text, not historical replay or new agent input.
 
-Both `CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED=true` and the exact native
-Discord source's `thread_history:true` consent are required. The source field
-is omitted when false, preserving old records. New/changed opted-in sources
-require the gate; exact retained sources and removal are allowed subject to
-normal native source authoring. The source editor exposes this opt-in after
-capability confirmation. Turning the execution gate off refuses history reads.
+The exact native Discord source's `thread_history:true` consent is required.
+The source field is omitted when false, preserving old records. The source
+editor exposes this opt-in after capability confirmation.
 Authenticated authoring discovery reports optional
 `native_discord_thread_history_enabled`; event capability discovery advertises
 optional `capabilities.thread_history:true` only for eligible native messages.
@@ -5546,22 +5536,20 @@ There is no cache, automatic retry, pagination, join, unarchive or other write.
 Permission/refusal, unavailable metadata/anchor, malformed or out-of-bound rows,
 and provider rate limits remain explicit errors, not invented empty histories.
 
-Enablement for an owner's test source: first deploy compatible gateway, SDK and
-rollback readers; retain the default-off gate during rollout. Ensure native
-Discord intake and authenticated thread metadata are enabled. The bot must have
+For an owner's test source, configure native Discord intake. The bot must have
 access to the chosen thread, View Channel, Read Message History and Message
-Content permissions/intents, including any private-thread membership. Enable the
-history gate, then explicitly turn on **Read earlier thread messages** in that
-source. On an existing valid event from that thread, read ordinary context and
-confirm `capabilities.thread_history:true`; request the extra context explicitly.
+Content permissions/intents, including any private-thread membership. Turn on
+**Read earlier thread messages** in that source. On an existing valid event from
+that thread, read ordinary context and confirm `capabilities.thread_history:true`
+before requesting the extra context.
 This performs reads only and needs no automated external message send. Local
 HTTP/MCP fixtures prove the code contract; connected Discord acceptance remains
 a separately recorded test under the actual bot's permissions.
 
 ## Native Discord multi-select submission
 
-`CMAEG_DISCORD_MULTISELECT_ENABLED` separately gates native `choice` blocks with
-`multi: true`; ordinary native-control and named-consumer gates still apply.
+Native `choice` blocks with `multi: true` follow the usual native-control and
+named-consumer requirements.
 A submission selects one whole set, including an explicit empty set. Its
 `InteractionResult` uses the authored choice block ID as `block_id` and
 `action_id`; `values.selected` contains saved option IDs in card order. The
@@ -5569,16 +5557,14 @@ encrypted consumed-click record retains that canonical set under the same CAS
 as the callback identity. Missing, duplicate, noncanonical or cross-block
 indices cannot consume the card, and recovery cannot substitute a different set.
 Historical buttons and single-selects retain their existing serialized bytes
-and result shapes. Deploy compatible serving and rollback readers before enabling
-issuance; disabling it preserves retained callbacks. See the
-native Discord control contract (maintainer guidance).
+and result shapes. Serving and rollback readers must support retained
+callbacks. See the native Discord control contract (maintainer guidance).
 
 ### Native Discord interactive-card edits
 
-The existing `updateMessage` request accepts native interaction-card references
-when `CMAEG_DISCORD_CARD_EDITS_ENABLED` is enabled. Historical native card records
-and plain native text-edit references keep their existing shapes. The flag is a
-[graduated gate](#graduated-rollout-gates) and defaults to on. See native card edits (maintainer guidance) for exact bounds.
+The existing `updateMessage` request accepts native interaction-card references.
+Historical native card records and plain native text-edit references keep their
+existing shapes. See native card edits (maintainer guidance) for exact bounds.
 
 The reference selects one original bot message. Replacement controls retain the
 actor, source/provider/consumer authority, conversation, partition, verified
@@ -5597,9 +5583,8 @@ is refused, and an unfinished or ambiguous write is never resent. A previously
 consumed exact callback can still finish inbox recovery after replacement; new
 old-revision clicks are fenced.
 
-Turning the card-edit gate off stops new chains on original cards while retained
-successor edits and saved-operation reads/replays remain supported. Compatible
-readers and keys are required through original card expiry. The optional stored
+Retained successor edits and saved-operation reads and replays require
+compatible readers and keys through original card expiry. The optional stored
 edit state is absent from old records; text-only successors require the new
 reader. Public SDK and OpenAPI request/response schemas are unchanged. Local
 contract coverage does not claim live Discord acceptance.
@@ -5651,11 +5636,10 @@ unavailable, or does not list them.
 ### Retained native Discord card effects
 
 `messageEffectCapabilities`, `deleteMessage` and `setMessageReaction` also use
-retained native card references after `CMAEG_DISCORD_CARD_EFFECTS_ENABLED` permits
-first adoption. Public wire shapes remain unchanged. The private saved card
-retains capability through successor edits and gate-off, without extending its
-original expiry. Current owner/key/source/bot/provider/consumer authority must
-still match before receipt replay and immediately before new dispatch.
+retained native card references. The saved card retains capability through
+successor edits without extending its original expiry. Current
+owner/key/source/bot/provider/consumer authority must still match before receipt
+replay and immediately before new dispatch.
 
 Delete and reaction share an immutable card/revision receipt scope. Exact old
 requests replay after replacement/deletion; a new old-reference request is
@@ -5676,20 +5660,19 @@ the compatible-reader version while adopted authority remains live.
 
 ### Native Discord modal Form delivery
 
-The existing neutral `Form` may be collected by the native Discord transport when
-`CMAEG_DISCORD_FORMS_ENABLED` and native interactions are enabled. The bounded
-subset is one form with 1–5 Text, Choice, Number or Date fields. Text/Choice use
-native modal controls; Number/Date use strict validated text and report
+The native Discord transport can collect a neutral `Form` for an eligible
+native interaction. It supports one form with 1–5 Text, Choice, Number or Date
+fields. Text and Choice use native modal controls. Number and Date use strict
+validated text and report
 `discord_modal_number_date_validated_text` degradation. A type-3 launch opens a
 type-9 modal without consuming or invoking a provider. A valid type-5 submission
 persists the complete canonical `InteractionResult.values.fields` before a
 single type-6 ACK and executes only the original consumer/conversation. Invalid
 fields do not consume the form; the fixed ephemeral response requests a new
-launch. Existing text/mixed-control degradation remains unchanged for disabled
-or ineligible native forms, with no fallback after authority or write failures.
-Retained callbacks, edits and exact lost-inbox recovery remain supported when
-issuance is disabled. See native Discord forms (maintainer guidance)
-for limits, rollback rules, official reference pin and local/live evidence bounds.
+launch. Ineligible native forms retain existing text and mixed-control
+degradation, with no fallback after authority or write failures. See native
+Discord forms (maintainer guidance) for limits, rollback rules, official
+reference pin and local/live evidence bounds.
 
 ### Native separate-app Lark / Feishu ingress
 
@@ -5779,15 +5762,13 @@ for the exact scope, permission checks, compatibility and recovery limits.
 
 ## Bounded native Discord thread lifecycle
 
-`CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED=true` and the native Discord
-source's `thread_lifecycle:true` consent enable the lifecycle tools below. This
-consent is independent of `thread_history`. Both settings are required when the
-operation executes, including retained thread references; the default is off.
-The Gateway must also have the separately migrated persistent thread-fence Mongo
-collection and runtime grants described in Operations (maintainer guidance).
-Absent or invalid optional storage suppresses lifecycle capability issuance and
-fails execution closed; the base deployment remains usable with lifecycle off.
-`relay_authoring.native_discord_thread_lifecycle_enabled` advertises the gate.
+The lifecycle tools require the native Discord source's
+`thread_lifecycle:true` consent, including when executing a retained thread
+reference. This consent is independent of `thread_history` and defaults to off.
+The Gateway also requires the migrated persistent thread-fence collection and
+runtime grants described in Operations (maintainer guidance). Absent or invalid
+storage suppresses lifecycle capability issuance and fails execution closed.
+`relay_authoring.native_discord_thread_lifecycle_enabled` reports availability.
 Eligible event context includes `capabilities.thread_lifecycle` only after the
 server restores the exact retained native inbox and original selected consumer.
 It describes scope and supported actions, not current Discord permissions.
@@ -5905,8 +5886,7 @@ Platform semantics were checked against the official Discord API documentation a
 `GET /v1/events/{event_ref}/history?cursor=...` and MCP `readEventHistory`
 read earlier visible messages from the exact conversation that admitted an original
 native human event. They require independent source `conversation_history: true`
-at admission and at read time, plus the
-`CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates). Existing
+at admission and at read time. Existing
 `thread_history` and `thread_lifecycle` consent never implies this access.
 Absent or false consent preserves the historical source serialization.
 

@@ -45,17 +45,17 @@ test('shows reported grants for distinct connections and requires an explicit re
   );
 
   expect(
-    await screen.findByRole('link', { name: 'Repository account (repo-access)' }),
+    await screen.findByRole('link', { name: /Manage permissions in NyxID.*Repository account/ }),
   ).toHaveAttribute('href', `${root}/repo-access`);
   expect(screen.getByText('Reported scopes: repo')).toBeInTheDocument();
   expect(screen.getByText('Reported scopes: read:user')).toBeInTheDocument();
-  expect(screen.getByText('Your request is saved.')).toBeVisible();
+  expect(screen.getByText('Your original task, repository and ref are saved.')).toBeVisible();
   expect(recheck).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledWith(
     '/auth/connections/repository-access',
     expect.objectContaining({ body: JSON.stringify({ target }) }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Recheck repository access' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck and continue original task' }));
   expect(recheck).toHaveBeenCalledOnce();
 });
 
@@ -92,7 +92,7 @@ test.each(['different owner', 'older API', 'invalid link'])(
 
     if (mode === 'invalid link') {
       expect(
-        await screen.findByRole('link', { name: 'Manage permissions in NyxID' }),
+        await screen.findByRole('link', { name: /Manage GitHub connections in NyxID/ }),
       ).toHaveAttribute('href', root);
     } else {
       expect(await screen.findByText(/In NyxID, open External Services/)).toBeInTheDocument();
@@ -101,8 +101,8 @@ test.each(['different owner', 'older API', 'invalid link'])(
   },
 );
 
-test('links the insufficient grant to the exact owner connection', () => {
-  const fetch = vi.fn();
+test('links the insufficient grant to the exact owner connection on an older API', async () => {
+  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
   vi.stubGlobal('fetch', fetch);
   render(
     <RepositoryConnectionRepair
@@ -121,9 +121,13 @@ test('links the insufficient grant to the exact owner connection', () => {
   );
 
   expect(screen.getByText('public_repo')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Manage permissions in NyxID' })).toHaveAttribute(
-    'href',
-    root + '/weak',
+  expect(
+    screen.getByRole('link', { name: 'Manage permissions in NyxID (opens in a new tab)' }),
+  ).toHaveAttribute('href', root + '/weak');
+  expect(await screen.findByText(/Connection details are unavailable/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Check permissions/ })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    '/auth/connections/repository-access',
+    expect.objectContaining({ body: JSON.stringify({ target }) }),
   );
-  expect(fetch).not.toHaveBeenCalled();
 });

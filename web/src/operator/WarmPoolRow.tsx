@@ -340,8 +340,12 @@ export function WarmPoolRow({
             <Button
               size="sm"
               aria-label={`Disable pool for ${poolLabel}`}
-              disabled={busy || needsReview || modalOpen || pool.target_replicas === 0}
+              // Keep the opener enabled while its dialog is mounted so the
+              // shared focus hook can return focus after Escape or Cancel.
+              disabled={busy || needsReview || pool.target_replicas === 0}
+              aria-disabled={modalOpen || undefined}
               onClick={() => {
+                if (modalOpen) return;
                 disableConfirmation.current = true;
                 setDisableRequested(true);
               }}

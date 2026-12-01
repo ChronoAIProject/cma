@@ -47,6 +47,7 @@ pub struct SandboxRuntimeLossAgentMutation {
 pub struct SandboxRuntimeLossMutation {
     pub expected_revision: u64,
     pub sandbox: Sandbox,
+    pub recovery_image: Option<String>,
     pub agents: Vec<SandboxRuntimeLossAgentMutation>,
     pub events: Vec<SandboxEventKind>,
     pub outcome: SandboxRuntimeLossOutcome,
@@ -241,10 +242,26 @@ pub fn apply_sandbox_runtime_loss(
     } else {
         SandboxRuntimeLossOutcome::RecoveryScheduled
     };
+    let recovery_image = if sandbox.lifecycle.suspended_runtime.is_none()
+        && matches!(
+            sandbox.lifecycle.operation,
+            Some(crate::sandbox::SandboxLifecycleOperation::Revive {
+                cause: crate::sandbox::SandboxReviveCause::RuntimeLost,
+                ..
+            })
+        ) {
+        current
+            .runtime
+            .as_ref()
+            .map(|binding| binding.runtime_version.clone())
+    } else {
+        None
+    };
     Ok(SandboxRuntimeLossApplication::Persist(Box::new(
         SandboxRuntimeLossMutation {
             expected_revision: current.revision,
             sandbox,
+            recovery_image,
             agents: changes,
             events,
             outcome,

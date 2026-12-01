@@ -158,9 +158,7 @@ pub(super) async fn router_with_policy(
                 credentials,
             )
             .unwrap(),
-            Arc::new(crate::projections::AdapterAgentModelSupport(
-                harness.adapter.clone(),
-            )),
+            crate::agent_models::CachedModelSupport::wrap(harness.adapter.clone(), false),
         ))
         .merge(rest::agent_source_router(
             services.reads(),

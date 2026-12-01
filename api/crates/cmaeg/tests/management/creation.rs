@@ -381,3 +381,44 @@ async fn pending_creation_after_publication_conflict(unavailable_readback: bool)
     stop.send(()).unwrap();
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn required_channel_identifiers_are_checked_before_binding() {
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let (base, stop, task) = app(&provider, &cma, &nyxid).await;
+    let client = Client::new();
+    let mut valid = create_body();
+    valid["sources"] = json!([{"type":"custom","auth":{"type":"hmac","key_id":"h1"}}]);
+    valid["reply"]["sinks"] = json!([{"type":"sync"}]);
+    valid["partition"]["key"] = "per_event".into();
+    let post = |body: &serde_json::Value| {
+        client
+            .post(format!("{base}/v1/channels"))
+            .bearer_auth("token-alice")
+            .json(body)
+            .send()
+    };
+    for (pointer, values) in [
+        ("/provider/slug", ["   ", "Invalid.Provider"]),
+        ("/sources/0/auth/key_id", ["\u{3000}", " h1"]),
+        ("/credentials/hmac_secrets/0/key_id", ["\u{3000}", "h1 "]),
+    ] {
+        for value in values {
+            let mut invalid = valid.clone();
+            *invalid.pointer_mut(pointer).unwrap() = value.into();
+            let result = post(&invalid).await.unwrap();
+            assert_eq!(result.status(), 400);
+            let problem: serde_json::Value = result.json().await.unwrap();
+            assert!(
+                problem["detail"].as_str().unwrap().starts_with(pointer),
+                "{problem}"
+            );
+        }
+    }
+    assert!(provider.requests().is_empty());
+    assert_eq!(post(&valid).await.unwrap().status(), 201);
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}

@@ -102,11 +102,7 @@ export default function RichDocumentEditor({
     },
     onUpdate: ({ editor: current }) => {
       const value = current.getMarkdown();
-      setError(
-        new TextEncoder().encode(value).length > 1024 * 1024
-          ? 'This document exceeds 1 MiB. Remove an embedded image or shorten the content before saving.'
-          : undefined,
-      );
+      setError(undefined);
       onChange(value);
     },
   });

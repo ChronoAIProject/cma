@@ -154,12 +154,11 @@ it('retires the profile-driven Sandbox creation entry from the Agent Manager hom
     </AuthContextProvider>,
   );
   await screen.findByRole('heading', { name: 'What should your Agent work on?' });
-  expect(
-    within(screen.getByRole('complementary', { name: 'Application navigation' })).getByRole(
-      'button',
-      { name: 'New agent' },
-    ),
-  ).toHaveAttribute('aria-current', 'page');
+  const newAgent = within(
+    screen.getByRole('complementary', { name: 'Application navigation' }),
+  ).getByRole('button', { name: 'New agent' });
+  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
 

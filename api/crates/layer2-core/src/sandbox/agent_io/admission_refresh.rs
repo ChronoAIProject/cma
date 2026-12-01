@@ -92,6 +92,127 @@ impl RevisionRefresh {
     }
 }
 
+/// Only the exact first, bound setup dispatch can move an idle append target
+/// to an active turn. Reconstruct the single publication from the previous
+/// snapshot, then prove its command dispatch through the permanent ledger.
+pub(super) fn onboarding_setup_transition<'a>(
+    previous: &AuthorizedResource,
+    next: &'a AuthorizedResource,
+) -> Option<(
+    &'a Agent,
+    &'a TriggerFirstMessageBinding,
+    &'a crate::sandbox::AgentOperationRecord,
+)> {
+    use crate::sandbox::{AgentOperationRecord, FirstMessageDelivery};
+    let previous = &previous.snapshot.lineage;
+    let next = &next.snapshot.lineage;
+    if previous.sandbox != next.sandbox
+        || previous.workspace != next.workspace
+        || previous.worktree != next.worktree
+    {
+        return None;
+    }
+    let (agent, updated) = (previous.agent.as_ref()?, next.agent.as_ref()?);
+    let first = agent.conversation.first_message.as_ref()?;
+    let binding = updated
+        .conversation
+        .first_message
+        .as_ref()?
+        .common_binding
+        .as_ref()?;
+    let operation = updated.conversation.operation.as_ref()?;
+    if agent.status != AgentStatus::Ready
+        || updated.status != AgentStatus::Working
+        || agent.work.step != AgentWorkStep::None
+        || agent.conversation.active_turn.is_some()
+        || agent.conversation.operation.is_some()
+        || first.state != FirstMessageDelivery::Queued
+        || first.common_binding.as_ref() != Some(binding)
+        || !binding.is_onboarding_setup()
+        || binding.require_agent(agent).is_err()
+        || binding.require_agent(updated).is_err()
+    {
+        return None;
+    }
+    let mut projected = agent.clone();
+    let sequence = agent.conversation.last_seq.checked_add(1)?;
+    let turn = sequence.checked_add(1)?;
+    let generation = agent.conversation.runtime_generation?;
+    let at = operation.dispatch_fenced_at.clone();
+    let expected_operation = AgentOperationRecord::new(
+        sequence,
+        generation,
+        turn,
+        AgentOperationIntent::send_message(&first.text),
+        at.clone(),
+    )
+    .ok()?;
+    let dispatch = updated.conversation.first_message.as_ref()?;
+    projected
+        .conversation
+        .first_message
+        .as_mut()?
+        .fence_dispatch_for(turn, sequence, dispatch.dispatch_generation, at.clone())
+        .ok()?;
+    projected.conversation.operation = Some(expected_operation);
+    projected.conversation.active_turn = Some(turn);
+    // Operation, turn start, owner message, status and first-message receipt.
+    projected.conversation.last_seq = agent.conversation.last_seq.checked_add(5)?;
+    projected.transition(AgentStatus::Working, at, None).ok()?;
+    if operation.state == AgentOperationDelivery::WriteConfirmed {
+        let confirmed_at = operation.write_confirmed_at.clone()?;
+        projected
+            .conversation
+            .operation
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected
+            .conversation
+            .first_message
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected.conversation.last_seq = projected.conversation.last_seq.checked_add(2)?;
+        projected.revision = projected.revision.checked_add(1)?;
+        projected.updated_at = confirmed_at;
+    }
+    (&projected == updated).then_some((updated, binding, operation))
+}
+
+pub(super) fn onboarding_setup_command_matches(
+    binding: &TriggerFirstMessageBinding,
+    operation: &crate::sandbox::AgentOperationRecord,
+    agent: &Agent,
+    command: &AdmittedAgentCommand,
+) -> bool {
+    let Some(first) = agent.conversation.first_message.as_ref() else {
+        return false;
+    };
+    binding.require_command(command).is_ok()
+        && command.status == AgentResponseStatus::InProgress
+        && command.work.dispatch.as_ref().is_some_and(|dispatch| {
+            dispatch.claim.agent_id == agent.id
+                && dispatch.claim.command_id == binding.receipt().envelope.command_id
+                && dispatch.claim.fence == first.dispatch_generation
+                && dispatch.operation_sequence == operation.sequence
+                && dispatch.turn_sequence == operation.turn_sequence
+                && dispatch.runtime_generation == operation.runtime_generation
+                && dispatch.fenced_at == operation.dispatch_fenced_at
+                && matches!(
+                    dispatch.delivery,
+                    AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::WriteConfirmed
+                )
+                && command.work.observation.as_ref().is_none_or(|observation| {
+                    matches!(
+                        observation.delivery,
+                        AgentOperationDelivery::DispatchFenced
+                            | AgentOperationDelivery::WriteConfirmed
+                    ) && observation.event_cursor >= dispatch.operation_sequence
+                })
+        })
+}
+
 fn retained_target_mismatches(
     previous: &AuthorizedResource,
     next: &AuthorizedResource,

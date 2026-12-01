@@ -87,7 +87,8 @@ export function ActiveAgentSurface({
   const readOnly =
     accessUncertain ||
     (viewerId !== undefined && sandboxOwner !== undefined && viewerId !== sandboxOwner);
-  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && state.status === 'ready');
+  const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
+  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && cursor !== undefined, cursor);
   const connection = useAgentConnectionReadiness(
     agentId,
     viewerId,
@@ -152,7 +153,13 @@ export function ActiveAgentSurface({
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
-    return <AgentUnavailable state={state} headingRef={headingRef} onRetry={controller.reload} />;
+    return (
+      <AgentUnavailable
+        state={state}
+        onRetry={controller.reload}
+        onBack={() => onNavigate({ kind: 'inventory' })}
+      />
+    );
   const { detail, conversation } = state;
   const inputAvailability = composerInputAvailability(
     controller.inputAvailability,
@@ -298,6 +305,7 @@ export function ActiveAgentSurface({
           />
           <AgentSurfaceIssue
             issue={issue}
+            restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={controller.pendingMessage !== undefined || controller.pendingControl}
             historyIncomplete={recoveryNotice}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}

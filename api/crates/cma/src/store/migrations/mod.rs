@@ -24,6 +24,8 @@ pub(in crate::store) mod measured_batches;
 pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
 pub(in crate::store) mod opening_index;
+mod runtime_switch_seed;
+mod runtime_switches;
 mod sandbox_usage_capture;
 mod steps;
 mod turn_policy_index;
@@ -127,14 +129,18 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
     if index_toolkit::is_command(arguments) {
         return index_toolkit::command(arguments).await;
     }
-    tokio::time::timeout(DEADLINE, execute(arguments))
+    let execute = async {
+        match runtime_switch_seed::command(arguments).await {
+            Some(result) => result,
+            None => execute(arguments).await,
+        }
+    };
+    tokio::time::timeout(DEADLINE, execute)
         .await
         .map_err(|_| "deadline exceeded; inspect the durable attempt before retry")?
 }
 
-async fn execute(arguments: &[String]) -> Result<Value> {
-    let (step, command, proof) = invocation(arguments)?;
-    let apply = proof.is_some();
+fn database_name() -> Result<String> {
     let database = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
     if database.is_empty()
         || database.len() > 63
@@ -144,6 +150,13 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     {
         return Err("invalid database name");
     }
+    Ok(database)
+}
+
+async fn execute(arguments: &[String]) -> Result<Value> {
+    let (step, command, proof) = invocation(arguments)?;
+    let apply = proof.is_some();
+    let database = database_name()?;
     if command == "--print-migration-role" {
         return serde_json::to_value(authority::role_for(&database, true, step))
             .map_err(|_| "role encoding");
@@ -191,6 +204,12 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         return match identity {
             Some(identity) => sandbox_usage_capture::apply(&ledger, &database, &identity).await,
             None => sandbox_usage_capture::inspect(&database).await,
+        };
+    }
+    if step == Step::PlatformRuntimeSwitches {
+        return match identity {
+            Some(identity) => runtime_switches::apply(&ledger, &database, &identity).await,
+            None => runtime_switches::inspect(&database).await,
         };
     }
     let indexes = step.inspect(&database).await?;

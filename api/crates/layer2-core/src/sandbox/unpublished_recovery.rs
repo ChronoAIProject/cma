@@ -160,16 +160,27 @@ impl Sandbox {
             )
     }
 
-    /// An automatic repair cannot supersede an owner's queued or started update.
+    /// Discovery and transactional admission share the same pinned target.
     pub(super) fn automatic_unpublished_recovery_target(&self) -> Option<&str> {
-        self.runtime_update_request()
-            .filter(|request| request.completed_at.is_none())
-            .map(|request| request.target_version.as_str())
-            .or_else(|| self.admitted_runtime_update_target())
-            .or_else(|| {
-                self.unpublished_recovery_binding()
-                    .map(|binding| binding.runtime_version.as_str())
+        if self.lifecycle.unpublished_recovery_attempted
+            || self.lifecycle.unpublished_recovery.is_some()
+        {
+            return None;
+        }
+        let source = self
+            .unpublished_recovery_binding()?
+            .runtime_version
+            .as_str();
+        let target = self.admitted_runtime_update_target().unwrap_or(source);
+        if !super::runtime_update::valid_version(source)
+            || !super::runtime_update::valid_version(target)
+            || self.runtime_update_request().is_some_and(|request| {
+                request.completed_at.is_none() && request.target_version != target
             })
+        {
+            return None;
+        }
+        Some(target)
     }
 
     /// Cheap preselection only; complete child and native proof is still required.

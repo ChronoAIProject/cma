@@ -59,8 +59,7 @@ pub(crate) async fn update(
     record
         .detail
         .record(DetailKey::Revision, sandbox.revision.to_string());
-    // A reopen stalled on a superseded target is admitted onto the latest
-    // runtime; audit the target that was actually admitted or queued.
+    // Audit the admitted or queued target, including replays of accepted work.
     let target = sandbox
         .admitted_runtime_update_target()
         .or_else(|| {

@@ -7,6 +7,7 @@ use crate::{
 use cmaeg_core::{
     channel::ChannelDefinition,
     ids::{ChannelId, RecordId},
+    problem::{Problem, ProblemCode},
     seal::{ChannelPointer, MasterKeyRing},
     ValidationError,
 };
@@ -18,6 +19,7 @@ use std::{
 use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct ManagementState {
+    pub(crate) effective_config: Arc<cma_effective_config::StartupSnapshotCell>,
     pub managed_telegram_setup_enabled: bool,
     pub github_enabled: bool,
     pub github: Arc<OnceLock<Arc<crate::github::Gateway>>>,
@@ -50,6 +52,7 @@ pub struct ManagementState {
     pub media_enabled: bool,
     /// Writer gate only; retained opt-ins continue through the durable reader.
     pub custom_durable_execution_enabled: bool,
+    pub routed_custom_sync_enabled: bool,
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub multi_consumer_writes_enabled: bool,
@@ -97,6 +100,33 @@ pub(crate) struct CachedResponse {
 }
 
 impl ManagementState {
+    pub(crate) fn outbound_admission(&self) -> Result<(), Problem> {
+        use cma_runtime_policy::{Freshness, RuntimeSwitchKey};
+        if let Some(policy) = self.providers.runtime_policy_for_operation() {
+            if policy.allows_new_outbound() {
+                return Ok(());
+            }
+            // The shared policy uses the registry default when cold. A
+            // previously confirmed OFF can keep the existing refusal.
+            if policy.freshness() == Freshness::ColdFallback
+                || policy.enabled(RuntimeSwitchKey::OutboundMessages) == Some(true)
+            {
+                return Err(Problem::new(
+                    ProblemCode::Internal,
+                    503,
+                    "outbound_messages_policy_unavailable",
+                ));
+            }
+        } else if self.outbound_messages_writes_enabled {
+            return Ok(());
+        }
+        Err(Problem::new(
+            ProblemCode::Forbidden,
+            403,
+            "outbound_messages_writes_disabled",
+        ))
+    }
+
     pub(crate) fn telegram_member_join_authoring(&self) -> bool {
         self.native_telegram_member_joins_enabled
             && self.native_telegram_durable_admission_enabled
@@ -184,6 +214,7 @@ impl ManagementState {
             index.clone(),
         );
         Self {
+            effective_config: Arc::default(),
             github: Arc::new(OnceLock::new()),
             github_enabled: false,
             activity: Arc::new(crate::activity::ActivityStore::new(
@@ -210,6 +241,7 @@ impl ManagementState {
             thread_contract_writes_enabled: false,
             media_enabled: false,
             custom_durable_execution_enabled: false,
+            routed_custom_sync_enabled: false,
             custom_existing_agent_media_providers: BTreeSet::new(),
             multi_consumer_writes_enabled: false,
             profile_revisions_enabled: false,

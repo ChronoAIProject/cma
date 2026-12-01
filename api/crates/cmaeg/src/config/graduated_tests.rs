@@ -3,7 +3,7 @@ use std::process::Command;
 
 #[path = "graduated_observed.rs"]
 mod observed_settings;
-use observed_settings::check;
+use observed_settings::{check, RETIRED_DISCORD_SWITCHES};
 
 /// Gates left default-off: each needs a per-environment companion setting,
 /// an operator-run migration or an explicit operator attestation.
@@ -55,7 +55,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 66);
+    assert_eq!(GRADUATED.len(), 45);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -446,6 +446,20 @@ fn production_loads_without_its_graduated_entries() {
         &[("CMAEG_PROVIDERS", &providers)],
         "on",
     );
+}
+
+#[test]
+fn retired_discord_switches_are_ignored_during_startup_configuration() {
+    for name in RETIRED_DISCORD_SWITCHES {
+        assert!(prerequisites(name).is_none(), "{name} is retired");
+    }
+    for value in ["false", "invalid"] {
+        let overrides: Vec<_> = RETIRED_DISCORD_SWITCHES
+            .iter()
+            .map(|&name| (name, value))
+            .collect();
+        probe(value, STAGING, STAGING_SECRETS, &overrides, "on");
+    }
 }
 
 #[test]

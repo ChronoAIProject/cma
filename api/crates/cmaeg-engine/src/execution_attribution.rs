@@ -46,9 +46,11 @@ impl ExecutionAttribution {
 }
 
 fn valid_reference(value: &str) -> bool {
+    // Provider verifiers certify opaque tokens. Exclude dotted hostnames and
+    // network addresses independently, including in previously retained receipts.
     !value.is_empty()
         && value.len() <= 128
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }

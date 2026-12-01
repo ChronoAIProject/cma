@@ -7,8 +7,10 @@ members = [
     "crates/layer4-runtime",
     "crates/cma",
     "crates/cma-am-auth",
+    "crates/cma-runtime-policy",
     "crates/cma-am-mongo-primitives",
     "crates/cma-am-reporting",
+    "crates/cma-effective-config",
     "crates/cma-qualification",
     "crates/cmaeg-core",
     "crates/cmaeg-engine",
@@ -156,9 +158,11 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 vt100 = "0.15"
 zeroize = "1.9.0"
 
+cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and
 # realistic fixtures need release-grade codecs. The test profile inherits these

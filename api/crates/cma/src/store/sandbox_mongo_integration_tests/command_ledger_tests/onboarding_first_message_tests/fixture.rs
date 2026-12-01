@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct SetupSendGate {
+    pub(super) enabled: std::sync::atomic::AtomicBool,
+    pub(super) entered: tokio::sync::Notify,
+    pub(super) release: tokio::sync::Notify,
+}
+
 pub(super) struct Fixture {
     pub(super) client: Client,
     pub(super) database: String,
@@ -12,6 +19,7 @@ pub(super) struct Fixture {
     pub(super) owner: CallerContext,
     pub(super) sends: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) effects: Arc<Mutex<Vec<ConversationInput>>>,
+    pub(super) setup_send_gate: Arc<SetupSendGate>,
 }
 
 impl Fixture {
@@ -25,10 +33,50 @@ impl Fixture {
         lose_ack: bool,
         preparation_age: Duration,
     ) -> Self {
+        Self::with_runtime(purpose, desktop, lose_ack, preparation_age, false).await
+    }
+
+    pub(super) async fn for_setup_race(purpose: FirstMessagePurpose) -> Self {
+        Self::with_runtime(purpose, false, false, Duration::ZERO, true).await
+    }
+
+    async fn with_runtime(
+        purpose: FirstMessagePurpose,
+        desktop: bool,
+        lose_ack: bool,
+        preparation_age: Duration,
+        boot_identity: bool,
+    ) -> Self {
         let (client, database) = database("onboarding_first_message").await;
         crate::store::migrations::prepare_bindings_for_test(&client.database(&database)).await;
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-        let sandbox = active_sandbox("sbx_onboarding");
+        let mut sandbox = active_sandbox("sbx_onboarding");
+        if boot_identity {
+            use layer2_core::sandbox::SandboxHome;
+            use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+            let mut home = SandboxHome::reserve(
+                &sandbox.id,
+                HomeVolumePolicy {
+                    mode: Default::default(),
+                    storage_class: "fixture-storage".into(),
+                    capacity_gib: 8,
+                    template_name: "fixture-home".into(),
+                    template_generation: "fixture-generation".into(),
+                },
+            )
+            .unwrap();
+            home.bind(HomeVolumeReceipt {
+                native_authority: None,
+                volume_id: home.request.volume_id.clone(),
+                request_sha256: home.request.computed_sha256(),
+                storage_reference: "fixture-volume".into(),
+                storage_generation: "fixture-volume-generation".into(),
+            })
+            .unwrap();
+            sandbox.lifecycle.home = Some(Box::new(home));
+            sandbox.runtime.as_mut().unwrap().boot_id = Some("f".repeat(32));
+            sandbox.validate().unwrap();
+        }
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();
         store.create_workspace(workspace.clone()).await.unwrap();
@@ -145,10 +193,19 @@ impl Fixture {
             .unwrap();
         let effects = Arc::new(Mutex::new(Vec::new()));
         let received = effects.clone();
+        let setup_send_gate = Arc::new(SetupSendGate::default());
+        let gate = setup_send_gate.clone();
         let input = ConversationInputSender::spawn(4, move |input| {
             let lost = lose_ack && matches!(input, ConversationInput::RecoverablePrompt { .. });
+            let pause = matches!(input, ConversationInput::RecoverablePrompt { .. })
+                && gate.enabled.swap(false, Ordering::SeqCst);
+            let gate = gate.clone();
             received.lock().unwrap().push(input);
             async move {
+                if pause {
+                    gate.entered.notify_one();
+                    gate.release.notified().await;
+                }
                 if lost {
                     Err(layer3_adapter::AdapterError::Rejected(
                         "the native writer lost its receipt".into(),
@@ -219,6 +276,7 @@ impl Fixture {
             owner,
             sends,
             effects,
+            setup_send_gate,
         }
     }
 

@@ -980,7 +980,7 @@ it('preserves a personal draft during foreground access refresh and clears the p
   expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   finish = undefined;
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Check access again' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: /^Try again$/ }));
   await waitFor(() => expect(finish).toBeDefined());
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();

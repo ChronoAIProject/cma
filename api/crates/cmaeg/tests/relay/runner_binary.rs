@@ -1,4 +1,6 @@
 //! Real executable, signed HTTP callback and process-signal evidence for runner composition.
+#[path = "runner_custom_routed.rs"]
+mod custom_routed;
 #[path = "replica_process.rs"]
 mod replicas;
 

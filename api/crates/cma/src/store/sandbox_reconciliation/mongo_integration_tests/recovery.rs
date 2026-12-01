@@ -4,7 +4,12 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_loss_recovers_checkpoint_agents_preserves_history_and_stops_newer_agents() {
     let (client, name, store) = database().await;
-    let (sandbox, mut live) = checkpoint_fixture(&store, "sbx_recover").await;
+    let (mut sandbox, mut live) = checkpoint_fixture(&store, "sbx_recover").await;
+    let original_image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let previous = sandbox.revision;
+    sandbox.runtime.as_mut().unwrap().runtime_version = original_image.clone();
+    sandbox.revision += 1;
+    store.save_sandbox(previous, sandbox.clone()).await.unwrap();
     for kind in [
         AgentLogKind::OperationDeliveryChanged {
             operation_sequence: 2,
@@ -70,6 +75,20 @@ async fn runtime_loss_recovers_checkpoint_agents_preserves_history_and_stops_new
     let recovered = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
     assert_eq!(recovered.status, SandboxStatus::Reviving);
     assert_eq!(recovered.runtime, None);
+    assert!(recovered.lifecycle.suspended_runtime.is_none());
+    assert_eq!(
+        runtime_loss_image(&store, &recovered)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(original_image.as_str())
+    );
+    let mut stale = recovered.clone();
+    stale.revision -= 1;
+    assert_eq!(
+        runtime_loss_image(&store, &stale).await,
+        Err(SandboxStoreError::Conflict)
+    );
     assert_eq!(
         recovered.lifecycle.checkpoints,
         sandbox.lifecycle.checkpoints

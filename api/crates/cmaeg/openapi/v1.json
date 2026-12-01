@@ -242,8 +242,22 @@
               "null"
             ]
           },
+          "confirmed_part_ids": {
+            "description": "Confirmed platform message IDs of accepted parts when reported separately.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "destination": {
             "type": "string"
+          },
+          "effect_id": {
+            "description": "Stable identity for one logical side message.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_at": {
             "description": "When the gateway observed the actual transport outcome.",
@@ -6785,6 +6799,10 @@
           "mapping": {
             "$ref": "#/components/schemas/ConversationInspection"
           },
+          "reset_advice": {
+            "$ref": "#/components/schemas/ResetAdvice",
+            "description": "Current reset eligibility. The write still checks the expected version and mapping."
+          },
           "transport_conversation_id": {
             "type": "string"
           }
@@ -6792,7 +6810,8 @@
         "required": [
           "consumer_id",
           "transport_conversation_id",
-          "mapping"
+          "mapping",
+          "reset_advice"
         ],
         "type": "object"
       },
@@ -8018,6 +8037,13 @@
               "null"
             ]
           },
+          "routed_custom_sync_enabled": {
+            "description": "New routed Custom events can attach to the original authenticated live stream.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "thread_contract_writes_enabled": {
             "type": "boolean"
           }
@@ -8226,6 +8252,24 @@
         "required": [
           "reply_target_ref",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "ResetAdvice": {
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "eligible",
+          "reason"
         ],
         "type": "object"
       },
@@ -11094,6 +11138,11 @@
         "description": "CMA service token; rekey only",
         "scheme": "bearer",
         "type": "http"
+      },
+      "settingsBearer": {
+        "description": "NyxID Event Gateway token with the cma:admin:settings permission",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -11150,6 +11199,65 @@
         ],
         "tags": [
           "provider integration"
+        ]
+      }
+    },
+    "/admin/effective-config": {
+      "get": {
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Redacted Event Gateway startup configuration"
+          },
+          "401": {
+            "description": "A valid bearer token is required"
+          },
+          "403": {
+            "description": "The cma:admin:settings permission is required"
+          },
+          "503": {
+            "description": "Identity or startup configuration is unavailable"
+          }
+        },
+        "security": [
+          {
+            "settingsBearer": []
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "head": {
+        "operationId": "head",
+        "responses": {
+          "200": {
+            "description": "Startup configuration is available"
+          },
+          "401": {
+            "description": "A valid bearer token is required"
+          },
+          "403": {
+            "description": "The cma:admin:settings permission is required"
+          },
+          "503": {
+            "description": "Identity or startup configuration is unavailable"
+          }
+        },
+        "security": [
+          {
+            "settingsBearer": []
+          }
+        ],
+        "tags": [
+          "admin"
         ]
       }
     },

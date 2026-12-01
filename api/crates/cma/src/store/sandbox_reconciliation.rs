@@ -32,6 +32,32 @@ mod reconciliation;
 mod telemetry;
 mod transaction;
 
+pub(super) const RUNTIME_LOSS_IMAGE: &str = "runtime_loss_image";
+
+pub(super) async fn runtime_loss_image(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+) -> Result<Option<String>, SandboxStoreError> {
+    let Some(operation) = &sandbox.lifecycle.operation else {
+        return Ok(None);
+    };
+    let row = store.sandboxes.find_one(doc! {
+            "_id": sandbox.id.as_str(),
+            "revision": super::sandbox_mongo::signed(sandbox.revision, "runtime-loss Sandbox revision").map_err(|_| SandboxStoreError::Conflict)?,
+        })
+        .projection(doc! {RUNTIME_LOSS_IMAGE: 1})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let Some(evidence) = row.get_document(RUNTIME_LOSS_IMAGE).ok() else {
+        return Ok(None);
+    };
+    if evidence.get_str("operation_id").ok() != Some(operation.authority().operation_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(evidence.get_str("image").ok().map(str::to_owned))
+}
+
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for MongoSandboxStore {
     async fn reconciliation_sandbox(

@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 csv = "1.4"

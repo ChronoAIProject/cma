@@ -1,12 +1,19 @@
 //! Native source configuration and optional persistent-store readiness.
-use crate::{http::ManagementState, Config};
+use crate::{
+    effective_config::{effect, registry},
+    http::ManagementState,
+    Config,
+};
 use std::sync::Arc;
 
 pub(super) fn lark_issuance(config: &Config, state: &ManagementState) -> (bool, bool) {
     let admitted = state.native_lark_admission_enabled;
     (
-        admitted,
-        admitted && config.native_lark_thread_start_enabled,
+        effect(&registry::LARK_CONTROLS, admitted),
+        effect(
+            &registry::LARK_THREAD_START,
+            admitted && config.native_lark_thread_start_enabled,
+        ),
     )
 }
 
@@ -38,18 +45,10 @@ pub(super) fn lark_history() -> Result<
 }
 
 pub(super) fn discord_history(
-    enabled: bool,
-) -> Result<
-    Option<Arc<crate::tools::DiscordConversationHistory>>,
-    Box<dyn std::error::Error + Send + Sync>,
-> {
-    Ok(enabled
-        .then(|| {
-            crate::discord::DiscordRest::new()
-                .map(crate::tools::DiscordConversationHistory::new)
-                .map(Arc::new)
-        })
-        .transpose()?)
+) -> Result<Arc<crate::tools::DiscordConversationHistory>, crate::ConfigError> {
+    Ok(Arc::new(crate::tools::DiscordConversationHistory::new(
+        crate::discord::DiscordRest::new()?,
+    )))
 }
 
 /// Return Forms storage readiness independently of issuance so recovery can run.
@@ -61,10 +60,13 @@ pub(super) async fn configure(
     state.native_bot_mentions_writes_enabled = config.native_bot_mentions_writes_enabled;
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
     state.multi_consumer_writes_enabled = config.multi_consumer_writes_enabled;
-    state.custom_durable_execution_enabled = config.routing.custom_durable_execution_enabled
-        && config.routing.recovery_enabled
-        && config.routing.admission_enabled
-        && config.multi_consumer_writes_enabled;
+    state.custom_durable_execution_enabled = effect(
+        &registry::CUSTOM_DURABLE_EXECUTION,
+        config.routing.custom_durable_execution_enabled
+            && config.routing.recovery_enabled
+            && config.routing.admission_enabled
+            && config.multi_consumer_writes_enabled,
+    );
     state.dynamic_sources_writes_enabled = config.dynamic_sources_writes_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
@@ -84,28 +86,37 @@ pub(super) async fn configure(
     state.native_whatsapp_groups_writes_enabled = config.native_whatsapp_groups_writes_enabled;
     state.native_whatsapp_admission_enabled =
         config.routing.admission_enabled && config.routing.recovery_enabled;
-    state.native_discord_writes_enabled = config.native_discord_writes_enabled;
+    state.native_discord_writes_enabled = true;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
     state.relay_telegram_member_joins_enabled = config.relay_telegram_member_joins_enabled;
     state.native_telegram_message_events_writes_enabled =
         config.native_telegram_message_events_writes_enabled;
     state.native_telegram_durable_admission_enabled =
         config.routing.recovery_enabled && config.routing.admission_enabled;
-    state.native_discord_thread_history_enabled = config.native_discord_thread_history_enabled;
-    state.native_telegram_topic_lifecycle_enabled = config.native_telegram_topic_lifecycle_enabled
-        && state.native_telegram_durable_admission_enabled
-        && state.records.thread_fences_ready().await;
-    state.native_telegram_topic_creation_enabled = config.native_telegram_topic_creation_enabled
-        && state.native_telegram_durable_admission_enabled
-        && state.records.thread_fences_ready().await;
-    state.native_telegram_general_topic_lifecycle_enabled = config
-        .native_telegram_general_topic_lifecycle_enabled
-        && state.native_telegram_topic_lifecycle_enabled;
-    state.native_discord_thread_lifecycle_enabled =
-        config.native_discord_thread_lifecycle_enabled && state.records.thread_fences_ready().await;
-    state.native_discord_conversation_history_enabled =
-        config.native_discord_conversation_history_enabled;
-    state.native_discord_reactions_enabled = config.native_discord_reactions_enabled;
+    state.native_discord_thread_history_enabled = true;
+    state.native_telegram_topic_lifecycle_enabled = effect(
+        &registry::TELEGRAM_TOPIC_LIFECYCLE,
+        config.native_telegram_topic_lifecycle_enabled
+            && state.native_telegram_durable_admission_enabled
+            && state.records.thread_fences_ready().await,
+    );
+    state.native_telegram_topic_creation_enabled = effect(
+        &registry::TELEGRAM_TOPIC_CREATION,
+        config.native_telegram_topic_creation_enabled
+            && state.native_telegram_durable_admission_enabled
+            && state.records.thread_fences_ready().await,
+    );
+    state.native_telegram_general_topic_lifecycle_enabled = effect(
+        &registry::TELEGRAM_GENERAL_TOPIC_LIFECYCLE,
+        config.native_telegram_general_topic_lifecycle_enabled
+            && state.native_telegram_topic_lifecycle_enabled,
+    );
+    state.native_discord_thread_lifecycle_enabled = effect(
+        &registry::DISCORD_THREAD_LIFECYCLE,
+        state.records.thread_fences_ready().await,
+    );
+    state.native_discord_conversation_history_enabled = true;
+    state.native_discord_reactions_enabled = true;
     state.native_discord_rich_content_enabled = config.native_discord.rich_content_enabled;
     state.native_discord_forwards_enabled = config.native_discord.forwards_enabled;
     state.native_discord = crate::discord::selection::Selection::new(&config.native_discord);

@@ -18,6 +18,7 @@ import {
 } from './profileIdentifiers';
 import { object, optional, records, strings, type Fields } from './model';
 import { ValueBuilder } from './ValueBuilder';
+import { providerSlugMessage } from './connectorValidation';
 export function ProviderFields({
   value,
   onChange,
@@ -52,9 +53,11 @@ export function ProviderFields({
       description="Choose which provider and agent will receive this channel’s events."
     >
       <TextField
+        path="/provider/slug"
         label="Provider"
         value={value.slug}
         onChange={(slug) => onChange({ ...value, slug })}
+        validationMessage={providerSlugMessage(value.slug)}
         required
       />
       <Choice

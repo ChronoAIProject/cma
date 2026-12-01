@@ -7,6 +7,14 @@ use std::sync::Arc;
 
 #[async_trait]
 pub trait MetricsStore: Send + Sync {
+    async fn usage_receipt(
+        &self,
+        _scope: &Scope,
+        _sandbox: &str,
+        _query: ReceiptQuery,
+    ) -> Result<Option<FrozenEvidenceReceipt>> {
+        Err(MetricsError::ReceiptsDisabled)
+    }
     /// Verify the exact complete Ready namespace and return its writer generation.
     /// This observation alone does not authorize a report or any child read.
     async fn initial_snapshot_generation(&self, _report: &Report) -> Result<u64> {
@@ -63,6 +71,22 @@ pub struct MetricsService {
     store: Arc<dyn MetricsStore>,
 }
 impl MetricsService {
+    pub async fn usage_receipt(
+        &self,
+        caller: &Caller,
+        admin: bool,
+        sandbox: &str,
+        query: ReceiptQuery,
+    ) -> Result<ReceiptView> {
+        let scope = authorize(caller, admin)?;
+        query.validate(sandbox)?;
+        self.store.check_read_budget()?;
+        let receipt = self.store.usage_receipt(&scope, sandbox, query).await?;
+        Ok(ReceiptView {
+            schema_version: 1,
+            receipt,
+        })
+    }
     pub async fn owner_allocations(
         &self,
         caller: &Caller,

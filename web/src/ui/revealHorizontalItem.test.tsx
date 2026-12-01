@@ -139,6 +139,20 @@ describe('revealHorizontalItem', () => {
     expect(container.scrollLeft).toBe(0);
   });
 
+  it('reserves a minimum margin for a focused item on either edge when it fits', () => {
+    const container = makeContainer({ clientWidth: 300, scrollWidth: 600 });
+    const item = makeItem(container, { contentLeft: 240, width: 80 });
+
+    revealHorizontalItem(container, item, 4);
+    expect(container.scrollLeft).toBe(24);
+    expect(item.getBoundingClientRect().right).toBe(296);
+
+    container.scrollLeft = 245;
+    revealHorizontalItem(container, item, 4);
+    expect(container.scrollLeft).toBe(236);
+    expect(item.getBoundingClientRect().left).toBe(4);
+  });
+
   it('clamps scrollLeft to [0, scrollWidth - clientWidth]', () => {
     const rightContainer = makeContainer({ clientWidth: 300, scrollWidth: 500, scrollLeft: 120 });
     const rightItem = makeItem(rightContainer, { contentLeft: 460, width: 100 });

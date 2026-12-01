@@ -9,12 +9,16 @@ function pad(value: number, width = 2): string {
   return String(value).padStart(width, '0');
 }
 
-export function localDateTimeInput(value: string): string {
+export function localDateTimeInput(
+  value: string,
+  precision: 'minute' | 'second' = 'minute',
+): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const year = date.getFullYear();
   if (year < 1) return '';
-  return `${pad(year, 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const minute = `${pad(year, 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return precision === 'second' ? `${minute}:${pad(date.getSeconds())}` : minute;
 }
 
 export function utcDateTimeValue(value: string): string {

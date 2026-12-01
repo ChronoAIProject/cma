@@ -153,58 +153,78 @@ async function assertLabelsInsideSvg(dialog: Locator, chart: Locator) {
     .toEqual({ modalOverflow: 0, reportOverflow: 0, documentOverflow: 0 });
 }
 
-test('LOCAL Allocation by Sandbox keeps long and wide-glyph y-axis labels inside SVG across modes and viewports', async ({
-  page,
-  baseURL,
-}) => {
-  const boundary = new LocalStartup();
-  const metrics = new LocalUsageMetrics();
-  metrics.presentationRows = SANDBOX_FIXTURES.map((item) => ({
-    ...metricRow,
-    sandbox_id: item.id,
-    name: item.name,
-    allocated_period: {
-      ...metricRow.allocated_period,
-      cpu_core_hours: item.cpu,
-      memory_gib_hours: item.memory,
-      disk_gib_hours: item.disk,
-      complete: true,
-      unknown_seconds: 0,
-      projected_tail_seconds: 0,
-    },
-  }));
-  await boundary.route(page, baseURL!);
-  await metrics.route(page);
-  await metrics.session(page);
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL Allocation by Sandbox keeps plotted labels readable in ${theme} mode #4872`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const boundary = new LocalStartup();
+    const metrics = new LocalUsageMetrics();
+    metrics.presentationRows = SANDBOX_FIXTURES.map((item) => ({
+      ...metricRow,
+      sandbox_id: item.id,
+      name: item.name,
+      allocated_period: {
+        ...metricRow.allocated_period,
+        cpu_core_hours: item.cpu,
+        memory_gib_hours: item.memory,
+        disk_gib_hours: item.disk,
+        complete: true,
+        unknown_seconds: 0,
+        projected_tail_seconds: 0,
+      },
+    }));
+    await boundary.route(page, baseURL!);
+    await metrics.route(page);
+    await metrics.session(page);
 
-  await page.setViewportSize({ width: 2560, height: 1318 });
-  await page.goto('/usage');
-  await page.evaluate(() => document.fonts.ready);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.goto('/usage');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    await page.evaluate(() => document.fonts.ready);
 
-  const dialog = page.getByRole('dialog', { name: 'Your usage' });
-  const chart = dialog.getByRole('region', { name: 'Allocation comparison chart' });
-  await expect(chart).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    const chart = dialog.getByRole('region', { name: 'Allocation comparison chart' });
+    await expect(chart).toBeVisible();
 
-  for (const [width, height] of [
-    [2560, 1318],
-    [1280, 900],
-    [375, 812],
-    [320, 812],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    for (const mode of MODES) {
-      const picker = chart.getByRole('button', { name: 'Allocation chart resource' });
-      const currentText = (await picker.textContent())?.trim();
-      if (currentText !== mode.label) {
-        await picker.click();
-        await page.getByRole('menuitemradio', { name: mode.label, exact: true }).click();
-      }
-      await expect(chart.getByRole('img', { name: mode.ariaLabel })).toBeVisible();
-      await assertLabelsInsideSvg(dialog, chart);
+    const viewports: [number, number][] = [
+      [1600, 900],
+      [390, 812],
+    ];
+    if (theme === 'light') viewports.push([2560, 1318], [1280, 900], [375, 812], [320, 812]);
+    for (const [width, height] of viewports) {
+      await test.step(`${width}px`, async () => {
+        await page.setViewportSize({ width, height });
+        for (const mode of MODES) {
+          const picker = chart.getByRole('button', { name: 'Allocation chart resource' });
+          const currentText = (await picker.textContent())?.trim();
+          if (currentText !== mode.label) {
+            await picker.click();
+            await page.getByRole('menuitemradio', { name: mode.label, exact: true }).click();
+          }
+          await expect(chart.getByRole('img', { name: mode.ariaLabel })).toBeVisible();
+          await assertLabelsInsideSvg(dialog, chart);
+        }
+
+        const disclosure = chart.locator('summary', { hasText: 'View allocation chart data' });
+        await disclosure.focus();
+        await page.keyboard.press('Space');
+        const data = chart.getByRole('table', { name: 'Allocation chart data' });
+        for (const { name } of SANDBOX_FIXTURES) {
+          await expect(data.getByRole('cell', { name, exact: true })).toBeVisible();
+        }
+        await page.keyboard.press('Space');
+        await expect(data).toBeHidden();
+        if (width === 390 || width === 1600) {
+          await chart.screenshot({ path: info.outputPath(`allocation-${width}.png`) });
+        }
+      });
     }
-  }
 
-  expect(boundary.errors).toEqual([]);
-  expect(boundary.unexpected).toEqual([]);
-  expect(boundary.writes).toEqual([]);
-});
+    expect(boundary.errors).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.writes).toEqual([]);
+  });
+}

@@ -21,11 +21,13 @@ function horizontalEdges(
 
 /**
  * Scroll a horizontally overflowing strip just enough to bring `item` fully
- * into view without causing vertical page or dialog scrolling.
+ * into view without causing vertical page or dialog scrolling. A minimum
+ * item margin can reserve room for a focus indicator when space permits.
  */
 export function revealHorizontalItem(
   container: HTMLElement | null | undefined,
   item: HTMLElement | null | undefined,
+  minimumItemMargin = 0,
 ): void {
   if (!container || !item) return;
 
@@ -43,7 +45,9 @@ export function revealHorizontalItem(
   if (visibleWidth <= 0) return;
 
   const [rawPadLeft, rawPadRight] = horizontalEdges(container, 'paddingLeft', 'paddingRight');
-  const [rawMarginLeft, rawMarginRight] = horizontalEdges(item, 'marginLeft', 'marginRight');
+  const [marginLeft, marginRight] = horizontalEdges(item, 'marginLeft', 'marginRight');
+  const rawMarginLeft = Math.max(minimumItemMargin, marginLeft);
+  const rawMarginRight = Math.max(minimumItemMargin, marginRight);
   const marginWidth = itemRect.width + rawMarginLeft + rawMarginRight;
   const useMargins = marginWidth <= visibleWidth;
   const usePadding = marginWidth + rawPadLeft + rawPadRight <= visibleWidth;

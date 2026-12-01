@@ -42,6 +42,14 @@ pub trait SandboxWorkerStore: Send + Sync {
         Ok(None)
     }
 
+    /// Image evidence saved with the fenced Runtime-loss transition.
+    async fn runtime_loss_image(
+        &self,
+        _sandbox: &Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,

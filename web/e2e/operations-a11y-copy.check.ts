@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Page } from '@playwright/test';
 import type { PlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
@@ -30,10 +31,7 @@ async function disclosureNamesInAXTree(page: Page): Promise<readonly string[]> {
     .map((node) => String(node.name?.value ?? '').trim());
 }
 
-test('LOCAL #4905 Warm pools exposes unique accessible names for every row and history disclosure in Chromium AXTree', async ({
-  page,
-  baseURL,
-}, info) => {
+test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, baseURL }, info) => {
   const boundary = new LocalStartup();
   const metrics = new LocalUsageMetrics();
   metrics.presentationRows = [metricRow];
@@ -41,9 +39,10 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
   await metrics.route(page);
   await metrics.session(page, ADMIN_CAPABILITIES);
   await page.route('**/api/v1/admin/warm-pools', (route) => route.fulfill({ json: warmPoolList }));
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 
+  const currentPool = 'Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 1111aaaa';
+  const previousPool = 'Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 2222bbbb';
+  const driftedPool = 'Shared desktop, cma-runtime-omarchy 0.19.71, 2000 millicores / 8192 MiB';
   const verifyWarmPoolsDisclosures = async () => {
     await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
     await expect(page.getByRole('table', { name: 'Shared desktop pool' })).toBeVisible();
@@ -74,7 +73,7 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
       expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
     }
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
 
@@ -105,7 +104,6 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
         'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
       );
 
-      // #4941: Every WarmPoolRow action button and target input has a unique Label-in-Name AX name.
       const axNodes = await chromiumAXTree(page);
       const axRowActionButtons = axNodes
         .filter((node) => node.role?.value === 'button')
@@ -113,7 +111,16 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
         .filter((name) =>
           /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
         );
-      expect(axRowActionButtons.length).toBeGreaterThanOrEqual(9);
+      expect(axRowActionButtons).toHaveLength(10);
+      expect(axRowActionButtons).toEqual(
+        expect.arrayContaining([
+          `Update target for ${currentPool}`,
+          `Disable pool for ${currentPool}`,
+          `Disable pool for ${previousPool}`,
+          'Retry now for Standard, cma-runtime 0.19.70, 2000 millicores / 8192 MiB',
+          `Reconcile watermark for ${driftedPool}`,
+        ]),
+      );
       expect(new Set(axRowActionButtons).size).toBe(axRowActionButtons.length);
       for (const name of axRowActionButtons) {
         expect(name).toMatch(/^(Update target|Disable pool|Retry now|Reconcile watermark) for /);
@@ -122,7 +129,8 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
         .filter((node) => node.role?.value === 'spinbutton')
         .map((node) => String(node.name?.value ?? '').trim())
         .filter((name) => name.startsWith('Ready Sandbox target'));
-      expect(axTargetInputs.length).toBeGreaterThanOrEqual(3);
+      expect(axTargetInputs).toHaveLength(3);
+      expect(axTargetInputs).toContain(`Ready Sandbox target for ${currentPool}`);
       expect(new Set(axTargetInputs).size).toBe(axTargetInputs.length);
     }
   };
@@ -130,19 +138,70 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
   await page.goto('/operations?tab=warm_pools');
   await verifyWarmPoolsDisclosures();
 
-  const targetConfig = page
-    .locator('.warm-pools summary')
-    .filter({ hasText: /^Pool configuration$/ })
-    .first();
-  await targetConfig.click();
+  const currentTable = page.getByRole('region', { name: 'Current runtime pools', exact: true });
+  const targetConfig = currentTable.getByLabel(`Pool configuration — ${currentPool}`, {
+    exact: true,
+  });
+  const previousConfig = page.getByLabel(`Pool configuration — ${previousPool}`, {
+    exact: true,
+  });
+  await currentTable.focus();
+  await page.keyboard.press('Tab');
+  await expect(targetConfig).toBeFocused();
+  await page.keyboard.press('Space');
   await expect(targetConfig.locator('..')).toHaveAttribute('open', '');
+  await expect(previousConfig.locator('..')).not.toHaveAttribute('open');
+
+  await page.keyboard.press('Tab');
+  const diagnostic = currentTable.getByLabel(`Pool diagnostics — ${currentPool}`, {
+    exact: true,
+  });
+  await expect(diagnostic).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(diagnostic.locator('..')).toHaveAttribute('open', '');
+  await page.keyboard.press('Tab');
   await expect(
-    page
-      .locator('.warm-pools summary')
-      .filter({ hasText: /^Pool configuration$/ })
-      .nth(1)
-      .locator('..'),
-  ).not.toHaveAttribute('open');
+    currentTable.getByRole('spinbutton', { name: `Ready Sandbox target for ${currentPool}` }),
+  ).toBeFocused();
+  await page.keyboard.press('Tab');
+  const disable = currentTable.getByRole('button', {
+    name: `Disable pool for ${currentPool}`,
+    exact: true,
+  });
+  const expectDisableVisible = async () => {
+    await expect(disable).toBeFocused();
+    await expect(disable).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        disable.evaluate((button) => {
+          const table = button.closest<HTMLElement>('.table')!;
+          const visibleLeft = table.getBoundingClientRect().left + table.clientLeft;
+          const visibleRight = visibleLeft + table.clientWidth;
+          const rect = button.getBoundingClientRect();
+          return Math.min(rect.left - visibleLeft, visibleRight - rect.right);
+        }),
+      )
+      .toBeGreaterThanOrEqual(4);
+  };
+  await expectDisableVisible();
+  await page.screenshot({ path: info.outputPath('warm-pools-tab.png') });
+  await page.keyboard.press('Enter');
+  const confirmation = page.getByRole('dialog', { name: 'Disable warm pool' });
+  await expect(confirmation).toContainText('from 3 to 0');
+  await expect(disable).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(confirmation).toBeHidden();
+  await expectDisableVisible();
+  await page.screenshot({ path: info.outputPath('warm-pools.png') });
+
+  await page.keyboard.press('Enter');
+  await expect(confirmation.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirmation.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(confirmation).toBeHidden();
+  await expectDisableVisible();
+  await page.screenshot({ path: info.outputPath('warm-pools-cancel.png') });
 
   await page.reload();
   await verifyWarmPoolsDisclosures();
@@ -195,9 +254,6 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
     await route.fulfill({ json: settled });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-
   const expectedNotices = [
     'Measurement coverage is incomplete.',
     'Allocation history is incomplete.',
@@ -221,7 +277,7 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
     const visibleText = await page.locator('main').innerText();
     for (const token of rawTokens) expect(visibleText).not.toContain(token);
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const nodes = await chromiumAXTree(page);
       const axNames = nodes.map((node) => String(node.name?.value ?? '')).filter(Boolean);
       const combinedAX = axNames.join('\n');
@@ -233,6 +289,8 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
 
   await page.goto('/operations?tab=sandboxes');
   await verifyUsageNotices();
+  await page.getByRole('list', { name: 'Usage report coverage notices' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('usage-coverage.png') });
   await page.reload();
   await verifyUsageNotices();
 
@@ -274,9 +332,6 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
     }),
   );
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-
   const expectedDetails = [
     'Spend controls details',
     'Cloud metering details',
@@ -304,7 +359,7 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
         : [],
     );
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
       expect(disclosureNames).not.toContain('Details');
@@ -344,7 +399,8 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
   const spendDetails = page
     .getByRole('region', { name: 'Spend controls', exact: true })
     .locator('summary', { hasText: /^Details$/ });
-  await spendDetails.click();
+  await spendDetails.press('Enter');
+  await expect(spendDetails).toBeFocused();
   await expect(spendDetails.locator('..')).toHaveAttribute('open', '');
   await expect(
     page

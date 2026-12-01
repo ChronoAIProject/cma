@@ -35,6 +35,7 @@ fn run_child(name: &str) -> Option<Output> {
     Some(output)
 }
 
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 fn in_child() -> bool {
     std::env::var_os(CHILD).is_some()
 }

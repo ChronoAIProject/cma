@@ -10,9 +10,15 @@ pub(super) struct Server {
     pub reads: Arc<AgentReadService>,
     pub coordinator: Arc<OwnershipCoordinator>,
     pub stall: Arc<std::sync::atomic::AtomicBool>,
+    pub open_barrier: Arc<tokio::sync::Mutex<Option<OpenBarrier>>>,
     pub drop_submit_head: Arc<std::sync::atomic::AtomicBool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
+pub(super) struct OpenBarrier {
+    pub entered: tokio::sync::oneshot::Sender<()>,
+    pub release: tokio::sync::oneshot::Receiver<()>,
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         for task in &self.tasks {
@@ -214,11 +220,19 @@ async fn start_servers(
         let delay = stall.clone();
         let drop_submit_head = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let drop_head = drop_submit_head.clone();
+        let open_barrier = Arc::new(tokio::sync::Mutex::new(None::<OpenBarrier>));
+        let barrier = open_barrier.clone();
         let router = router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let delay = delay.clone();
                 let drop_head = drop_head.clone();
+                let barrier = barrier.clone();
                 async move {
+                    let pending = barrier.lock().await.take();
+                    if let Some(pending) = pending {
+                        let _ = pending.entered.send(());
+                        let _ = pending.release.await;
+                    }
                     if delay.load(std::sync::atomic::Ordering::SeqCst) {
                         std::future::pending::<()>().await;
                     }
@@ -263,6 +277,7 @@ async fn start_servers(
             coordinator,
             reads,
             stall,
+            open_barrier,
             drop_submit_head,
             tasks: vec![server, heartbeat],
         });

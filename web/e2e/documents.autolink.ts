@@ -28,49 +28,58 @@ async function expectLinks(content: Locator, hrefs: string[]) {
   }
 }
 
-test('LOCAL CJK delimiters preserve link targets in Edit, Preview and after reload', async ({
-  page,
-  baseURL,
-  context,
-}) => {
-  const fixture = new LocalDocuments();
-  const cases = [
-    [`${url}：访问`, url],
-    [`「${typed}${typedSuffix}`, typed],
-    [imported, url],
-    [`CLI URL：${cliUrl}${suffix}`, cliUrl],
-    [`CLI options：${queryUrl}${suffix}`, queryUrl],
-  ] as const;
-  const paragraphs = cases.map(([text]) => text);
-  const targets = cases.map(([, href]) => href);
-  fixture.markdown = paragraphs.join('\n\n');
-  await fixture.route(page, baseURL!);
-  await context.route('https://example.test/**', (route) =>
-    route.fulfill({ status: 200, body: 'Synthetic link destination' }),
-  );
-  await page.goto(`/artifacts/${documentId}`);
-  const content = page.getByRole('textbox', { name: 'Document content', exact: true });
-  await expectLinks(content, targets);
-  await expect(content.locator('p')).toHaveText(paragraphs);
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expectLinks(content, targets);
-  await expect(content.locator('p')).toHaveText(paragraphs);
-  for (const [source, href] of cases) {
-    const opened = page.waitForEvent('popup');
-    await content
-      .locator('p')
-      .filter({ hasText: source })
-      .getByRole('link', { name: href, exact: true })
-      .click();
-    const popup = await opened;
-    await expect(popup).toHaveURL(href);
-    await popup.close();
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark']) {
+    test(`LOCAL CJK delimiters preserve link targets in Edit, Preview and after reload at ${width}px ${theme}`, async ({
+      page,
+      baseURL,
+      context,
+    }) => {
+      const fixture = new LocalDocuments();
+      const cases = [
+        [`${url}：访问`, url],
+        [`「${typed}${typedSuffix}`, typed],
+        [imported, url],
+        [`CLI URL：${cliUrl}${suffix}`, cliUrl],
+        [`CLI options：${queryUrl}${suffix}`, queryUrl],
+      ] as const;
+      const paragraphs = cases.map(([text]) => text);
+      const targets = cases.map(([, href]) => href);
+      fixture.markdown = paragraphs.join('\n\n');
+      await page.setViewportSize({ width, height: 1000 });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await fixture.route(page, baseURL!);
+      await context.route('https://example.test/**', (route) =>
+        route.fulfill({ status: 200, body: 'Synthetic link destination' }),
+      );
+      await page.goto(`/artifacts/${documentId}`);
+      await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
+      const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+      await expectLinks(content, targets);
+      await expect(content.locator('p')).toHaveText(paragraphs);
+      await page.getByRole('button', { name: 'Preview', exact: true }).click();
+      await expectLinks(content, targets);
+      await expect(content.locator('p')).toHaveText(paragraphs);
+      for (const [source, href] of cases) {
+        const link = content
+          .locator('p')
+          .filter({ hasText: source })
+          .getByRole('link', { name: href, exact: true });
+        await link.focus();
+        await expect(link).toBeFocused();
+        const opened = page.waitForEvent('popup');
+        await page.keyboard.press('Enter');
+        const popup = await opened;
+        await expect(popup).toHaveURL(href);
+        await popup.close();
+      }
+      await page.reload();
+      await expectLinks(content, targets);
+      await expect(content.locator('p')).toHaveText(paragraphs);
+      expect(fixture.writes).toHaveLength(0);
+    });
   }
-  await page.reload();
-  await expectLinks(content, targets);
-  await expect(content.locator('p')).toHaveText(paragraphs);
-  expect(fixture.writes).toHaveLength(0);
-});
+}
 
 test('LOCAL autolink bounds import, typing and paste through Preview, save and reopen', async ({
   page,

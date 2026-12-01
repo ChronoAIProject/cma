@@ -2,6 +2,13 @@ import { object, records, strings, text, type Fields } from './model';
 
 export const missingLarkAllowedSender = 'Add at least one allowed sender ID.';
 
+export function providerSlugMessage(value: unknown) {
+  const slug = text(value);
+  return slug.length >= 1 && slug.length <= 32 && !/[^a-z0-9_]/.test(slug)
+    ? undefined
+    : 'Use 1–32 lowercase ASCII letters, digits or underscores.';
+}
+
 export function botIdMessage(value: unknown, platform: 'telegram' | 'discord') {
   const id = text(value);
   const maximum = platform === 'telegram' ? '9223372036854775807' : '18446744073709551615';

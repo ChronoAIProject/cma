@@ -142,9 +142,12 @@ it('never uses the projected transcript cursor to skip remaining event pages', a
   expect(ready.historyLoading).toBe(false);
 });
 
-it.each([401, 403])(
+it.each([
+  [401, 'Your sign-in has expired. Reload the page to sign in again.'],
+  [403, 'You do not have access to this Agent.'],
+] as const)(
   'fails closed on history denial %s after a visible partial snapshot',
-  async (status) => {
+  async (status, message) => {
     const remaining = deferredPage();
     const client = agentClient({
       readAgentEvents: vi
@@ -158,7 +161,7 @@ it.each([401, 403])(
       expect(result.current.state).toMatchObject({ status: 'ready', historyLoading: true }),
     );
     await act(async () => remaining.reject(new ApiError(status, 'Denied')));
-    expect(result.current.state).toEqual({ status: 'error', message: 'Denied' });
+    expect(result.current.state).toEqual({ status: 'error', message });
     expect(client.replayAgent).toHaveBeenCalledOnce();
     expect(vi.mocked(client.replayAgent).mock.calls[0]![1].signal?.aborted).toBe(true);
   },

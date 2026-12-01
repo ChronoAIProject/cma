@@ -83,7 +83,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub skip_ineligible_reconciliation: bool,
     pub defer_foreign_reconciliation: bool,
     pub sandbox_reconciliation_reserved_lane: bool,
-    pub sandbox_binding_hold_metrics: bool,
+    pub runtime_policy: Arc<cma_runtime_policy::SnapshotCell>,
     pub startup_native_home_hold_enabled: bool,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
     pub execution: layer2_core::sandbox::ProvisioningExecution,
@@ -186,7 +186,7 @@ impl SandboxLifecycleComposition {
             Duration::from_secs(15),
         ))
         .with_background_resumption(config.sandbox_reconciliation_reserved_lane)
-        .with_binding_hold_metrics(config.sandbox_binding_hold_metrics)
+        .with_runtime_policy(config.runtime_policy)
         .with_startup_native_home_hold(config.startup_native_home_hold_enabled)
         .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))

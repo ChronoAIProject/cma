@@ -212,6 +212,32 @@ pub(super) async fn call(
     response
 }
 #[tokio::test]
+async fn usage_receipts_require_capability_and_are_disabled_by_default() {
+    let store = Arc::new(Store::default());
+    let owner = format!("/api/v1/usage/metrics/receipts/sandboxes/{SANDBOX}?at_ms=500");
+    let admin = format!("/api/v1/admin/usage/metrics/receipts/sandboxes/{SANDBOX}?at_ms=500");
+    let account = Some(("owner-a", [Capability::UseOwnSandboxes].as_slice()));
+    assert_eq!(
+        call(&store, "GET", &owner, None, "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&store, "GET", &admin, account, "").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = call(&store, "GET", &owner, account, "").await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "usage_receipts_disabled");
+    let invalid = format!("{owner}&revision=0");
+    assert_eq!(
+        call(&store, "GET", &invalid, account, "").await.status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn all_routes_recheck_capabilities_and_cached_owner_authority() {
     let store = Arc::new(Store::default());
     let owner = Some(("owner-a", &[Capability::UseOwnSandboxes][..]));

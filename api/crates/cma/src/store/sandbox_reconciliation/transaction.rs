@@ -171,9 +171,20 @@ async fn persist_sandbox(
                 .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             None => mongodb::bson::Bson::Document(doc! {"$exists": false}),
         };
-        let mut change = crate::store::work_lease_update::replacement(
-            sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?,
-        );
+        let mut fields = sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?;
+        if let Some(image) = &mutation.recovery_image {
+            let operation = mutation.sandbox.lifecycle.operation.as_ref().ok_or_else(|| {
+                ApplyError::Domain(SandboxStoreError::Corrupt("recovery operation is absent".into()))
+            })?;
+            fields.insert("runtime_loss_image", doc! {
+                "operation_id": &operation.authority().operation_id,
+                "image": image,
+            });
+        }
+        let mut change = crate::store::work_lease_update::replacement(fields);
+        if mutation.recovery_image.is_none() {
+            change.push(doc! {"$unset": super::RUNTIME_LOSS_IMAGE});
+        }
         if retirement.is_some() {
             change.push(doc! {"$unset": [native_retirement_action::FIELD, native_retirement_action::OBSERVATION]});
         }
