@@ -154,3 +154,176 @@ fn settled_status_preserves_the_last_lease_fence() {
     assert_eq!(sandbox.status, SandboxStatus::Paused);
     assert_eq!(to_value(sandbox).unwrap(), document);
 }
+
+#[test]
+fn successor_advances_the_last_fence_and_starts_a_new_budget() {
+    use MajorOpKind::{PauseSandbox, ReviveSandbox};
+    let first =
+        ActiveOpLease::successor(None, "pause".into(), PauseSandbox, "a".into(), 10_000).unwrap();
+    let next = ActiveOpLease::successor(
+        Some(&first),
+        "revive".into(),
+        ReviveSandbox,
+        "b".into(),
+        45_000,
+    )
+    .unwrap();
+    assert_eq!(first.op_fence, 1);
+    assert_eq!(next.op_fence, 2);
+    assert_eq!(next.lease_until_ms, 50_000);
+    assert_eq!(next.deadline_at_ms, 135_000);
+    assert_eq!(next.phase, OpExecPhase::Executing);
+    assert!(ActiveOpLease::successor(
+        Some(&first),
+        "pause".into(),
+        PauseSandbox,
+        "a".into(),
+        45_000,
+    )
+    .is_none());
+}
+
+#[test]
+fn incumbent_renewal_keeps_the_original_fence_and_budget() {
+    let mut operation = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member-a".into(),
+        20_000,
+    )
+    .unwrap();
+    operation.phase = OpExecPhase::FencingRollback;
+    let renewed = operation.renew(23_000).unwrap();
+    let mut expected = operation.clone();
+    expected.lease_until_ms = 28_000;
+    assert_eq!(renewed, expected);
+    assert!(operation.renew(19_000).is_none());
+    assert!(operation.renew(25_000).is_none());
+}
+
+#[test]
+fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member-a".into(),
+        20_000,
+    )
+    .unwrap();
+    original.phase = OpExecPhase::FencingRollback;
+    let original_keys = original.effect_keys("sandbox-a");
+    let first = original.take_over("member-b".into(), 51_000).unwrap();
+    assert_eq!(first.op_fence, 2);
+    assert_eq!(first.owner_member, "member-b");
+    assert_eq!(first.lease_until_ms, 56_000);
+    assert_eq!(first.deadline_at_ms, 50_000);
+    assert_eq!(first.effect_keys("sandbox-a"), original_keys);
+
+    let persisted = to_value(&first).unwrap();
+    assert_eq!(persisted["admitted_fence"], 1);
+    let restored = from_value::<ActiveOpLease>(persisted).unwrap();
+    assert_eq!(restored, first);
+    let second = restored.take_over("member-c".into(), 57_000).unwrap();
+    assert_eq!(second.op_fence, 3);
+    assert_eq!(second.op_id, original.op_id);
+    assert_eq!(second.op_kind, original.op_kind);
+    assert_eq!(second.phase, original.phase);
+    assert_eq!(second.deadline_at_ms, original.deadline_at_ms);
+    assert_eq!(second.effect_keys("sandbox-a"), original_keys);
+    assert_eq!(second.renew(58_000).unwrap().op_fence, 3);
+
+    let next = ActiveOpLease::successor(
+        Some(&second),
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-c".into(),
+        70_000,
+    )
+    .unwrap();
+    assert_eq!(next.op_fence, 4);
+    assert_eq!(
+        next.effect_keys("sandbox-a"),
+        crate::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)
+    );
+    assert!(to_value(next).unwrap().get("admitted_fence").is_none());
+}
+
+#[test]
+fn standalone_retry_reacquires_expired_custody_within_the_original_budget() {
+    let original = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "standalone".into(),
+        20_000,
+    )
+    .unwrap();
+    assert!(original.reacquire_expired(24_999).is_none());
+    assert!(original.renew(25_000).is_none());
+    let at_expiry = original.reacquire_expired(25_000).unwrap();
+    assert_eq!(at_expiry.lease_until_ms, 30_000);
+
+    let retry = original.reacquire_expired(27_000).unwrap();
+    assert_eq!(retry.owner_member, original.owner_member);
+    assert_eq!(retry.op_id, original.op_id);
+    assert_eq!(retry.op_kind, original.op_kind);
+    assert_eq!(retry.op_fence, original.op_fence + 1);
+    assert_eq!(retry.lease_until_ms, 32_000);
+    assert_eq!(retry.deadline_at_ms, 50_000);
+    assert_eq!(retry.phase, original.phase);
+    assert_eq!(
+        retry.effect_keys("sandbox-a"),
+        original.effect_keys("sandbox-a")
+    );
+
+    let persisted = from_value::<ActiveOpLease>(to_value(&retry).unwrap()).unwrap();
+    let mut rollback = persisted;
+    rollback.phase = OpExecPhase::FencingRollback;
+    let cleanup = rollback.reacquire_expired(52_000).unwrap();
+    assert_eq!(cleanup.op_fence, retry.op_fence + 1);
+    assert_eq!(cleanup.deadline_at_ms, retry.deadline_at_ms);
+    assert_eq!(cleanup.phase, OpExecPhase::FencingRollback);
+    assert_eq!(
+        cleanup.effect_keys("sandbox-a"),
+        original.effect_keys("sandbox-a")
+    );
+}
+
+#[test]
+fn lease_changes_reject_fence_and_clock_overflow() {
+    use MajorOpKind::PauseSandbox;
+    let mut previous =
+        ActiveOpLease::successor(None, "pause".into(), PauseSandbox, "a".into(), 0).unwrap();
+    for max_fence in [i64::MAX as u64, u64::MAX] {
+        previous.op_fence = max_fence;
+        assert!(ActiveOpLease::successor(
+            Some(&previous),
+            "next".into(),
+            PauseSandbox,
+            "a".into(),
+            1
+        )
+        .is_none());
+        assert!(previous.take_over("b".into(), 1).is_none());
+        assert!(previous
+            .reacquire_expired(previous.lease_until_ms)
+            .is_none());
+    }
+    assert!(ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        PauseSandbox,
+        "a".into(),
+        i64::MAX - 5000
+    )
+    .is_none());
+    previous.op_fence = 1;
+    previous.lease_until_ms = i64::MAX;
+    assert!(previous.renew(i64::MAX - 1).is_none());
+    assert!(previous.take_over("b".into(), i64::MAX).is_none());
+    assert!(previous.reacquire_expired(i64::MAX).is_none());
+    assert!(previous.take_over(String::new(), 0).is_none());
+    assert!(previous.take_over("a".into(), 0).is_none());
+}

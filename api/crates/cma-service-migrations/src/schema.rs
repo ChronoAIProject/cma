@@ -41,7 +41,7 @@ pub(super) fn record(descriptor: Document) -> mongodb::error::Result<()> {
 pub fn inspecting() -> bool {
     describing() || INSPECTION.try_with(|_| ()).is_ok()
 }
-fn missing() {
+pub(super) fn missing() {
     INSPECTION.with(|ready| ready.set(false));
 }
 pub async fn inspect(future: impl std::future::Future<Output = Result<()>>) -> Result<bool> {
