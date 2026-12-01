@@ -44,7 +44,7 @@ pub(crate) struct MongoAgentOwnership {
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
-pub(in crate::store) enum FenceError {
+pub(crate) enum FenceError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -106,7 +106,8 @@ impl MongoAgentOwnership {
             .map_err(FenceError::into_store)
     }
 
-    pub(in crate::store) async fn fence_transaction_typed(
+    /// Fence the exact owner in the caller's effect transaction so takeover conflicts with publication.
+    pub(crate) async fn fence_transaction_typed(
         &self,
         token: &OwnershipToken,
         session: &mut ClientSession,
