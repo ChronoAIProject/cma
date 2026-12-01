@@ -7,10 +7,12 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
+use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
+use layer2_core::agent_ownership::execution_authority;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
@@ -20,15 +22,9 @@ use mongodb::bson::{doc, serialize_to_bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
-/// The receiver owner row and its guarded Agent mutation use the same session.
+/// Companion writes for guarded Agent failure publication.
 #[async_trait::async_trait]
 pub(crate) trait AgentStartupWriteCustody: Send + Sync {
-    async fn fence_receiver(
-        &self,
-        claim: &AgentStartupClaim,
-        session: &mut ClientSession,
-    ) -> Result<bool, SandboxStoreError>;
-
     /// Settle the Worktree, original command and hold, and return the Agent
     /// projection for Failed publication. All writes use the supplied session.
     async fn settle_failed_startup(
@@ -44,6 +40,7 @@ pub(crate) struct AgentStartupWrites {
     client: Client,
     agents: Collection<Document>,
     custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
+    ownership: std::sync::Arc<MongoAgentOwnership>,
 }
 
 impl AgentStartupWrites {
@@ -51,11 +48,13 @@ impl AgentStartupWrites {
         client: Client,
         agents: Collection<Document>,
         custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
+        ownership: std::sync::Arc<MongoAgentOwnership>,
     ) -> Self {
         Self {
             client,
             agents,
             custody,
+            ownership,
         }
     }
 
@@ -152,13 +151,27 @@ impl ScopedTimeout<'_> {
             FenceCheck::Superseded => return Ok(Confirmed::Superseded),
             FenceCheck::Current => {}
         }
-        Ok(
-            if self.writes.custody.fence_receiver(claim, session).await? {
-                Confirmed::Applied(())
-            } else {
-                Confirmed::Superseded
-            },
-        )
+        let Some(authority) = execution_authority().filter(|authority| {
+            authority.is_current()
+                && authority.token.agent_id == claim.agent.id
+                && authority.token.instance_id == claim.lease.owner_member
+                && Some(authority.token.epoch) == claim.receiver_epoch
+        }) else {
+            return Ok(Confirmed::Superseded);
+        };
+        match self
+            .writes
+            .ownership
+            .fence_transaction_typed(&authority.token, session)
+            .await
+        {
+            Ok(()) if authority.is_current() => Ok(Confirmed::Applied(())),
+            Ok(()) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                Ok(Confirmed::Superseded)
+            }
+            Err(FenceError::Domain(error)) => Err(error),
+            Err(FenceError::Driver(error)) => Err(write_unavailable(error)),
+        }
     }
 
     async fn update(

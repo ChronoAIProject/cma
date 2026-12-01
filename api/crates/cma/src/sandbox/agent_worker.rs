@@ -328,11 +328,17 @@ impl AgentWorker {
         mongo_client: mongodb::Client,
         agents: mongodb::Collection<mongodb::bson::Document>,
         startup_custody: Arc<dyn AgentStartupWriteCustody>,
+        ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
     ) -> Result<(), SandboxStoreError> {
         self.scoped_operations
             .set(RegisteredAgentOperations {
                 effects,
-                startup_writes: AgentStartupWrites::new(mongo_client, agents, startup_custody),
+                startup_writes: AgentStartupWrites::new(
+                    mongo_client,
+                    agents,
+                    startup_custody,
+                    ownership,
+                ),
             })
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
