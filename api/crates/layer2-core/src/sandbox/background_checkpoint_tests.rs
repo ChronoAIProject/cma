@@ -33,8 +33,8 @@ fn active() -> Sandbox {
         native_authority: None,
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
-        storage_reference: "home-pvc".into(),
-        storage_generation: "original-pvc-uid".into(),
+        storage_reference: "retained-home".into(),
+        storage_generation: "original-storage-generation".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));

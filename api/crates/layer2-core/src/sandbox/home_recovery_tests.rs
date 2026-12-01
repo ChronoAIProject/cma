@@ -99,6 +99,23 @@ fn loss_before_first_snapshot_pins_original_disk_without_inventing_an_archive() 
 }
 
 #[test]
+fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
+    let mut value = sandbox();
+    let historical = checkpoint(1, IDLE_AT);
+    value.lifecycle.checkpoints.latest = Some(historical.clone());
+
+    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+
+    assert_eq!(value.status, SandboxStatus::Failed);
+    assert_eq!(value.failure.as_ref().unwrap().class, "runtime_lost");
+    assert_eq!(value.lifecycle.checkpoints.latest, Some(historical));
+    assert!(value.runtime.is_none());
+    assert!(value.lifecycle.operation.is_none());
+    assert!(value.retained_home_recovery().is_none());
+    assert!(!value.work.is_due(NOW));
+}
+
+#[test]
 fn recovery_uses_disk_even_when_a_completed_older_archive_exists() {
     let mut value = native();
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
