@@ -1,6 +1,6 @@
 //! Transactional Mongo admission and removal for workspace aggregates.
 use crate::store::transaction_terminal::GuardedTerminal as _;
-mod commit;
+pub(super) mod commit;
 pub(super) mod retry;
 use super::sandbox_events::{append_in_transaction, reconcile_event};
 use super::sandbox_mongo::{

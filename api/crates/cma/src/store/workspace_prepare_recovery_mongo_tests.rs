@@ -300,5 +300,40 @@ async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
     assert_eq!(remaining[0].path, captured[0].path);
     assert_eq!(remaining[0].home_identity, captured[0].home_identity);
     tx.commit_transaction().await.unwrap();
+
+    let original = workspace(&parent);
+    store.create_workspace(original.clone()).await.unwrap();
+    let removed = store
+        .begin_workspace_removal(&original.id, &original.owner, NOW.into())
+        .await
+        .unwrap();
+    assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(
+        store
+            .begin_workspace_removal(&original.id, &original.owner, NOW.into())
+            .await
+            .unwrap(),
+        removed
+    );
+    let mut replacement = original.clone();
+    replacement.id = WorkspaceId("wks_replacement".into());
+    store.create_workspace(replacement.clone()).await.unwrap();
+    assert_eq!(
+        store.get_workspace(&replacement.id).await.unwrap(),
+        Some(replacement)
+    );
+    crate::store::sandbox_mongo::start_transaction(&mut tx)
+        .await
+        .unwrap();
+    let pending = store
+        .read_dir_tombstones(&mut tx, &authority)
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().any(|entry| {
+        entry.incarnation_id == original.id.as_str() && entry.path == original.path
+    }));
+    tx.commit_transaction().await.unwrap();
     client.database(&name).drop().await.unwrap();
 }

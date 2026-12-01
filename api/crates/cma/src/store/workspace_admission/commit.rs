@@ -1,5 +1,75 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
+use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
+use crate::store::workspaces::workspace_replacement_fields;
+use cma_am_mongo_primitives::guarded::{
+    transition_with_fence, GuardedWriteError, TransitionOutcome,
+};
+
+pub(in crate::store) async fn settle_paused_workspace_removal(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    mut workspace: Workspace,
+    lease: &ActiveOpLease,
+    parent: &TombstoneParent<'_>,
+    at: &str,
+) -> Result<Workspace, ApplyError> {
+    if parent.sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
+        || parent.sandbox.runtime.is_some()
+        || workspace.sandbox_id != parent.sandbox.id
+        || workspace.owner != parent.sandbox.owner
+        || workspace.status != WorkspaceStatus::Removing
+        || lease.op_kind != MajorOpKind::RemoveWorkspace
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    store
+        .append_dir_tombstones(
+            tx,
+            parent,
+            &[IncarnationPath {
+                incarnation_id: workspace.id.to_string(),
+                path: workspace.path.clone(),
+            }],
+        )
+        .await?;
+    workspace
+        .work
+        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace
+        .transition(WorkspaceStatus::Removed, at.to_owned(), None)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    let outcome = transition_with_fence(
+        &store.workspaces,
+        tx,
+        workspace.id.as_str(),
+        lease.op_fence,
+        "removing",
+        doc! {"$set": fields},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(detail) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+        }
+    })?;
+    if outcome != TransitionOutcome::Applied {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    append_in_transaction(
+        store,
+        tx,
+        &workspace.sandbox_id,
+        at.to_owned(),
+        SandboxEventKind::WorkspaceRemoved {
+            workspace_id: workspace.id.clone(),
+        },
+    )
+    .await?;
+    Ok(workspace)
+}
 
 pub(super) fn initial_workspace_lease(
     workspace: &Workspace,
