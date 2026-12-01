@@ -1,4 +1,4 @@
-use super::super::{support::cleanup_failure, AgentWorker};
+use super::super::AgentWorker;
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -177,14 +177,14 @@ impl AgentWorker {
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
                     }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
                     Ok(Err(error)) => {
-                        tracing::debug!(
-                            agent_id = %id,
-                            operation_id = %lease.op_id,
-                            failure_retryable = cleanup_failure(error).is_retryable(),
-                            "Stop acknowledgement is pending"
-                        );
-                        return Ok(Outcome::RetryScheduled);
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
@@ -225,14 +225,14 @@ impl AgentWorker {
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
                     }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
                     Ok(Err(error)) => {
-                        tracing::debug!(
-                            agent_id = %id,
-                            operation_id = %lease.op_id,
-                            failure_retryable = cleanup_failure(error).is_retryable(),
-                            "Delete acknowledgement is pending"
-                        );
-                        return Ok(Outcome::RetryScheduled);
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
@@ -250,6 +250,53 @@ impl AgentWorker {
         };
         Ok(match terminal {
             TransitionOutcome::Applied => Outcome::Published,
+            TransitionOutcome::StaleFence => Outcome::StaleFence,
+            TransitionOutcome::Superseded => Outcome::Superseded,
+        })
+    }
+
+    async fn retry_control_receiver(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &layer2_core::sandbox::Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        error: layer3_adapter::AdapterError,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::Outcome;
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::store::AgentLogStore as _;
+
+        let failure = super::super::support::cleanup_failure(error);
+        let base_delay = if failure.is_runtime_hold() {
+            self.config
+                .retry_delay
+                .max(std::time::Duration::from_secs(30))
+        } else {
+            self.config.retry_delay
+        };
+        let tail = store
+            .agent_log_entry(&agent.id, agent.conversation.last_seq)
+            .await?;
+        let result = store
+            .retry_scoped_agent_control(
+                agent,
+                lease,
+                tail.as_ref(),
+                "agent_cleanup_receiver_unavailable",
+                base_delay,
+            )
+            .await?;
+        tracing::debug!(
+            agent_id = %agent.id,
+            operation_id = %lease.op_id,
+            ?result,
+            "Processed Agent control receiver retry"
+        );
+        Ok(match result {
+            TransitionOutcome::Applied => Outcome::RetryScheduled,
             TransitionOutcome::StaleFence => Outcome::StaleFence,
             TransitionOutcome::Superseded => Outcome::Superseded,
         })
