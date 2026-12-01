@@ -56,6 +56,10 @@ impl MutationPermit {
         self.fence
     }
 
+    pub(crate) fn scope(&self) -> &MutationScope {
+        &self.mutation.scope
+    }
+
     fn observe(
         &self,
         phase: &'static str,
