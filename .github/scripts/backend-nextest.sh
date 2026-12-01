@@ -47,9 +47,22 @@ nextest_build() (
     *) echo 'expected nextest run or list' >&2; exit 2 ;;
   esac
   cd "$nextest_repo_root/api"
+  if [[ "$action" == run && -n "${CMA_NEXTEST_KNOWN_FAILURE_PROFILE:-}" ]]; then
+    local report_args=()
+    if [[ -n "${CMA_NEXTEST_KNOWN_FAILURE_REPORT:-}" ]]; then
+      report_args=(--report "$CMA_NEXTEST_KNOWN_FAILURE_REPORT")
+    fi
+    exec python3 -B "$nextest_repo_root/.github/scripts/ci_tracks/known_failures.py" \
+      --profile "$CMA_NEXTEST_KNOWN_FAILURE_PROFILE" "${report_args[@]}" -- \
+      cargo nextest "$action" "${build_args[@]}" "$@"
+  fi
   exec cargo nextest "$action" "${build_args[@]}" "$@"
 )
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" == --known-failures ]]; then
+    CMA_NEXTEST_KNOWN_FAILURE_PROFILE=default
+    shift
+  fi
   nextest_build "$@"
 fi
