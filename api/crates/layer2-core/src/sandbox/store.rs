@@ -334,6 +334,7 @@ pub struct InMemorySandboxStore {
 struct WorkspaceEffectState {
     lease: super::lifecycle::ActiveOpLease,
     originating_fence: u64,
+    discarded_initialization: Option<(String, u64)>,
     target: Option<WorkspaceEffectTarget>,
     agents: Vec<AgentId>,
     worktrees: Vec<WorktreeId>,
