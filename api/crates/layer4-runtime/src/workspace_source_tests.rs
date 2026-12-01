@@ -300,3 +300,67 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[tokio::test]
+async fn v4_workspace_remove_kills_children_before_rename() {
+    use layer3_adapter::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
+    use layer3_adapter::AgentSlot;
+    use std::collections::BTreeSet;
+    use std::process::Stdio;
+
+    let home = root("v4-child-finality");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let initialize = stage_request();
+    let published = staging::prepare(&config, &initialize)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    let live = AgentSlot::new("live-child");
+    let stopped = AgentSlot::new("stopped-child");
+    let request = RemoveWorkspacePayload {
+        rt_op_id: "b".repeat(64),
+        workspace_id: published.workspace.workspace_id,
+        name: published.workspace.name,
+        agent_slots: vec![live.clone(), stopped.clone()],
+    };
+    let owned = BTreeSet::from([live.clone(), stopped.clone()]);
+    let mut child = tokio::process::Command::new("/bin/sleep")
+        .arg("60")
+        .current_dir(home.join("notes"))
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut already_stopped = tokio::process::Command::new("/usr/bin/true")
+        .current_dir(home.join("notes"))
+        .spawn()
+        .unwrap();
+    assert!(already_stopped.wait().await.unwrap().success());
+    let receipt = |slot, live_processes| StopAgentReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        slot,
+        live_processes,
+    };
+    let mut pending = trash::PendingRemoval::new(request.clone(), owned.clone()).unwrap();
+    pending.confirm(receipt(stopped.clone(), 0)).unwrap();
+    assert!(pending.confirm(receipt(live.clone(), 1)).is_err());
+    assert!(pending
+        .confirm(receipt(AgentSlot::new("other-lineage"), 0))
+        .is_err());
+    assert!(pending.publish(&home).is_err());
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(home.join("notes/setup.log").is_file());
+    let mut pending = trash::PendingRemoval::new(request.clone(), owned).unwrap();
+    pending.confirm(receipt(stopped, 0)).unwrap();
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+    assert!(child.try_wait().unwrap().is_some());
+    pending.confirm(receipt(live, 0)).unwrap();
+    let removed = pending.publish(&home).unwrap();
+    assert_eq!(removed.rt_op_id, request.rt_op_id);
+    assert_eq!(removed.workspace_id, request.workspace_id);
+    assert!(!home.join("notes").exists());
+    assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1);
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -1,10 +1,12 @@
 //! Isolate owned directories before reclaiming them outside the mutation reply.
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt};
+use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt};
+use layer3_adapter::AgentSlot;
 use sha2::{Digest, Sha256};
 
 use crate::failure::{Result, RuntimeError};
@@ -21,6 +23,50 @@ pub(crate) struct OwnedPath {
 pub(crate) struct TrashMove {
     pub(crate) path: PathBuf,
     pub(crate) elapsed: Duration,
+}
+
+/// The admitted inventory is immutable. Every owned slot must produce its
+/// exact process-zero receipt before the fenced publisher can expose absence.
+pub(crate) struct PendingRemoval {
+    request: RemoveWorkspacePayload,
+    remaining: BTreeSet<AgentSlot>,
+}
+
+impl PendingRemoval {
+    pub(crate) fn new(
+        request: RemoveWorkspacePayload,
+        remaining: BTreeSet<AgentSlot>,
+    ) -> Result<Self> {
+        let requested = request.agent_slots.iter().cloned().collect::<BTreeSet<_>>();
+        if request.agent_slots.len() != requested.len() || requested != remaining {
+            return Err(finality_unconfirmed());
+        }
+        Ok(Self { request, remaining })
+    }
+
+    pub(crate) fn confirm(&mut self, receipt: StopAgentReceipt) -> Result<()> {
+        if receipt.rt_op_id != self.request.rt_op_id
+            || receipt.live_processes != 0
+            || !self.remaining.remove(&receipt.slot)
+        {
+            return Err(finality_unconfirmed());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish(self, home: &Path) -> Result<RemoveWorkspaceReceipt> {
+        if !self.remaining.is_empty() {
+            return Err(finality_unconfirmed());
+        }
+        remove_workspace(home, &self.request)
+    }
+}
+
+fn finality_unconfirmed() -> RuntimeError {
+    RuntimeError::unavailable(
+        "workspace_child_finality_unconfirmed",
+        "workspace removal requires all owned child processes to be joined",
+    )
 }
 
 impl OwnedPath {
@@ -132,74 +178,108 @@ pub(crate) fn atomic_move_to_trash(
     })
 }
 
-/// Sweep only entries produced by the allocator. The supervisor runs one
-/// worker and bounds each pass to keep removal off the critical path.
-pub(crate) fn sweep(home: &Path, maximum: usize) -> Result<usize> {
-    let root = trash_root(home)?;
-    let mut reclaimed = 0;
-    for entry in fs::read_dir(&root).map_err(io_error)?.take(maximum) {
-        let entry = entry.map_err(io_error)?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or_else(unsafe_path)?;
-        let mut fields = name.rsplitn(4, '-');
-        let number =
-            |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
-        let inode = number(fields.next()).ok_or_else(unsafe_path)?;
-        let device = number(fields.next()).ok_or_else(unsafe_path)?;
-        let digest = fields.next().ok_or_else(unsafe_path)?;
-        let operation = fields.next().ok_or_else(unsafe_path)?;
-        paths::safe_component(operation, "trash operation ID")?;
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(unsafe_path());
-        }
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path).map_err(io_error)?;
-        if !metadata.is_dir()
-            || metadata.dev() != device
-            || metadata.ino() != inode
-            || fs_durability::mount_identity(&path).map_err(io_error)?
-                != fs_durability::mount_identity(&root).map_err(io_error)?
-        {
-            return Err(unsafe_path());
-        }
-        validate_tree(
-            &path,
-            device,
-            fs_durability::mount_identity(&root).map_err(io_error)?,
-        )?;
-        fs_durability::remove_dir_all(&path).map_err(io_error)?;
-        tracing::debug!(
-            event = "trash_transition",
-            operation_id = operation,
-            device,
-            inode,
-            outcome = "reclaimed",
-            "isolated directory reclaimed"
-        );
-        reclaimed += 1;
-    }
-    Ok(reclaimed)
+/// Keep the cursor between bounded passes so a suspect entry cannot starve
+/// valid isolated directories later in the traversal.
+#[derive(Default)]
+pub(crate) struct SweepCursor {
+    entries: Option<fs::ReadDir>,
 }
 
+impl SweepCursor {
+    pub(crate) fn sweep(&mut self, home: &Path, maximum: usize) -> Result<usize> {
+        let root = trash_root(home)?;
+        if self.entries.is_none() {
+            self.entries = Some(fs::read_dir(&root).map_err(io_error)?);
+        }
+        let mut reclaimed = 0;
+        for _ in 0..maximum {
+            let Some(entry) = self.entries.as_mut().expect("cursor initialized").next() else {
+                self.entries = None;
+                break;
+            };
+            match entry
+                .map_err(io_error)
+                .and_then(|entry| reclaim_entry(&root, entry))
+            {
+                Ok(()) => reclaimed += 1,
+                Err(error) => tracing::warn!(code = error.code, "isolated trash entry refused"),
+            }
+        }
+        Ok(reclaimed)
+    }
+}
+
+fn reclaim_entry(root: &Path, entry: fs::DirEntry) -> Result<()> {
+    let name = entry.file_name();
+    let name = name.to_str().ok_or_else(unsafe_path)?;
+    let mut fields = name.rsplitn(4, '-');
+    let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
+    let inode = number(fields.next()).ok_or_else(unsafe_path)?;
+    let device = number(fields.next()).ok_or_else(unsafe_path)?;
+    let digest = fields.next().ok_or_else(unsafe_path)?;
+    let operation = fields.next().ok_or_else(unsafe_path)?;
+    paths::safe_component(operation, "trash operation ID")?;
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(unsafe_path());
+    }
+    let path = entry.path();
+    let metadata = fs::symlink_metadata(&path).map_err(io_error)?;
+    let mount = fs_durability::mount_identity(root).map_err(io_error)?;
+    if !metadata.is_dir()
+        || metadata.dev() != device
+        || metadata.ino() != inode
+        || fs_durability::mount_identity(&path).map_err(io_error)? != mount
+    {
+        return Err(unsafe_path());
+    }
+    validate_tree(&path, device, mount)?;
+    fs_durability::remove_dir_all(&path).map_err(io_error)?;
+    tracing::debug!(
+        event = "trash_transition",
+        operation_id = operation,
+        device,
+        inode,
+        outcome = "reclaimed",
+        "isolated directory reclaimed"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) async fn sweep_once(home: PathBuf, maximum: usize) -> Result<usize> {
-    tokio::task::spawn_blocking(move || sweep(&home, maximum))
+    tokio::task::spawn_blocking(move || SweepCursor::default().sweep(&home, maximum))
         .await
         .map_err(|_| {
             RuntimeError::unavailable("workspace_trash_unavailable", "trash worker stopped")
         })?
 }
 
-/// The runtime owns one task for the lifetime of its persistent-home writer.
-/// Each pass waits for its blocking work to join before scheduling another.
+/// Each pass joins the blocking work before scheduling another.
 pub(crate) async fn run_sweeper(home: PathBuf, mut shutdown: tokio::sync::watch::Receiver<bool>) {
     const BATCH_SIZE: usize = 8;
+    let mut cursor = SweepCursor::default();
     loop {
         if *shutdown.borrow() {
             break;
         }
-        match sweep_once(home.clone(), BATCH_SIZE).await {
-            Ok(reclaimed) => tracing::debug!(reclaimed, "workspace trash sweep completed"),
-            Err(error) => tracing::warn!(code = error.code, "workspace trash sweep failed"),
+        let path = home.clone();
+        match tokio::task::spawn_blocking(move || {
+            let result = cursor.sweep(&path, BATCH_SIZE);
+            (cursor, result)
+        })
+        .await
+        {
+            Ok((next, result)) => {
+                cursor = next;
+                match result {
+                    Ok(reclaimed) => tracing::debug!(reclaimed, "workspace trash sweep completed"),
+                    Err(error) => tracing::warn!(code = error.code, "workspace trash sweep failed"),
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "workspace trash blocking task stopped");
+                break;
+            }
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {},
@@ -339,14 +419,18 @@ mod tests {
         fs::create_dir(&home).unwrap();
         let live = home.join("workspace");
         fs::create_dir(&live).unwrap();
-        let mut target = OwnedPath::capture(&home, &live).unwrap();
+        fs::write(live.join("original"), b"preserved").unwrap();
+        let original = OwnedPath::capture(&home, &live).unwrap();
+        let mut target = original.clone();
         target.inode = target.inode.wrapping_add(1);
         assert!(atomic_move_to_trash(&home, &target, "operation").is_err());
+        target = original;
         target.device = target.device.wrapping_add(1);
         assert!(atomic_move_to_trash(&home, &target, "operation").is_err());
         std::os::unix::fs::symlink(&live, home.join("alias")).unwrap();
         assert!(OwnedPath::capture(&home, &home.join("alias")).is_err());
         assert!(live.is_dir());
+        assert_eq!(fs::read(live.join("original")).unwrap(), b"preserved");
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -372,6 +456,36 @@ mod tests {
         shutdown.send(true).unwrap();
         worker.await.unwrap();
         assert_eq!(fs::read(live.join("successor")).unwrap(), b"retained");
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn v4_trash_invalid_entry_does_not_starve_later_batches() {
+        let home = std::env::temp_dir().join(format!("cma-trash-batches-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&home).unwrap();
+        let suspect = trash_root(&home).unwrap().join("invalid");
+        fs::create_dir(&suspect).unwrap();
+        fs::write(suspect.join("retained"), b"suspect").unwrap();
+        let mut moved = Vec::new();
+        for index in 0..7 {
+            let path = home.join(format!("resource-{index}"));
+            fs::create_dir(&path).unwrap();
+            let owned = OwnedPath::capture(&home, &path).unwrap();
+            moved.push(
+                atomic_move_to_trash(&home, &owned, &"c".repeat(64))
+                    .unwrap()
+                    .path,
+            );
+        }
+        let mut cursor = SweepCursor::default();
+        let mut total = 0;
+        for _ in 0..8 {
+            let count = cursor.sweep(&home, 2).unwrap();
+            assert!(count <= 2);
+            total += count;
+        }
+        assert_eq!(total, 7);
+        assert!(moved.iter().all(|path| !path.exists()));
+        assert_eq!(fs::read(suspect.join("retained")).unwrap(), b"suspect");
         fs::remove_dir_all(home).unwrap();
     }
 }
