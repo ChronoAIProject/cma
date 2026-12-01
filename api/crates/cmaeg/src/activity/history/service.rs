@@ -27,6 +27,22 @@ impl ActivityHistory {
         }
         self.repository.as_deref().ok_or(Error::UnsupportedBackend)
     }
+    pub(in crate::activity) async fn first_receipt(
+        &self,
+        owner: &str,
+        record: &str,
+        event: &str,
+    ) -> Result<Option<ChannelActivity>, Error> {
+        if !self.config.enabled || self.repository.is_none() {
+            return Ok(None);
+        }
+        let scope = super::scope(owner, record);
+        let key = super::event_key(&scope, event);
+        let stored = self.reader()?.get(&scope, &key, super::now_ms()).await?;
+        stored
+            .map(|stored| Root::decode(&self.keys, &stored).map(|root| root.receipt))
+            .transpose()
+    }
     pub async fn received(
         &self,
         owner: &str,
