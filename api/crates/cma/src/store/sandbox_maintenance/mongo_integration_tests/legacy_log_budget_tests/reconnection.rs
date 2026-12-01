@@ -9,7 +9,7 @@ use layer2_core::sandbox::{InactivityPauseRefusal, Worktree, WorktreeStatus};
 const RECOVERY_AT: &str = "2026-09-05T00:27:00Z";
 const REPEATED_AT: &str = "2026-09-05T00:28:00Z";
 
-fn retained_connection_publication() -> AgentLogKind {
+pub(super) fn retained_connection_publication() -> AgentLogKind {
     AgentLogKind::Historical {
         payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
         preparation_failure: None,

@@ -2,7 +2,9 @@ use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
-use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceAdmissionStore as _};
+use layer2_core::sandbox::store::{
+    SandboxStoreError, WorkspaceAdmissionStore as _, WorkspaceLifecycleStore,
+};
 use layer2_core::sandbox::SandboxEventKind;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
@@ -12,7 +14,9 @@ use layer3_adapter::wire::v4::{
 mod settlement_fixture;
 mod settlement_tests;
 
-fn workspace_worker<S: FixtureStore>(harness: &Harness<S>) -> Arc<WorkspaceWorker> {
+fn workspace_worker<S: FixtureStore + WorkspaceLifecycleStore>(
+    harness: &Harness<S>,
+) -> Arc<WorkspaceWorker> {
     WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),

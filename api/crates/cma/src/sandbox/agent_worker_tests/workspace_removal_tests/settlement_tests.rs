@@ -124,7 +124,7 @@ impl SettlementFixture {
 
         // Admission seals the active turn. Stopped still requires receiver finality.
         let pending = harness.stored(&self.agent.id).await;
-        let lease = pending.operation_lease().unwrap().clone();
+        let lease = self.scoped.lease(&self.agent.id).await;
         assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
         assert_eq!(lease.phase, OpExecPhase::Executing);
         assert_eq!(pending.requested_stop_reason, Some(AgentStopReason::Owner));
@@ -138,8 +138,7 @@ impl SettlementFixture {
     }
 
     async fn assert_pending(&self, admitted: &ActiveOpLease) {
-        let current = self.scoped.harness.stored(&self.agent.id).await;
-        let lease = current.operation_lease().unwrap();
+        let lease = self.scoped.lease(&self.agent.id).await;
         assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
         assert_eq!(lease.op_id, admitted.op_id);
         assert_eq!(lease.originating_fence(), admitted.originating_fence());
@@ -279,20 +278,23 @@ async fn removing_workspace_permits_stop_settlement_and_refuses_restart_admissio
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn stop_retries_provider_and_acknowledgement_failures_before_publishing_stopped() {
-    for (fault, retry_recorded) in [
-        (StopFault::ProviderUnavailable, true),
-        (StopFault::AcknowledgementLost, true),
-        (StopFault::StaleAcknowledgement, false),
+    for fault in [
+        StopFault::ProviderUnavailable,
+        StopFault::AcknowledgementLost,
+        StopFault::StaleAcknowledgement,
     ] {
         let fixture = SettlementFixture::working_agent().await;
         let admitted = fixture.begin_stop().await;
         let candidate = fixture.scoped.candidate(&fixture.agent.id).await;
         fixture.faults.lock().unwrap().push_back(fault);
-        let _first_attempt = fixture.scoped.try_run(&candidate).await;
+        assert_eq!(
+            fixture.scoped.run(&candidate).await,
+            ScheduleOutcome::Completed
+        );
         assert!(fixture.faults.lock().unwrap().is_empty());
         fixture.assert_pending(&admitted).await;
         let pending = fixture.scoped.harness.stored(&fixture.agent.id).await;
-        assert_eq!(pending.work.attempts, u32::from(retry_recorded));
+        assert_eq!(pending.work.attempts, 1);
         let due = layer2_core::seconds_from_rfc3339(&pending.work.ready_at).unwrap();
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
