@@ -368,6 +368,7 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
                     .update_one(
                         doc! {"_id": sandbox.id.as_str()},
                         doc! {"$set": {
+                            "runtime_generation": changed,
                             "record.runtime.provision_generation": changed,
                             "record.lifecycle.runtime_generation_high_water": changed,
                         }},

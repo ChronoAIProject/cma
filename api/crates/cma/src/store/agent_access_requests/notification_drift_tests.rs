@@ -96,7 +96,16 @@ async fn mongo_notification_refuses_new_operation_fence_before_intent() {
     let (client, name, store, record) = hot_notifying_fixture().await;
     let sandbox = current_sandbox(&store, &record).await;
     install_new_operation_fence(&store, &record).await;
-    assert_eq!(current_sandbox(&store, &record).await, sandbox);
+    let mut expected = sandbox;
+    let observed = current_sandbox(&store, &record).await;
+    let newer = observed.operation_lease().unwrap();
+    assert_eq!(newer.op_id, "notification-new-operation");
+    assert_eq!(
+        newer.op_fence,
+        record.progress.sandbox_operation_fence.unwrap() + 1
+    );
+    expected.hydrate_operation_lease(Some(newer.clone()));
+    assert_eq!(observed, expected);
 
     let failed = store
         .prepare_access_notification(record.lease.as_ref().unwrap())
