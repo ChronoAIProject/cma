@@ -138,7 +138,26 @@ impl PublicationStore {
                     .unwrap();
                 let revision = parent.revision;
                 if matches!(change, Change::ParentPause) {
-                    parent.begin_pause(agent.updated_at.clone(), None).unwrap();
+                    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+                    let now_ms = i64::try_from(
+                        SystemTime::now()
+                            .duration_since(SystemTime::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis(),
+                    )
+                    .unwrap();
+                    let pause = ActiveOpLease::successor(
+                        parent.operation_lease(),
+                        format!("skill-parent-pause:{}", parent.id),
+                        MajorOpKind::PauseSandbox,
+                        "other-AM".into(),
+                        now_ms,
+                    )
+                    .unwrap();
+                    parent
+                        .begin_pause(agent.updated_at.clone(), None, pause)
+                        .unwrap();
                 } else {
                     parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                     parent.revision += 1;
