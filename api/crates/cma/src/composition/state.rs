@@ -42,6 +42,8 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
+    pub(super) shard_membership: Option<agent_manager::ShardMembership>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -60,4 +62,15 @@ pub(crate) struct ControlPlaneComposition {
     pub runtime_pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub native_prepared: crate::sandbox::native_prepared::NativePreparedWorker,
     pub agent_access_worker: crate::agent_access_worker::AgentAccessWorker,
+}
+
+impl ControlPlaneComposition {
+    pub(crate) fn start_lifecycle_generation(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
+    }
 }

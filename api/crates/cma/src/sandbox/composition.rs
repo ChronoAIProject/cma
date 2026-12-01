@@ -32,6 +32,8 @@ mod spawn;
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
+    pub routing: crate::agent_manager::shard_router::DispatchRouting,
+    pub workspace_admitted: Arc<tokio::sync::Notify>,
     pub pending_homes: Arc<crate::store::pending_launch_homes::PendingLaunchHomes>,
     pub adapter: Arc<dyn SandboxAdapter>,
     pub credentials: Arc<dyn SandboxCredentialController>,
@@ -64,7 +66,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
-    pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
     pub confirmed_open_close_enabled: bool,
@@ -76,7 +77,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub managed_documents_enabled: bool,
     pub event_driven_reconciliation: bool,
     pub pace_idle_agent_reconciliation: bool,
-    pub pace_idle_agent_discovery: bool,
     pub resume_agent_reconciliation: bool,
     pub stale_turn_reconciliation: bool,
     pub stale_turn_terminal: bool,
@@ -179,6 +179,11 @@ impl SandboxLifecycleComposition {
             Arc::clone(&dependencies.policy),
             config.deployment_id.clone(),
         )
+        .with_dispatch_routing(
+            dependencies.routing.clone(),
+            dependencies.store.clone(),
+            config.ownership.is_some(),
+        )
         .with_background_work(crate::background::BackgroundWork::new(
             reconciliation_budget,
             "sandbox_reconciliation",
@@ -190,21 +195,7 @@ impl SandboxLifecycleComposition {
         .with_startup_native_home_hold(config.startup_native_home_hold_enabled)
         .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))
-        .with_released_runtime(config.released.clone())
-        .with_platform_spend(dependencies.store.clone())
-        .with_failed_runtime_recovery(Arc::new(
-            layer2_core::sandbox::SandboxRuntimeUpdateService::with_released(
-                dependencies.store.clone(),
-                config.released.clone(),
-            )
-            .with_unpublished_recovery(Arc::new(
-                super::unpublished_recovery::UnpublishedRuntimeRecovery::new(
-                    dependencies.adapter.clone(),
-                    config.deployment_id.clone(),
-                )
-                .with_refusal_diagnostics(config.log_recovery_refusal_sandbox.clone()),
-            )),
-        ));
+        .with_platform_spend(dependencies.store.clone());
         let reconciliation = if dependencies.pending_homes.enabled() {
             reconciliation.with_pending_homes(dependencies.pending_homes.clone())
         } else {
@@ -246,13 +237,10 @@ impl SandboxLifecycleComposition {
                 store: dependencies.store.clone(),
                 adapter: Arc::clone(&dependencies.adapter),
             },
-            WorkspaceWorkerConfig::new(
-                format!("{}:workspace", config.holder),
-                config.deployment_id.clone(),
-            )
-            .with_execution(config.execution)
-            .with_replicas(config.renewable_work)
-            .with_prepare_observations(config.workspace_prepare_observations),
+            WorkspaceWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
+                .with_execution(config.execution)
+                .with_replicas(config.renewable_work)
+                .with_prepare_observations(config.workspace_prepare_observations),
         );
         let capture_delivery = (config.native_retirement_finality_enabled
             && config.native_retirement_capture_enabled
@@ -278,23 +266,21 @@ impl SandboxLifecycleComposition {
                 let _ = command_wake.send(agent_id.clone());
             }));
         }
-        let mut agent_config = AgentWorkerConfig::new(
-            format!("{}:agent", config.holder),
-            config.deployment_id.clone(),
-        )
-        .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
-        .with_command_wake(dependencies.store.agent_turn_terminal.clone())
-        .with_ownership(config.ownership)
-        .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
-        .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
-        .with_ownership_retry_hints(dependencies.store.ownership_retry_hints())
-        .with_parent_not_ready_pacing(config.parent_not_ready_pacing_enabled)
-        .with_startup_sibling_hold(config.startup_sibling_hold_enabled)
-        .with_cleanup_continuation(config.cleanup_continuation_enabled)
-        .with_retry_single_marker(config.retry_single_marker_enabled)
-        .with_work_retry_policy(config.work_retry_policy_enabled)
-        .with_managed_documents(config.managed_documents_enabled)
-        .with_access_transport_migration(config.access_transport_migration);
+        let mut agent_config =
+            AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
+                .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
+                .with_command_wake(dependencies.store.agent_turn_terminal.clone())
+                .with_ownership(config.ownership)
+                .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
+                .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
+                .with_ownership_retry_hints(dependencies.store.ownership_retry_hints())
+                .with_parent_not_ready_pacing(config.parent_not_ready_pacing_enabled)
+                .with_startup_sibling_hold(config.startup_sibling_hold_enabled)
+                .with_cleanup_continuation(config.cleanup_continuation_enabled)
+                .with_retry_single_marker(config.retry_single_marker_enabled)
+                .with_work_retry_policy(config.work_retry_policy_enabled)
+                .with_managed_documents(config.managed_documents_enabled)
+                .with_access_transport_migration(config.access_transport_migration);
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
         agent_config.confirmed_open_close_enabled = config.confirmed_open_close_enabled;
         agent_config.inspection_refusal = config.inspection_refusal;
@@ -333,7 +319,7 @@ impl SandboxLifecycleComposition {
         }
         let retirement_finalizer = Arc::new(retirement_finalizer);
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
-            format!("{}:sandbox", config.holder),
+            config.holder,
             config.deployment_id,
             config.released.snapshot().agent,
             dependencies.policy,
@@ -380,18 +366,22 @@ impl SandboxLifecycleComposition {
             warmup,
             updates,
             reconciliation,
-            sandbox: SandboxScheduler::new(sandbox_worker).with_admission_wake(sandbox_admitted),
+            sandbox: SandboxScheduler::new(sandbox_worker, dependencies.routing.clone())
+                .with_admission_wake(sandbox_admitted),
             retirement_wakes: None,
-            workspace: SandboxScheduler::for_workspaces(workspace_worker),
+            workspace: SandboxScheduler::for_workspaces(
+                workspace_worker,
+                dependencies.routing.clone(),
+            )
+            .with_admission_wake(dependencies.workspace_admitted),
             capacity_worker: agent_worker.clone(),
             capacity_recovery: None,
             stale_turns,
             turn_timeouts,
-            agent: AgentScheduler::new(agent_worker, agent_admitted)
+            agent: AgentScheduler::new(agent_worker, agent_admitted, dependencies.routing)
                 .with_ownership_acquired_wake(ownership_acquired)
                 .with_resumable_reconciliation(config.resume_agent_reconciliation)
                 .with_idle_reconciliation_pacing(config.pace_idle_agent_reconciliation)
-                .with_idle_discovery_pacing(config.pace_idle_agent_discovery)
                 .with_event_driven_reconciliation(
                     Arc::clone(&dependencies.store.agent_parent_ready),
                     config.event_driven_reconciliation,
@@ -430,12 +420,5 @@ impl SandboxLifecycleComposition {
         self.capacity_worker
             .clone()
             .capacity_recovery_commands(service)
-    }
-
-    pub(crate) async fn initialize(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
-        self.reconciliation
-            .initialize_before_workers_until(std::time::SystemTime::now(), stopping)
-            .await
-            .map_err(|error| format!("sandbox runtime initialization failed: {error}"))
     }
 }
