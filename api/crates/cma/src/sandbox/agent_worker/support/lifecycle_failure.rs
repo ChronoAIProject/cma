@@ -1117,41 +1117,14 @@ impl AgentStartupWriteCustody
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
-        use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
-
-        let QuiescenceTarget::AgentSlot { boot_id, .. } = &rollback.quiescence_target else {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent rollback requires a slot target",
-            ));
-        };
-        let home_identity = claim
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Agent rollback requires its original home",
-            ))?
-            .identity()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-
-        let fence = self
-            .reserve_startup_purge(claim, rollback, scope_is_current)
-            .await?;
-        Ok(fence.map(|authority_fence| AgentPurgePlan {
-            authority_fence,
-            provenance: MutationProvenance {
-                originating_fence: claim.lease.originating_fence(),
-                runtime: RuntimeIdentity {
-                    sandbox_id: rollback.sandbox_id.to_string(),
-                    generation: rollback.runtime_generation,
-                    home_identity,
-                    boot_id: boot_id.clone(),
-                },
-                workspace_id: Some(claim.workspace.id.to_string()),
-            },
-        }))
+        self.reserve_startup_purge(claim, rollback, scope_is_current)
+            .await
+            .map(|reserved| {
+                reserved.map(|reserved| AgentPurgePlan {
+                    authority_fence: reserved.authority_fence,
+                    provenance: reserved.provenance,
+                })
+            })
     }
 
     async fn publish_failed_startup(

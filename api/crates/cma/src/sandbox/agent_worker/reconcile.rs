@@ -3,7 +3,8 @@ use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 use layer2_core::agent_ownership::{
-    AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate, ScopedCursor, WorkScope,
+    execution_authority, AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate,
+    ScopedCursor, WorkScope,
 };
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
@@ -241,7 +242,7 @@ impl AgentWorker {
                     .iter()
                     .filter_map(|candidate| {
                         let target = Self::reconciliation_target(candidate);
-                        (!self.skip_reconciliation_ownership(candidate, &target))
+                        (scope.is_some() || !self.skip_reconciliation_ownership(candidate, &target))
                             .then_some(&candidate.agent_id)
                     })
                     .collect();
@@ -255,14 +256,23 @@ impl AgentWorker {
         while let Some(candidate) = candidates.next() {
             sweep.candidates += 1;
             let cursor = budget.map(|_| candidate.agent_id.to_string());
-            self.reconcile_candidate_with_ownership(
-                candidate,
-                now,
-                &mut sweep.counts,
-                &mut owners,
-                scope,
-            )
-            .await?;
+            let agent_id = candidate.agent_id.clone();
+            match self
+                .reconcile_candidate_with_ownership(
+                    candidate,
+                    now,
+                    &mut sweep.counts,
+                    &mut owners,
+                    scope,
+                )
+                .await
+            {
+                Ok(()) => {}
+                Err(SandboxStoreError::Corrupt(_)) if scope.is_some() => {
+                    tracing::warn!(%agent_id, "Stored Agent attachment evidence is corrupt");
+                }
+                Err(error) => return Err(error),
+            }
             // Resume from the last settled item, including after timeout or cancellation.
             if let Some(cursor) = cursor {
                 sweep.cursor = Some(cursor);
@@ -315,7 +325,7 @@ impl AgentWorker {
                 .reconcile_candidate(candidate, &target, now, counts, None)
                 .await;
         };
-        if self.skip_reconciliation_ownership(&candidate, &target) {
+        if scope.is_none() && self.skip_reconciliation_ownership(&candidate, &target) {
             counts.ownership_skipped += 1;
             counts.recovery_deferred += 1;
             return Ok(());
@@ -334,14 +344,6 @@ impl AgentWorker {
             return Ok(());
         }
         counts.ownership_attempted += 1;
-        if let Some((store, scope)) = scope.filter(|_| {
-            self.capacity_restart.get().is_none()
-                && !self.dependencies.registry.target_is_attached(&target)
-        }) {
-            return self
-                .attach_scoped_candidate(store, scope, candidate, counts)
-                .await;
-        }
         let placement = AgentPlacementTarget {
             agent_id: candidate.agent_id.clone(),
             sandbox_id: candidate.sandbox_id.clone(),
@@ -359,7 +361,7 @@ impl AgentWorker {
                 || authority.token.instance_id != scope.member_instance_id
                 || authority.token.protocol != scope.protocol
         }) {
-            return Ok(());
+            return Err(SandboxStoreError::Conflict);
         }
         authority
             .run(self.reconcile_candidate(candidate, &target, now, counts, scope))
@@ -375,7 +377,16 @@ impl AgentWorker {
         counts: &mut ReconcileCounts,
         scope: Option<ConnectionScope<'_>>,
     ) -> Result<(), SandboxStoreError> {
-        if self.dependencies.registry.target_is_attached(target) {
+        let attached = if scope.is_some() {
+            execution_authority().is_some_and(|authority| {
+                self.dependencies
+                    .registry
+                    .owned_target_is_recording(target, &authority.token)
+            })
+        } else {
+            self.dependencies.registry.target_is_attached(target)
+        };
+        if attached {
             // The scan already validated this monotonic applied revision.
             // Skip completed maintenance without rereading the entire Agent.
             // Pending refreshes still reread and fence all mutable authority.

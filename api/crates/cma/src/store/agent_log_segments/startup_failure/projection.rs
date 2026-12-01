@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEvent, SandboxEventKind,
     TypedFailure, Worktree, WorktreeStatus,
 };
-use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Document};
+use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, Document};
 
 use super::{
     invalid, Failure, OperationContext, RollbackCause, TransactionScope, SETTLED_OPERATION, WITNESS,
@@ -398,6 +398,22 @@ impl Failure<'_> {
         let Ok(witness) = row.get_document(WITNESS) else {
             return Ok(None);
         };
+        let Ok(bound_reservation) = witness.get_document("reservation") else {
+            return Ok(None);
+        };
+        let mut recorded_identity = bound_reservation.clone();
+        match recorded_identity.remove("open_payload_sha256") {
+            Some(Bson::Null) => {}
+            Some(Bson::String(digest))
+                if digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()) => {}
+            _ => return Ok(None),
+        }
+        if &recorded_identity != reservation
+            || row.contains_key("startup_open_payload")
+            || row.contains_key("startup_open_provenance")
+        {
+            return Ok(None);
+        }
         let Some(failure) = witness
             .get("command_failure")
             .and_then(|value| deserialize_from_bson::<CommandFailure>(value.clone()).ok())
@@ -409,7 +425,7 @@ impl Failure<'_> {
             ..*self
         };
         let projection = FailedProjection::new(&claim.agent, &claim.worktree, &original)?;
-        let mut expected = projection.witness(&original, reservation)?;
+        let mut expected = projection.witness(&original, bound_reservation)?;
         let Some(event) = witness
             .get("sandbox_event")
             .and_then(|value| deserialize_from_bson::<SandboxEvent>(value.clone()).ok())
