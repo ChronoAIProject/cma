@@ -24,8 +24,6 @@ impl ScopedTimeout<'_> {
         let claim = self.claim;
         let epoch = serialize_to_bson(&claim.receiver_epoch)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let revision = i64::try_from(claim.agent.revision)
-            .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Agent revision".into()))?;
         Ok(doc! {
             "_id": claim.agent.id.as_str(),
             "status": "starting",
@@ -33,7 +31,7 @@ impl ScopedTimeout<'_> {
             "sandbox_id": claim.sandbox.id.as_str(),
             "workspace_id": claim.workspace.id.as_str(),
             "worktree_id": claim.worktree.id.as_str(),
-            "revision": revision,
+            "$or": crate::store::agent_log_segments::startup_failure::startup_revision_filter(claim)?,
             "op_lease.op_id": &claim.lease.op_id,
             "op_lease.op_kind": "start_agent",
             "op_lease.op_fence": i64::try_from(claim.lease.op_fence)
@@ -142,7 +140,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
-    async fn reconcile_update(
+    pub(super) async fn reconcile_update(
         &self,
         context: &OperationContext,
         witness: Document,
@@ -165,12 +163,13 @@ impl ScopedTimeout<'_> {
             let observed = self
                 .writes
                 .agents
-                .find_one(doc! {"$and": [self.identity_filter()?, witness]})
-                .projection(doc! {"_id": 1})
+                .find_one(doc! {"$and": [self.identity_filter()?, &witness]})
+                .projection(doc! {"startup_open_payload": 1, "startup_open_provenance": 1})
                 .session(&mut session)
                 .await
                 .map_err(write_unavailable)?;
             observed
+                .filter(|row| open_fields_match(row, &witness))
                 .map(|_| Confirmed::Replayed(()))
                 .ok_or_else(unconfirmed_startup_write)
         }
@@ -196,6 +195,17 @@ impl ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl StartupAttemptPersistence for ScopedTimeout<'_> {
+    async fn publish_open_notice(
+        &self,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.writes
+            .custody
+            .publish_open_notice(self.claim, context, notice, self.scope_is_current)
+            .await
+    }
+
     fn observe_startup_hold(&self, retry_not_before_ms: i64) {
         let _ = self.startup_hold.set(retry_not_before_ms);
     }

@@ -1,5 +1,6 @@
 //! Correlated ACP observations; requested identity alone is never native proof.
 use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
+use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::{ConversationId, PromptIdentity, PromptResponse, RequestPermissionRequest};
 use serde_json::{json, Value};
 use std::io;
@@ -20,9 +21,52 @@ struct StartupCall {
 pub(in crate::bridge) struct Startup {
     started: AtomicBool,
     pending: Mutex<Option<StartupCall>>,
+    sign_in: Mutex<Option<OpenAgentSignInNotice>>,
 }
 
 impl Startup {
+    pub(in crate::bridge) fn observe_sign_in(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        self.pending
+            .lock()
+            .expect("startup state lock poisoned")
+            .as_ref()?;
+        let frame: Value = serde_json::from_slice(frame).ok()?;
+        if frame.get("method").and_then(Value::as_str) != Some("elicitation/create") {
+            return None;
+        }
+        let id = frame.get("id")?;
+        let text = |name: &str| frame.get("params")?.get(name)?.as_str();
+        let url = text("url").filter(|url| url.starts_with("https://"));
+        let code = text("userCode").or_else(|| text("code"));
+        let message = text("message");
+        let valid = |text: &str, limit: usize| {
+            text.len() <= limit
+                && !text
+                    .chars()
+                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+        };
+        let notice = url
+            .filter(|url| {
+                valid(url, 4096)
+                    && code.is_none_or(|code| valid(code, 512))
+                    && message.is_none_or(|message| valid(message, 4096))
+            })
+            .map(|url| OpenAgentSignInNotice {
+                url: url.to_owned(),
+                code: code.map(str::to_owned),
+                message: message.map(str::to_owned),
+            });
+        let action = if let Some(notice) = notice {
+            *self.sign_in.lock().expect("startup notice lock poisoned") = Some(notice);
+            "accept"
+        } else {
+            "decline"
+        };
+        // Accept the browser challenge for presentation. The provider still
+        // controls when the opening conversation completes.
+        serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": id, "result": {"action": action}})).ok()
+    }
+
     pub(in crate::bridge) fn take_reply(
         &self,
         frame: &[u8],
@@ -38,6 +82,14 @@ impl Startup {
 }
 
 impl Bridge {
+    pub(crate) fn startup_sign_in_notice(&self) -> Option<OpenAgentSignInNotice> {
+        self.startup
+            .sign_in
+            .lock()
+            .expect("startup notice lock poisoned")
+            .clone()
+    }
+
     /// Verify one native conversation before publishing this bridge. If the
     /// future fails or is cancelled, the slot owner must finish process cleanup
     /// and use the durable open record to decide whether another launch is safe.
