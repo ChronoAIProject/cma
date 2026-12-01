@@ -19,8 +19,11 @@ impl ReceiverRevocation for ReceiverFence {
         Ok(())
     }
 
-    async fn settle(&self, custody: ReceiverConfirmationCustody) -> crate::Result<ReceiverCleanup> {
-        match self.settlement_exchange(custody).await {
+    async fn settle(
+        &self,
+        _custody: ReceiverConfirmationCustody,
+    ) -> crate::Result<ReceiverCleanup> {
+        match self.settlement_exchange().await {
             Ok(outcome) => Ok(outcome),
             Err(failure) => {
                 if let Some(authority) = self.authority.upgrade() {
@@ -33,7 +36,7 @@ impl ReceiverRevocation for ReceiverFence {
 
     async fn settle_typed(
         &self,
-        custody: ReceiverConfirmationCustody,
+        _custody: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
         #[cfg(feature = "qualification-hooks")]
@@ -44,10 +47,10 @@ impl ReceiverRevocation for ReceiverFence {
         #[cfg(feature = "qualification-hooks")]
         let result = match injected {
             Some(fault) => Err(qualification_failure(fault)),
-            None => self.settlement_exchange(custody).await,
+            None => self.settlement_exchange().await,
         };
         #[cfg(not(feature = "qualification-hooks"))]
-        let result = self.settlement_exchange(custody).await;
+        let result = self.settlement_exchange().await;
         match result {
             Ok(cleanup) => Ok(cleanup),
             Err(failure) => {
@@ -102,10 +105,7 @@ fn qualification_faults_preserve_the_incident_classifications() {
 }
 
 impl ReceiverFence {
-    async fn settlement_exchange(
-        &self,
-        custody: ReceiverConfirmationCustody,
-    ) -> Result<ReceiverCleanup, OwnershipExchangeFailure> {
+    async fn settlement_exchange(&self) -> Result<ReceiverCleanup, OwnershipExchangeFailure> {
         let status = Arc::new(NativeHttpObservation::default());
         let operation = async {
             let mut transport = self.template.clone();
@@ -132,7 +132,7 @@ impl ReceiverFence {
                         OwnershipFailure::new(Phase::Revoke, Reason::TransportUnavailable)
                     })?,
             };
-            let result: Result<(OwnerAcknowledgement, _), _> = transport
+            let (reply, status): (OwnerAcknowledgement, _) = transport
                 .owner_exchange(
                     &self.endpoint,
                     &self.owner,
@@ -140,35 +140,9 @@ impl ReceiverFence {
                     &self.owner,
                     &status,
                 )
-                .await;
-            match result {
-                Ok((reply, status)) => {
-                    validate_acknowledgement(&reply, &self.owner, Phase::Revoke, status)?;
-                    Ok(ReceiverCleanup::Acknowledged)
-                }
-                Err(failure) => {
-                    if custody == ReceiverConfirmationCustody::NeverSent
-                        && failure.observation.reason == Reason::MissingRoute
-                        && failure.observation.http_status == Some(404)
-                        && self.legacy_incarnation.is_some()
-                        && matches!(
-                            transport.legacy_receiver_incarnation(&self.endpoint).await,
-                            Ok(current) if current == self.legacy_incarnation
-                        )
-                    {
-                        use sha2::{Digest, Sha256};
-                        tracing::info!(
-                            stage = "revoke",
-                            http_status = 404_u16,
-                            outcome = "no_receiver_known_incompatible",
-                            receiver_sha256 = %format!("{:x}", Sha256::digest(self.identity.as_bytes())),
-                            "Native receiver cleanup obligation settled"
-                        );
-                        return Ok(ReceiverCleanup::NoReceiver);
-                    }
-                    Err(failure)
-                }
-            }
+                .await?;
+            validate_acknowledgement(&reply, &self.owner, Phase::Revoke, status)?;
+            Ok(ReceiverCleanup::Acknowledged)
         };
         tokio::time::timeout(NEGOTIATION_DEADLINE, operation)
             .await

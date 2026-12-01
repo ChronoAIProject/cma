@@ -37,9 +37,8 @@ pub enum AdapterError {
     NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason),
     #[error("runtime rejected request: {0}")]
     Rejected(String),
-    /// Returned before receipt lookup when the runtime has newer authority.
-    #[error("runtime authority fence is stale (current fence {current_fence})")]
-    StaleFence { current_fence: u64 },
+    #[error("runtime discarded Workspace initialization: {}", .0.reason)]
+    InitializeWorkspaceDiscarded(crate::wire::v4::InitializeWorkspaceFailureEvidence),
     /// The admitted identity is intact, but the provider's current spec differs.
     #[error("Sandbox spec differs from its admitted configuration")]
     AdmittedSandboxSpecDrift,
@@ -60,6 +59,9 @@ pub enum AdapterError {
     /// Current authority no longer permits the operation.
     #[error("current access authority was revoked")]
     AccessRevoked,
+    /// Returned before receipt lookup when the runtime has newer authority.
+    #[error("runtime authority fence is stale (current fence {current_fence})")]
+    StaleFence { current_fence: u64 },
     #[error("skill upgrade refused: {0}")]
     SkillUpgradeRefused(crate::AgentSkillUpgradeRefusal),
     #[error("runtime rejected conflicting operation identity: {0}")]
@@ -124,7 +126,7 @@ impl AdapterError {
             held @ Self::RuntimeStartupHold(_) => held,
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
-            stale @ Self::StaleFence { .. } => stale,
+            discarded @ Self::InitializeWorkspaceDiscarded(_) => discarded,
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
             Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
@@ -134,6 +136,7 @@ impl AdapterError {
             Self::NativePoolDrainAttachedMember => Self::NativePoolDrainAttachedMember,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
+            stale @ Self::StaleFence { .. } => stale,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,
             Self::OperationIdentityConflict(message) => {
                 context(Self::OperationIdentityConflict, message, detail)
@@ -173,6 +176,25 @@ mod tests {
             .context("credential issuance")
             .context("current authority");
         assert_eq!(error, AdapterError::AccessRevoked);
+        assert!(!error.is_runtime_loss());
+    }
+
+    #[test]
+    fn workspace_discard_keeps_its_receipt_after_diagnostic_context() {
+        let error = AdapterError::InitializeWorkspaceDiscarded(
+            crate::wire::v4::InitializeWorkspaceFailureEvidence {
+                rt_op_id: "a".repeat(64),
+                workspace_id: "workspace-1".into(),
+                name: "workspace".into(),
+                authority_fence: 7,
+                reason: "staging discarded".into(),
+            },
+        );
+        assert_eq!(error.clone().context("workspace setup"), error);
+        assert_eq!(
+            crate::reopen_diagnostics::error_kind(&error),
+            "workspace_initialize_discarded"
+        );
         assert!(!error.is_runtime_loss());
     }
 }
