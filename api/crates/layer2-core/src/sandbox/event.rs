@@ -2,10 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-use super::{
-    AgentOperationDelivery, AgentOperationKind, AgentStatus, AgentWorkStep, SandboxStatus,
-    SandboxWorkStep, TypedFailure,
-};
+use super::{AgentOperationDelivery, AgentOperationKind, AgentStatus, SandboxStatus, TypedFailure};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,13 +62,6 @@ pub enum AgentLogKind {
     SkillInstallationChanged {
         skill_id: String,
         status: super::AgentSkillInstallStatus,
-    },
-    WorkStepCompleted {
-        step: AgentWorkStep,
-    },
-    WorkStepFailed {
-        step: AgentWorkStep,
-        failure: TypedFailure,
     },
     InitialPreparationFailed {
         stage: AgentPreparationStage,
@@ -224,6 +214,14 @@ pub enum AgentLogKind {
         reason: String,
     },
     Deleted,
+    /// Retained wire evidence validated by the persistence reader.
+    #[serde(untagged, skip_deserializing)]
+    Historical {
+        #[serde(flatten)]
+        payload: serde_json::Value,
+        #[serde(skip)]
+        preparation_failure: Option<(AgentPreparationStage, TypedFailure)>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,21 +251,14 @@ impl AgentPreparationStage {
 impl AgentLogKind {
     /// Project recorded initial preparation evidence for the owner diagnostic.
     pub fn initial_preparation_failure(&self) -> Option<(AgentPreparationStage, &TypedFailure)> {
-        let (step, failure) = match self {
-            Self::InitialPreparationFailed { stage, failure } => return Some((*stage, failure)),
-            Self::WorkStepFailed { step, failure } => (step, failure),
-            _ => return None,
-        };
-        let stage = match step {
-            AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
-            AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
-            AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
-            AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
-            AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
-            AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
-            _ => return None,
-        };
-        Some((stage, failure))
+        match self {
+            Self::InitialPreparationFailed { stage, failure } => Some((*stage, failure)),
+            Self::Historical {
+                preparation_failure: Some((stage, failure)),
+                ..
+            } => Some((*stage, failure)),
+            _ => None,
+        }
     }
 }
 
@@ -284,13 +275,6 @@ pub struct AgentLogEntry {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SandboxEventKind {
     Created,
-    WorkStepCompleted {
-        step: SandboxWorkStep,
-    },
-    WorkStepFailed {
-        step: SandboxWorkStep,
-        failure: TypedFailure,
-    },
     StatusChanged {
         from: SandboxStatus,
         to: SandboxStatus,
@@ -339,9 +323,6 @@ pub enum SandboxEventKind {
     ServiceAccessRevised {
         scope: Box<super::SandboxServiceScopeRevision>,
     },
-    CheckpointSealed {
-        object_reference: String,
-    },
     RuntimeRecoveryAdmitted {
         previous_status: SandboxStatus,
         target_runtime_version: String,
@@ -370,19 +351,7 @@ pub enum SandboxEventKind {
 impl SandboxEventKind {
     /// Whether an event belongs to the owner-facing lifecycle replay.
     pub fn is_public_replay_event(&self) -> bool {
-        let retired_status =
-            |status: SandboxStatus| matches!(status.name(), "installing" | "credential_rotating");
-        match self {
-            Self::WorkStepCompleted { .. }
-            | Self::WorkStepFailed { .. }
-            | Self::CheckpointSealed { .. }
-            | Self::Historical(_) => false,
-            Self::StatusChanged { from, to } => !retired_status(*from) && !retired_status(*to),
-            Self::RuntimeRecoveryAdmitted {
-                previous_status, ..
-            } => !retired_status(*previous_status),
-            _ => true,
-        }
+        !matches!(self, Self::Historical(_))
     }
 }
 
@@ -417,7 +386,8 @@ mod tests {
             }),
             json!({"type": "checkpoint_sealed", "object_reference": "historical-checkpoint"}),
         ] {
-            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(serde_json::from_value::<SandboxEventKind>(document.clone()).is_err());
+            let kind = SandboxEventKind::Historical(document.clone());
             assert!(!kind.is_public_replay_event());
             assert_eq!(serde_json::to_value(kind).unwrap(), document);
         }
@@ -450,7 +420,12 @@ mod tests {
                 "failure": {"class": "runtime_unavailable", "detail": "agent did not stop"}
             }),
         ] {
-            let kind: AgentLogKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(serde_json::from_value::<AgentLogKind>(document.clone()).is_err());
+            let kind = AgentLogKind::Historical {
+                payload: document.clone(),
+                preparation_failure: None,
+            };
+            assert!(kind.initial_preparation_failure().is_none());
             assert_eq!(serde_json::to_value(kind).unwrap(), document);
         }
     }
@@ -474,7 +449,11 @@ mod tests {
             ("publish_deleted", None),
         ] {
             let document = json!({"type": "work_step_failed", "step": step, "failure": failure});
-            let entry: AgentLogKind = serde_json::from_value(document).unwrap();
+            let entry = AgentLogKind::Historical {
+                payload: document.clone(),
+                preparation_failure: expected.map(|stage| (stage, failure.clone())),
+            };
+            assert_eq!(serde_json::to_value(&entry).unwrap(), document);
             assert_eq!(
                 entry.initial_preparation_failure(),
                 expected.map(|stage| (stage, &failure)),
