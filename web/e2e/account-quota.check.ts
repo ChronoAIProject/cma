@@ -55,7 +55,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(quota.getByText('0 of 1,200 units available')).toBeVisible();
       await expect(quota.locator('time')).toHaveAttribute('datetime', '2026-01-02T00:00:00Z');
       await expect(quota.getByText('General requests', { exact: false })).toBeVisible();
-      await expect(quota.getByText('Check your credits in NyxID.')).toBeVisible();
+      await expect(quota.getByText(/credits|NyxID/i)).toHaveCount(0);
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
       expect(reads).toBe(1);
       await quota.scrollIntoViewIfNeeded();

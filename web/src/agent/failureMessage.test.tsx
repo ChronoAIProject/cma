@@ -150,6 +150,19 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
     }
   });
 
+  it.each([
+    ['insufficient_credits', true],
+    ['owner_budget_exhausted', false],
+    ['provider_failure', false],
+  ] as const)('shows NyxID guidance only for the typed credit refusal (%s)', (category, show) => {
+    const state = failed(path, category, 'unexpected status 402 Payment Required');
+    render(<MessageStream conversation={state} onApproval={vi.fn()} />);
+    const guidance = screen.queryByText(
+      /check credits in NyxID for the account used by this Agent/,
+    );
+    expect(guidance !== null).toBe(show);
+  });
+
   it('retains terminal state, identity, output and chronology through replay', () => {
     const state = failed(path, 'provider_failure', html(503));
     expect(state.activeRunId).toBeUndefined();

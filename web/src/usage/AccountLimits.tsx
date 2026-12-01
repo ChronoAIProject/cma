@@ -119,10 +119,6 @@ function Limits({ quota }: { quota: AccountQuota }) {
         </dd>
         <dd>If a request is rate limited, retry after the wait shown in the response.</dd>
       </div>
-      <div>
-        <dt>Model credits</dt>
-        <dd>Check your credits in NyxID.</dd>
-      </div>
     </dl>
   );
 }
