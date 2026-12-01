@@ -34,7 +34,9 @@ mod scope_budget_tests;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::config::RuntimeConfig;
@@ -48,6 +50,18 @@ pub(crate) struct Ledger {
     directory: PathBuf,
     guard: Option<Arc<crate::ledger_format::Guard>>,
 }
+
+/// Reopen authority issued only for an exclusively created historical sample.
+#[allow(dead_code)] // Consumed by the retention qualification probe at integration.
+pub(crate) struct HistoricalSampleReopen {
+    path: PathBuf,
+    config: Arc<RuntimeConfig>,
+    pages: u32,
+    store_id: String,
+    entries: Arc<[File; 3]>,
+}
+
+const SAMPLE_ENTRIES: [&str; 3] = ["", "ledger.sqlite3", "writer.lock"];
 
 impl Ledger {
     pub(crate) fn verify_fresh_publication(
@@ -90,6 +104,58 @@ impl Ledger {
             storage,
             directory: path,
             config: Arc::new(config),
+            guard: None,
+        })
+    }
+
+    #[allow(dead_code)] // Consumed by the retention qualification probe at integration.
+    pub(crate) async fn create_historical_sample_with_reopen(
+        path: PathBuf,
+        config: RuntimeConfig,
+        pages: u32,
+    ) -> Result<(Self, HistoricalSampleReopen)> {
+        let ledger = Self::create_historical_sample(path.clone(), config, pages).await?;
+        let pin = |name| {
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(sample_entry(&path, name))
+                .map_err(|_| invalid())
+        };
+        let entries = Arc::new([
+            pin(SAMPLE_ENTRIES[0])?,
+            pin(SAMPLE_ENTRIES[1])?,
+            pin(SAMPLE_ENTRIES[2])?,
+        ]);
+        let store_id = ledger.store_id().await?;
+        let capability = HistoricalSampleReopen {
+            path,
+            config: Arc::clone(&ledger.config),
+            pages,
+            store_id,
+            entries,
+        };
+        Ok((ledger, capability))
+    }
+
+    #[allow(dead_code)] // Consumed by the retention qualification probe at integration.
+    pub(crate) async fn reopen_historical_sample(sample: &HistoricalSampleReopen) -> Result<Self> {
+        verify_sample_entries(&sample.path, &sample.entries)?;
+        let path = sample.path.clone();
+        let config = Arc::clone(&sample.config);
+        let store_id = sample.store_id.clone();
+        let entries = Arc::clone(&sample.entries);
+        let storage = Storage::open(path.clone(), false, sample.pages)
+            .await?
+            .validate(move |db| {
+                verify_sample_entries(&path, &entries)?;
+                schema::verify_historical_sample(db, &config, &store_id)
+            })
+            .await?;
+        Ok(Self {
+            storage,
+            directory: sample.path.clone(),
+            config: Arc::clone(&sample.config),
             guard: None,
         })
     }
@@ -215,6 +281,27 @@ impl Ledger {
                 tx.commit().map_err(|_| storage_error())
             })
             .await
+    }
+}
+
+fn verify_sample_entries(path: &Path, pinned: &[File; 3]) -> Result<()> {
+    for (name, file) in SAMPLE_ENTRIES.into_iter().zip(pinned) {
+        let named = std::fs::symlink_metadata(sample_entry(path, name)).map_err(|_| invalid())?;
+        let expected = file.metadata().map_err(|_| invalid())?;
+        if named.file_type().is_symlink()
+            || (named.dev(), named.ino()) != (expected.dev(), expected.ino())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn sample_entry(path: &Path, name: &str) -> PathBuf {
+    if name.is_empty() {
+        path.to_path_buf()
+    } else {
+        path.join(name)
     }
 }
 
