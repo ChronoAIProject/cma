@@ -3,7 +3,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::{SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxStoreError};
+use crate::sandbox::binding::BindingAdmissionFence;
 use crate::sandbox::{Agent, Sandbox, SandboxEventKind, Workspace, Worktree};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingSandboxRetirementRole {
+    Current,
+    Previous,
+}
+
+#[derive(Debug, Clone)]
+pub struct BindingSandboxRetirement {
+    pub binding: BindingAdmissionFence,
+    pub role: BindingSandboxRetirementRole,
+    pub sandbox: Sandbox,
+    pub operation_id: String,
+    pub requested_at: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct RepositoryPreparationRuntime {
@@ -114,6 +130,17 @@ pub trait SandboxTransactionStore: Send + Sync {
     ) -> Result<Sandbox, SandboxStoreError> {
         Err(SandboxStoreError::Unavailable(
             "owner retirement is unavailable".into(),
+        ))
+    }
+
+    /// Recheck the binding role and Sandbox preimage in the transaction that
+    /// seals retirement. An exact replay returns the confirmed Sandbox.
+    async fn retire_binding_sandbox(
+        &self,
+        _request: &BindingSandboxRetirement,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "binding retirement is unavailable".into(),
         ))
     }
 
