@@ -76,3 +76,107 @@ impl SandboxWorker {
         )))
     }
 }
+
+#[cfg(test)]
+use super::support::{adapter_failure, dependency_failure, runtime};
+#[cfg(test)]
+use layer2_core::{
+    rfc3339_at,
+    sandbox::{lifecycle::OpExecPhase, SandboxStatus},
+    SandboxId,
+};
+#[cfg(test)]
+use std::time::{Duration, SystemTime};
+
+#[cfg(test)]
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn create_fixture_profile_workspace(
+        &self,
+        id: &SandboxId,
+        index: u16,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let sandbox = self
+            .dependencies
+            .store
+            .claim_sandbox_work(
+                id,
+                &self.config.holder,
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(60)),
+            )
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let Some(runtime) = runtime(&sandbox) else {
+            return Err(SandboxStoreError::Corrupt(
+                "incomplete profile Workspace claim".into(),
+            ));
+        };
+        let Some(profile) = sandbox
+            .profile
+            .content
+            .workspace_profiles
+            .get(usize::from(index))
+        else {
+            return Err(SandboxStoreError::Corrupt(
+                "incomplete profile Workspace claim".into(),
+            ));
+        };
+        let lease = sandbox
+            .operation_lease()
+            .filter(|lease| {
+                sandbox.status == SandboxStatus::Provisioning
+                    && lease.op_kind == MajorOpKind::ProvisionSandbox
+                    && lease.phase == OpExecPhase::Executing
+                    && lease.owner_member == self.config.holder
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let operation_id = lease
+            .effect_keys(sandbox.id.as_str())
+            .supervisor_operation_key(&format!("create-profile-workspace-{index}"));
+        if self.dependencies.workspaces.requires_runtime_adoption() {
+            if let Err(error) = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+                self.dependencies.adapter.as_ref(),
+                &sandbox,
+                &self.config.deployment_id,
+            )
+            .await
+            {
+                return self
+                    .handle_failure(sandbox, adapter_failure(error), now)
+                    .await;
+            }
+        }
+        if let Err(error) = self
+            .dependencies
+            .workspaces
+            .create_profile_workspace(&sandbox, &runtime, profile, index, operation_id.as_str())
+            .await
+        {
+            if matches!(
+                sandbox.origin,
+                layer2_core::sandbox::SandboxOrigin::Lifecycle { .. }
+            ) && self
+                .dependencies
+                .store
+                .get_sandbox(&sandbox.id)
+                .await?
+                .is_some_and(|current| {
+                    current.owner == sandbox.owner
+                        && current.origin == sandbox.origin
+                        && matches!(
+                            current.status,
+                            SandboxStatus::Retiring | SandboxStatus::Retired
+                        )
+                })
+            {
+                // Workspace failure can atomically advance this same parent to retirement.
+                return Ok(());
+            }
+            return self
+                .handle_failure(sandbox, dependency_failure(error), now)
+                .await;
+        }
+        Ok(())
+    }
+}
