@@ -1,11 +1,12 @@
 use super::{case_report, coverage, timing};
 use crate::alv2::{
+    config::validate_candidate,
     create::{self, CreationVariant},
     evidence::{self, Error, EvidenceBundle, Result},
     reconcile::combine,
     types::{
-        Check, CheckOperator, Execution, FactValue, Id, PlanCase, Purpose, Report, ReportCoverage,
-        Row, RowReport, Sample, Verdict,
+        Check, CheckOperator, Execution, FactValue, Id, PlanCase, PreflightStatus, Purpose, Report,
+        ReportCoverage, Row, RowReport, Sample, Verdict,
     },
     workspace_agent,
 };
@@ -35,6 +36,7 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
     if bundle.manifest.purpose == Purpose::RowDiagnostic {
         global_checks.push(missing("full_gate_coverage"));
     }
+    global_checks.push(candidate(&bundle.manifest));
     global_checks.extend(super::redlines::checks(&bundle.manifest));
     global_checks.sort_by(|left, right| left.check_id.cmp(&right.check_id));
     let verdict = combine(
@@ -262,6 +264,38 @@ fn assess_row(
         populations,
         checks,
     }
+}
+
+fn candidate(manifest: &crate::alv2::types::Manifest) -> Check {
+    let mut check = missing("candidate_provenance");
+    check.evidence_refs = manifest
+        .images
+        .iter()
+        .map(|image| image.witness.clone())
+        .chain([
+            manifest.preflight.operator_status_ref.clone(),
+            manifest.preflight.migration_ref.clone(),
+            manifest.wave_approval_ref.clone(),
+            manifest.operator_authorization_ref.clone(),
+        ])
+        .collect();
+    if manifest.preflight.status == PreflightStatus::Blocked {
+        check.reason_code = timing::id("candidate_preflight_blocked");
+        return check;
+    }
+    match validate_candidate(manifest) {
+        Ok(()) => {
+            check.verdict = Verdict::Pass;
+            check.observed = Some(FactValue::Bool(true));
+            check.reason_code = timing::id("candidate_verified");
+        }
+        Err(_) => {
+            check.verdict = Verdict::Fail;
+            check.observed = Some(FactValue::Bool(false));
+            check.reason_code = timing::id("candidate_provenance_conflict");
+        }
+    }
+    check
 }
 
 pub(super) fn missing(check_id: &str) -> Check {
