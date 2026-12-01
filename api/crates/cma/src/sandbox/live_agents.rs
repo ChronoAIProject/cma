@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 mod authority;
-use authority::{accept_authority, fence_authority, validate_authority};
+use authority::{accept_authority, fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
 mod capacity;
 mod ownership;
@@ -96,13 +96,6 @@ impl AttachmentInput {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct AuthorityWatermark {
-    runtime_generation: u64,
-    authority_fence: u64,
-    fenced: bool,
-}
-
 #[derive(Default)]
 struct RegistryState {
     entries: HashMap<AgentId, RegistryEntry>,
@@ -122,81 +115,6 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn attach(
-        self: &Arc<Self>,
-        agent_id: AgentId,
-        conversation_id: String,
-        runtime_generation: u64,
-        authority_fence: u64,
-        capabilities: RuntimeCapabilities,
-        input: ConversationInputSender,
-        updates: mpsc::Receiver<ConversationUpdate>,
-        recorder: Arc<dyn AgentUpdateRecorder>,
-    ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
-        let manager_authority = self.attachment_owner(&agent_id)?;
-        let mut state = self.lock();
-        validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
-        for existing in [&state.staged, &state.entries]
-            .into_iter()
-            .filter_map(|entries| entries.get(&agent_id))
-        {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if !exact_authority(existing, runtime_generation, authority_fence) {
-                continue;
-            }
-            match (&existing.manager_authority, &manager_authority) {
-                (Some(old), Some(new)) if new.is_current() => {
-                    let same_owner = Arc::ptr_eq(old, new);
-                    if same_owner && !existing.task.is_finished() {
-                        return Ok(attachment(&agent_id, existing, false));
-                    }
-                    if !same_owner && (old.is_current() || old.token == new.token) {
-                        return Err(LiveAgentRegistryError::StaleGeneration);
-                    }
-                }
-                (None, Some(new)) if new.is_current() => {}
-                (None, None) => return Ok(attachment(&agent_id, existing, false)),
-                _ => return Err(LiveAgentRegistryError::StaleGeneration),
-            }
-        }
-        accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);
-
-        let nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed) + 1;
-        let (activate, activated) = oneshot::channel();
-        let task = spawn_update_task(Arc::downgrade(self), activated, updates, recorder);
-        let entry = RegistryEntry {
-            manager_authority,
-            conversation_id: conversation_id.clone(),
-            runtime_generation,
-            authority_fence,
-            capabilities,
-            input: AttachmentInput::Connected {
-                input,
-                activation: Some(activate),
-            },
-            published: false,
-            nonce,
-            task,
-        };
-        if let Some(replaced) = state.staged.insert(agent_id.clone(), entry) {
-            replaced.task.abort();
-        }
-        Ok(LiveAgentAttachment {
-            agent_id,
-            conversation_id,
-            runtime_generation,
-            authority_fence,
-            nonce,
-            inserted: true,
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
         self.lock().entries.get(&target.agent_id).and_then(|entry| {
