@@ -8,13 +8,12 @@ use layer3_adapter::{
 
 use crate::sandbox::store::{
     AgentAdmissionStore, AgentConversationMutation, AgentConversationStore, AgentLogStore,
-    AgentStore, AgentWorkMutation, AgentWorkerStore, SandboxMutationGuard, VersionedWorktree,
+    AgentStore, SandboxEventStore, SandboxMutationGuard, WorktreeStore,
 };
 use crate::sandbox::{
     AgentConversationError, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus,
-    AgentStopReason, AgentUpdateRecorder, AgentWorkReceipt, AgentWorkStep,
-    DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, SandboxEventKind,
-    WorktreeStatus,
+    AgentStopReason, AgentUpdateRecorder, DurableAgentUpdateRecorder, FirstMessageDelivery,
+    FirstMessageRecord, SandboxEventKind, WorktreeStatus,
 };
 
 use super::agent_admission_tests::*;
@@ -119,90 +118,52 @@ async fn ready_agent(
         FirstMessageRecord::new("conversation", text, NOW).expect("valid first message")
     });
     let creation = created(store.admit_agent(request).await.unwrap());
-    let mut claimed = store
-        .claim_agent_work(
-            &creation.agent.id,
-            "worker",
-            NOW.into(),
-            "2026-09-05T00:01:00Z".into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishReady;
-    claimed.conversation.conversation_id = Some("conversation-1".into());
-    claimed.conversation.runtime_generation = Some(1);
-    claimed.work.receipts = [
-        (
-            AgentWorkStep::AddWorktree,
-            "worktree:project:conversation:add:v1".into(),
-        ),
-        (
-            AgentWorkStep::MaterializeHome,
-            format!("agent:{}:home:create:v1", claimed.id),
-        ),
-        (
-            AgentWorkStep::OpenConversation,
-            format!("agent:{}:open:v1", claimed.id),
-        ),
-    ]
-    .into_iter()
-    .map(|(step, operation_id)| AgentWorkReceipt {
-        step,
-        operation_id,
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    })
-    .collect();
-    store
-        .lock()
-        .agents
-        .insert(claimed.id.clone(), claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut agent = claimed.clone();
-    agent.conversation.last_seq = 3;
-    agent
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
+    let mut agent = creation.agent;
+    let mut worktree = creation.worktree;
+    let agent_revision = agent.revision;
+    let worktree_revision = worktree.revision;
+    worktree.transition(WorktreeStatus::Ready).unwrap();
+    agent.conversation.conversation_id = Some("conversation-1".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.work.settle(NOW.into());
     agent
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();
-    let mut worktree = creation.worktree;
-    let expected_worktree_revision = worktree.revision;
-    worktree.transition(WorktreeStatus::Ready).unwrap();
+    agent.validate_prerequisites(&worktree).unwrap();
     store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "worker".into(),
-            fence,
-            agent: agent.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree,
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+        .save_worktree(worktree_revision, worktree)
+        .await
+        .unwrap();
+    for kind in [
+        AgentLogKind::ConversationOpened {
+            conversation_id: "conversation-1".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        },
+    ] {
+        agent.conversation.last_seq = store
+            .append_agent_log(&agent.id, NOW.into(), kind)
+            .await
+            .unwrap()
+            .seq;
+    }
+    store
+        .save_agent(agent_revision, agent.clone())
+        .await
+        .unwrap();
+    store
+        .append_sandbox_event(
+            &agent.sandbox_id,
+            NOW.into(),
+            SandboxEventKind::AgentStatusChanged {
                 agent_id: agent.id.clone(),
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            }),
-            agent_logs: vec![
-                AgentLogKind::ConversationOpened {
-                    conversation_id: "conversation-1".into(),
-                    runtime_generation: 1,
-                },
-                AgentLogKind::StatusChanged {
-                    from: AgentStatus::Starting,
-                    to: AgentStatus::Ready,
-                },
-            ],
-        })
+            },
+        )
         .await
         .unwrap();
     (store, agent)
