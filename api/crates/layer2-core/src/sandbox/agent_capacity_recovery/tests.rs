@@ -174,7 +174,7 @@ fn nine_incident_parent_dispositions_do_not_imply_nine_recovered_agents() {
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retiring,
-        SandboxStatus::CredentialRotating,
+        SandboxStatus::Rotating,
     ];
     let dispositions: Vec<_> = parents
         .into_iter()
@@ -402,11 +402,9 @@ fn provider_and_conversation_generations_are_independent() {
 fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
     ] {
         let mut f = Fixture::new();
