@@ -1,32 +1,27 @@
 use super::*;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
+use crate::store::MongoSandboxStore;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn maintenance_throttling_keeps_connection_loss_recovery_immediate() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let ready = completed_agent(&harness).await;
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
-        },
-        AgentWorkerConfig::new("maintenance-worker", DEPLOYMENT_ID).with_managed_documents(true),
-    );
-    assert_eq!(worker.reconcile_connections(harness.now).await.unwrap(), 0);
-    assert_eq!(worker.reconcile_connections(harness.now).await.unwrap(), 0);
-    // No maintenance result can stand in for durable state or an attachment.
+    let scope = ScopedDeleteFixture::new().await;
+    let fixture = RetainedConnectionFixture::with_managed_documents(scope, true);
+    let harness = &fixture.scope.harness;
+    let ready = fixture.ready("maintenance-reconnect").await;
+    let fence = fixture.settled_fence(&ready.id).await;
+    let target = Harness::<MongoSandboxStore>::target(&ready);
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(harness.stored(&ready.id).await, ready);
-    harness.registry.fence(
-        &ready.id,
-        ready.conversation.runtime_generation,
-        ready.work.next_fence - 1,
-    );
-    assert_eq!(worker.reconcile_connections(harness.now).await.unwrap(), 1);
-    assert_eq!(
-        harness.stored(&ready.id).await.work.step,
-        AgentWorkStep::PublishConnection
-    );
+    let current = harness.registry.published_attachment(&target).unwrap();
+    harness.registry.connection_ended(current.identity()).await;
+    assert!(harness.registry.resolve(&target).is_none());
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(harness.registry.resolve(&target).is_some());
+    assert_eq!(harness.stored(&ready.id).await, ready);
+    assert_eq!(fixture.settled_fence(&ready.id).await, fence);
+    fixture.scope.database.drop().await.unwrap();
 }
