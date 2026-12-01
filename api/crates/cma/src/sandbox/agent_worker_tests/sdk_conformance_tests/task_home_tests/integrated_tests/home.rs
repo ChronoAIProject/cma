@@ -11,7 +11,7 @@ pub(in super::super) fn receipt(home: &HomeVolumeRequest) -> HomeVolumeReceipt {
                         image: RuntimeImage {
                             uri: super::super::desktop::image(),
                             labels: std::collections::BTreeMap::from([
-                                ("dev.chrono.cma.runtime-contract".into(), "3".into()),
+                                ("dev.chrono.cma.runtime-contract".into(), "4".into()),
                                 ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                                 ("dev.chrono.cma.home-layout".into(), "2".into()),
                             ]),
