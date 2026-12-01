@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::hosted::{HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{
@@ -154,6 +155,14 @@ impl HostedBackend for CoherentBackend {
                 updates,
             )
             .await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.backend.exchange_mutation(handle, request).await
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
