@@ -11,6 +11,8 @@ use crate::sandbox::{AgentCleanupDebt, SandboxEventKind};
 fn pause(store: &InMemorySandboxStore) -> Sandbox {
     let mut state = store.lock();
     let parent = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
+    super::super::startup_commands::bind_fixture_runtime(parent);
+    parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
     parent.status = SandboxStatus::Paused;
     parent.work = SandboxWorkState::settled(NOW.into());
     parent.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
@@ -157,25 +159,40 @@ async fn restore_exclusion_requires_no_checkpoint_membership_or_runtime_effect_h
         format!("agent:{}:open:v1", changed.id),
         "a".repeat(64),
     ));
-    assert!(reviving.restores_agent(&changed));
+    assert!(!reviving.restores_agent(&changed));
     changed.work.cleanup_debt.clear();
     changed.work.original_open = Some(OriginalOpenReceipt::new(
         format!("agent:{}:open:v1", changed.id),
         "a".repeat(64),
         NOW.into(),
     ));
-    assert!(reviving.restores_agent(&changed));
-    let mut checkpoint_member = creation.agent;
-    checkpoint_member
+    assert!(!reviving.restores_agent(&changed));
+    let mut published = changed;
+    published.status = AgentStatus::Ready;
+    published.ready_at = Some(NOW.into());
+    published.conversation.conversation_id = Some("published-conversation".into());
+    published.conversation.runtime_generation = Some(1);
+    published.validate_conversation().unwrap();
+    assert!(reviving.restores_agent(&published));
+
+    let mut stopped = published;
+    stopped
         .request_stop(crate::sandbox::AgentStopReason::Owner, NOW.into())
         .unwrap();
-    assert!(!reviving.restores_agent(&checkpoint_member));
-    checkpoint_member.ready_at = Some(NOW.into());
-    assert!(reviving.restores_agent(&checkpoint_member));
-    checkpoint_member.ready_at = None;
+    assert!(!reviving.restores_agent(&stopped));
+
+    let mut checkpoint_member = creation.agent;
     checkpoint_member.work.resolved_skills = Some(Vec::new());
-    assert!(reviving.restores_agent(&checkpoint_member));
-    checkpoint_member.work.resolved_skills = None;
+    assert!(!reviving.restores_agent(&checkpoint_member));
     checkpoint_member.id = AgentId("agt_a".into());
-    assert!(reviving.restores_agent(&checkpoint_member));
+    assert!(reviving
+        .lifecycle
+        .checkpoints
+        .latest
+        .as_ref()
+        .unwrap()
+        .conversations
+        .iter()
+        .any(|conversation| conversation.agent_id == checkpoint_member.id));
+    assert!(!reviving.restores_agent(&checkpoint_member));
 }

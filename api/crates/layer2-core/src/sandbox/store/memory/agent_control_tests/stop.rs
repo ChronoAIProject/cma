@@ -1,8 +1,10 @@
+use super::super::agent_lifecycle_tests::ready_startup_store;
+use super::super::startup_commands::fixture_startup_proof;
 use super::*;
 use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::store::AgentStartupPublication;
 use crate::sandbox::store::AgentWorkerStore;
-use crate::sandbox::store::{AgentStartupPublication, AgentStartupReady};
 use layer3_adapter::wire::v4::{StopAgentReceipt, StopAgentResponse};
 use std::time::SystemTime;
 
@@ -119,7 +121,7 @@ async fn agent_control_stop_rejects_unrelated_or_rollback_custody() {
 
 #[tokio::test]
 async fn agent_control_stop_clears_authority_and_fences_the_prior_worker_commit() {
-    let store = ready_store(1).await;
+    let store = ready_startup_store(1).await;
     let creation = created(store.admit_agent(admission("stop-fence")).await.unwrap());
     let id = &creation.agent.id;
     let sandbox_id = &creation.agent.sandbox_id;
@@ -143,21 +145,7 @@ async fn agent_control_stop_clears_authority_and_fences_the_prior_worker_commit(
         .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
-    let effect = claim
-        .lease
-        .effect_keys(id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let proof = AgentStartupReady {
-        agent_id: id.clone(),
-        effect_key: effect.to_string(),
-        open_request_sha256: "a".repeat(64),
-        authority_fence: claim.lease.op_fence,
-        runtime_generation: 1,
-        conversation_id: "fixture-conversation".into(),
-        worktree_path: claim.worktree.path.clone(),
-        worktree_branch: format!("cma/{}-{effect}", claim.worktree.name),
-        worktree_base_commit: claim.worktree.base_commit.clone(),
-    };
+    let proof = fixture_startup_proof(&store, &claim);
     let scheduled = store
         .schedule_agent_stop(stop_request(&claim.agent, AgentStopReason::Owner))
         .await
