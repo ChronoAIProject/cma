@@ -15,6 +15,7 @@ pub(super) async fn hierarchy_with_claims(
     workspace_claim: bool,
     installation_proof: bool,
 ) -> (Agent, Sandbox, Workspace, Worktree) {
+    open_ready_fixture::install_admission_routing(store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)

@@ -4,6 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_preserves_authority() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -93,6 +94,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     use base64::Engine as _;
     use layer3_adapter::hosted::HostedAccessToolSource;
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)

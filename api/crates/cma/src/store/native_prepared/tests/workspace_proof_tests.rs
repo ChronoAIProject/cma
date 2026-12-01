@@ -261,6 +261,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .finish_native_prepared_work(&claim, claim.record.clone(), NOW, LATER)
         .await
         .unwrap();
+    open_ready_fixture::install_admission_routing(&store);
     let admission = admission(&store, &plan, "proof-owner", "proof-claim").await;
     let SandboxAdmissionResult::Created(parent) = admit_at(&store, admission, NOW).await.unwrap()
     else {

@@ -4,6 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let mut plan = plan();
     plan.warm.reaches = vec![ServiceId::new("scope-a"), ServiceId::new("scope-b")];
     store

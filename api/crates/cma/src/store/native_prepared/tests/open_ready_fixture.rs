@@ -54,10 +54,17 @@ pub(crate) async fn adoption_policies(
     session.commit_transaction().await.unwrap();
 }
 
+pub(super) fn install_admission_routing(store: &MongoSandboxStore) {
+    if store.sandbox_admission_routing().is_none() {
+        store.install_sandbox_admission_routing_fixture().unwrap();
+    }
+}
+
 async fn admit_hierarchy(
     store: &MongoSandboxStore,
     plan: NativePreparedPlan,
 ) -> (Agent, Sandbox, Workspace) {
+    install_admission_routing(store);
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
         .await
