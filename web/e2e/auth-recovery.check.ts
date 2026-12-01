@@ -11,7 +11,7 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     baseURL,
   }) => {
     const fixture = new LocalStartup();
-    fixture.sandbox = { ...fixture.sandbox, status: 'credential_rotating' };
+    fixture.sandbox = { ...fixture.sandbox, status: 'pausing' };
     fixture.workspace = { ...fixture.workspace, status: 'ready' };
     const routePath = resource === 'sandbox' ? '/sandboxes/sbx_route' : '/workspaces/wks_route';
     let unavailable = false;

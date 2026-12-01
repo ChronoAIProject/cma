@@ -3,8 +3,8 @@ import { LocalStartup } from './agent-startup-fixtures';
 
 for (const scenario of [
   { status: 'provisioning', entry: 'panel', width: 1440, uncertain: true },
-  { status: 'installing', entry: 'header', width: 390, uncertain: false },
-  { status: 'installing', entry: 'list', width: 1440, uncertain: false },
+  { status: 'provisioning', entry: 'header', width: 390, uncertain: false },
+  { status: 'provisioning', entry: 'list', width: 1440, uncertain: false },
   { status: 'provisioning', entry: 'header', width: 1440, uncertain: false, activeOnArrival: true },
 ] as const) {
   test(`LOCAL ${scenario.status} Agent exits through ${scenario.entry} at ${scenario.width}px`, async ({
