@@ -2,7 +2,11 @@
 use super::*;
 use crate::sandbox::live_agents::LiveAgentAttachment;
 use layer2_core::sandbox::{AgentCleanupDebt, SandboxStoreError};
-use layer3_adapter::AgentOpenRequest;
+use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+use layer3_adapter::wire::v4::{
+    MutationProvenance, OpenAgentCompleteRequest, RuntimeIdentity, WorktreeTarget,
+};
+use layer3_adapter::{AgentHomeRequest, AgentOpenRequest};
 
 struct Opened {
     harness: Harness,
@@ -61,10 +65,60 @@ impl Opened {
             .await
             .unwrap();
         let fence = agent.work.lease.as_ref().unwrap().fence;
+        let runtime = harness
+            .adapter
+            .runtime_status(&harness.runtime)
+            .await
+            .unwrap();
+        let operation =
+            layer2_core::DeterministicKeyTree::new(agent.id.as_str(), &request.operation_id, 1)
+                .supervisor_operation_key("open_agent_complete");
+        let home = AgentHomeRequest::new(
+            operation.as_str(),
+            request.options.clone(),
+            String::new(),
+            vec![],
+        );
+        let payload = render_open_agent_plan(
+            &home,
+            WorktreeTarget {
+                workspace: harness.workspace.name.clone(),
+                name: tree.name.clone(),
+            },
+            tree.base_commit.clone(),
+            &CodexConfig::default(),
+        )
+        .unwrap();
+        let open = OpenAgentCompleteRequest::new_v4(
+            fence,
+            payload,
+            MutationProvenance {
+                originating_fence: fence,
+                runtime: RuntimeIdentity {
+                    sandbox_id: runtime.sandbox_id,
+                    generation: runtime.generation,
+                    home_identity: runtime.home_identity,
+                    boot_id: runtime.boot_id,
+                },
+                workspace_id: Some(agent.workspace_id.to_string()),
+            },
+        );
+        harness.backend.record_receiver_observations();
+        let opened = harness
+            .adapter
+            .open_agent_complete(&harness.runtime, &open)
+            .await
+            .unwrap();
         let (updates, receiver) = mpsc::channel(256);
         let channel = harness
             .adapter
-            .open_agent(&harness.runtime, fence, &request, updates)
+            .reconnect_agent(
+                &harness.runtime,
+                fence,
+                &request,
+                &opened.receipt.conversation_id.to_string(),
+                updates,
+            )
             .await
             .unwrap();
         let attachment = harness
@@ -105,13 +159,8 @@ impl Opened {
     async fn open_count(&self) -> usize {
         self.harness
             .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| {
-                matches!(request, layer3_adapter::wire::RequestFrame::OpenAgent(_))
-            })
-            .count()
+            .open_agent_complete_observations()
+            .len()
     }
 }
 
