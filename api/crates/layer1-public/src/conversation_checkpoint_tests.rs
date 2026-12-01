@@ -3,16 +3,15 @@ use layer2_core::sandbox::agent_io::{
     AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus,
 };
 use layer2_core::sandbox::store::PageRequest;
-use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleCommand,
-    SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore,
-};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore};
 use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus, AGENT_CONTEXT_ADMISSION_BOUND};
 use layer2_core::SandboxId;
 use serde_json::json;
 use tower::ServiceExt;
 
-use crate::rest::agents_tests::{conversation_fixture, insert_agent, request, seeded_agent};
+use crate::rest::agents_tests::{
+    admit_fixture_pause, conversation_fixture, insert_agent, request, seeded_agent,
+};
 
 const NOW: &str = "2026-09-05T00:02:00Z";
 const LATER: &str = "2026-09-05T00:05:00Z";
@@ -20,7 +19,7 @@ const LATER: &str = "2026-09-05T00:05:00Z";
 #[tokio::test(start_paused = true)]
 async fn context_creation_keeps_waiting_until_sandbox_is_active() {
     let (state, store) = conversation_fixture().await;
-    let parent = admit_pause(&store, &SandboxId("sbx_route".into())).await;
+    let parent = admit_fixture_pause(&store, &SandboxId("sbx_route".into()), NOW).await;
     let creation = tokio::spawn(async move {
         state
             .context
@@ -61,7 +60,7 @@ async fn pausing_input_keeps_its_durable_receipt_without_handler_dispatch() {
         insert_agent(&store, agent.clone(), vec![]).await;
         let baseline = store.get_agent(&agent.id).await.unwrap();
         let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
-        let sandbox = admit_pause(&store, &agent.sandbox_id).await;
+        let sandbox = admit_fixture_pause(&store, &agent.sandbox_id, NOW).await;
         let state = super::command_test_support::compose(state, store.clone());
         let router = crate::agui::router(state.clone()).merge(crate::responses::router(state));
 
@@ -109,24 +108,6 @@ async fn pausing_input_keeps_its_durable_receipt_without_handler_dispatch() {
             Some(accepted)
         );
     }
-}
-
-async fn admit_pause(store: &InMemorySandboxStore, id: &SandboxId) -> Sandbox {
-    let active = store.get_sandbox(id).await.unwrap().unwrap();
-    let outcome = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            id.clone(),
-            active.owner.clone(),
-            NOW.into(),
-            None,
-        ))
-        .await
-        .unwrap();
-    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
-        panic!("expected pause admission for the idle fixture Sandbox");
-    };
-    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
-    active
 }
 
 async fn publish_active_observation(store: &InMemorySandboxStore, before_pause: &Sandbox) {

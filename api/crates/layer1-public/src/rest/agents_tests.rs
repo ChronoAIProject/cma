@@ -417,6 +417,45 @@ pub(super) fn sandbox(id: &str, owner: &str) -> Sandbox {
     sandbox
 }
 
+pub(crate) async fn admit_fixture_pause(
+    store: &InMemorySandboxStore,
+    id: &SandboxId,
+    requested_at: &str,
+) -> Sandbox {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::{
+        SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+    };
+
+    let active = store.get_sandbox(id).await.unwrap().unwrap();
+    let revision = active.revision;
+    let mut active =
+        super::instances_tests::runtime_update_tests::native_runtime_update_sandbox(active, false);
+    active.revision += 1;
+    store.save_sandbox(revision, active.clone()).await.unwrap();
+
+    let outcome = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            id.clone(),
+            active.owner.clone(),
+            requested_at.into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
+        panic!("expected Pause admission for the idle fixture Sandbox");
+    };
+    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
+    let lease = receipt
+        .sandbox
+        .in_flight_operation()
+        .expect("admitted Pause lease");
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    active
+}
+
 pub(super) fn workspace(id: &str, sandbox_id: &str, owner: &str) -> Workspace {
     Workspace {
         id: WorkspaceId(id.into()),

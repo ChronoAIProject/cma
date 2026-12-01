@@ -2,14 +2,13 @@ use std::sync::Arc;
 
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleCommand,
-    SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, WorktreeStore,
+    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
-    AgentService, AgentStatus, AgentStopReason, SandboxPolicy, SandboxService, SandboxStatus,
-    TypedFailure, WorkspaceService, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, SandboxPolicy, SandboxService, TypedFailure,
+    WorkspaceService, WorktreeStatus,
 };
 use layer2_core::{
     Authorization, Capability, PlatformDefaults, RuntimeCapabilities, RuntimeCapability,
@@ -282,20 +281,7 @@ async fn composition(name: &str) -> (crate::AgentConversationState, Arc<InMemory
 
 pub(super) async fn admit_sandbox_pause(store: &InMemorySandboxStore, id: &layer2_core::SandboxId) {
     const PAUSE_AT: &str = "2026-09-05T00:02:00Z";
-    let parent = store.get_sandbox(id).await.unwrap().unwrap();
-    let outcome = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            id.clone(),
-            parent.owner,
-            PAUSE_AT.into(),
-            None,
-        ))
-        .await
-        .unwrap();
-    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
-        panic!("expected Pause admission for the idle fixture Sandbox");
-    };
-    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
+    crate::rest::agents_tests::admit_fixture_pause(store, id, PAUSE_AT).await;
 }
 
 fn stop_reason(reason: &str) -> Option<AgentStopReason> {
