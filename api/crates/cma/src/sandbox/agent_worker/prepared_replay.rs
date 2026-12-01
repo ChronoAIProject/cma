@@ -14,7 +14,8 @@ use super::support::{
 use super::AgentWorker;
 
 impl AgentWorker {
-    pub(super) async fn replay_and_open_prepared(
+    #[cfg(test)]
+    async fn replay_and_open_prepared(
         &self,
         agent: Agent,
         context: AgentContext,
@@ -53,10 +54,83 @@ impl AgentWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let result = self
-            .open_conversation_with_context(claimed.clone(), Some(context), at)
+            .attach_prepared_fixture_conversation(claimed.clone(), context, at)
             .await;
         self.finish_capacity_attempt(&claimed, result, now + started.elapsed())
             .await
+    }
+
+    #[cfg(test)]
+    async fn attach_prepared_fixture_conversation(
+        &self,
+        agent: Agent,
+        observed: AgentContext,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let context = match self.prepared_open_context(&agent, observed).await {
+            Ok(context) => context,
+            Err(failure) => return self.handle_failure(agent, failure, now).await,
+        };
+        let request = super::startup_support::initial_open_request(&agent, &context);
+        let evidence = request_evidence(
+            AgentWorkStep::OpenConversation,
+            &request.operation_id,
+            &request.request_sha256,
+        );
+        let mut agent = self
+            .prepare_side_effect(agent, &evidence, None, &context.sandbox, now)
+            .await?;
+        let conversation = agent
+            .work
+            .warm_conversation_id
+            .clone()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let fence = claimed_fence(&agent, &self.config.holder)?;
+        let (send, receive) = tokio::sync::mpsc::channel(super::startup_support::UPDATE_BUFFER);
+        let retained = self.dependencies.adapter.reconnect_agent(
+            &context.runtime,
+            fence,
+            &request,
+            &conversation,
+            send,
+        );
+        let (channel, receive) = match self
+            .await_startup_open(
+                &mut agent,
+                &context.sandbox,
+                receive,
+                retained,
+                self.config.open_timeout,
+                now,
+            )
+            .await
+        {
+            Ok(opened) => opened,
+            Err(failure) => {
+                return self
+                    .handle_context_failure(&context, agent, failure, now)
+                    .await
+            }
+        };
+        if channel.conversation_id.as_deref() != Some(conversation.as_str()) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let attachment = self
+            .attach(&agent, conversation, 1, channel.input, receive)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let result = self
+            .retain_completed_open_after_conflict(
+                &agent,
+                &context.sandbox,
+                &request,
+                &attachment,
+                now,
+            )
+            .await;
+        if result.is_err() {
+            self.dependencies.registry.rollback(&attachment);
+        }
+        result
     }
 
     #[cfg(test)]

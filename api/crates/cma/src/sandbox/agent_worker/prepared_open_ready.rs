@@ -16,6 +16,7 @@ use super::AgentWorker;
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentTarget};
 
 mod connection;
+#[cfg(test)]
 mod recovery;
 
 impl AgentWorker {

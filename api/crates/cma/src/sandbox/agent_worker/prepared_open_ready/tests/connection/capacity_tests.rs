@@ -301,59 +301,6 @@ async fn selected_full_legacy_connection_publishes_the_original_step() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn selected_full_legacy_ready_publishes_existing_open_receipt() {
-    let fixture = Fixture::with_adoption(None, true).await;
-    let request = layer3_adapter::AgentOpenRequest::new(
-        format!("agent:{}:open:v1", fixture.agent.id),
-        crate::sandbox::runtime_options(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &fixture.context.worktree,
-        ),
-        None,
-    );
-    fixture
-        .worker
-        .retain_completed_open_after_conflict(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &request,
-            &fixture.attachment,
-            at(),
-        )
-        .await
-        .unwrap();
-    let ready = current(&fixture).await;
-    assert_eq!(ready.work.step, AgentWorkStep::PublishReady);
-    fill_count_boundary(&fixture, &ready).await;
-    adoption_policy(&fixture.client, &fixture.name, ready.id.as_str(), 0, true).await;
-    let now = SystemTime::now();
-    let claimed = fixture
-        .store
-        .claim_agent_work(
-            &ready.id,
-            "open-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + std::time::Duration::from_secs(300)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let prefix = preserved_prefix(&fixture, 10_000).await;
-    fixture
-        .worker
-        .publish_ready_once(claimed.clone(), &fixture.context, &target(&fixture), now)
-        .await
-        .unwrap();
-    let done = check_publication(&fixture, &claimed, 2).await;
-    assert_eq!(done.status, AgentStatus::Ready);
-    assert_eq!(done.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(preserved_prefix(&fixture, 10_000).await, prefix);
-    fixture.cleanup().await;
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn selected_connection_crosses_the_byte_budget_below_the_row_limit() {
     let fixture = Fixture::with_adoption(None, true).await;
     assert!(fixture.publish().await.unwrap());

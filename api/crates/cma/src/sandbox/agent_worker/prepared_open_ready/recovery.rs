@@ -51,17 +51,33 @@ impl AgentWorker {
         // Record the completed effect, not readiness. The ordinary PublishReady
         // step rechecks current parents/runtime before exposing this channel.
         // Reusing it avoids another Open and releases the otherwise 18m lease.
-        self.startup_progress(
+        let evidence = RequestEvidence {
+            step: AgentWorkStep::OpenConversation,
+            operation_id: request.operation_id.clone(),
+            request_sha256: request.request_sha256.clone(),
+        };
+        self.retry_startup_publication(
             current,
-            AgentWorkStep::PublishReady,
-            now + started.elapsed(),
-            RequestEvidence {
-                step: AgentWorkStep::OpenConversation,
-                operation_id: request.operation_id.clone(),
-                request_sha256: request.request_sha256.clone(),
-            },
-            Some((identity.conversation_id, identity.runtime_generation)),
             sandbox,
+            now + started.elapsed(),
+            |mut agent, at| {
+                let evidence = evidence.clone();
+                let conversation = identity.conversation_id.clone();
+                async move {
+                    agent.conversation.conversation_id = Some(conversation);
+                    agent.conversation.runtime_generation = Some(identity.runtime_generation);
+                    self.progress(
+                        agent,
+                        AgentWorkStep::PublishReady,
+                        at,
+                        Some(evidence),
+                        Vec::new(),
+                        None,
+                        None,
+                    )
+                    .await
+                }
+            },
         )
         .await
     }

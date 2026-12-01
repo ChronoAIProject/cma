@@ -126,7 +126,7 @@ async fn prepared_pair_replays_both_resource_fences_with_one_fresh_observation()
     let observed = super::startup_publication_tests::interleave(
         &mut harness,
         &agent,
-        WireOperation::RuntimeStatus,
+        super::startup_publication_tests::StartupEffect::RuntimeStatus,
         super::startup_publication_tests::Interleaving::ObserveOnly,
     );
     let before = harness.backend.requests().await.len();
@@ -255,7 +255,7 @@ async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effec
     let _backend = super::startup_publication_tests::interleave(
         &mut harness,
         &agent,
-        WireOperation::MaterializeAgentHome,
+        super::startup_publication_tests::StartupEffect::PrepareResources,
         super::startup_publication_tests::Interleaving::FirstPrompt,
     );
     let before = harness.backend.requests().await.len();
@@ -335,31 +335,31 @@ async fn prepared_pair_refuses_stale_worker_and_stopped_parent_before_effects() 
 
 #[tokio::test(start_paused = true)]
 async fn prepared_pair_does_not_publish_after_stop_or_worker_takeover_during_effects() {
-    use super::startup_publication_tests::{interleave, Interleaving};
-    for operation in [
-        WireOperation::AddWorktree,
-        WireOperation::MaterializeAgentHome,
+    use super::startup_publication_tests::{interleave, Interleaving, StartupEffect};
+    for action in [
+        Interleaving::Stop,
+        Interleaving::Holder,
+        Interleaving::Fence,
+        Interleaving::Expire,
     ] {
-        for action in [
-            Interleaving::Stop,
-            Interleaving::Holder,
-            Interleaving::Fence,
-            Interleaving::Expire,
-        ] {
-            let (mut harness, agent) = prepared().await;
-            let _backend = interleave(&mut harness, &agent, operation, action);
-            let claimed = claim(&harness, &agent, harness.now).await;
-            assert!(matches!(
-                harness
-                    .worker
-                    .replay_prepared_for_test(claimed, harness.now)
-                    .await,
-                Err(layer2_core::sandbox::SandboxStoreError::Conflict)
-            ));
-            let current = harness.stored(&agent.id).await;
-            assert!(current.work.receipts.is_empty());
-            assert_eq!(current.work.cleanup_debt.len(), 2);
-            assert!(current.conversation.conversation_id.is_none());
-        }
+        let (mut harness, agent) = prepared().await;
+        let _backend = interleave(
+            &mut harness,
+            &agent,
+            StartupEffect::PrepareResources,
+            action,
+        );
+        let claimed = claim(&harness, &agent, harness.now).await;
+        assert!(matches!(
+            harness
+                .worker
+                .replay_prepared_for_test(claimed, harness.now)
+                .await,
+            Err(layer2_core::sandbox::SandboxStoreError::Conflict)
+        ));
+        let current = harness.stored(&agent.id).await;
+        assert!(current.work.receipts.is_empty());
+        assert_eq!(current.work.cleanup_debt.len(), 2);
+        assert!(current.conversation.conversation_id.is_none());
     }
 }
