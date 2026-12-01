@@ -469,12 +469,9 @@ mod tests;
 /// Keep this check in the aggregate transaction as well as before provider I/O.
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent.work.cleanup_debt.iter().all(|debt| {
-        matches!(
-            debt.step,
-            crate::sandbox::AgentWorkStep::AddWorktree
-                | crate::sandbox::AgentWorkStep::MaterializeHome
-                | crate::sandbox::AgentWorkStep::OpenConversation
-        )
-    })
+    agent
+        .work
+        .cleanup_debt
+        .iter()
+        .all(|debt| debt.is_retirement_local())
 }

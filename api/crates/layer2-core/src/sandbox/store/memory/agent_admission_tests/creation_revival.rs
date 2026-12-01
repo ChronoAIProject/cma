@@ -24,7 +24,7 @@ fn workspace_request(name: &str) -> WorkspaceAdmission {
     value.name = name.into();
     value.path = format!("/home/cma/{name}");
     value.status = WorkspaceStatus::Preparing;
-    value.work = WorkspaceWorkState::pending(NOW.into());
+    value.work = WorkspaceWorkState::new(NOW.into());
     value.resolved_commit = None;
     value.ready_at = None;
     WorkspaceAdmission {
