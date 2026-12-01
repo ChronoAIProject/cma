@@ -8,8 +8,33 @@ pub use catalog::{cases, definitions, Case, Metric, Operation};
 pub use retirement::*;
 pub use transitions::*;
 
-use super::types::CaseClass;
+use super::{
+    evidence::{Error, Result as EvidenceResult},
+    types::{CaseClass, CaseContext, CaseSpec, OperationResult},
+};
 use std::time::Duration;
+
+/// Import the operator-observed attempt, including failed and unavailable attempts.
+pub fn run(case: &CaseSpec, context: &CaseContext<'_>) -> EvidenceResult<OperationResult> {
+    let plan = context.case;
+    let declared = definitions().iter().find(|entry| {
+        entry.row == case.row && entry.variant == case.variant && entry.class == case.class
+    });
+    let Some(declared) = declared else {
+        return Err(Error::Invalid("unknown sandbox qualification case"));
+    };
+    if plan.row_id != case.row
+        || plan.variant.as_str() != case.variant
+        || plan.class != case.class
+        || !declared
+            .expected_fault_kinds
+            .iter()
+            .all(|kind| plan.expected_fault_kinds.contains(kind))
+    {
+        return Err(Error::Invalid("sandbox qualification plan mismatch"));
+    }
+    context.observe()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Finding {
