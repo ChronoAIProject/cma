@@ -305,6 +305,8 @@ mod tests;
 
 #[cfg(test)]
 use layer2_core::sandbox::{ProvisioningExecution, RuntimeBinding};
+#[cfg(test)]
+use layer3_adapter::SandboxAdapter;
 
 #[cfg(test)]
 impl SandboxWorker {
