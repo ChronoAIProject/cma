@@ -216,10 +216,19 @@ jobs:
           path: "api/target/cmaeg-latency-results/"
           if-no-files-found: "error"
   mongo-harness:
-    name: "Mongo harness regressions"
+    name: "Mongo harness regressions (${{ matrix.fixture }})"
     if: "inputs.track == 'am'"
     runs-on: "ubuntu-latest"
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The source lane also owns unprefixed tests shared by both modes.
+        include:
+          - fixture: source-and-shared
+            test-filter: '--test-skip-pattern=^archive:'
+          - fixture: archive
+            test-filter: '--test-name-pattern=^archive:'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -227,9 +236,13 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: "24.15.0"
-      - name: "Mongo fixture and shard regressions"
+      - name: "Mongo fixture regressions"
+        env:
+          MONGO_HARNESS_FILTER: "${{ matrix.test-filter }}"
+        run: 'node --test "$MONGO_HARNESS_FILTER" .github/scripts/mongo-contract-tests.test.mjs'
+      - name: "Mongo shard and workflow regressions"
+        if: "matrix.fixture == 'source-and-shared'"
         run: |
-          node --test .github/scripts/mongo-contract-tests.test.mjs
           python3 -B .github/scripts/mongo-contract-shards-tests.py
           ruby .github/scripts/ci-tracks-workflow-tests.rb
   mongo-shards:

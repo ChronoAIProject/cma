@@ -5,6 +5,7 @@ require_relative 'omarchy-ci-contract'
 require_relative 'key-provider-ci-contract'
 require_relative 'ci-track-security-validation'
 require_relative 'ci-track-build-validation'
+require_relative 'ci-track-mongo-harness'
 
 def require_check(value, message)
   raise message unless value
@@ -397,8 +398,7 @@ def validate(documents, actions)
   %w[mongo-harness mongo-shards].each { |id| require_check(rust[id]['if'] == "inputs.track == 'am'", 'AM Mongo selection differs') }
   require_check(rust['mongo-eg']['if'] == "inputs.track == 'eg'", 'EG Mongo selection differs')
   require_check(rust['mongo-eg']['steps'].any? { |s| s['run'] == 'bash .github/scripts/authenticated-mongo-contract.sh eg' }, 'Gateway contracts omitted')
-  require_check(rust['mongo-harness']['steps'].last['run'].include?('node --test .github/scripts/mongo-contract-tests.test.mjs') &&
-    rust['mongo-harness']['steps'].last['run'].include?('python3 -B .github/scripts/mongo-contract-shards-tests.py'), 'Mongo regressions omitted')
+  MongoHarnessCI.check(rust.fetch('mongo-harness'))
   timing = rust.fetch('timing').fetch('steps')
   ['Image normalization budgets', 'Gateway socket latency budget', 'Enforce Gateway latency budgets'].each do |name|
     require_check(timing.find { |s| s['name'] == name }&.fetch('if') == "inputs.track == 'eg'", 'Gateway timing ownership differs')
