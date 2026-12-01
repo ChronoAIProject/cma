@@ -167,6 +167,8 @@ async fn busy_lifecycle_refusal_is_typed_preserves_state_and_conceals_foreign_id
             2 => {
                 let mut pending = value.credential.current.clone().unwrap();
                 pending.generation += 1;
+                pending.provider_key_id = "fixture-pending-key".into();
+                value.credential.key_generation = pending.generation;
                 value.credential.pending = Some(pending);
                 (false, SandboxLifecycleBlocker::WorkInProgress)
             }
