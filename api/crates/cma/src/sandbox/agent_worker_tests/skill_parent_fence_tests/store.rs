@@ -47,19 +47,20 @@ impl ProbeStore {
                     .await
                     .unwrap()
                     .unwrap();
-                let revision = parent.revision;
                 if matches!(self.case, Case::ParentPause) {
-                    parent
-                        .begin_pause(rfc3339_at(SystemTime::now()), None)
-                        .unwrap();
+                    parent = self
+                        .inner
+                        .admit_parent_pause_fixture(&parent, "skill-parent-pause", "fixture-member")
+                        .await;
                 } else {
+                    let revision = parent.revision;
                     parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                     parent.revision += 1;
+                    self.inner
+                        .save_sandbox(revision, parent.clone())
+                        .await
+                        .unwrap();
                 }
-                self.inner
-                    .save_sandbox(revision, parent.clone())
-                    .await
-                    .unwrap();
                 assert_eq!(
                     self.inner.get_sandbox(&parent.id).await.unwrap(),
                     Some(parent)
