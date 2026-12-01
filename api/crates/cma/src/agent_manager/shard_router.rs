@@ -172,6 +172,7 @@ impl ShardRouter {
         if revised {
             published.revision += 1;
         }
+        metrics::gauge!("cma_shard_owned_buckets").set(assigned_buckets.len() as f64);
         published.view = Some(Arc::new(ShardView {
             sample_sequence: sample.sequence,
             routing_generation: sample.routing_generation,
@@ -188,14 +189,15 @@ impl ShardRouter {
         })
     }
 
-    pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
+    pub(crate) fn snapshot(&self, requested_at: Instant) -> Option<Arc<ShardView>> {
         let published = self.published.lock().expect("shard publication lock");
-        let now = now.max(Instant::now());
-        published
-            .view
-            .as_ref()
-            .filter(|view| now < view.valid_until)
-            .cloned()
+        let now = Instant::now();
+        let view = published.view.as_ref()?;
+        if now >= view.valid_until {
+            metrics::gauge!("cma_shard_owned_buckets").set(0);
+            return None;
+        }
+        (requested_at < view.valid_until).then(|| view.clone())
     }
 
     /// Synchronously and permanently withdraw this generation's dispatch scope.
@@ -203,7 +205,6 @@ impl ShardRouter {
         let mut published = self.published.lock().expect("shard publication lock");
         published.draining = true;
         published.withdraw();
-        metrics::gauge!("cma_shard_owned_buckets").set(0);
     }
 
     pub(crate) fn is_local(&self, sandbox: &SandboxId, now: Instant) -> bool {
@@ -227,14 +228,12 @@ impl ShardRouter {
             let now = Instant::now();
             let change = self.replace_membership(&update, now);
             let current = self.snapshot(now);
-            let assigned = current
-                .as_ref()
-                .map_or(0, |view| view.my_assigned_buckets().len());
-            metrics::gauge!("cma_shard_owned_buckets").set(assigned as f64);
             match change {
                 Ok(change) if change.revised => {
                     tracing::debug!(
-                        assigned,
+                        assigned = current
+                            .as_ref()
+                            .map_or(0, |view| view.my_assigned_buckets().len()),
                         sample_sequence = current.as_ref().map(|view| view.sample_sequence()),
                         placement_revision = current.as_ref().map(|view| view.placement_revision()),
                         member_rank = current.as_ref().and_then(|view| view.local_rank),
@@ -364,6 +363,7 @@ impl Published {
         if revised {
             self.revision += 1;
         }
+        metrics::gauge!("cma_shard_owned_buckets").set(0);
         PlacementChange {
             revised,
             wake_local_lanes: false,
