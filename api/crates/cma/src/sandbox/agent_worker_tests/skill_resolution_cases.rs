@@ -1,6 +1,10 @@
+use super::skill_material_tests::{
+    replay_startup, startup_fixture, worker_with_skills, MutationFaults,
+};
 use super::*;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn transient_skill_resolution_retries_then_materializes_exact_archive() {
     let reference = SkillRef {
         source: SkillSource::Ornn,
@@ -20,12 +24,13 @@ async fn transient_skill_resolution_retries_then_materializes_exact_archive() {
         )),
         Ok(vec![material.clone()]),
     ]);
-    let (harness, placement, _) = Harness::with_scoped_startup(skills.clone()).await;
+    let fixture = startup_fixture().await;
+    let harness = &fixture.harness;
+    let worker = worker_with_skills(&fixture, skills.clone());
     harness.backend.record_receiver_observations();
     let agent = harness.admit("skills", vec![reference]).await;
-    placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
 
-    harness.run(&agent.id, harness.now).await;
+    assert!(worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
     let retrying = harness.stored(&agent.id).await;
     assert_eq!(retrying.status, AgentStatus::Starting);
     assert_eq!(retrying.work.attempts, 1);
@@ -38,9 +43,7 @@ async fn transient_skill_resolution_retries_then_materializes_exact_archive() {
         .open_agent_complete_observations()
         .is_empty());
 
-    let retry_at = harness.now + Duration::from_secs(2);
-    assert!(harness.worker.run_one(&agent.id, retry_at).await.unwrap());
-    assert!(!harness.worker.run_one(&agent.id, retry_at).await.unwrap());
+    replay_startup(&worker, &retrying).await;
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
@@ -51,9 +54,11 @@ async fn transient_skill_resolution_retries_then_materializes_exact_archive() {
         ready.work.resolved_skills.as_ref().unwrap()[0].version,
         "7.0"
     );
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_home_reply_retries_with_a_rotated_locator_for_the_same_archive() {
     let reference = SkillRef {
         source: SkillSource::Ornn,
@@ -72,20 +77,18 @@ async fn lost_home_reply_retries_with_a_rotated_locator_for_the_same_archive() {
         ..first.clone()
     };
     let skills = ScriptedSkills::new([Ok(vec![first.clone()]), Ok(vec![second])]);
-    let (mut harness, placement, coordinator) = Harness::with_scoped_startup(skills.clone()).await;
+    let mut fixture = startup_fixture().await;
+    let faults = MutationFaults::new(fixture.harness.adapter.clone());
+    fixture.harness.adapter = faults.clone();
+    let harness = &fixture.harness;
+    let worker = worker_with_skills(&fixture, skills.clone());
     harness.backend.record_receiver_observations();
-    let faults = super::skill_material_tests::attach_scoped_mutation_faults(
-        &mut harness,
-        skills.clone(),
-        coordinator,
-    );
     let agent = harness
         .admit("rotated-skill-locator", vec![reference])
         .await;
-    placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
 
     faults.lose_open_receipt();
-    harness.run(&agent.id, harness.now).await;
+    assert!(worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
     let retrying = harness.stored(&agent.id).await;
     assert_eq!(retrying.status, AgentStatus::Starting);
     assert_eq!(retrying.work.attempts, 1);
@@ -93,9 +96,7 @@ async fn lost_home_reply_retries_with_a_rotated_locator_for_the_same_archive() {
     let initial = harness.backend.open_agent_complete_observations();
     assert_eq!(initial.len(), 1);
 
-    let retry_at = harness.now + Duration::from_secs(2);
-    assert!(harness.worker.run_one(&agent.id, retry_at).await.unwrap());
-    assert!(!harness.worker.run_one(&agent.id, retry_at).await.unwrap());
+    replay_startup(&worker, &retrying).await;
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert!(ready.work.is_settled());
@@ -125,4 +126,5 @@ async fn lost_home_reply_retries_with_a_rotated_locator_for_the_same_archive() {
         snapshot.homes[&AgentSlot::new(agent.id.to_string())].skills,
         [first]
     );
+    fixture.database.drop().await.unwrap();
 }

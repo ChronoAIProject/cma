@@ -110,6 +110,22 @@ impl SandboxAdapter for MutationFaults {
         self.inner.install_skill(handle, request).await
     }
 
+    async fn stop_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &layer3_adapter::wire::v4::StopAgentRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::wire::v4::StopAgentResponse> {
+        self.inner.stop_agent(handle, request).await
+    }
+
+    async fn purge_agent_slot(
+        &self,
+        handle: &RuntimeHandle,
+        request: &layer3_adapter::wire::v4::PurgeAgentSlotRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::wire::v4::PurgeAgentSlotResponse> {
+        self.inner.purge_agent_slot(handle, request).await
+    }
+
     async fn reconnect_agent(
         &self,
         handle: &RuntimeHandle,
@@ -244,296 +260,29 @@ pub(super) fn runtime_skill(version: &str, hash: char, locator: &str) -> AgentSk
     }
 }
 
-#[tokio::test]
-async fn selected_material_survives_failure_stop_and_delete_without_resolution() {
-    for rejected in [false, true] {
-        let skills = ScriptedSkills::new([Ok(vec![runtime_skill("7.0", 'a', "archive")])]);
-        let (mut harness, placement, coordinator) =
-            Harness::with_scoped_startup(skills.clone()).await;
-        let faults =
-            attach_scoped_mutation_faults(&mut harness, skills.clone(), coordinator.clone());
-        let agent = harness
-            .admit(
-                "material-cleanup",
-                vec![SkillRef {
-                    source: SkillSource::Ornn,
-                    id: SkillId::new("research"),
-                    version: None,
-                }],
-            )
-            .await;
-        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-        let terminal = if rejected {
-            faults.refuse_open(AdapterError::Rejected("home was not created".into()));
-            harness.run(&agent.id, harness.now).await;
-            let failed = harness.stored(&agent.id).await;
-            assert_eq!(failed.status, AgentStatus::Failed);
-            failed
-        } else {
-            let ready = harness.drive_ready(&agent.id).await;
-            harness
-                .store
-                .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                    target: AgentControlTarget::from(&ready),
-                    reason: AgentStopReason::Owner,
-                    requested_at: rfc3339_at(harness.now + Duration::from_secs(5)),
-                })
-                .await
-                .unwrap();
-            for _ in 0..3 {
-                assert!(harness
-                    .worker
-                    .run_one(&agent.id, harness.now + Duration::from_secs(5))
-                    .await
-                    .unwrap());
-            }
-            let stopped = harness.stored(&agent.id).await;
-            assert_eq!(stopped.status, AgentStatus::Stopped);
-            assert_eq!(stopped.work.resolved_skills, ready.work.resolved_skills);
-            stopped
-        };
-        assert_eq!(
-            terminal.work.resolved_skills.as_ref().unwrap()[0].version,
-            "7.0"
-        );
-        harness
-            .store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&terminal),
-                requested_at: rfc3339_at(harness.now + Duration::from_secs(10)),
-            })
-            .await
-            .unwrap();
-        for _ in 0..4 {
-            assert!(harness
-                .worker
-                .run_one(&agent.id, harness.now + Duration::from_secs(10))
-                .await
-                .unwrap());
-        }
-        let deleted = harness.stored(&agent.id).await;
-        assert_eq!(deleted.status, AgentStatus::Deleted);
-        assert_eq!(deleted.work.resolved_skills, terminal.work.resolved_skills);
-        assert_eq!(deleted.profile, agent.profile);
-        assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
-    }
+#[path = "skill_material_tests/startup_material.rs"]
+mod startup_material;
+
+pub(super) async fn startup_fixture(
+) -> super::first_message_contention_tests::scoped_startup::Fixture {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    super::first_message_contention_tests::scoped_startup::Fixture::new(
+        mongodb::Client::with_uri_str(uri).await.unwrap(),
+    )
+    .await
 }
 
-#[tokio::test]
-async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappears() {
-    for unavailable in [false, true] {
-        let first = runtime_skill("7.0", 'a', "original");
-        let original = ScriptedSkills::new([Ok(vec![first.clone()])]);
-        let mut harness = Harness::with_upgrade_support(original.clone()).await;
-        harness.backend.record_receiver_observations();
-        let (placement, coordinator) = super::lifecycle_failure_tests::owner().await;
-        harness.registry.install_ownership(coordinator.clone());
-        harness.now = SystemTime::now();
-        let faults =
-            attach_scoped_mutation_faults(&mut harness, original.clone(), coordinator.clone());
-        let agent = harness
-            .admit(
-                "restart-material",
-                vec![SkillRef {
-                    source: SkillSource::Ornn,
-                    id: SkillId::new("research"),
-                    version: Some("@stable".into()),
-                }],
-            )
-            .await;
-        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-        faults.lose_open_receipt();
-        harness.run(&agent.id, harness.now).await;
-        let retrying = harness.stored(&agent.id).await;
-        let initial = harness.backend.open_agent_complete_observations();
-        assert_eq!(initial.len(), 1);
-        assert!(retrying.conversation.conversation_id.is_none());
-        assert_eq!(
-            retrying.work.resolved_skills.as_ref().unwrap()[0].version,
-            "7.0"
-        );
-        assert_eq!(original.calls.load(Ordering::Relaxed), 1);
-
-        let result = if unavailable {
-            Err(AgentSkillResolutionError::Unavailable(
-                "metadata service is offline".into(),
-            ))
-        } else {
-            Ok(vec![runtime_skill(
-                "9.0",
-                'b',
-                "latest-now-points-elsewhere",
-            )])
-        };
-        let replacement = ScriptedSkills::new([result]);
-        *replacement.locators.lock().unwrap() =
-            VecDeque::from([vec!["https://new-platform.example/current-download".into()]]);
-        let worker = restart_scoped_skill_worker(&harness, replacement.clone(), coordinator);
-        let retry_at = harness.now + Duration::from_secs(2);
-        assert!(worker.run_one(&agent.id, retry_at).await.unwrap());
-        assert!(!worker.run_one(&agent.id, retry_at).await.unwrap());
-        let ready = harness.stored(&agent.id).await;
-        assert_eq!(ready.status, AgentStatus::Ready);
-        assert_eq!(ready.work.resolved_skills, retrying.work.resolved_skills);
-        assert_eq!(ready.profile, agent.profile);
-        assert_eq!(replacement.calls.load(Ordering::Relaxed), 0);
-        let opens = harness.backend.open_agent_complete_observations();
-        assert_eq!(opens.len(), 2);
-        let first_open = &initial[0].request;
-        let replay = &opens[1].request;
-        assert_eq!(replay.request.rt_op_id, first_open.request.rt_op_id);
-        assert_eq!(
-            layer2_core::profiles::content_digest(&replay.request).unwrap(),
-            layer2_core::profiles::content_digest(&first_open.request).unwrap()
-        );
-        assert_eq!(
-            replay.provenance.as_ref().unwrap().originating_fence,
-            first_open.provenance.as_ref().unwrap().originating_fence
-        );
-        let receipt = &opens[1]
-            .response
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .receipt;
-        assert_eq!(
-            ready.conversation.conversation_id,
-            Some(receipt.conversation_id.to_string())
-        );
-        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-        assert_eq!(
-            snapshot.homes[&AgentSlot::new(agent.id.to_string())].skills,
-            [first]
-        );
+pub(super) async fn replay_startup(worker: &AgentWorker, retrying: &Agent) {
+    let due = mongodb::bson::DateTime::parse_rfc3339_str(&retrying.work.ready_at)
+        .unwrap()
+        .to_system_time();
+    if let Ok(delay) = due.duration_since(SystemTime::now()) {
+        assert!(delay <= Duration::from_secs(2));
+        tokio::time::sleep(delay).await;
     }
-}
-
-#[tokio::test]
-async fn empty_skill_selection_is_committed_once_across_a_lost_reply_and_restart() {
-    let original = ScriptedSkills::new([Ok(vec![])]);
-    let (mut harness, placement, coordinator) =
-        Harness::with_scoped_startup(original.clone()).await;
-    let faults = attach_scoped_mutation_faults(&mut harness, original.clone(), coordinator.clone());
-    let agent = harness.admit("restart-empty", vec![]).await;
-    placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-    assert_eq!(agent.work.resolved_skills, None);
-    faults.lose_open_receipt();
-    harness.run(&agent.id, harness.now).await;
-    assert_eq!(
-        harness.stored(&agent.id).await.work.resolved_skills,
-        Some(vec![])
-    );
-    let replacement = ScriptedSkills::new([Err(AgentSkillResolutionError::Unavailable(
-        "must not resolve".into(),
-    ))]);
-    replacement.locators.lock().unwrap().push_back(vec![]);
-    let worker = restart_scoped_skill_worker(&harness, replacement.clone(), coordinator);
-    let retry_at = harness.now + Duration::from_secs(2);
-    assert!(worker.run_one(&agent.id, retry_at).await.unwrap());
-    assert!(!worker.run_one(&agent.id, retry_at).await.unwrap());
-    let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.resolved_skills, Some(vec![]));
-    assert_eq!(original.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(replacement.calls.load(Ordering::Relaxed), 0);
-}
-
-#[tokio::test]
-async fn legacy_home_evidence_without_material_fails_closed_before_resolution_or_effects() {
-    for completed in [false, true] {
-        let skills = ScriptedSkills::new([]);
-        let (harness, placement, _) = Harness::with_scoped_startup(skills.clone()).await;
-        let agent = harness.admit("legacy-home", vec![]).await;
-        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-        let mut legacy = harness.stored(&agent.id).await;
-        let revision = legacy.revision;
-        // Historical storage format for a split home effect with no skill material.
-        let mut evidence = serde_json::json!({
-            "step": "materialize_home",
-            "operation_id": format!("agent:{}:home:create:v1", agent.id),
-            "request_sha256": "c".repeat(64),
-        });
-        if completed {
-            evidence["completed_at"] = serde_json::json!(rfc3339_at(harness.now));
-            legacy
-                .work
-                .receipts
-                .push(serde_json::from_value(evidence).unwrap());
-        } else {
-            legacy
-                .work
-                .cleanup_debt
-                .push(serde_json::from_value(evidence).unwrap());
-        }
-        legacy.revision += 1;
-        harness
-            .store
-            .save_agent(revision, legacy.clone())
-            .await
-            .unwrap();
-        harness.run(&agent.id, harness.now).await;
-        let failed = harness.stored(&agent.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
-        assert_eq!(
-            failed.failure.as_ref().unwrap().class,
-            "agent_skill_material_missing"
-        );
-        assert_eq!(failed.work.resolved_skills, None);
-        assert_eq!(failed.work.cleanup_debt, legacy.work.cleanup_debt);
-        assert_eq!(failed.work.receipts, legacy.work.receipts);
-        assert_eq!(skills.calls.load(Ordering::Relaxed), 0);
-        assert!(harness
-            .backend
-            .snapshot(&harness.runtime)
-            .await
-            .unwrap()
-            .homes
-            .is_empty());
-    }
-}
-
-#[tokio::test]
-async fn invalid_resolved_material_and_runtime_locators_never_create_home_intent() {
-    for case in 0..5 {
-        let mut material = runtime_skill("7.0", 'a', "archive");
-        match case {
-            0 => material.id = "different".into(),
-            1 => material.version = Some("@stable".into()),
-            2 => material.archive_sha256 = "A".repeat(64),
-            3 => material.source_url = "http://platform.example/archive".into(),
-            _ => material.source_url = "https://user@platform.example/archive".into(),
-        }
-        let skills = ScriptedSkills::new([Ok(vec![material])]);
-        let (harness, placement, _) = Harness::with_scoped_startup(skills.clone()).await;
-        let agent = harness
-            .admit(
-                "invalid-material",
-                vec![SkillRef {
-                    source: SkillSource::Ornn,
-                    id: SkillId::new("research"),
-                    version: None,
-                }],
-            )
-            .await;
-        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-        harness.run(&agent.id, harness.now).await;
-        let failed = harness.stored(&agent.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
-        assert_eq!(
-            failed.failure.as_ref().unwrap().class,
-            "agent_skill_invalid"
-        );
-        assert_eq!(failed.work.resolved_skills, None);
-        assert!(failed.work.cleanup_debt.is_empty());
-        assert!(harness
-            .backend
-            .snapshot(&harness.runtime)
-            .await
-            .unwrap()
-            .homes
-            .is_empty());
-    }
+    let now = SystemTime::now();
+    assert!(worker.run_one(&retrying.id, now).await.unwrap());
+    assert!(!worker.run_one(&retrying.id, now).await.unwrap());
 }
 
 pub(super) fn worker_with_skills(
@@ -569,126 +318,9 @@ pub(super) fn worker_with_skills(
     worker
 }
 
-async fn exercise_live_skill_install_replays_pinned_material_after_lost_response() {
-    use super::first_message_contention_tests::scoped_startup::Fixture;
-    use layer2_core::sandbox::AgentSkillInstallStatus;
-    use layer2_core::{Authorization, Caller, Capability};
-
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let fixture = Fixture::new(mongodb::Client::with_uri_str(uri).await.unwrap()).await;
-    let harness = &fixture.harness;
-    let original_skill = runtime_skill("7.0", 'a', "archive");
-    let skills = ScriptedSkills::new([Ok(vec![original_skill.clone()])]);
-    let admitted = harness.admit("live-skill", Vec::new()).await;
-    fixture.run_startup(&admitted.id).await;
-    let ready = harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    let caller = Caller::new(
-        ready.owner.clone(),
-        Authorization::new([Capability::UseOwnSandboxes]),
-    );
-    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    let admitted_skill = operations
-        .install_skill(
-            &caller,
-            &ready.id,
-            SkillRef {
-                source: SkillSource::Ornn,
-                id: SkillId::new("research"),
-                version: Some("7.0".into()),
-            },
-        )
-        .await
-        .unwrap();
-    let key = install_skill_key(&admitted_skill);
-    harness.backend.record_install_skill_requests();
-    harness
-        .backend
-        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
-    assert!(worker_with_skills(&fixture, skills.clone())
-        .run_one(&ready.id, SystemTime::now())
-        .await
-        .unwrap());
-    let pending = harness.stored(&ready.id).await;
-    assert_eq!(install_skill_key(&pending), key);
-    assert_eq!(
-        pending.work.live_skills[0].status,
-        AgentSkillInstallStatus::Pending
-    );
-    assert_eq!(
-        pending.work.live_skills[0]
-            .material
-            .as_ref()
-            .unwrap()
-            .version,
-        "7.0"
-    );
-    assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
-    let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert_eq!(
-        snapshot.homes[&AgentSlot::new(ready.id.as_str())].skills,
-        vec![original_skill.clone()]
-    );
-
-    let unavailable = ScriptedSkills::new([Err(AgentSkillResolutionError::Unavailable(
-        "catalog down".into(),
-    ))]);
-    *unavailable.locators.lock().unwrap() =
-        VecDeque::from([vec![original_skill.source_url.clone()]]);
-    let worker = worker_with_skills(&fixture, unavailable.clone());
-    let target = Harness::target(&ready);
-    let authority = fixture.authority(&ready).await;
-    harness.registry.detach_owner(&authority.token);
-    assert!(!harness.registry.published_target_is_attached(&target));
-    assert_eq!(fixture.reconcile_connections().await, 1);
-    assert!(harness.registry.published_target_is_attached(&target));
-    let resumed = harness.stored(&ready.id).await;
-    assert_eq!(
-        resumed.work.live_skills[0].status,
-        AgentSkillInstallStatus::Pending
-    );
-    assert_eq!(install_skill_key(&resumed), key);
-    assert_eq!(
-        resumed.work.live_skills[0].material,
-        pending.work.live_skills[0].material
-    );
-    assert_eq!(
-        resumed.conversation.conversation_id,
-        ready.conversation.conversation_id
-    );
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&resumed.work.ready_at).unwrap());
-    assert!(worker
-        .run_one(&ready.id, retry_at.max(SystemTime::now()))
-        .await
-        .unwrap());
-    let installed = harness.stored(&ready.id).await;
-    let requests = harness.backend.install_skill_requests();
-    assert_eq!(requests.len(), 2);
-    assert!(requests.iter().all(|(runtime, request)| {
-        runtime == &harness.runtime && request.request.rt_op_id == key.as_str()
-    }));
-    assert_eq!(requests[0].1.request.install, requests[1].1.request.install);
-    assert!(installed.work.is_settled());
-    assert_eq!(
-        installed.work.live_skills[0].status,
-        AgentSkillInstallStatus::Installed
-    );
-    assert_eq!(
-        installed.work.live_skills[0].material,
-        pending.work.live_skills[0].material
-    );
-    assert_eq!(installed.profile, ready.profile);
-    assert_eq!(installed.work.resolved_skills, ready.work.resolved_skills);
-    assert_eq!(installed.work.receipts, ready.work.receipts);
-    assert_eq!(unavailable.calls.load(Ordering::Relaxed), 0);
-    let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert_eq!(
-        snapshot.homes[&AgentSlot::new(ready.id.as_str())].skills,
-        vec![original_skill]
-    );
-    fixture.database.drop().await.unwrap();
-}
+#[path = "skill_material_tests/live_retry.rs"]
+mod live_retry;
+use live_retry::exercise_live_skill_install_replays_pinned_material_after_lost_response;
 
 pub(super) fn install_skill_key(agent: &Agent) -> layer2_core::operation_keys::DerivedOpKey {
     let origin = agent
