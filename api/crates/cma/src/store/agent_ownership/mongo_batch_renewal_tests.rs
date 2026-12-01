@@ -513,6 +513,94 @@ async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn near_deadline_takeover_does_not_block_peer_lifecycle_renewal() {
+    use layer2_core::agent_ownership::OwnershipCoordinator;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+    use std::sync::Arc;
+
+    let store = Arc::new(fixture().await);
+    let coordinator = OwnershipCoordinator::register(store.clone(), member(INSTANCE))
+        .await
+        .unwrap();
+    let now = store.server_now().await.unwrap();
+    let takeover = ActiveOpLease::successor(
+        None,
+        "takeover".into(),
+        MajorOpKind::StopAgent,
+        "previous-member".into(),
+        now - 41_500,
+    )
+    .unwrap()
+    .take_over(INSTANCE.into(), now - 250)
+    .unwrap();
+    assert!(takeover.lease_until_ms > takeover.deadline_at_ms);
+    let peer = ActiveOpLease::successor(
+        None,
+        "peer-operation".into(),
+        MajorOpKind::StopAgent,
+        INSTANCE.into(),
+        now - 1_000,
+    )
+    .unwrap();
+    let collection =
+        store
+            .database
+            .collection::<Document>(super::super::renewal_batch::lifecycle_coll(
+                LifecycleResource::Agent,
+            ));
+    let mut registrations = Vec::new();
+    for (id, lease) in [("takeover-agent", &takeover), ("peer-agent", &peer)] {
+        collection
+            .insert_one(doc! {
+                "_id": id,
+                "status": "stopping",
+                "op_lease": serialize_to_document(lease).unwrap(),
+            })
+            .await
+            .unwrap();
+        registrations.push(
+            coordinator
+                .track_lifecycle_lease(LifecycleLeaseClaim {
+                    resource: LifecycleResource::Agent,
+                    resource_id: id.into(),
+                    status: "stopping".into(),
+                    lease: lease.clone(),
+                })
+                .unwrap(),
+        );
+    }
+
+    coordinator.renew_tracked_lifecycle_leases().await.unwrap();
+    for (id, registration) in ["takeover-agent", "peer-agent"]
+        .into_iter()
+        .zip(&registrations)
+    {
+        let durable = collection
+            .find_one(doc! {"_id": id})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .unwrap()
+            .unwrap();
+        let updated: ActiveOpLease =
+            deserialize_from_document(durable.get_document("op_lease").unwrap().clone()).unwrap();
+        let confirmed = registration.subscribe().borrow().clone().unwrap();
+        assert_eq!(confirmed.lease, updated);
+        if id == "takeover-agent" {
+            assert_eq!(updated, takeover);
+        } else {
+            assert!(updated.lease_until_ms > peer.lease_until_ms);
+            assert!(updated.lease_until_ms <= peer.deadline_at_ms);
+            let mut expected = peer.clone();
+            expected.lease_until_ms = updated.lease_until_ms;
+            assert_eq!(updated, expected);
+        }
+    }
+    store.database.drop().await.unwrap();
+}
+
 async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str, terminal: &str) {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use mongodb::bson::{serialize_to_document, Bson};

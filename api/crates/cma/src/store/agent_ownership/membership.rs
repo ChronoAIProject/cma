@@ -447,12 +447,12 @@ pub(super) fn lifecycle_renewal_sets<'a>(
             .lease
             .renew(now_ms)
             .unwrap_or_else(|| claim.lease.clone());
-        renewed.lease_until_ms = renewed.lease_until_ms.min(renewed.deadline_at_ms);
-        if renewed.lease_until_ms < claim.lease.lease_until_ms {
-            return Err(invalid(
-                "lifecycle lease expiry exceeds its original deadline",
-            ));
-        }
+        // A takeover can legitimately hold custody past the operation deadline.
+        // Keep that existing expiry and cap any extension at the deadline.
+        renewed.lease_until_ms = renewed
+            .lease_until_ms
+            .min(renewed.deadline_at_ms)
+            .max(claim.lease.lease_until_ms);
         grouped
             .entry(claim.resource)
             .or_insert_with(Vec::new)
