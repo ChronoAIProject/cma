@@ -53,6 +53,8 @@ interface ModalProps {
   readonly keepMounted?: boolean;
   /** Recover focus when changing content removes the current control. */
   readonly recoverFocusOnContentChange?: boolean;
+  /** Resolve a return target when the original opener belonged to another dialog. */
+  readonly getReturnFocus?: () => HTMLElement | null;
   /** A fixed viewport shell with independently scrolling configuration sections. */
   readonly layout?: 'sections';
 }
@@ -70,6 +72,7 @@ export function Modal({
   placement,
   keepMounted = false,
   recoverFocusOnContentChange,
+  getReturnFocus,
   layout,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -86,6 +89,7 @@ export function Modal({
       placement={placement}
       layout={layout}
       recoverFocusOnContentChange={recoverFocusOnContentChange}
+      getReturnFocus={getReturnFocus}
       panelRef={panelRef}
     >
       {children}
@@ -94,25 +98,7 @@ export function Modal({
   return keepMounted ? (
     <RetainedModal open={open} content={content} />
   ) : (
-    <Presence>
-      {open ? (
-        <ModalBody
-          presentation={presentation}
-          onClose={onClose}
-          title={title}
-          description={description}
-          footer={footer}
-          dismissible={dismissible}
-          headless={headless}
-          placement={placement}
-          layout={layout}
-          recoverFocusOnContentChange={recoverFocusOnContentChange}
-          panelRef={panelRef}
-        >
-          {children}
-        </ModalBody>
-      ) : null}
-    </Presence>
+    <Presence>{open ? content : null}</Presence>
   );
 }
 
@@ -153,6 +139,7 @@ function ModalBody({
   panelRef,
   hidden = false,
   recoverFocusOnContentChange = false,
+  getReturnFocus,
   layout,
   'data-presence': presence,
 }: Omit<ModalProps, 'open' | 'headless' | 'dismissible'> & {
@@ -170,7 +157,7 @@ function ModalBody({
     panelRef,
     close,
     !exiting && !hidden,
-    undefined,
+    getReturnFocus,
     'modal',
     recoverFocusOnContentChange,
   );

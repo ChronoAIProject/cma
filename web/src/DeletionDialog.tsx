@@ -48,6 +48,7 @@ export function DeletionDialog({
   agentPermissions,
   enabled = true,
   settlements,
+  getReturnFocus,
   onClose,
 }: {
   readonly client: CmaWebClient;
@@ -62,6 +63,7 @@ export function DeletionDialog({
   readonly agentPermissions?: AgentDeletionPermissions;
   readonly enabled?: boolean;
   readonly settlements?: DeletionSettlements;
+  readonly getReturnFocus?: () => HTMLElement | null;
   readonly onClose: () => void;
 }) {
   const exiting = usePresenceExiting();
@@ -469,6 +471,7 @@ export function DeletionDialog({
       description={name}
       dismissible={!sending}
       onClose={close}
+      getReturnFocus={getReturnFocus}
       footer={
         <DeletionStatusActions
           request={request}
