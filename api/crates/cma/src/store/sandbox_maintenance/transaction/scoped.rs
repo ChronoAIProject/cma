@@ -418,4 +418,80 @@ mod tests {
         assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(paused));
         client.database(&name).drop().await.unwrap();
     }
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn scoped_image_update_refuses_expired_clock_and_foreign_epoch() {
+        use layer2_core::sandbox::store::SandboxEventStore;
+
+        let (client, name, store) = database().await;
+        let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+        store.create_sandbox(active.clone()).await.unwrap();
+        let filter = doc! {"_id": active.id.as_str()};
+        store
+            .sandboxes
+            .update_one(filter.clone(), doc! {"$set": {"owner_epoch": 1_i64}})
+            .await
+            .unwrap();
+        let baseline = store
+            .sandboxes
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let events = store.sandbox_events(&active.id, 0, 100).await.unwrap();
+        let image = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let at = layer2_core::now_rfc3339();
+        let live = store
+            .sandbox_phases(SandboxStatus::Active.as_str())
+            .server_time_ms()
+            .await
+            .unwrap();
+        for (epoch, observed) in [(1, 1), (2, live), (1, live)] {
+            let mut session = client.start_session().await.unwrap();
+            let scope = TransactionScope::start(&mut session).await.unwrap();
+            let staged = store
+                .stage_active_image_update_with_agents(
+                    scope,
+                    &active,
+                    ActiveImageUpdate {
+                        request_id: "fixture-custody",
+                        operation_id: "fixture-custody",
+                        target_image: image,
+                        owner_member: "fixture-owner",
+                        owner_epoch: epoch,
+                        admitted_at_ms: observed,
+                        at: &at,
+                        evidence: None,
+                    },
+                )
+                .await;
+            match (epoch, observed, staged) {
+                (1, 1, Err(LifecycleError::Domain(SandboxStoreError::LifecycleBusy { .. })))
+                | (2, _, Err(LifecycleError::Domain(SandboxStoreError::Conflict))) => {}
+                (1, _, Ok((tx, rotating, lease, _))) => {
+                    assert_eq!(rotating.status, SandboxStatus::Rotating);
+                    assert_eq!(rotating.in_flight_operation(), Some(&lease));
+                    let inside = store
+                        .sandboxes
+                        .find_one(filter.clone())
+                        .session(tx)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(read_sandbox(&inside).unwrap(), rotating);
+                }
+                _ => panic!("unexpected outcome for owner epoch {epoch} and clock {observed}"),
+            }
+            session.abort_transaction().await.unwrap();
+            assert_eq!(
+                store.sandboxes.find_one(filter.clone()).await.unwrap(),
+                Some(baseline.clone())
+            );
+            assert_eq!(
+                store.sandbox_events(&active.id, 0, 100).await.unwrap(),
+                events
+            );
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }
