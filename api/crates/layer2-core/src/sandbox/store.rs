@@ -119,10 +119,10 @@ mod agent_sign_in;
 pub use agent_lifecycle::{
     apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
     AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation,
-    AgentWorkDiscovery, AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
-    AgentWorkPublicationParents, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
-    VersionedWorktree,
+    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation, AgentStartupClaim,
+    AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkMutation,
+    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+    AgentWorkerStore, PendingAgentWork, StartupWorkFilter, VersionedWorktree,
 };
 pub use agent_sign_in::apply_agent_sign_in;
 mod agent_work_claim;
