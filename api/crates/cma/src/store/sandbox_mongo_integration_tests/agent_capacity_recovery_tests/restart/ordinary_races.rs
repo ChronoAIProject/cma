@@ -3,7 +3,7 @@ use super::ordinary::{loss_handler, loss_identity, real_router, runtime_target, 
 use super::*;
 use crate::store::agent_log_segments::{incarnation, publication};
 use mongodb::bson;
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 
 type HookFn = Box<dyn FnOnce() -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
@@ -203,13 +203,17 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
         let (_, base_router, native) = real_router(&store);
         let store_for_hook = store.clone();
         let id_for_hook = agent.id.clone();
+        let (admitted, observed) = oneshot::channel();
         let router = HookedReconnect::before(base_router, async move {
-            commit_capacity_admission(&store_for_hook, &id_for_hook, false).await;
+            let winner = commit_capacity_admission(&store_for_hook, &id_for_hook, false).await;
+            admitted.send(winner).unwrap();
         });
         run_path(&store, &agent, router, path).await;
-        let after = store.get_agent(&agent.id).await.unwrap().unwrap();
+        let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let after = peer.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(after, observed.await.unwrap());
         assert_eq!(after.status, AgentStatus::Failed);
-        assert_eq!(after.work.step, AgentWorkStep::None);
+        assert_eq!(after.conversation.last_seq, agent.conversation.last_seq);
         assert_eq!(after.revision, agent.revision + 1);
         assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
         client.database(&name).drop().await.unwrap();
@@ -228,16 +232,17 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
             let (_, base_router, native) = real_router(&store);
             let store_for_hook = store.clone();
             let id_for_hook = agent.id.clone();
+            let (admitted, observed) = oneshot::channel();
             let router = HookedReconnect::after(base_router, async move {
-                commit_capacity_admission(&store_for_hook, &id_for_hook, keep_live).await;
+                let winner =
+                    commit_capacity_admission(&store_for_hook, &id_for_hook, keep_live).await;
+                admitted.send(winner).unwrap();
             });
             run_path(&store, &agent, router, path).await;
-            let after = store.get_agent(&agent.id).await.unwrap().unwrap();
-            assert_eq!(
-                after.work.step,
-                AgentWorkStep::None,
-                "stale Ordinary decision must never schedule PublishConnection after concurrent admission"
-            );
+            let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+            let after = peer.get_agent(&agent.id).await.unwrap().unwrap();
+            assert_eq!(after, observed.await.unwrap());
+            assert_eq!(after.conversation.last_seq, agent.conversation.last_seq);
             assert_eq!(after.revision, agent.revision + 1);
             assert_eq!(
                 after.status,
