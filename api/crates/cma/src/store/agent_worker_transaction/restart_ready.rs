@@ -225,16 +225,19 @@ impl MongoSandboxStore {
             .await
             .map_err(stored_error)?;
 
-        let mut ready = agent.clone();
-        ready.status = AgentStatus::Ready;
-        ready.ready_at = Some(at.into());
-        ready.updated_at = at.into();
-        ready.revision = ready
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        ready.work.lease = None;
-        ready.work.cleanup_debt.clear();
+        let persisted: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_bson(
+                snapshot
+                    .row
+                    .get("op_lease")
+                    .cloned()
+                    .ok_or(SandboxStoreError::Conflict)?,
+            )
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut claimed = snapshot.agent.clone();
+        claimed.hydrate_operation_lease(Some(persisted));
+        let ready =
+            layer2_core::sandbox::store::owner_restart_ready(&claimed, lease, response, at.into())?;
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
             signed(ready.revision, "published revision").map_err(SandboxStoreError::Corrupt)?;
