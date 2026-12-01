@@ -21,6 +21,11 @@ import {
 } from "./p1-browser-ci.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+test("the guarded shell suite includes Agent status copy cases", async () => {
+  const shell = await readFile(join(root, "web/e2e/shell-layout.check.ts"), "utf8");
+  assert.match(shell, /^import '\.\/agent-status-copy\.cases';$/m);
+});
+
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !/^(CMA_|PW_|PLAYWRIGHT_|NODE_OPTIONS|RUNNER_TEMP)/.test(key)),
 );
