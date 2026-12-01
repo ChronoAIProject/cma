@@ -305,7 +305,15 @@ pub(super) async fn apply_with_sources(
         MaintenanceRequest::RetainedTransitionAbort {
             receipt,
             requested_at,
-        } => apply_retained_runtime_abort(&current, receipt, requested_at),
+        } => {
+            let Some(lease) = current.in_flight_operation() else {
+                return Ok(MaintenanceReceipt::refused(
+                    current,
+                    Refusal::EvidenceUnavailable,
+                ));
+            };
+            apply_retained_runtime_abort(&current, receipt, requested_at, lease)
+        }
     }
     .map_err(ApplyError::Domain)?;
     let (expected_revision, sandbox, event) = match application {
@@ -428,13 +436,23 @@ pub(super) async fn apply_with_sources(
             .await
             .map_err(ApplyError::Driver)?;
     }
+    let mut fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
+    if matches!(request, MaintenanceRequest::RetainedTransitionAbort { .. }) {
+        // Dispatch records its permit on this row before touching the runtime.
+        revision_filter.extend(doc! {
+            "status": current.status.as_str(),
+            "op_lease": document.get("op_lease").cloned().ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
+            "owner_epoch": document.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+            "op_runtime_transition_permit": { "$exists": false },
+            "op_revive_dispatch": { "$exists": false },
+        });
+        fields.insert("pending_followup_update", Bson::Null);
+    }
     let advanced = store
         .sandboxes
         .update_one(
             crate::store::work_schema::query(revision_filter),
-            crate::store::work_lease_update::replacement(
-                sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?,
-            ),
+            crate::store::work_lease_update::replacement(fields),
         )
         .session(&mut *session)
         .await

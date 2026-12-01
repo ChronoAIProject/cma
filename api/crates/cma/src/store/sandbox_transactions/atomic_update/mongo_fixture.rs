@@ -36,6 +36,7 @@ impl MongoSandboxStore {
                 assert!(current.agents.is_empty());
                 assert_eq!(current.runtime, *runtime);
                 assert_eq!(current.receiver.boot_id, observed.boot_id);
+                assert_eq!(current.sandbox.in_flight_operation(), Some(&ctx.lease));
                 let mut next = current.sandbox.clone();
                 let previous = next.lifecycle.suspended_runtime.take().unwrap();
                 next.runtime = Some(RuntimeBinding {
@@ -46,9 +47,10 @@ impl MongoSandboxStore {
                     bound_at: at.clone(),
                 });
                 next.lifecycle.home_recovery = None;
-                next.lifecycle.operation = None;
                 next.transition(SandboxStatus::Active, at.clone(), None)
                     .unwrap();
+                assert!(next.in_flight_operation().is_none());
+                assert_eq!(next.operation_lease(), Some(&ctx.lease));
                 Ok((
                     SandboxLifecycleMutation {
                         guard: SandboxMutationGuard::capture(&current.sandbox),
@@ -237,10 +239,12 @@ impl MongoSandboxStore {
                     },
                     &"d".repeat(64),
                     |current| {
+                        assert_eq!(current.in_flight_operation(), Some(&ctx.lease));
                         let mut next = current.clone();
-                        next.lifecycle.operation = None;
                         next.hydrate_pending_followup_update(None).unwrap();
                         next.transition(SandboxStatus::Paused, at, None).unwrap();
+                        assert!(next.in_flight_operation().is_none());
+                        assert_eq!(next.operation_lease(), Some(&ctx.lease));
                         Ok(next)
                     },
                 )
@@ -256,6 +260,7 @@ impl MongoSandboxStore {
             .unwrap();
         let final_state = store.get_sandbox(&paused.id).await.unwrap().unwrap();
         assert_eq!(final_state.status, SandboxStatus::Paused);
+        assert_eq!(final_state.operation_lease(), Some(&ctx.lease));
         assert_eq!(final_state.lifecycle.home, paused.lifecycle.home);
         assert_eq!(
             final_state.retained_runtime_binding(),
