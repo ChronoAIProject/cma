@@ -81,6 +81,7 @@ impl ArchiveStore {
             _ => Err(REFUSED),
         }
     }
+    #[cfg(test)]
     pub(crate) async fn admit(&self, request: &Request, bytes: &[u8]) -> Result<()> {
         request.validate()?;
         let mut session = self.client.start_session().await.map_err(|_| REFUSED)?;
@@ -93,6 +94,7 @@ impl ArchiveStore {
         self.commit_or_reconcile(session, request, bytes, None)
             .await
     }
+    #[cfg(test)]
     async fn admit_in(
         &self,
         session: &mut ClientSession,
@@ -173,6 +175,7 @@ impl ArchiveStore {
         self.advance(session, &current, parent, doc! {ORIGINAL:original})
             .await
     }
+    #[cfg(test)]
     pub(crate) async fn retain_manifest(
         &self,
         request: &Request,
@@ -181,6 +184,7 @@ impl ArchiveStore {
     ) -> Result<()> {
         self.put_reference(request, bytes, MANIFEST, receipt).await
     }
+    #[cfg(test)]
     pub(crate) async fn retain_restore(
         &self,
         request: &Request,
@@ -189,6 +193,7 @@ impl ArchiveStore {
     ) -> Result<()> {
         self.put_reference(request, bytes, RESTORE, receipt).await
     }
+    #[cfg(test)]
     async fn put_reference(
         &self,
         request: &Request,
