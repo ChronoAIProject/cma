@@ -1,13 +1,12 @@
 //! Follow only immediately due progress; retries and external waits yield the sweep.
 use super::execution::{persisted_sandbox_status, SandboxOperationEffects};
 use super::fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome};
-use super::SandboxWorker;
+use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep};
-use layer2_core::{rfc3339_at, SandboxId};
+use layer2_core::SandboxId;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -15,17 +14,6 @@ use tokio::sync::Mutex as AsyncMutex;
 
 const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
-
-#[async_trait::async_trait]
-pub(crate) trait SandboxReceiverCustody: Send + Sync {
-    /// Confirm the current member at the recorded receiver. Transfer can
-    /// return a successor epoch only after durable confirmation.
-    async fn confirm_epoch(
-        &self,
-        scope: &WorkScope<'_>,
-        incumbent: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError>;
-}
 
 #[async_trait::async_trait]
 pub(super) trait ScopedSandboxOperations: Send + Sync {
@@ -313,45 +301,9 @@ mod paging_tests {
     }
 }
 
-pub(super) fn can_follow(sandbox: &Sandbox) -> bool {
-    (sandbox.status == SandboxStatus::CredentialRotating
-        && matches!(
-            sandbox.work.step,
-            SandboxWorkStep::MintRotatedCredential
-                | SandboxWorkStep::DeliverRotatedCredential
-                | SandboxWorkStep::RevokeRotatedCredential
-                | SandboxWorkStep::FinishCredentialRotation
-        ))
-        || (matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Installing
-        ) && sandbox.runtime.is_some())
-        || (sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
-            && sandbox.lifecycle.operation.is_some())
-        || (sandbox.status == SandboxStatus::Retiring
-            && matches!(
-                sandbox.work.step,
-                SandboxWorkStep::StopAgents
-                    | SandboxWorkStep::RevokeRetirementCredentials
-                    | SandboxWorkStep::TeardownRuntime
-                    | SandboxWorkStep::MarkRetired
-            ))
-}
-
-/// Only enum phase names enter telemetry, never operation authority or credentials.
-pub(super) fn phase(sandbox: &Sandbox) -> Option<String> {
-    sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|operation| match operation {
-            SandboxLifecycleOperation::Pause { phase, .. } => format!("pause.{phase:?}"),
-            SandboxLifecycleOperation::Revive { phase, .. } => format!("revive.{phase:?}"),
-            SandboxLifecycleOperation::ImageRotation { phase, .. } => format!("rotation.{phase:?}"),
-        })
-}
-
 impl SandboxWorker {
+    /// Register the admitted operations and receiver custody once, before the
+    /// scheduler starts its first scoped sweep.
     pub(crate) fn install_scoped_operations<C, E>(
         &self,
         store: Arc<MongoSandboxStore>,
@@ -461,34 +413,5 @@ impl SandboxWorker {
             }
         }
         first_error.map_or(Ok(completed), Err)
-    }
-
-    pub(super) async fn run_scheduled(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let progressed = self.run_one(id, now).await?;
-        if !progressed {
-            return Ok(false);
-        }
-        // Follow committed local progress without waiting for another sweep.
-        // Every effect still requires a fresh store-issued lease and fence.
-        for _ in 0..16 {
-            let Some(sandbox) = self.dependencies.store.get_sandbox(id).await? else {
-                break;
-            };
-            if !can_follow(&sandbox)
-                || sandbox.work.attempts != 0
-                || !sandbox.work.is_due(&rfc3339_at(now + started.elapsed()))
-            {
-                break;
-            }
-            if !self.run_one(id, now + started.elapsed()).await? {
-                break;
-            }
-        }
-        Ok(true)
     }
 }
