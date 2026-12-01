@@ -2,6 +2,139 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_preparation_requires_exact_standalone_delete_finality() {
+    use crate::store::{agents::agent_document, sandbox_mongo::record_bson};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::AgentStatus;
+    use layer3_adapter::wire::{v4::PurgeAgentSlotReceipt, FencedReceipt};
+    use layer3_adapter::AgentSlot;
+
+    let (client, database, store, _, controller, data) = fixture().await;
+    let mut agent = super::super::children::tests::completed_agent();
+    agent.owner = data.binding.owner.clone();
+    agent.sandbox_id = data.binding.sandbox_id.clone();
+    agent.workspace_id = data.binding.workspace_id.clone();
+    agent.status = AgentStatus::Deleted;
+    agent.deleted_at = Some(super::super::super::mongo_tests::NOW.into());
+
+    let original = ActiveOpLease::successor(
+        None,
+        "agent-delete-fixture".into(),
+        MajorOpKind::DeleteAgent,
+        "original-worker".into(),
+        0,
+    )
+    .unwrap();
+    let lease = original
+        .take_over("successor-worker".into(), 5_000)
+        .unwrap();
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("purge_agent_slot");
+    let proof = |fence, effect: &str| {
+        record_bson(&FencedReceipt::new(
+            fence,
+            PurgeAgentSlotReceipt {
+                rt_op_id: effect.into(),
+                slot: AgentSlot(agent.id.to_string()),
+            },
+        ))
+        .unwrap()
+    };
+    let mut deleted = agent_document(&agent).unwrap();
+    deleted.insert("op_lease", record_bson(&lease).unwrap());
+    deleted.insert(
+        "agent_settled_operation",
+        doc! {
+            "operation_id": &lease.op_id,
+            "op_fence": i64::try_from(lease.op_fence).unwrap(),
+            "observation_generation": i64::try_from(agent.revision).unwrap(),
+        },
+    );
+    deleted.insert(
+        "agent_delete_finality",
+        proof(lease.op_fence, effect.as_str()),
+    );
+    let filter = doc! {"_id": agent.id.as_str()};
+    for (reason, field, replacement) in [
+        ("missing purge receipt", "agent_delete_finality", None),
+        (
+            "foreign purge effect",
+            "agent_delete_finality",
+            Some(proof(lease.op_fence, "other-purge")),
+        ),
+        (
+            "superseded receipt fence",
+            "agent_delete_finality",
+            Some(proof(lease.originating_fence(), effect.as_str())),
+        ),
+        ("missing settled operation", "agent_settled_operation", None),
+        (
+            "retained cleanup",
+            "channel_reuse_cleanup_execution",
+            Some(doc! {"operation_id": "pending-cleanup"}.into()),
+        ),
+    ] {
+        let mut row = deleted.clone();
+        if let Some(replacement) = replacement {
+            row.insert(field, replacement);
+        } else {
+            row.remove(field);
+        }
+        store
+            .agents
+            .replace_one(filter.clone(), row)
+            .upsert(true)
+            .await
+            .unwrap();
+        assert!(
+            controller
+                .prepare_retired_binding(&data.intent, &data.key)
+                .await
+                .is_err(),
+            "accepted {reason}"
+        );
+        assert_eq!(
+            store
+                .bindings
+                .preparations
+                .count_documents(doc! {})
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    store
+        .agents
+        .replace_one(filter, deleted.clone())
+        .await
+        .unwrap();
+    let receipt = controller
+        .prepare_retired_binding(&data.intent, &data.key)
+        .await
+        .unwrap();
+    assert_eq!(receipt.previous, data.binding);
+    assert_eq!(
+        controller
+            .prepare_retired_binding(&data.intent, &data.key)
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap(),
+        Some(deleted)
+    );
+    client.database(&database).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_preparation_abort_after_receipt_rolls_back_archive_custody_and_parent_fences() {
     let (client, database, store, _, controller, data) = fixture().await;
     let before = store

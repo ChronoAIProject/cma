@@ -139,7 +139,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
     client.database(&database).drop().await.unwrap();
 }
 
-fn completed_agent() -> Agent {
+pub(in crate::store::bindings::reprovision) fn completed_agent() -> Agent {
     let mut operation = AgentOperationRecord::new(
         1,
         1,

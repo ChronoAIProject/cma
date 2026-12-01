@@ -272,6 +272,9 @@ fn agent_operation_settled(agent: &Agent, document: &Document) -> bool {
                 },
             ) && crate::store::agent_control_receipt::has_owner_stop_receipt(document, agent)
         }
+        Some(_) if agent.status == AgentStatus::Deleted => {
+            crate::store::agent_control_lineage::has_settled_agent_delete(document, agent)
+        }
         Some(_) => false,
     }
 }
@@ -303,4 +306,4 @@ fn has_retained_agent_work(document: &Document) -> bool {
 
 #[cfg(test)]
 #[path = "children_tests.rs"]
-mod tests;
+pub(super) mod tests;
