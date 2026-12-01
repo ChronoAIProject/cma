@@ -248,6 +248,29 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
+    let operation = match document.get("op_lease") {
+        None | Some(mongodb::bson::Bson::Null) => None,
+        Some(value @ mongodb::bson::Bson::Document(_)) => Some(
+            mongodb::bson::deserialize_from_bson(value.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        ),
+        Some(_) => {
+            return Err(SandboxStoreError::Corrupt(
+                "invalid Agent operation lease".into(),
+            ))
+        }
+    };
+    if let Some(lease) = &operation {
+        agent.hydrate_operation_lease(Some(lease.clone()));
+    }
+    if let Some(settled) = document.get_document("agent_settled_operation").ok() {
+        let fence = settled
+            .get_i64("op_fence")
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or_else(|| SandboxStoreError::Corrupt("invalid settled Agent fence".into()))?;
+        agent.hydrate_operation_fence(fence);
+    }
     if let Some(timeout) = &agent.conversation.turn_timeout {
         timeout
             .validate()
