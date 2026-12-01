@@ -349,6 +349,63 @@ pub(super) mod mongo {
         surface.abort();
     }
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn interrupted_markerless_cutover_resumes_in_the_same_process() {
+        let fixture = Fixture::start(32, false).await;
+        fixture.seed_migrated_runtime_routes(32).await;
+        let routes = fixture.db.collection::<Document>("runtime_backend_routes");
+        let marker = doc! {"_id":"provider-routing-initialized:fixture"};
+        routes.delete_one(marker.clone()).await.unwrap();
+        let (provider, surface) = mongo_regressions::provider().await;
+        let bind = bind_test_address();
+        let fault = doc! {
+            "failCommands":["getMore"], "appName":profile::APP, "errorCode":50,
+            "namespace":format!("{}.sandboxes", fixture.db.name()),
+            "blockConnection":true, "blockTimeMS":250,
+        };
+        verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+            fixture.launch(&bind, &provider.to_string(), "isolated")
+        })
+        .await;
+        assert!(routes.find_one(marker).await.unwrap().is_some());
+        surface.abort();
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn confirmed_ambiguous_marker_preserves_terminal_startup_refusal() {
+        let fixture = Fixture::start(0, false).await;
+        let completion = format!("completed:{}", lifecycle_v2::MIGRATION_ID);
+        fixture
+            .db
+            .collection::<Document>(lifecycle_v2::LEDGER)
+            .update_one(doc! {"_id": &completion}, doc! {"$set": {"schema": [1]}})
+            .await
+            .unwrap();
+        fixture.db.run_command(doc! {"profile":2}).await.unwrap();
+        fixture.db.client().database("admin").run_command(doc! {
+            "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
+                "failCommands":["update"], "appName":profile::APP,
+                "namespace":format!("{}.runtime_backend_routes", fixture.db.name()),
+                "writeConcernError":{"code":64,"codeName":"WriteConcernFailed","errmsg":"fixture"},
+            },
+        }).await.unwrap();
+        assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
+        assert!(fixture
+            .db
+            .collection::<Document>("runtime_backend_routes")
+            .find_one(doc! {"_id":"provider-routing-initialized:fixture"})
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(fixture.db.collection::<Document>("system.profile").count_documents(doc! {
+            "appName":profile::APP, "command.find":lifecycle_v2::LEDGER, "command.filter._id":completion,
+        }).await.unwrap(), 1);
+        fixture.cleanup().await;
+    }
+
     pub(in crate::startup::recovery) async fn until_ready(
         http: &reqwest::Client,
         origin: &str,

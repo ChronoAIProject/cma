@@ -136,6 +136,7 @@ impl MongoRuntimeRouting {
             if (!ambiguous && !is_duplicate_key(&error)) || !self.initialized().await? {
                 return Err("cannot record provider routing migration".into());
             }
+            Dependency::record_startup_io(false);
         }
         Ok(())
     }
@@ -201,12 +202,12 @@ impl MongoRuntimeRouting {
             .hint(Hint::Name("_id_".into()))
             .batch_size(RECONCILE_BATCH)
             .await
-            .map_err(|_| "cannot read retained runtime routes")?;
+            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?;
         let mut processed = 0;
         while let Some(row) = rows
             .try_next()
             .await
-            .map_err(|_| "cannot read retained runtime routes")?
+            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?
         {
             if let Some(sandbox) = super::sandbox_quarantine::retained(&self.sandboxes, row).await?
             {
@@ -227,7 +228,7 @@ impl MongoRuntimeRouting {
             .sandboxes
             .count_documents(doc! { (super::sandbox_quarantine::FIELD): { "$exists": true } })
             .await
-            .map_err(|_| "cannot count quarantined Sandboxes")?;
+            .map_err(|error| startup_io(&error, "cannot count quarantined Sandboxes"))?;
         metrics::gauge!("cma_retained_sandbox_quarantined").set(quarantined as f64);
         self.record_initialization().await
     }
@@ -323,7 +324,10 @@ impl MongoRuntimeRouting {
             {
                 return Ok(());
             }
-            let backend = backend.ok_or(LEGACY_CHOICE_REQUIRED)?;
+            let backend = backend.ok_or_else(|| {
+                Dependency::record_startup_io(false);
+                LEGACY_CHOICE_REQUIRED
+            })?;
             if self
                 .persist_fenced(&key, backend, &source)
                 .await
@@ -333,6 +337,7 @@ impl MongoRuntimeRouting {
                 return Ok(());
             }
         }
+        Dependency::record_startup_io(true);
         Err("retained runtime authority kept changing".into())
     }
 
