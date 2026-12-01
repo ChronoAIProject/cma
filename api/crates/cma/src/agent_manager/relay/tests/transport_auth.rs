@@ -106,7 +106,7 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     use crate::agent_manager::relay::poke::{recipient, Hint, PATH};
     use crate::agent_manager::{
         relay::tests::{cluster, Instance},
-        shard_router::ShardRouter,
+        shard_router::{DispatchRouting, ShardRouter},
     };
     use futures_util::FutureExt as _;
     use layer2_core::SHARD_BUCKET_COUNT;
