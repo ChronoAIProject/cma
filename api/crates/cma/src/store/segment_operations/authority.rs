@@ -7,6 +7,7 @@ use super::{super::agent_log_segments as segments, Result};
 pub(super) enum Access {
     Audit,
     ActiveProof,
+    LegacyAnswer,
     GateRead,
     GateWrite,
 }
@@ -30,6 +31,16 @@ pub(super) fn require_inventory_in(access: Access, inventory: &[&str]) -> Result
 }
 
 pub(super) fn role(database: &str, access: Access) -> Document {
+    if access == Access::LegacyAnswer {
+        return doc! {"createRole":"cma_am_log_operator","roles":[],"privileges":[
+            {"resource":{"db":database,"collection":"agents"},"actions":["find","update"]},
+            {"resource":{"db":database,"collection":"agent_log"},"actions":["find"]},
+            {"resource":{"db":database,"collection":"sandbox_admissions"},"actions":["insert","update"]},
+            {"resource":{"db":database,"collection":super::super::account_deletions::RECORDS},"actions":["find"]},
+            {"resource":{"db":database,"collection":super::super::legacy_answer::COLLECTION},"actions":["find","insert","update","listIndexes"]},
+            {"resource":{"db":database,"collection":""},"actions":["listCollections"]},
+        ]};
+    }
     let mut grants = Vec::new();
     for name in segments::COLLECTIONS {
         let mut actions = vec!["listIndexes"];
