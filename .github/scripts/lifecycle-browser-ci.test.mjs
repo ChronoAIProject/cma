@@ -29,6 +29,7 @@ const suites = [
       "resource-lifecycle-progress",
       "resource-lifecycle-shell",
       "resource-lifecycle-overview",
+      "resource-cpu-label",
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
