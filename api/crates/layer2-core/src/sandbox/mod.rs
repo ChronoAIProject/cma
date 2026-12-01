@@ -159,9 +159,7 @@ pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
-#[path = "lifecycle.rs"]
 mod legacy_lifecycle;
-#[path = "lifecycle_v2/mod.rs"]
 pub mod lifecycle;
 mod lifecycle_result;
 pub use lifecycle_result::{
