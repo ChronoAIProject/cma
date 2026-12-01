@@ -18,6 +18,24 @@ pub struct AgentSkillResultGuard {
 }
 
 impl AgentSkillResultGuard {
+    /// Accept the stored branch for either a historical or an atomic Agent open.
+    /// The open publication checks the exact effect key when it first binds the branch.
+    pub fn matches_worktree_branch(name: &str, branch: &str) -> bool {
+        let legacy = format!("cma/{name}");
+        if branch == legacy {
+            return true;
+        }
+        branch
+            .strip_prefix(&legacy)
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .is_some_and(|operation| {
+                operation.len() == 64
+                    && operation
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            })
+    }
+
     pub fn capture(
         agent: &Agent,
         sandbox: &Sandbox,
@@ -121,11 +139,72 @@ fn eligible(
         && worktree.status == WorktreeStatus::Ready
         && worktree.agent_id.as_ref() == Some(&agent.id)
         && worktree.path == format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        && worktree.branch == format!("cma/{}", worktree.name)
+        && AgentSkillResultGuard::matches_worktree_branch(&worktree.name, &worktree.branch)
         && workspace.resolved_commit.as_ref() == Some(&worktree.base_commit);
     if valid {
         Ok(())
     } else {
         Err(SandboxStoreError::Conflict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentSkillResultGuard;
+    use crate::operation_keys::DeterministicKeyTree;
+    use crate::sandbox::tests::{agent, sandbox, workspace, worktree};
+    use crate::sandbox::{AgentSkillInstallation, AgentStatus, AgentWorkStep, RuntimeBinding};
+
+    #[test]
+    fn skill_result_accepts_a_historical_or_atomic_worktree_branch() {
+        let mut agent = agent();
+        agent.status = AgentStatus::Ready;
+        agent.work.step = AgentWorkStep::InstallSkill;
+        agent.conversation.runtime_generation = Some(1);
+        agent.work.live_skills.push(AgentSkillInstallation::new(
+            serde_json::from_value(serde_json::json!({
+                "source": "ornn",
+                "id": "skill-fixture",
+                "version": "1"
+            }))
+            .unwrap(),
+        ));
+        let mut sandbox = sandbox();
+        sandbox.runtime = Some(RuntimeBinding {
+            boot_id: Some("boot-fixture".into()),
+            runtime_id: "runtime-fixture".into(),
+            runtime_version: "test".into(),
+            provision_generation: Some(1),
+            bound_at: sandbox.created_at.clone(),
+        });
+        let workspace = workspace();
+        let mut worktree = worktree();
+        worktree.base_commit = workspace.resolved_commit.clone().unwrap();
+        let historical =
+            AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).unwrap();
+        let key = DeterministicKeyTree::new(agent.id.as_str(), "open-fixture", 1)
+            .supervisor_operation_key("open_agent_complete");
+        worktree.branch = format!("cma/wt-1-{key}");
+        let atomic =
+            AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).unwrap();
+        assert!(atomic
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .is_ok());
+        assert!(historical
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        for branch in [
+            format!("cma/wt-10-{key}"),
+            format!("cma/wt-1-{}", &key.as_str()[..63]),
+            format!("cma/wt-1-{}g", &key.as_str()[..63]),
+            format!("cma/wt-1-{}", key.as_str().to_ascii_uppercase()),
+            format!("cma/wt-1-{key}/nested"),
+        ] {
+            worktree.branch = branch;
+            assert!(
+                AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).is_err()
+            );
+        }
     }
 }

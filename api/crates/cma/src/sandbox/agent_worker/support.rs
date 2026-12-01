@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
-    AgentRetryObservation, AgentWorkMutation, AgentWorkPublicationLineage,
+    AgentRetryObservation, AgentSkillResultGuard, AgentWorkMutation, AgentWorkPublicationLineage,
     AgentWorkPublicationParents, SandboxStoreError, VersionedWorktree, MAX_AGENT_WORK_RECEIPTS,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
@@ -278,7 +278,7 @@ pub(super) fn validate_lineage(
         && worktree.owner == agent.owner
         && worktree.agent_id.as_ref() == Some(&agent.id)
         && worktree.path == format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        && worktree.branch == format!("cma/{}", worktree.name)
+        && AgentSkillResultGuard::matches_worktree_branch(&worktree.name, &worktree.branch)
         && (workspace.resolved_commit.as_ref() == Some(&worktree.base_commit)
             || (worktree.base_commit.is_empty()
                 && agent.has_no_runtime_effects()
