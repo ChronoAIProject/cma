@@ -7,7 +7,6 @@ impl Supervisor {
         if !matches!(
             request,
             RequestFrame::Install(_)
-                | RequestFrame::BootstrapRestore(_)
                 | RequestFrame::Credential(_)
                 | RequestFrame::CredentialForReceiver { .. }
                 | RequestFrame::Resources
@@ -97,7 +96,6 @@ impl Supervisor {
                 })
             }
             RequestFrame::Install(request) => self.install(request).await,
-            RequestFrame::BootstrapRestore(request) => self.bootstrap_restore(request).await,
             RequestFrame::Credential(frame) if frame.github_route.is_none() => {
                 self.credential(frame).await
             }
@@ -124,8 +122,7 @@ impl Supervisor {
                 self.runtime_status(receiver).await?;
                 self.credential(credential).await
             }
-            RequestFrame::RecoverWorkspacePrepare(_)
-            | RequestFrame::PrepareWorkspace(_)
+            RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
             | RequestFrame::RemoveWorkspace(_) => unreachable!("workspace requests detach first"),
             RequestFrame::PrepareAgentResources(request) => {
@@ -173,20 +170,10 @@ impl Supervisor {
                     &home,
                 )?))
             }
-            RequestFrame::Checkpoint(_)
-            | RequestFrame::CheckpointForTeardown(_)
-            | RequestFrame::ResumeCheckpointWriters(_)
-            | RequestFrame::Restore(_) => Err(RuntimeError::rejected(
-                "unknown_frame",
-                "online checkpoint and restore have been retired",
-            )),
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),
-            RequestFrame::ProveAgentProcessClosed(_)
-            | RequestFrame::FenceAgentRestart(_)
-            | RequestFrame::CloseConfirmedAgentOpen(_)
-            | RequestFrame::WorkspaceRemovalSupport(_)
+            RequestFrame::WorkspaceRemovalSupport(_)
             | RequestFrame::ReconcileWorkspaceRemoval(_)
             | RequestFrame::RuntimeStatus(_)
             | RequestFrame::ToolProxyStatus(_) => {
