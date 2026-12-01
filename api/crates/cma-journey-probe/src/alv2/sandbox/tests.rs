@@ -185,12 +185,16 @@ fn replay_groups_must_match_the_sandbox_case() {
         followup_terminal_state: Some("active"),
     };
     assert_eq!(
-        validate_replay(case, &expectation, &[]),
+        validate_replay(case, &[], &expectation, &[]),
         Err(Finding::Failed("sandbox_replay_case_identity"))
     );
     expectation.suffix = "update_paused";
     assert_eq!(
-        validate_replay(case, &expectation, &[]),
+        validate_replay(case, &[], &expectation, &[]),
+        Err(Finding::Blocked("operation_replay_trials"))
+    );
+    assert_eq!(
+        validate_imported_replay(case, &manifest(), &expectation, &[], Path::new(".")),
         Err(Finding::Blocked("operation_replay_trials"))
     );
 }

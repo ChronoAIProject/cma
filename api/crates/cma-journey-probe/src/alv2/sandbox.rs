@@ -14,14 +14,17 @@ pub use transitions::*;
 
 use super::{
     evidence::{Error, Result as EvidenceResult},
-    idempotency::{check_operation_replay, Issue, OperationReplay, ReplayExpectation},
+    idempotency::{
+        check_operation_replay, project_operation_replay, read_replay_projection, Issue,
+        OperationReplay, ReplayExpectation,
+    },
     reconcile::{self, DOMAINS},
     types::{
-        CaseClass, CaseContext, CaseSpec, Domain, Execution, FaultStatus, OperationResult, Stage,
-        Verdict,
+        CaseClass, CaseContext, CaseSpec, Domain, Execution, FaultStatus, Manifest,
+        OperationResult, PlanCase, Stage, Verdict,
     },
 };
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 /// Import the operator-observed attempt, including failed and unavailable attempts.
 pub fn run(case: &CaseSpec, context: &CaseContext<'_>) -> EvidenceResult<OperationResult> {
@@ -56,6 +59,7 @@ type Evaluation = Result<(), Finding>;
 /// Verify three independent replay groups for the exact case in the catalog.
 pub(crate) fn validate_replay(
     case: &Case,
+    planned_cases: &[PlanCase],
     expectation: &ReplayExpectation<'_>,
     trials: &[OperationReplay<'_>],
 ) -> Result<Vec<serde_json::Value>, Finding> {
@@ -64,10 +68,53 @@ pub(crate) fn validate_replay(
             && case.variant.strip_prefix("operation_replay_") == Some(expectation.suffix),
         "sandbox_replay_case_identity",
     )?;
-    check_operation_replay(expectation, trials).map_err(|issue| match issue {
+    check_operation_replay(planned_cases, expectation, trials).map_err(replay_finding)
+}
+
+/// Load and verify each replay against its own authorized sample and frozen plan.
+pub(crate) fn validate_imported_replay(
+    case: &Case,
+    manifest: &Manifest,
+    expectation: &ReplayExpectation<'_>,
+    results: &[OperationResult],
+    bundle_root: &Path,
+) -> Result<Vec<serde_json::Value>, Finding> {
+    for result in results {
+        let sample = &result.sample;
+        require(
+            sample.row == case.row
+                && sample.variant.as_str() == case.variant
+                && sample.class == CaseClass::Conformance
+                && sample.run_id == manifest.run_id,
+            "sandbox_replay_case_identity",
+        )?;
+        match sample.execution {
+            Execution::Completed => {}
+            Execution::Failed | Execution::Timeout => {
+                return Err(Finding::Failed("sandbox_case_execution"));
+            }
+            _ => return Err(Finding::Blocked("sandbox_case_execution")),
+        }
+    }
+    let bytes = results
+        .iter()
+        .map(|result| read_replay_projection(bundle_root, result))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(replay_finding)?;
+    let trials = results
+        .iter()
+        .zip(&bytes)
+        .map(|(result, bytes)| project_operation_replay(result, bytes))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(replay_finding)?;
+    validate_replay(case, &manifest.cases, expectation, &trials)
+}
+
+fn replay_finding(issue: Issue) -> Finding {
+    match issue {
         Issue::Missing(rule) => Finding::Blocked(rule),
         Issue::Contradiction(rule) => Finding::Failed(rule),
-    })
+    }
 }
 
 pub enum Observation<'a> {
