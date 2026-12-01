@@ -2,6 +2,7 @@ use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, insert_agent, ready_agent,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     SandboxCheckpointMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard,
@@ -293,8 +294,19 @@ async fn background_checkpoint_mongo_exclusive_claim_and_stale_pause_publication
     published
         .publish_background_checkpoint(checkpoint.clone(), &lease.holder, lease.fence, NOW.into())
         .unwrap();
+    let admitted_at_ms = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+        .unwrap()
+        .timestamp_millis();
+    let pause = ActiveOpLease::successor(
+        current.operation_lease(),
+        format!("{}:pause-after-export", current.id),
+        MajorOpKind::PauseSandbox,
+        "pause-worker".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
     let mut pausing = current.clone();
-    pausing.begin_pause(NOW.into(), None).unwrap();
+    pausing.begin_pause(NOW.into(), None, pause).unwrap();
     store
         .save_sandbox(current.revision, pausing.clone())
         .await
