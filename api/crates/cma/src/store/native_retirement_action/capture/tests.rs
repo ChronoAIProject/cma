@@ -149,23 +149,177 @@ fn independent_debt_references_can_cross_the_parent_fence() {
 
 #[test]
 fn only_the_outbox_identity_duplicate_can_replay_a_retirement_body() {
-    use mongodb::error::{ErrorKind, WriteError, WriteFailure};
+    use super::super::OutboxIdentityCollision;
+    use crate::store::outbox_debts::WriterError;
+    use mongodb::error::{
+        BulkWriteError, CommandError, ErrorKind, InsertManyError, WriteError, WriteFailure,
+    };
     for (collection, index, retry) in [
         ("outbox_debts", "_id_", true),
+        ("outbox_debts", "debt_key_1", true),
         ("outbox_debts", "unrelated_unique", false),
         ("sandbox_events", "_id_", false),
     ] {
-        let original: WriteError = bson::deserialize_from_document(doc! {
+        let wire = doc! {
+            "index": 0_i64,
             "code": 11000,
             "errmsg": format!("E11000 duplicate key error collection: fixture.{collection} index: {index} dup key: {{ _id: fixture }}"),
-        }).unwrap();
-        let RetirementApplyError::Driver(error) = debt_writer_error(WriterError::Mongo(
-            ErrorKind::Write(WriteFailure::WriteError(original)).into(),
-        )) else {
-            panic!("expected the duplicate driver error");
         };
-        assert_eq!(super::super::retryable_body_error(&error), retry);
+        let write: WriteError = bson::deserialize_from_document(wire.clone()).unwrap();
+        let command: CommandError = bson::deserialize_from_document(wire.clone()).unwrap();
+        let insert_many: InsertManyError = bson::deserialize_from_document(doc! {
+            "writeErrors": [wire],
+        })
+        .unwrap();
+        let mut bulk = BulkWriteError::default();
+        bulk.write_errors.insert(0, write.clone());
+        for kind in [
+            ErrorKind::Write(WriteFailure::WriteError(write)),
+            ErrorKind::Command(command),
+            ErrorKind::InsertMany(insert_many),
+            ErrorKind::BulkWrite(bulk),
+        ] {
+            let error: mongodb::error::Error = kind.into();
+            let original = error.to_string();
+            let RetirementApplyError::Driver(error) = debt_writer_error(WriterError::Mongo(error))
+            else {
+                panic!("expected the duplicate driver error");
+            };
+            assert_eq!(super::super::retryable_body_error(&error), retry);
+            let source = error.get_custom::<OutboxIdentityCollision>();
+            assert_eq!(source.is_some(), retry);
+            assert_eq!(
+                source.map_or(&error, |collision| &collision.0).to_string(),
+                original
+            );
+        }
     }
+}
+
+#[test]
+fn historical_key_coverage_preserves_issuer_ambiguity() {
+    use crate::store::native_retirement_action::transaction::HistoricalObligations;
+
+    let mut historical = HistoricalObligations::default();
+    let kind = CompensationDebtKind::CredentialRevoke;
+    historical
+        .record(
+            &doc! { "payload": { "legacy_provider_key_ids": ["historical-key"] } },
+            kind,
+        )
+        .unwrap();
+    let key = |issuer: &str| CredentialTarget::Key {
+        provider_identity: issuer.into(),
+        provider_key_id: "historical-key".into(),
+    };
+    assert!(historical.covers_credential_key("historical-key"));
+    historical.credential.push(key("first-issuer"));
+    assert!(historical.covers_credential_key("historical-key"));
+    historical.credential.push(key("second-issuer"));
+    assert!(!historical.covers_credential_key("historical-key"));
+    assert!(!historical.covers_credential_key("unrelated-key"));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence() {
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+    use layer2_core::sandbox::store::SandboxStore as _;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "b5_legacy_collision_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let store = MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    let parent = crate::store::sandbox_mongo_integration_tests::sandbox("sbx_migrated_collision");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let parents = database.collection::<Document>("sandboxes");
+    let filter = doc! { "_id": parent.id.as_str() };
+    parents
+        .update_one(filter.clone(), doc! { "$unset": { "op_lease": "" } })
+        .await
+        .unwrap();
+    let kind = CompensationDebtKind::CredentialRevoke;
+    let key = cma_service_migrations::lifecycle_v2::debt_key(parent.id.as_str(), kind.as_str(), 1);
+    let migrated = doc! {
+        "_id": &key, "debt_key": &key, "sandbox_id": parent.id.as_str(),
+        "owner_id": parent.owner.as_str(), "kind": kind.as_str(), "op_fence": 1_i64,
+        "payload": { "legacy_provider_key_ids": ["migrated-key"] },
+        "status": "pending", "attempts": 0_i32,
+        "next_attempt_at_ms": 1_000_i64, "created_at_ms": 1_000_i64,
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+    };
+    let debts = database.collection::<Document>("outbox_debts");
+    debts.insert_one(migrated.clone()).await.unwrap();
+    database
+        .collection::<Document>("sandbox_credential_issuance")
+        .insert_one(doc! {
+            "_id": parent.id.as_str(), "record": {
+                "operation_id": "newly-observed-mint", "sandbox_id": parent.id.as_str(),
+                "owner": parent.owner.as_str(), "generation": 1_i64,
+                "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),
+                              "request_digest": "b".repeat(64) },
+                "original_holder": "fixture-manager", "original_fence": 1_i64,
+                "created_at": &parent.created_at, "next_check_at": &parent.created_at,
+                "state": "accepted",
+            },
+        })
+        .await
+        .unwrap();
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "retire-collision-fixture",
+        member: "fixture-manager",
+        now_ms: 1_800_000_000_000,
+    };
+    let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
+        panic!("expected both original and fresh credential debt at admission");
+    };
+    assert_eq!(receipt.op_fence, 2);
+    assert_eq!(
+        debts.find_one(doc! { "_id": &key }).await.unwrap(),
+        Some(migrated)
+    );
+    let new_key = layer2_core::DeterministicKeyTree::new(parent.id.as_str(), request.op_id, 2)
+        .compensation_debt_key(kind);
+    let row = debts
+        .find_one(doc! { "_id": &new_key, "op_id": request.op_id })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").unwrap(), "pending");
+    let parent_row = parents.find_one(filter).await.unwrap().unwrap();
+    let groups: ExpectedDebtGroups = bson::deserialize_from_document(
+        parent_row
+            .get_document("retirement_expected_debt_groups")
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    let ExpectedDebtGroup::Debts { debts: expected } = groups.credential else {
+        panic!("expected both payable credential references");
+    };
+    assert_eq!(expected.len(), 2);
+    assert!(expected.contains(&DebtRef {
+        key,
+        kind,
+        origin_fence: 1
+    }));
+    assert!(expected.contains(&DebtRef {
+        key: new_key,
+        kind,
+        origin_fence: 2
+    }));
+    assert_eq!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    database.drop().await.unwrap();
 }
 
 #[test]

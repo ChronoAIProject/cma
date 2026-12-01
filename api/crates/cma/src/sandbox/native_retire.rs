@@ -14,6 +14,8 @@ use layer2_core::sandbox::{
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use super::home::mark_home_released;
+
 /// The caller must authenticate the request and resolve the actual Sandbox owner.
 /// Reviewed admin and erasure callers still pass the owner of the sealed Sandbox.
 #[derive(Debug)]

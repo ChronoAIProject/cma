@@ -216,7 +216,7 @@ pub(super) async fn close_hierarchy(
             } else {
                 update
             };
-            preempt_child(collection, tx, id, &lease, doc! { "$set": fields }).await?;
+            preempt_resource(collection, tx, id, &lease, doc! { "$set": fields }).await?;
             if is_workspace {
                 crate::store::sandbox_events::append_in_transaction(
                     store,
@@ -262,7 +262,7 @@ pub(super) fn child_status_fields(
     })
 }
 
-pub(super) async fn preempt_child(
+pub(super) async fn preempt_resource(
     collection: &Collection<Document>,
     tx: &mut ClientSession,
     id: &str,
@@ -304,7 +304,7 @@ impl MongoSandboxStore {
                         }
                         ApplyError::Driver(error) => {
                             let original = error
-                                .get_custom::<super::capture::OutboxIdentityCollision>()
+                                .get_custom::<super::OutboxIdentityCollision>()
                                 .map_or(&error, |collision| &collision.0);
                             return Err(unavailable(original));
                         }
@@ -337,18 +337,29 @@ fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
 
 #[derive(Default)]
 pub(super) struct HistoricalObligations {
-    pub(super) keys: BTreeSet<String>,
+    keys: BTreeSet<String>,
     pub(super) credential: Vec<CredentialTarget>,
     pub(super) unobserved_mint: bool,
     homes: Vec<Document>,
 }
 
 impl HistoricalObligations {
+    pub(super) fn covers_credential_key(&self, key: &str) -> bool {
+        let targets: BTreeSet<_> = self
+            .credential
+            .iter()
+            .filter(|target| {
+                matches!(target, CredentialTarget::Key { provider_key_id, .. } if provider_key_id == key)
+            })
+            .collect();
+        targets.len() == 1 || (targets.is_empty() && self.keys.contains(key))
+    }
+
     pub(super) fn record(
         &mut self,
         row: &Document,
         kind: CompensationDebtKind,
-    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+    ) -> Result<(), ApplyError> {
         let payload = row.get_document("payload").map_err(child_error)?;
         match kind {
             CompensationDebtKind::HomeStorageRelease => self.homes.push(payload.clone()),
@@ -389,10 +400,7 @@ impl HistoricalObligations {
         Ok(())
     }
 
-    pub(super) fn unpaid_home(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<HomeTarget>, crate::store::sandbox_transactions::ApplyError> {
+    pub(super) fn unpaid_home(&self, sandbox: &Sandbox) -> Result<Option<HomeTarget>, ApplyError> {
         let invalid = || child_error("original home obligations are not fully covered");
         let mut unpaid = None;
         let mut native = Vec::new();

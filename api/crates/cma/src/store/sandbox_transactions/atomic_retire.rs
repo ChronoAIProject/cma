@@ -22,8 +22,8 @@ use crate::sandbox::native_retire::{
 };
 
 use crate::store::native_retirement_action::{
-    debt_writer_error, retirement_origin_fence, settled_home_fields, slot_release_origin,
-    validate_expected_debts,
+    advance_past_migrated_debt, debt_writer_error, retirement_origin_fence, settled_home_fields,
+    slot_release_origin, validate_expected_debts,
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 const SEAL: &str = "retirement_seal";
@@ -160,6 +160,7 @@ pub(in crate::store) async fn seal_in_transaction(
         }
     };
 
+    let lease = advance_past_migrated_debt(store, tx, request, lease).await?;
     let now = retirement_time(request.now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let receipt = RetirementReceipt {
         sandbox_id: request.sandbox_id.clone(),

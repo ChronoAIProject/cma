@@ -1,6 +1,6 @@
 //! Inventory captured in the same session as the retirement seal.
 use super::transaction::child_error as invalid;
-use super::{MongoSandboxStore, SandboxStoreError};
+use super::{debt_writer_error, MongoSandboxStore, SandboxStoreError};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::sandbox::Sandbox;
@@ -9,10 +9,11 @@ use mongodb::{
     bson::{self, doc, Bson, Document},
     ClientSession,
 };
+use std::collections::BTreeSet;
 
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
-    HomeTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget, WriterError,
+    HomeTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
 };
 
 /// Inventory is read after fencing the parent, in the session that disables
@@ -50,8 +51,7 @@ pub(in crate::store) fn validate_expected_debts(
                 evidence_id == &no_effect_id(origin, kind)
             }
             ExpectedDebtGroup::Debts { debts } => {
-                let keys: std::collections::BTreeSet<_> =
-                    debts.iter().map(|debt| &debt.key).collect();
+                let keys: BTreeSet<_> = debts.iter().map(|debt| &debt.key).collect();
                 !debts.is_empty()
                     && keys.len() == debts.len()
                     && debts.iter().all(|debt| {
@@ -158,27 +158,6 @@ impl RetirementInventory {
             .await
             .map_err(debt_writer_error)?;
         Ok((expected, plan.no_effect))
-    }
-}
-
-#[derive(Debug)]
-pub(super) struct OutboxIdentityCollision(pub mongodb::error::Error);
-
-pub(in crate::store) fn debt_writer_error(error: WriterError) -> RetirementApplyError {
-    use mongodb::error::{Error, ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
-    match error {
-        WriterError::Mongo(error)
-            if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
-                && matches!(error.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(write))
-                if write.code == 11000 && write.message.contains(".outbox_debts index: _id_ dup key:")) =>
-        {
-            RetirementApplyError::Driver(Error::custom(OutboxIdentityCollision(error)))
-        }
-        WriterError::Mongo(error) => RetirementApplyError::Driver(error),
-        WriterError::StaleFence | WriterError::Superseded => {
-            RetirementApplyError::Domain(SandboxStoreError::Conflict)
-        }
-        error => RetirementApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())),
     }
 }
 
@@ -313,7 +292,7 @@ pub(super) async fn retirement_inventory(
             IssuanceIdentity::LegacyUnobserved => {}
         }
     }
-    let mut keys: std::collections::BTreeSet<_> = sandbox
+    let mut keys: BTreeSet<_> = sandbox
         .credential
         .current
         .iter()
@@ -365,12 +344,20 @@ pub(super) async fn retirement_inventory(
             }
         }
     }
-    for (key, generation) in keys {
+    let generation_keys: BTreeSet<_> = keys
+        .iter()
+        .filter_map(|(key, generation)| generation.map(|_| key.as_str()))
+        .collect();
+    let mut unresolved = BTreeSet::new();
+    for (key, generation) in &keys {
+        if generation.is_none() && generation_keys.contains(key.as_str()) {
+            continue;
+        }
         let Some((_, issuer)) = issuance_authority
             .as_ref()
-            .filter(|(issued, _)| generation == Some(*issued))
+            .filter(|(issued, _)| *generation == Some(*issued))
         else {
-            if historical.keys.contains(&key) {
+            if unresolved.insert(key) && historical.covers_credential_key(key) {
                 continue;
             }
             return Err(invalid(
@@ -379,7 +366,7 @@ pub(super) async fn retirement_inventory(
         };
         let target = CredentialTarget::Key {
             provider_identity: issuer.clone(),
-            provider_key_id: key,
+            provider_key_id: key.clone(),
         };
         if !historical.credential.contains(&target) {
             inventory.credential.push(target);
@@ -445,7 +432,7 @@ pub(super) async fn close_agents(
             i64::try_from(next.conversation.last_seq).map_err(invalid)?,
         );
         fields.insert("agent_log_integrity_v1", prepared.integrity);
-        let fence = super::transaction::preempt_child(
+        let fence = super::transaction::preempt_resource(
             &store.agents,
             tx,
             current.id.as_str(),

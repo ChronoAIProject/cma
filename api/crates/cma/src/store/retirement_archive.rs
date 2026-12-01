@@ -37,6 +37,7 @@ mod tests;
 #[cfg(test)]
 pub(super) use tests::{prepare_source, verify_legal_consent_census};
 const ORIGINAL: &str = "retirement_archive_original_v1";
+const ADMITTED: &str = "retirement_archive_admitted_sha256";
 const MANIFEST: &str = "retirement_archive_manifest_v1";
 const RESTORE: &str = "retirement_archive_restore_v1";
 const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
@@ -268,7 +269,7 @@ impl ArchiveStore {
         next.validate().map_err(|_| REFUSED)?;
         if fields.contains_key(ORIGINAL) {
             fields.insert(
-                "retirement_archive_admitted_sha256",
+                ADMITTED,
                 digest(&mongodb::bson::serialize_to_vec(&next).map_err(|_| REFUSED)?),
             );
         }
@@ -390,9 +391,7 @@ pub(crate) fn accepted(document: &Document, request: &Request, bytes: &[u8]) -> 
         return Err(REFUSED);
     }
     if parent.retirement_archive_pending() {
-        let admitted = document
-            .get_str("retirement_archive_admitted_sha256")
-            .map_err(|_| REFUSED)?;
+        let admitted = document.get_str(ADMITTED).map_err(|_| REFUSED)?;
         let record = document.get_document("record").map_err(|_| REFUSED)?;
         if parent.revision != request.expected_revision.checked_add(1).ok_or(REFUSED)?
             || digest(&mongodb::bson::serialize_to_vec(record).map_err(|_| REFUSED)?) != admitted

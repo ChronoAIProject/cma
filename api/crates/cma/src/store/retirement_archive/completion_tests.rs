@@ -173,6 +173,11 @@ async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_repl
         .unwrap()
         .remove("retirement_archive");
     assert!(crate::store::retirement_archive::archive_pending(&missing_hold).is_err());
+    for field in [ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE] {
+        missing_hold.remove(field);
+    }
+    assert!(missing_hold.contains_key(ADMITTED));
+    assert!(crate::store::retirement_archive::archive_pending(&missing_hold).is_err());
     let field = "retirement_archive_restore_evidence_v1";
     let verified_bytes = committed.get_binary_generic(field).unwrap();
     store
@@ -206,5 +211,68 @@ async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_repl
     wrong.custody_sha256 = "0".repeat(64);
     assert!(store.complete(&request, &bytes, wrong).await.is_err());
     assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), committed);
+    verify_pre_native_source_import(&store, request, &committed, verified_bytes).await;
     store.database.drop().await.unwrap();
+}
+
+async fn verify_pre_native_source_import(
+    store: &ArchiveStore,
+    mut request: Request,
+    committed: &Document,
+    verified_bytes: &[u8],
+) {
+    let mut evidence = committed.get_document(ORIGINAL).unwrap().clone();
+    let mut source: Document =
+        mongodb::bson::deserialize_from_slice(evidence.get_binary_generic("source").unwrap())
+            .unwrap();
+    source.remove("op_lease");
+    source.remove("owner_slot_released");
+    let source_bytes = mongodb::bson::serialize_to_vec(&source).unwrap();
+    request.source_sha256 = digest(&source_bytes);
+    let bytes = serde_json::to_vec(&request).unwrap();
+    evidence.insert("source", binary(&source_bytes));
+    evidence.insert("request", binary(&bytes));
+    let filter = doc! { "_id": &request.sandbox_id };
+    store
+        .parents()
+        .update_one(
+            filter.clone(),
+            doc! {
+                "$set": {
+                    ORIGINAL: &evidence,
+                    "record.lifecycle.retirement_archive.source_sha256": &request.source_sha256,
+                    "record.lifecycle.retirement_archive.plan_sha256": digest(&bytes),
+                },
+                "$unset": { "op_lease": "", RESTORE_EVIDENCE: "" },
+            },
+        )
+        .await
+        .unwrap();
+    let historical = store.inspect(&request.sandbox_id).await.unwrap();
+    assert!(crate::store::retirement_archive::archive_pending(&historical).is_err());
+    store
+        .retain_verification_evidence(&request, &bytes, verified_bytes)
+        .await
+        .unwrap();
+    let imported = store.inspect(&request.sandbox_id).await.unwrap();
+    assert_eq!(
+        crate::store::retirement_archive::archive_pending(&imported),
+        Ok(false)
+    );
+    store
+        .retain_verification_evidence(&request, &bytes, verified_bytes)
+        .await
+        .unwrap();
+    assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), imported);
+
+    evidence.insert("intent", binary(b"changed historical intent"));
+    store
+        .parents()
+        .update_one(filter, doc! { "$set": { ORIGINAL: evidence } })
+        .await
+        .unwrap();
+    assert!(store
+        .retain_verification_evidence(&request, &bytes, verified_bytes)
+        .await
+        .is_err());
 }
