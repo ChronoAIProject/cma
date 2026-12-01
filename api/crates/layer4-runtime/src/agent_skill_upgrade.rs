@@ -200,11 +200,16 @@ async fn replace(
             }
             Err(_) => return Err(recovery_conflict()),
         };
-        if !published
-            && (Stage::has_preparation(&reservation_path)?
-                || preparation::has_attempt(&evidence, request)?)
-        {
-            return Err(recovery_conflict());
+        if !published {
+            preparation::require_predecessor_publication(
+                &reservation_path,
+                &evidence,
+                request,
+                proof.as_ref(),
+                &default_stage,
+                &installed,
+                &receipt,
+            )?;
         }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
             if DirectoryIdentity::from_file(&installed)? != identity {

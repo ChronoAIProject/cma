@@ -72,6 +72,93 @@ async fn upgrade_refuses_a_foreign_marker_after_failed_preparation_cleanup() {
 }
 
 #[tokio::test]
+async fn predecessor_exchange_replays_after_lost_reply_with_its_original_proof() {
+    for retain_previous in [true, false] {
+        let (config, request) = fixture(true).await;
+        let parent = root(&config, &request).unwrap();
+        let target = parent.join(&request.skill.id);
+        let stage = staging(&parent, &request);
+        let proof = proof_path(&config, &request).unwrap();
+        let reservation = Stage::evidence(&config, &request);
+        let receipt = AgentSkillInstallReceipt::from_request(&request);
+        let archives = reqwest::Client::new();
+        std::fs::create_dir_all(&stage).unwrap();
+        crate::skills::install_prepared(&config, &archives, &request.skill, &stage.join("new"))
+            .await
+            .unwrap();
+        let installed = tree::directory(&target).unwrap();
+        let staged = tree::directory(&stage).unwrap();
+        let candidate = tree::child_directory(&staged, "new").unwrap();
+        let old_tree = tree::digest_open(&installed, None).unwrap();
+        let new_tree = tree::digest_open(&candidate, None).unwrap();
+        let legacy_proof = serde_json::to_vec(&serde_json::json!({
+            "request_sha256": request.request_sha256,
+            "previous_tree": old_tree,
+            "new_tree": new_tree,
+            "retain_previous": retain_previous,
+        }))
+        .unwrap();
+        preparation::begin(&proof, &request).unwrap();
+        crate::agent_skill_install::write_receipt(&candidate, &receipt).unwrap();
+        crate::agent_skill_install::publish_record(&proof, &legacy_proof).unwrap();
+
+        let target_skill = target.join("SKILL.md");
+        let original_skill = std::fs::read(&target_skill).unwrap();
+        std::fs::copy(stage.join("new/SKILL.md"), &target_skill).unwrap();
+        crate::agent_skill_install::write_receipt(&installed, &receipt).unwrap();
+        assert_eq!(
+            tree::digest_open(&installed, Some(&receipt)).unwrap(),
+            new_tree
+        );
+        let refused = install(&config, &archives, &request).await.unwrap_err();
+        assert_eq!(refused.code, "agent_skill_upgrade_recovery_conflict");
+        tree::require_child(&staged, "new", &candidate).unwrap();
+        std::fs::remove_file(target.join(MARKER)).unwrap();
+        std::fs::write(&target_skill, original_skill).unwrap();
+
+        let operation = Operation::install_agent_skill(&request);
+        let store = Store::new(config.clone(), None);
+        store
+            .admit(1, std::slice::from_ref(&operation))
+            .await
+            .unwrap();
+        let Begin::New(ticket) = store
+            .begin::<AgentSkillInstallReceipt>(&operation)
+            .await
+            .unwrap()
+        else {
+            panic!("new predecessor operation");
+        };
+        let skills = tree::directory(&parent).unwrap();
+        tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).unwrap();
+        if !retain_previous {
+            std::fs::remove_dir_all(&stage).unwrap();
+        }
+        drop(ticket);
+        drop(store);
+
+        assert!(!reservation.with_extension("publication").exists());
+        assert!(!reservation.with_extension("started").exists());
+        assert_eq!(
+            std::fs::read(proof.with_extension("attempt-1")).unwrap(),
+            request.request_sha256.as_bytes()
+        );
+        let store = Store::new(config.clone(), None);
+        retry_started_upgrade(&store, &operation, &config, &request).await;
+        assert!(matches!(
+            store.begin::<AgentSkillInstallReceipt>(&operation).await.unwrap(),
+            Begin::Completed(replayed) if replayed == receipt
+        ));
+        tree::require_child(&skills, &request.skill.id, &candidate).unwrap();
+        assert_eq!(std::fs::read(&proof).unwrap(), legacy_proof);
+        if retain_previous {
+            tree::require_child(&staged, "new", &installed).unwrap();
+        }
+        cleanup(&config);
+    }
+}
+
+#[tokio::test]
 async fn published_upgrade_preserves_cleanup_evidence_until_trash_transfer() {
     let (config, request) = fixture(true).await;
     let evidence = Stage::evidence(&config, &request);
