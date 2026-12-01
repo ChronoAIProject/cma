@@ -119,6 +119,80 @@ async fn mongo_transition_checks_fence_before_status_and_receipt() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_transition_checks_lease_and_deadline_in_the_terminal_update() {
+    let (coll, mut session) = fixture().await;
+    let cases = [
+        (
+            "live",
+            4_i64,
+            i64::MAX,
+            i64::MAX,
+            TransitionOutcome::Applied,
+        ),
+        (
+            "expired_lease",
+            4,
+            0,
+            i64::MAX,
+            TransitionOutcome::Superseded,
+        ),
+        (
+            "expired_deadline",
+            4,
+            i64::MAX,
+            0,
+            TransitionOutcome::Superseded,
+        ),
+        ("successor", 5, 0, 0, TransitionOutcome::StaleFence),
+    ];
+    coll.insert_many(cases.iter().map(|&(id, fence, lease_until, deadline, _)| {
+        doc! { "_id": id, STATUS: "reviving", LEASE: {
+            FENCE: fence, "lease_until_ms": lease_until, "deadline_at_ms": deadline,
+        } }
+    }))
+    .await
+    .unwrap();
+
+    let predicate = doc! { "$expr": { "$and": [
+        { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+        { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
+    ] } };
+    session.start_transaction().await.unwrap();
+    for (id, _, _, _, expected) in cases {
+        let outcome = transition_with_fence_where(
+            &coll,
+            &mut session,
+            id,
+            4,
+            "reviving",
+            predicate.clone(),
+            doc! { "$set": { STATUS: "active" } },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, expected, "{id}");
+    }
+    session.commit_transaction().await.unwrap();
+
+    for (id, fence, lease_until, deadline, outcome) in cases {
+        let stored = coll.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+        let status = if outcome == TransitionOutcome::Applied {
+            "active"
+        } else {
+            "reviving"
+        };
+        assert_eq!(
+            stored,
+            doc! { "_id": id, STATUS: status, LEASE: {
+                FENCE: fence, "lease_until_ms": lease_until, "deadline_at_ms": deadline,
+            } }
+        );
+    }
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_transition_requires_a_scalar_integer_fence() {
     let (coll, mut session) = fixture().await;
     let malformed = [
