@@ -8,11 +8,14 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
-use super::resource_access::{read_execution_snapshot, read_inventory_policy, ReadError};
+use super::agent_access_requests::grant::read_sandbox_for_access_grant;
+use super::resource_access::snapshot_lineage::SandboxReader;
+use super::resource_access::{read_inventory_policy, read_snapshot_in_transaction, ReadError};
 use super::sandbox_mongo::{
     is_transient, read_record, record_bson, start_transaction, MongoSandboxStore,
     DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
+use super::sandboxes::read_sandbox;
 
 mod snapshot;
 
@@ -117,11 +120,28 @@ pub(super) async fn read_snapshot(
     id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<AgentProvenanceSnapshot, ReadError> {
-    match snapshot::read(store, id, session).await? {
+    read_snapshot_with_sandbox(store, id, session, read_sandbox).await
+}
+
+pub(super) async fn read_access_grant_snapshot(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    session: &mut ClientSession,
+) -> Result<AgentProvenanceSnapshot, ReadError> {
+    read_snapshot_with_sandbox(store, id, session, read_sandbox_for_access_grant).await
+}
+
+async fn read_snapshot_with_sandbox(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    session: &mut ClientSession,
+    read_parent: SandboxReader,
+) -> Result<AgentProvenanceSnapshot, ReadError> {
+    match snapshot::read(store, id, session, read_parent).await? {
         Some(snapshot) => Ok(snapshot),
-        // Large retained records still use the original readers in the same
-        // transaction; batching must not impose a new aggregate BSON limit.
-        None => read_snapshot_sequential(store, id, session).await,
+        // Large retained records still use the same readers in the same
+        // transaction. Batching cannot impose a new aggregate BSON limit.
+        None => read_snapshot_sequential(store, id, session, read_parent).await,
     }
 }
 
@@ -129,13 +149,15 @@ async fn read_snapshot_sequential(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut ClientSession,
+    read_parent: SandboxReader,
 ) -> Result<AgentProvenanceSnapshot, ReadError> {
-    let resource = read_execution_snapshot(
+    let resource = read_snapshot_in_transaction(
         store,
         &ResourceTarget::Agent {
             agent_id: id.clone(),
         },
         session,
+        read_parent,
     )
     .await?;
     let creation = store
