@@ -96,25 +96,9 @@ pub(in crate::store) async fn read_verified(
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
-    let Some(agent) = lineage.agent.as_ref() else {
+    let Some(agent) = qualified_agent(lineage, expected) else {
         return Ok(None);
     };
-    if lineage.validate_worktree_agent(agent).is_err()
-        || agent.requested_stop_reason.is_some()
-        || lineage
-            .workspace
-            .as_ref()
-            .is_none_or(|workspace| workspace.status != WorkspaceStatus::Ready)
-        || lineage.sandbox.status != SandboxStatus::Active
-        || !matches_runtime(lineage, expected.provenance)
-        || expected.write_fence == 0
-        || expected.provenance.originating_fence == 0
-        || expected.provenance.originating_fence > expected.write_fence
-        || !digest(expected.effect_id)
-        || !digest(expected.request_sha256)
-    {
-        return Ok(None);
-    }
     let revision =
         signed(agent.revision, "Open witness revision").map_err(SandboxStoreError::Corrupt)?;
     let result = store.agents.aggregate([
@@ -133,14 +117,54 @@ pub(in crate::store) async fn read_verified(
         return Ok(None);
     }
     let row: Document = cursor.deserialize_current().map_err(unavailable)?;
-    if read_agent(&row)? != *agent {
-        return Ok(None);
-    }
     match agent.status.name() {
-        "starting" | "restarting" => pending(&row, lineage, expected),
-        "ready" | "working" | "waiting_approval" => settled(&row, lineage, expected),
+        "starting" | "restarting" if read_agent(&row)? == *agent => {
+            pending(&row, lineage, expected)
+        }
+        "ready" | "working" | "waiting_approval" => verify_published_row(&row, lineage, expected),
         _ => Ok(None),
     }
+}
+
+/// Verify settlement over the Agent and lineage from one already-read snapshot.
+pub(in crate::store) fn verify_published_row(
+    row: &Document,
+    lineage: &ResourceLineage,
+    expected: &OpenIdentity<'_>,
+) -> Result<Option<OpenPublication>, SandboxStoreError> {
+    let Some(agent) = qualified_agent(lineage, expected) else {
+        return Ok(None);
+    };
+    if !matches!(
+        agent.status,
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+    ) || row.contains_key("channel_reuse_cleanup_execution")
+        || row.contains_key("channel_history_seal")
+        || read_agent(row)? != *agent
+    {
+        return Ok(None);
+    }
+    settled(row, lineage, expected)
+}
+
+fn qualified_agent<'a>(
+    lineage: &'a ResourceLineage,
+    expected: &OpenIdentity<'_>,
+) -> Option<&'a Agent> {
+    let agent = lineage.agent.as_ref()?;
+    (lineage.validate_worktree_agent(agent).is_ok()
+        && agent.requested_stop_reason.is_none()
+        && lineage
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.status == WorkspaceStatus::Ready)
+        && lineage.sandbox.status == SandboxStatus::Active
+        && matches_runtime(lineage, expected.provenance)
+        && expected.provenance.originating_fence > 0
+        && expected.provenance.originating_fence <= expected.write_fence
+        && digest(expected.effect_id)
+        && digest(expected.request_sha256))
+    .then_some(agent)
 }
 
 fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -> bool {
