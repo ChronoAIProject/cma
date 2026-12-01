@@ -75,7 +75,7 @@
   border: 2px solid var(--dsw-alias-label-primary);
   font-family: var(--ds-font-family-code);
 }
-.sign-in-landing .button--primary {
+.sign-in-landing .sign-in-landing__start {
   box-shadow: var(--dsw-shadow-pixel-control);
 }
 .sign-in-landing .button:focus-visible {
@@ -180,7 +180,7 @@
   border: 2px solid var(--dsw-alias-border-l4);
   background: var(--dsw-alias-bg-layer-1);
 }
-.sign-in-landing__card > .agent-mascot {
+.sign-in-landing__step-art {
   align-self: center;
 }
 .sign-in-landing__card h3 {

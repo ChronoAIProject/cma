@@ -107,7 +107,12 @@ export function SignInLanding({
               environment, with your files, tools and conversation in one place. Nothing to install.
             </p>
             <div className="sign-in-landing__actions">
-              <Button variant="primary" onClick={() => activate()} disabled={busy}>
+              <Button
+                variant="primary"
+                placement="sign-in-landing__start"
+                onClick={() => activate()}
+                disabled={busy}
+              >
                 Get Started
               </Button>
               <a className="button button--outline button--md" href="#sign-in-landing-how">
@@ -151,12 +156,14 @@ export function SignInLanding({
           <ol className="sign-in-landing__grid">
             {STEPS.map((step) => (
               <li key={step.title} className="sign-in-landing__card">
-                <AgentMascot
-                  visual={{ action: step.action, label: step.title }}
-                  size={96}
-                  decorative
-                  playback={LANDING_PLAYBACK}
-                />
+                <div className="sign-in-landing__step-art">
+                  <AgentMascot
+                    visual={{ action: step.action, label: step.title }}
+                    size={96}
+                    decorative
+                    playback={LANDING_PLAYBACK}
+                  />
+                </div>
                 <h3>{step.title}</h3>
                 <p>{step.body}</p>
               </li>
