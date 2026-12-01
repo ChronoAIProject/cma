@@ -39,9 +39,10 @@ impl Supervisor {
         let frame = self
             .validate_bootstrap_credential(&rt_op_id, credential)
             .await?;
-        if let Err(refusal) = self.clear_prior_batch_slot_writers(permit, &agents).await? {
-            return Ok(Err(refusal));
-        }
+        let mut prior_faults = match self.clear_prior_batch_slot_writers(permit, &agents).await? {
+            Ok(faults) => faults,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let live = self.agents.read().await;
         let protected_paths = agents
             .iter()
@@ -71,11 +72,10 @@ impl Supervisor {
         }
         self.activate_bootstrap_credential(&frame).await?;
 
-        let outcomes = futures_util::future::join_all(
-            agents
-                .into_iter()
-                .map(|agent| self.reopen_batch_slot(permit, &rt_op_id, agent)),
-        )
+        let outcomes = futures_util::future::join_all(agents.into_iter().map(|agent| {
+            let fault = prior_faults.remove(&agent.agent_id);
+            self.reopen_batch_slot(permit, &rt_op_id, agent, fault)
+        }))
         .await;
         let mut agents = Vec::with_capacity(outcomes.len());
         // All in-flight slots settle before deciding the batch outcome, so a
@@ -95,10 +95,16 @@ impl Supervisor {
         permit: &MutationPermit,
         operation: &str,
         agent: ReopenAgent,
+        prior_fault: Option<RuntimeError>,
     ) -> Fenced<std::result::Result<Reopened, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
-        match self.reopen_slot(permit, operation, agent).await {
+        let prior_failed = prior_fault.is_some();
+        let result = match prior_fault {
+            Some(error) => Err(error),
+            None => self.reopen_slot(permit, operation, agent).await,
+        };
+        match result {
             Ok(Ok(reopened))
                 if reopened.agent_id == agent_id && reopened.conversation_id == conversation_id =>
             {
@@ -112,7 +118,7 @@ impl Supervisor {
             // The slot owner returns a terminal failure only after proving
             // the failed attempt left no process. For an uncertain cleanup
             // the parent operation must remain recoverable.
-            Err(error) if !error.retryable => {
+            Err(error) if prior_failed || !error.retryable => {
                 tracing::warn!(
                     operation,
                     slot = agent_id.as_str(),
