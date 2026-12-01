@@ -1,6 +1,6 @@
 //! The peer continues fenced work while another manager retries a held member row.
 use super::*;
-use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::agent_ownership::{OwnershipCoordinator, ParentPlacement};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -56,6 +56,22 @@ impl OwnershipStore for AfterHeartbeat {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.store.acquire(id, instance).await
     }
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.store.placement_target(id).await
+    }
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.store.acquire_target(target, instance).await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        self.store.parent_placement()
+    }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.store.renew(token).await
     }
@@ -89,7 +105,11 @@ async fn scoped_fixture() -> MongoAgentOwnership {
 fn assigned_agent(membership: &Membership, prefix: &str, manager: &str) -> AgentId {
     (0..100)
         .map(|index| AgentId(format!("{prefix}-{index}")))
-        .find(|id| candidates(id, membership, None).unwrap()[0].instance_id == manager)
+        .find(|id| {
+            preferred_member(&fixture_parent(id), membership)
+                .unwrap()
+                .is_some_and(|member| member.instance_id == manager)
+        })
         .expect("fixture has an Agent assigned to each actual manager")
 }
 
@@ -112,21 +132,26 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
         .await
         .unwrap();
     let membership = store.membership().await.unwrap();
-    let effect_owner = a
-        .acquire(&assigned_agent(&membership, "effect", "manager-a"))
-        .await
-        .unwrap()
-        .unwrap();
-    let renewing_owner = a
-        .acquire(&assigned_agent(&membership, "renew", "manager-a"))
-        .await
-        .unwrap()
-        .unwrap();
-    let peer_owner = b
-        .acquire(&assigned_agent(&membership, "peer", "manager-b"))
-        .await
-        .unwrap()
-        .unwrap();
+    let effect = assigned_agent(&membership, "effect", "manager-a");
+    let renewing = assigned_agent(&membership, "renew", "manager-a");
+    let peer = assigned_agent(&membership, "peer", "manager-b");
+    let effect = seed_fixture_agent(&store, &effect).await;
+    let renewing = seed_fixture_agent(&store, &renewing).await;
+    let peer = seed_fixture_agent(&store, &peer).await;
+    let effect_owner = a.acquire(&effect.agent_id).await.unwrap().unwrap();
+    let renewing_owner = a.acquire_target(&renewing).await.unwrap().unwrap();
+    let peer_owner = b.acquire_target(&peer).await.unwrap().unwrap();
+    assert_eq!(effect_owner.placement_target(), Some(&effect));
+    assert_eq!(renewing_owner.placement_target(), Some(&renewing));
+    assert_eq!(peer_owner.placement_target(), Some(&peer));
+    let wrong_parent = AgentPlacementTarget {
+        sandbox_id: peer.sandbox_id.clone(),
+        ..effect.clone()
+    };
+    assert!(matches!(
+        a.acquire_target(&wrong_parent).await,
+        Err(OwnershipError::Stale)
+    ));
     store
         .database
         .create_collection("test_fenced_effects")
@@ -234,4 +259,212 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
     );
     assert!(a.is_ready() && effect_owner.is_current() && renewing_owner.is_current());
     assert!(!*a.failure_signal().borrow());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn acquisition_retry_rechecks_assignment_after_known_abort() {
+    use layer2_core::sandbox_shard_id;
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a disposable replica set");
+    let admin_client = Client::with_uri_str(&uri).await.unwrap();
+    let admin = admin_client.database("admin");
+    let name = format!("cma_e2_retry_{}", uuid::Uuid::new_v4().simple());
+    let database = admin_client.database(&name);
+    let joiner = MongoAgentOwnership::open(&admin_client, &name)
+        .await
+        .unwrap();
+    joiner.register(member("a")).await.unwrap();
+    database.create_collection("agents").await.unwrap();
+    let target = AgentPlacementTarget {
+        agent_id: AgentId("agt_e2_retry".into()),
+        sandbox_id: SandboxId("sbx-e2-rebalance-0731".into()),
+    };
+    let shard = i32::from(sandbox_shard_id(target.sandbox_id.as_str()));
+    assert_eq!(shard, 4);
+    database
+        .collection::<Document>("agents")
+        .insert_one(doc! {
+            "_id": target.agent_id.as_str(),
+            "sandbox_id": target.sandbox_id.as_str(),
+            "record": {"sandbox_id": target.sandbox_id.as_str()},
+            "shard_id": shard,
+        })
+        .await
+        .unwrap();
+
+    let joined = Arc::new(AtomicBool::new(false));
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    options.command_event_handler = Some(EventHandler::callback({
+        let joiner = joiner.clone();
+        let joined = joined.clone();
+        move |event| {
+            if let CommandEvent::Failed(event) = event {
+                if event.command_name == "findAndModify"
+                    && event.failure.contains_label("TransientTransactionError")
+                {
+                    // The driver calls this synchronously before it returns the abort.
+                    let registered = tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current().block_on(async {
+                            tokio::time::timeout(
+                                Duration::from_secs(1),
+                                joiner.register(member("b")),
+                            )
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                        })
+                    });
+                    joined.store(registered, Ordering::Release);
+                }
+            }
+        }
+    }));
+    let attempting_client = Client::with_options(options).unwrap();
+    let store = MongoAgentOwnership::open(&attempting_client, &name)
+        .await
+        .unwrap();
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 1},
+            "data": {
+                "failCommands": ["findAndModify"],
+                "appName": &name,
+                "errorCode": 112,
+                "errorLabels": ["TransientTransactionError"],
+            },
+        })
+        .await
+        .unwrap();
+
+    let result = store.acquire_target(&target, "a").await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(result, Ok(None));
+    assert!(joined.load(Ordering::Acquire));
+    assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+    let membership = store.membership().await.unwrap();
+    assert_eq!(
+        membership
+            .members
+            .iter()
+            .find(|member| member.instance_id == "a")
+            .unwrap()
+            .owned_agents,
+        0,
+    );
+    let retained = store.acquire_target(&target, "b").await.unwrap().unwrap();
+    assert_eq!(retained.token.instance_id, "b");
+    assert_eq!(retained.token.epoch, 1);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
+    use layer2_core::sandbox_shard_id;
+    use mongodb::bson::Bson;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI must name a MongoDB replica set");
+    let name = format!("cma_e2_placement_{}", uuid::Uuid::new_v4().simple());
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&name);
+    database.create_collection("agents").await.unwrap();
+    let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+    store.register(member("a")).await.unwrap();
+    let mut assigned = member("b");
+    assigned.max_owned_agents = 2;
+    store.register(assigned).await.unwrap();
+    let parent = SandboxId("sbx-e2-rebalance-0731".into());
+    let shard = sandbox_shard_id(parent.as_str());
+    assert_eq!(shard, 4);
+    let agents = database.collection::<Document>("agents");
+    let mut incumbents = Vec::new();
+    for (id, bucket) in [
+        ("agt_e2_first", Bson::Int32(i32::from(shard))),
+        ("agt_e2_second", Bson::Int64(i64::from(shard))),
+        ("agt_e2_waiting", Bson::Int32(i32::from(shard))),
+    ] {
+        let lineage = doc! {
+            "sandbox_id": parent.as_str(),
+            "record": {"sandbox_id": parent.as_str()},
+            "shard_id": bucket,
+        };
+        let mut record = lineage.clone();
+        record.insert("_id", id);
+        agents.insert_one(record).await.unwrap();
+        let target = AgentPlacementTarget {
+            agent_id: AgentId(id.into()),
+            sandbox_id: parent.clone(),
+        };
+        for malformed in [
+            doc! {"sandbox_id": [parent.as_str()]},
+            doc! {"record.sandbox_id": [parent.as_str()]},
+            doc! {"shard_id": [i32::from(shard)]},
+            doc! {"shard_id": f64::from(shard)},
+        ] {
+            agents
+                .update_one(doc! {"_id": id}, doc! {"$set": malformed})
+                .await
+                .unwrap();
+            assert_eq!(
+                store.acquire_target(&target, "b").await,
+                Err(OwnershipError::Stale)
+            );
+            assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+            agents
+                .update_one(doc! {"_id": id}, doc! {"$set": &lineage})
+                .await
+                .unwrap();
+        }
+        assert!(store.acquire_target(&target, "a").await.unwrap().is_none());
+        if id == "agt_e2_waiting" {
+            assert!(store.acquire_target(&target, "b").await.unwrap().is_none());
+            assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+            continue;
+        }
+        let first = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(first.token.instance_id, "b");
+        let repeated = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(repeated.token, first.token);
+        let wrong = AgentPlacementTarget {
+            sandbox_id: SandboxId("sbx-e2-16".into()),
+            ..target.clone()
+        };
+        assert_eq!(
+            store.acquire_target(&wrong, "b").await,
+            Err(OwnershipError::Stale)
+        );
+        assert_eq!(
+            store.owner(&target.agent_id).await.unwrap().unwrap().token,
+            first.token
+        );
+        store.release(&first.token).await.unwrap();
+        let next = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(next.token.epoch, first.token.epoch + 1);
+        assert_eq!(next.token.instance_id, "b");
+        incumbents.push((target, next.token));
+    }
+    for (target, token) in incumbents {
+        let at_capacity = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(at_capacity.token, token);
+    }
+    let mut counts: Vec<_> = store
+        .membership()
+        .await
+        .unwrap()
+        .members
+        .into_iter()
+        .map(|member| (member.instance_id, member.owned_agents))
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [("a".into(), 0), ("b".into(), 2)]);
+    database.drop().await.unwrap();
 }
