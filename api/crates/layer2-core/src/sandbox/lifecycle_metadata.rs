@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::seconds_from_rfc3339;
+use crate::{ids::SandboxCommandId, seconds_from_rfc3339};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
     Sandbox, SandboxCheckpointCapture, SandboxCheckpointHistory, SandboxModelError,
     SandboxRotationAccounting, SandboxRuntimeProvisionReservation, SandboxStatus,
@@ -12,6 +12,14 @@ use super::{
 
 const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
 const MAX_PAUSED_NOTICE_BYTES: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueuedSandboxControlAdmission {
+    pub(super) operation_id: String,
+    pub(super) originating_fence: u64,
+    pub(super) admitted_at: String,
+}
 
 /// All durable lifecycle data that is not part of runtime or credential authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +68,9 @@ pub struct SandboxLifecycleMetadata {
     /// Hydrated from the store's retained operation lease on reads.
     #[serde(skip)]
     pub op_lease: Option<super::lifecycle::ActiveOpLease>,
+    /// Public observation time for the queued control that admitted a numbered operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_control_admission: Option<Box<QueuedSandboxControlAdmission>>,
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,
@@ -113,6 +124,7 @@ impl Default for SandboxLifecycleMetadata {
             runtime_update: None,
             pending_followup_update: None,
             op_lease: None,
+            queued_control_admission: None,
             owner_slot_released: false,
             rollback_image: None,
             runtime_image_origin: None,
@@ -122,6 +134,57 @@ impl Default for SandboxLifecycleMetadata {
             unpublished_recovery: None,
             unpublished_recovery_attempted: false,
         }
+    }
+}
+
+impl Sandbox {
+    /// Attach the original queue admission time to the operation the store
+    /// applies in the same transaction.
+    pub fn record_queued_control_admission(
+        &mut self,
+        command_id: &SandboxCommandId,
+        admitted_at: &str,
+    ) -> Result<(), SandboxModelError> {
+        let invalid = || SandboxModelError::invalid_value("sandbox.queued_control_admission");
+        let lease = self
+            .in_flight_operation()
+            .filter(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+                ) && lease.phase == OpExecPhase::Executing
+                    && lease.op_id == command_id.as_str()
+            })
+            .ok_or_else(invalid)?;
+        let admitted = seconds_from_rfc3339(admitted_at).ok_or_else(invalid)?;
+        if seconds_from_rfc3339(&self.updated_at).is_none_or(|applied| admitted > applied) {
+            return Err(invalid());
+        }
+        if let Some(existing) = self.queued_control_admitted_at() {
+            return if existing == admitted_at {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        self.lifecycle.queued_control_admission = Some(Box::new(QueuedSandboxControlAdmission {
+            operation_id: lease.op_id.clone(),
+            originating_fence: lease.originating_fence(),
+            admitted_at: admitted_at.into(),
+        }));
+        Ok(())
+    }
+
+    /// Read only the queued control that started the current operation.
+    pub fn queued_control_admitted_at(&self) -> Option<&str> {
+        let lease = self.in_flight_operation()?;
+        let admission = self.lifecycle.queued_control_admission.as_ref()?;
+        (matches!(
+            lease.op_kind,
+            MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+        ) && lease.op_id == admission.operation_id
+            && lease.originating_fence() == admission.originating_fence)
+            .then_some(admission.admitted_at.as_str())
     }
 }
 
@@ -167,6 +230,19 @@ impl SandboxLifecycleMetadata {
         }
         if let Some(interruption) = &self.interruption {
             interruption.validate()?;
+        }
+        if self
+            .queued_control_admission
+            .as_ref()
+            .is_some_and(|admission| {
+                admission.operation_id.trim().is_empty()
+                    || admission.operation_id.len() > MAX_LIFECYCLE_OPERATION_ID_BYTES
+                    || admission.operation_id.chars().any(char::is_control)
+                    || admission.originating_fence == 0
+                    || seconds_from_rfc3339(&admission.admitted_at).is_none()
+            })
+        {
+            return Err(invalid_lifecycle());
         }
         if let Some(capture) = &self.background_checkpoint {
             capture.validate(sandbox)?;

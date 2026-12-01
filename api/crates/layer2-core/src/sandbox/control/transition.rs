@@ -90,7 +90,23 @@ pub fn plan_sandbox_control(
         match apply_sandbox_lifecycle_command(current.clone(), &command, lease)
             .map_err(|_| SandboxControlError::Corrupt)?
         {
-            SandboxLifecycleCommandApplication::Commit { sandbox, event, .. } => {
+            SandboxLifecycleCommandApplication::Commit {
+                mut sandbox, event, ..
+            } => {
+                if matches!(
+                    &event,
+                    SandboxEventKind::StatusChanged {
+                        to: SandboxStatus::Pausing | SandboxStatus::Reviving,
+                        ..
+                    }
+                ) {
+                    sandbox
+                        .record_queued_control_admission(
+                            &record.envelope.command_id,
+                            &record.admitted_at,
+                        )
+                        .map_err(|_| SandboxControlError::Conflict)?;
+                }
                 SandboxControlPlan::Transition {
                     sandbox: Box::new(sandbox),
                     event,
