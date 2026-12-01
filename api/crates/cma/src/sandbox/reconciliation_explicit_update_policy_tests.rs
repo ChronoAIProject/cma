@@ -1,8 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Sandbox, SandboxHome, SandboxHomeRecovery, SandboxNativePool, SandboxRotationIdentity,
-    SandboxStatus,
+    Sandbox, SandboxHome, SandboxHomeRecovery, SandboxNativePool, SandboxStatus,
 };
 use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
@@ -50,7 +49,7 @@ async fn update_sweep(grace: bool) -> (Arc<fixtures::Store>, SandboxReconciler) 
     (store, reconciler)
 }
 
-async fn queue(store: &fixtures::Store, mut row: Sandbox, automatic: bool) -> Sandbox {
+async fn queue(store: &impl SandboxStore, mut row: Sandbox, automatic: bool) -> Sandbox {
     store.create_sandbox(row.clone()).await.unwrap();
     let revision = row.revision;
     row.request_runtime_update("image-v2".into(), automatic, rfc3339_at(now()))
@@ -67,8 +66,8 @@ async fn explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause
             let (store, reconciler) = update_sweep(grace).await;
             let unrelated = retained(0, true);
             store.create_sandbox(unrelated.clone()).await.unwrap();
-            let automatic = queue(&store, retained(1, true), true).await;
-            let explicit = queue(&store, retained(2, paused), false).await;
+            let automatic = queue(store.as_ref(), retained(1, true), true).await;
+            let explicit = queue(store.as_ref(), retained(2, paused), false).await;
             let original_home = explicit.lifecycle.home.clone();
             assert!(reconciler.run_due(now()).await.unwrap());
             assert_eq!(store.keys("candidates"), ["start", "sbx_001"]);
@@ -107,7 +106,7 @@ async fn explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause
 async fn explicit_updates_do_not_override_platform_spend_stop() {
     let (store, reconciler) = update_sweep(false).await;
     let reconciler = reconciler.with_platform_spend(Arc::new(Platform(Some(true))));
-    let queued = queue(&store, retained(0, true), false).await;
+    let queued = queue(store.as_ref(), retained(0, true), false).await;
     assert!(reconciler.run_due(now()).await.unwrap());
     assert_eq!(store.get_sandbox(&queued.id).await.unwrap(), Some(queued));
 }
@@ -115,14 +114,21 @@ async fn explicit_updates_do_not_override_platform_spend_stop() {
 #[tokio::test(start_paused = true)]
 async fn explicit_updates_defer_to_existing_worker_ownership() {
     let (store, reconciler) = update_sweep(false).await;
-    let queued = already_admitted_update();
-    store.create_sandbox(queued.clone()).await.unwrap();
+    let queued = queue(store.as_ref(), retained(0, false), false).await;
+    let revision = queued.revision;
+    let admitted = already_admitted_update(queued);
+    store
+        .save_sandbox(revision, admitted.clone())
+        .await
+        .unwrap();
     assert!(reconciler.run_due(now()).await.unwrap());
-    assert_eq!(store.get_sandbox(&queued.id).await.unwrap(), Some(queued));
+    assert_eq!(
+        store.get_sandbox(&admitted.id).await.unwrap(),
+        Some(admitted)
+    );
 }
 
-fn already_admitted_update() -> Sandbox {
-    let mut row = retained(0, false);
+fn already_admitted_update(mut row: Sandbox) -> Sandbox {
     let at = now();
     let stamp = rfc3339_at(at);
     let now_ms = i64::try_from(
@@ -131,27 +137,17 @@ fn already_admitted_update() -> Sandbox {
             .as_millis(),
     )
     .unwrap();
-    row.request_runtime_update("image-v2".into(), false, stamp.clone())
-        .unwrap();
-    let identity = SandboxRotationIdentity {
-        sandbox_id: row.id.clone(),
-        owner: row.owner.clone(),
-        profile_id: row.profile.id.clone(),
-        profile_revision: row.profile.revision,
-        profile_digest: row.profile.digest.clone(),
-        agents: Vec::new(),
-    };
-    row.begin_image_rotation("image-v2".into(), identity, stamp)
-        .unwrap();
     let lease = ActiveOpLease::successor(
-        None,
+        row.operation_lease(),
         format!("image-update:{}", row.id),
         MajorOpKind::UpdateSandboxImage,
         "existing-worker".into(),
         now_ms,
     )
     .expect("valid in-flight update custody");
-    row.hydrate_operation_lease(Some(lease));
+    row.begin_image_rotation("image-v2".into(), stamp, lease.clone())
+        .unwrap();
+    assert_eq!(row.in_flight_operation(), Some(&lease));
     row
 }
 
@@ -241,8 +237,28 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
 
     let (db, store, _) = traced_mongo().await;
     let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
-    let row = already_admitted_update();
-    store.create_sandbox(row.clone()).await.unwrap();
+    use mongodb::bson::{doc, serialize_to_document, Document};
+
+    let queued = queue(store.as_ref(), retained(0, false), false).await;
+    let revision = queued.revision;
+    let row = already_admitted_update(queued);
+    store.save_sandbox(revision, row.clone()).await.unwrap();
+    let seeded = db
+        .collection::<Document>("sandboxes")
+        .update_one(
+            doc! {"_id": row.id.as_str(), "revision": i64::try_from(row.revision).unwrap()},
+            doc! {"$set": {
+                "op_lease": serialize_to_document(row.in_flight_operation().unwrap()).unwrap(),
+                "rollback_image": row.lifecycle.rollback_image.as_deref().unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(seeded.matched_count, 1);
+    assert_eq!(
+        store.get_sandbox(&row.id).await.unwrap().as_ref(),
+        Some(&row)
+    );
     let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
     candidate
         .reconcile_runtime_update(&row.id, now())

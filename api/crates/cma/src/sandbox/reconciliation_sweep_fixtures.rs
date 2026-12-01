@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{
     profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot},
     sandbox::{store::*, *},
@@ -133,8 +134,23 @@ impl SandboxStore for Store {
                 .as_mut()
                 .filter(|row| row.id == request.snapshot.sandbox.id)
             {
+                let admitted_at_ms = layer2_core::seconds_from_rfc3339(&request.requested_at)
+                    .and_then(|seconds| i64::try_from(seconds).ok())
+                    .and_then(|seconds| seconds.checked_mul(1_000))
+                    .ok_or(SandboxStoreError::InvalidTransaction(
+                        "invalid operation time",
+                    ))?;
+                let lease = ActiveOpLease::successor(
+                    row.operation_lease(),
+                    format!("{}:revision:{}", row.id, row.revision),
+                    MajorOpKind::UpdateSandboxImage,
+                    "in-memory".into(),
+                    admitted_at_ms,
+                )
+                .ok_or(SandboxStoreError::Conflict)?;
                 *row =
-                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request)?.sandbox;
+                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request, lease)?
+                        .sandbox;
                 return Ok(row.clone());
             }
         }
