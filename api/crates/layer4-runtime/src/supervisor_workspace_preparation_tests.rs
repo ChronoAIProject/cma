@@ -244,3 +244,210 @@ async fn missing_published_identity_does_not_gain_staging_recovery_authority() {
         b"published contents"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_workspace_supervisor_removal_joins_real_slots() {
+    use layer3_adapter::wire::v4::*;
+    use serde_json::json;
+    use std::fs;
+    let root =
+        std::env::temp_dir().join(format!("cma-workspace-finality-{}", uuid::Uuid::new_v4()));
+    let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
+    let transfer = root.join("transfer");
+    config.home_identity = Some("a".repeat(43));
+    config.checkpoint_root = transfer.join("cma-checkpoints");
+    config
+        .process_env
+        .insert("TMPDIR".into(), transfer.to_string_lossy().into_owned());
+    for path in [&config.home, &config.state_root, &transfer] {
+        fs::create_dir_all(path).unwrap();
+    }
+    let supervisor = Supervisor::start(
+        config.clone(),
+        crate::writer_fence::SupervisorBoundary::default(),
+    )
+    .await
+    .unwrap();
+    *supervisor.phase.write().await = super::super::Phase::Credentialed;
+    let token = "1".repeat(64);
+    let auth = crate::control_auth::ControlAuth::from_token(token.clone()).unwrap();
+    let router = crate::link::router(supervisor.clone()).layer(
+        axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::new();
+    let envelope = |fence, slot: bool, payload| {
+        json!({
+            "authority_fence": fence, "request": payload,
+            "provenance": {"originating_fence": fence, "workspace_id": slot.then_some("original"),
+            "runtime": {"sandbox_id": config.sandbox_id, "generation": config.generation,
+                "home_identity": config.home_identity, "boot_id": supervisor.boot_id()}}
+        })
+    };
+    let post = async |path: &str, body: serde_json::Value| {
+        client
+            .post(format!("http://{address}{path}"))
+            .header("x-cma-runtime-token", &token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    };
+    let initialized: InitializeWorkspaceResponse = post(INITIALIZE_WORKSPACE_PATH, envelope(1, false, json!({
+        "rt_op_id": "a".repeat(64), "workspace": {"workspace_id": "original", "name":"project", "source":{"type":"init"}, "clone_depth":1},
+        "setup":{"commands":[], "timeout_s":5, "total_timeout_s":10, "output_limit":1024}
+    }))).await.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(initialized.receipt.workspace.workspace_id, "original");
+    assert_eq!(initialized.authority_fence, 1);
+    let program = r#"
+        printf '%s' "$$" > "$HOME/process"
+        while IFS= read -r packet; do
+            case "$packet" in
+                *'"method":"initialize"'*)
+                    printf '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' ;;
+                *'"method":"session/new"'*)
+                    mkdir -p "$HOME/sessions"
+                    printf '{"payload":{"id":"conversation-1"}}\n' > "$HOME/sessions/conversation.jsonl"
+                    printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation-1"}}\n' ;;
+            esac
+        done
+    "#;
+    for (slot, key) in [("owned-live", "b"), ("owned-stopped", "c")] {
+        let opened: OpenAgentCompleteResponse = post(OPEN_AGENT_COMPLETE_PATH, envelope(2, true, json!({
+            "rt_op_id":key.repeat(64), "resources":{"agent_id":slot,"worktree":{"workspace":"project","name":slot},"base":initialized.receipt.workspace.resolved_commit},
+            "launch":{"program":"/bin/sh","args":["-c",program]}
+        }))).await.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(opened.receipt.resources.agent_id.as_str(), slot);
+    }
+    let stopped_request = json!({"t":"stop_agent", "d":envelope(3,true,json!({"rt_op_id":"d".repeat(64),"slot":"owned-stopped"}))});
+    let response: ControlResponse = post("/runtime/control", stopped_request)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ControlResponse::StopAgent(receipt) = response else {
+        panic!("missing strict stop receipt")
+    };
+    assert_eq!(receipt.receipt.live_processes, 0);
+    let bridge = supervisor.bridge("owned-live").await.unwrap();
+    let pid: i32 = fs::read_to_string(config.agent_home("owned-live").join("process"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    // Interrupt the setup driver after its script has produced a visible
+    // effect. Retry through the real admitted route with the sibling alive.
+    let interrupted: InitializeWorkspacePayload = serde_json::from_value(json!({
+        "rt_op_id":"9".repeat(64), "workspace":{"workspace_id":"interrupted","name":"interrupted-project","source":{"type":"init"},"clone_depth":1},
+        "setup":{"commands":["printf 'once\\n' >> \"$HOME/setup-executions\"; printf '%s' \"$$\" > \"$HOME/setup-process\"; sleep 60 & child=$!; printf '%s' \"$child\" > \"$HOME/setup-child\"; wait \"$child\""],"timeout_s":120,"total_timeout_s":120,"output_limit":1024}
+    })).unwrap();
+    let interrupted_config = config.clone();
+    let interrupted_payload = interrupted.clone();
+    let task = tokio::spawn(async move {
+        let config = &interrupted_config;
+        let request = &interrupted_payload;
+        crate::workspace_source::staging::prepare_with(config, request, |cwd| async move {
+            crate::command::run_workspace_setup(config, &request.rt_op_id, &cwd, &request.setup)
+                .await
+        })
+        .await
+    });
+    let executions = config.home.join("setup-executions");
+    let setup_process = config.home.join("setup-process");
+    let setup_child = config.home.join("setup-child");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !executions.exists() || !setup_process.exists() || !setup_child.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let setup_pid: i32 = fs::read_to_string(setup_process).unwrap().parse().unwrap();
+    let child_pid: i32 = fs::read_to_string(setup_child).unwrap().parse().unwrap();
+    task.abort();
+    assert!(task.await.err().is_some_and(|error| error.is_cancelled()));
+    let retry = post(
+        INITIALIZE_WORKSPACE_PATH,
+        envelope(4, false, serde_json::to_value(&interrupted).unwrap()),
+    )
+    .await;
+    assert!(!retry.status().is_success());
+    let failure: serde_json::Value = retry.json().await.unwrap();
+    assert!(
+        failure
+            .to_string()
+            .contains("workspace_setup_indeterminate"),
+        "{failure}"
+    );
+    assert_eq!(fs::read(executions).unwrap(), b"once\n");
+    assert_ne!(unsafe { libc::kill(setup_pid, 0) }, 0);
+    assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);
+    assert!(!config.home.join("interrupted-project").exists());
+    assert!(!config
+        .home
+        .join(".cma/staging")
+        .join(&interrupted.rt_op_id)
+        .join("checkout/interrupted-project")
+        .exists());
+    assert!(!bridge.is_ended());
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    let remove = |key: &str, fence, slots| {
+        envelope(
+            fence,
+            false,
+            json!({"rt_op_id":key.repeat(64),"workspace_id":"original","name":"project","agent_slots":slots}),
+        )
+    };
+    let invalid = post(
+        REMOVE_WORKSPACE_PATH,
+        remove("e", 4, vec!["owned-live", "owned-stopped", "unknown"]),
+    )
+    .await;
+    assert_eq!(invalid.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.json::<serde_json::Value>().await.unwrap()["code"],
+        "workspace_removal_lineage_changed"
+    );
+    assert!(!bridge.is_ended());
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    assert!(config.home.join("project").is_dir());
+    let gate = super::super::workspace_effects::pause_at_stop(
+        &config.home,
+        layer3_adapter::AgentSlot::new("owned-live"),
+    );
+    let removal = post(
+        REMOVE_WORKSPACE_PATH,
+        remove("f", 5, vec!["owned-live", "owned-stopped"]),
+    );
+    tokio::pin!(removal);
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(5), gate.entered.notified()) => result.unwrap(),
+        response = &mut removal => panic!("removal returned before strict Stop: {}", response.status()),
+    }
+    assert!(!bridge.is_ended());
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    assert!(config.home.join("project").is_dir());
+    gate.release.notify_one();
+    let receipt: RemoveWorkspaceResponse = removal
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(receipt.authority_fence, 5);
+    assert_eq!(receipt.receipt.rt_op_id, "f".repeat(64));
+    assert_eq!(receipt.receipt.workspace_id, "original");
+    assert!(bridge.is_ended());
+    assert!(supervisor.bridge("owned-live").await.is_none());
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
+    assert!(!config.home.join("project").exists());
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    drop(supervisor);
+    fs::remove_dir_all(root).unwrap();
+}

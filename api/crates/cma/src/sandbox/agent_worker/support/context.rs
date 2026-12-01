@@ -1,7 +1,7 @@
 //! Parent validation and call-local prepared startup observations.
 use super::*;
 use layer2_core::agent_ownership::receiver_diagnostics::{with_root, Correlation, TARGET};
-use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep, WorkspaceStatus};
 
 #[cfg(test)]
 #[path = "connection_diagnostics_tests.rs"]
@@ -22,6 +22,7 @@ fn report_inspection(
     let reason = error.map(|error| match error {
         AdapterError::Unavailable(_) => "runtime_unavailable",
         AdapterError::AccessRevoked => "authority_lost",
+        AdapterError::StaleFence { .. } => "stale_fence",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
         AdapterError::RuntimeCapacity(_) | AdapterError::AtCapacity(_) => "runtime_at_capacity",
         AdapterError::RuntimeContractMismatch(_) => "runtime_contract_mismatch",
@@ -196,10 +197,14 @@ impl AgentWorker {
                 &self.config.deployment_id,
             ),
         );
-        let (attached, receiver_failure) = if agent.work.step == AgentWorkStep::CloseProcess
-            && crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
-                &sandbox,
-            ) {
+        let closing_retiring_receiver = agent.work.step == AgentWorkStep::CloseProcess
+            && sandbox.status == SandboxStatus::Retiring
+            && sandbox.work.step == SandboxWorkStep::StopAgents
+            && sandbox
+                .runtime
+                .as_ref()
+                .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"));
+        let (attached, receiver_failure) = if closing_retiring_receiver {
             layer3_adapter::receiver_failure::observe(inspect).await
         } else {
             (inspect.await, None)
@@ -212,7 +217,7 @@ impl AgentWorker {
             false,
             attached.as_ref().err(),
         );
-        let (attached, status) = attached.map_err(|error| {
+        let (attached, _status) = attached.map_err(|error| {
             // Inspection is read-only. A timeout here cannot hide an uncertain
             // mutation outcome. Other operation failures retain their cadence.
             let eligible = agent.work.step == AgentWorkStep::PublishConnection
@@ -240,8 +245,9 @@ impl AgentWorker {
             workspace,
             worktree,
             runtime: attached,
-            agent_resource_preparation: status
-                .is_some_and(|status| status.agent_resource_preparation),
+            #[cfg(test)]
+            agent_resource_preparation: _status
+                .is_some_and(|status| status.ready_process_identity().is_ok()),
         })
     }
 

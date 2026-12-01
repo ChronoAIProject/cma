@@ -10,6 +10,32 @@ use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 
+// The contract-4 dispatcher adopts these shared primitives as part of the
+// coordinated runtime cutover.
+#[path = "workspace_staging.rs"]
+#[allow(dead_code)]
+pub(crate) mod staging;
+#[path = "workspace_trash.rs"]
+#[allow(dead_code)]
+pub(crate) mod trash;
+
+fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
+    let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
+    for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
+        if !path_is_directory(&directory) {
+            return Err(invalid("workspace checkout is unsafe"));
+        }
+    }
+    let marker = path.join(".git/info/cma-workspace-id");
+    let metadata = std::fs::symlink_metadata(&marker)
+        .map_err(|error| io_error("inspect workspace identity", error))?;
+    if !metadata.is_file() || metadata.len() > 64 {
+        return Err(invalid("workspace identity marker is unsafe"));
+    }
+    require_workspace_identity(path, workspace_id)?;
+    std::fs::symlink_metadata(path).map_err(|error| io_error("inspect workspace checkout", error))
+}
+
 pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
     if !(1..=1_000).contains(&depth) {
         return Err(RuntimeError::rejected(
@@ -118,42 +144,35 @@ pub(crate) async fn inspect_prepared(
 }
 
 pub(crate) fn remove(home: &Path, workspace_id: &str, name: &str) -> Result<()> {
-    safe_component(workspace_id, "workspace id")?;
-    safe_component(name, "workspace name")?;
-    let path = home.join(name);
-    let staging = home.join(".cma").join("preparing").join(workspace_id);
-    let quarantine = home.join(".cma").join("removing");
-    let tombstone = quarantine.join(workspace_id);
-    if path.exists() && staging.exists() {
-        return Err(RuntimeError::rejected(
-            "workspace_incarnation_ambiguous",
-            "workspace has both published and staged directories",
-        ));
-    }
-    if !tombstone.exists() && path.exists() {
-        if !path_is_directory(&path.join(".git")) {
+    use crate::workspace_removal_paths::{inspect, Presence};
+    match inspect(home, workspace_id, name)? {
+        Presence::Absent => return Ok(()),
+        Presence::Successor => {
             return Err(RuntimeError::rejected(
-                "workspace_invalid",
-                "workspace is not a main Git checkout",
+                "workspace_incarnation_mismatch",
+                "workspace path belongs to a successor",
             ));
         }
-        require_workspace_identity(&path, workspace_id)?;
-        crate::fs_durability::create_dir_all(&quarantine)
-            .map_err(|error| io_error("create workspace removal quarantine", error))?;
-        crate::fs_durability::rename(&path, &tombstone)
-            .map_err(|error| io_error("quarantine workspace", error))?;
+        Presence::Original => {}
     }
-    if !tombstone.exists() && staging.exists() {
-        crate::fs_durability::create_dir_all(&quarantine)
-            .map_err(|error| io_error("create workspace removal quarantine", error))?;
-        crate::fs_durability::rename(&staging, &tombstone)
-            .map_err(|error| io_error("quarantine staged workspace", error))?;
+    // Historical recovery may find the exact original in any of these paths.
+    // Its persistent workspace ID identifies the isolated historical entry.
+    let cma = home.join(".cma");
+    for path in [
+        home.join(name),
+        cma.join("preparing").join(workspace_id),
+        cma.join("removing").join(workspace_id),
+    ] {
+        if path_is_directory(&path) {
+            let target = trash::OwnedPath::capture(home, &path)?;
+            trash::atomic_move_to_trash(home, &target, workspace_id)?;
+            return Ok(());
+        }
     }
-    if tombstone.exists() {
-        crate::fs_durability::remove_dir_all(&tombstone)
-            .map_err(|error| io_error("remove quarantined workspace", error))?;
-    }
-    Ok(())
+    Err(RuntimeError::unavailable(
+        "workspace_removal_unconfirmed",
+        "workspace directory changed before isolation",
+    ))
 }
 
 pub(crate) async fn resolve_commit(

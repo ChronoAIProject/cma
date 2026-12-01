@@ -1,211 +1,247 @@
-use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
-use super::*;
-use crate::hosted::{HostedBackend, ProviderHostedBackend};
-use crate::{
-    CheckpointHoldReceipt, CheckpointHoldRequest, CheckpointReceipt, CheckpointRequest, WriterState,
+use tokio::io::AsyncWriteExt as _;
+
+use super::{handle, Fixture, Mode, NativeRuntimeTransport, RuntimeDiscovery};
+use crate::codex::{CodexAdapter, CodexSandboxSpec};
+use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture};
+use crate::hosted::provider_transport::tests::{read_request, request_text};
+use crate::hosted::{AgentSandboxBackend, HostedControlTransport};
+use crate::wire::v4::{
+    BootstrapRuntimeRequest, BootstrapRuntimeResponse, MutationRefusal, BOOTSTRAP_RUNTIME_PATH,
 };
-
-fn held(bytes: &[u8]) -> (CheckpointHoldRequest, CheckpointHoldReceipt) {
-    let request = CheckpointHoldRequest {
-        checkpoint: CheckpointRequest {
-            epoch: 17,
-            exclusions: vec![".cache".into()],
-        },
-        writer_resume_token: "b".repeat(64),
-    };
-    let sha256 = format!("{:x}", Sha256::digest(bytes));
-    let receipt = CheckpointHoldReceipt {
-        checkpoint: CheckpointReceipt {
-            epoch: request.checkpoint.epoch,
-            object_reference: format!("home-{sha256}.cma"),
-            sha256,
-            writers: WriterState::Held,
-        },
-        writer_resume_token: request.writer_resume_token.clone(),
-    };
-    (request, receipt)
-}
-
-#[tokio::test]
-async fn published_hold_verification_uses_authenticated_control_without_archive_access() {
-    let (request, receipt) = held(b"already published archive");
-    let response = ResponseFrame::CheckpointForTeardown(receipt);
-    let (transport, provider, runtime) = transport_fixture(json_response(&response)).await;
-    let handle = RuntimeHandle::new("runtime-1");
-    transport.bind_runtime(&handle, "sandbox-a").await.unwrap();
-    let backend = ProviderHostedBackend::new(
-        match &transport.client {
-            RuntimeDiscovery::Provider(client) => client.as_ref().clone(),
-            _ => unreachable!(),
-        },
-        Arc::new(transport),
-        "checkpoint-test",
-    )
-    .unwrap();
-
-    assert_eq!(
-        backend
-            .verify_checkpoint_hold(&handle, &request)
-            .await
-            .unwrap(),
-        response,
-    );
-    provider.await.unwrap();
-    let runtime = request_text(runtime.await.unwrap());
-    assert!(runtime.starts_with("POST /proxy/3001/runtime/control HTTP/1.1"));
-    assert!(runtime
-        .to_ascii_lowercase()
-        .contains("open-sandbox-api-key: provider-secret"));
-    assert_eq!(
-        serde_json::from_str::<RequestFrame>(runtime.split_once("\r\n\r\n").unwrap().1).unwrap(),
-        RequestFrame::CheckpointForTeardown(request),
-    );
-}
+use crate::wire::RequestFrame;
+use crate::{AdapterError, SandboxAdapter as _, SandboxSpec};
 
 #[derive(Default)]
-struct CaptureStore {
-    uploaded: StdMutex<Vec<Vec<u8>>>,
+struct BootstrapReceiver {
+    admitted: Option<BootstrapRuntimeRequest>,
+    current_fence: u64,
+    effects: usize,
 }
 
-#[async_trait::async_trait]
-impl CheckpointArchiveStore for CaptureStore {
-    async fn upload(
-        &self,
-        mut archive: CheckpointArchiveUpload,
-    ) -> crate::Result<CheckpointArchiveReceipt> {
-        let mut bytes = Vec::new();
-        while let Some(chunk) = archive.chunks.recv().await {
-            bytes.extend(chunk?);
+async fn serve_bootstrap(
+    listener: tokio::net::TcpListener,
+    state: Arc<StdMutex<BootstrapReceiver>>,
+    expected_request: BootstrapRuntimeRequest,
+    receipt: BootstrapRuntimeResponse,
+    token: String,
+) {
+    for attempt in 0..5 {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let packet = request_text(read_request(&mut stream).await);
+        let (header, body) = packet.split_once("\r\n\r\n").unwrap();
+        let mut lines = header.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            format!("POST {BOOTSTRAP_RUNTIME_PATH} HTTP/1.1")
+        );
+        let headers: BTreeMap<_, _> = lines
+            .map(|line| {
+                let (name, value) = line.split_once(':').unwrap();
+                (name.to_ascii_lowercase(), value.trim())
+            })
+            .collect();
+        assert!(headers["x-cma-runtime-token"] == token);
+        assert!(!headers.contains_key("authorization"));
+        let request: BootstrapRuntimeRequest = serde_json::from_str(body).unwrap();
+        if attempt == 0 {
+            assert_eq!(request, expected_request);
         }
-        assert_eq!(bytes.len() as u64, archive.size_bytes);
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), archive.sha256);
-        self.uploaded.lock().unwrap().push(bytes);
-        Ok(CheckpointArchiveReceipt {
-            object_reference: archive.object_reference,
-            sha256: archive.sha256,
-            size_bytes: archive.size_bytes,
-        })
+        let (status, body) = admit_bootstrap(&state, &receipt, request);
+        if attempt == 0 {
+            assert_eq!(status, http::StatusCode::OK);
+            stream.shutdown().await.unwrap();
+            continue;
+        }
+        let response = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            status.as_u16(),
+            status.canonical_reason().unwrap(),
+            body.len(),
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.shutdown().await.unwrap();
     }
+}
 
-    async fn download(&self, _: &str) -> crate::Result<CheckpointArchiveDownload> {
-        panic!("hold capture or verification must not download from durable storage")
+fn admit_bootstrap(
+    state: &StdMutex<BootstrapReceiver>,
+    receipt: &BootstrapRuntimeResponse,
+    request: BootstrapRuntimeRequest,
+) -> (http::StatusCode, Vec<u8>) {
+    let mut state = state.lock().unwrap();
+    if request.authority_fence < state.current_fence {
+        let refusal = MutationRefusal::StaleFence {
+            current_fence: state.current_fence,
+        };
+        return (
+            http::StatusCode::CONFLICT,
+            serde_json::to_vec(&refusal).unwrap(),
+        );
     }
+    if let Some(first) = &state.admitted {
+        assert_eq!(first.provenance, request.provenance);
+        if first.request != request.request {
+            let refusal = serde_json::json!({
+                "t": "failure",
+                "code": "runtime_mutation_replay_mismatch",
+                "detail": "operation key was admitted with another payload",
+                "retryable": false,
+            });
+            return (
+                http::StatusCode::BAD_REQUEST,
+                serde_json::to_vec(&refusal).unwrap(),
+            );
+        }
+    } else {
+        state.effects += 1;
+        state.admitted = Some(request.clone());
+    }
+    state.current_fence = request.authority_fence;
+    let mut receipt = receipt.clone();
+    receipt.authority_fence = request.authority_fence;
+    (http::StatusCode::OK, serde_json::to_vec(&receipt).unwrap())
 }
 
 #[tokio::test]
-async fn initial_hold_still_publishes_the_complete_archive() {
-    let bytes = b"new archive requiring durable publication";
-    let (request, receipt) = held(bytes);
-    let frame = RequestFrame::CheckpointForTeardown(request);
-    let response = ResponseFrame::CheckpointForTeardown(receipt.clone());
-    let runtime = listener().await;
-    let endpoint = RuntimeEndpoint::parse(
-        "http://127.0.0.1:1",
-        &format!("{}/proxy/3001", runtime.local_addr().unwrap()),
-    )
-    .unwrap();
-    let responses = [
-        json_response(&response),
-        http_response(
-            "200 OK",
-            &[("Content-Length", bytes.len().to_string())],
-            bytes,
-        ),
-    ];
-    let runtime = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for response in responses {
-            let (mut stream, _) = runtime.accept().await.unwrap();
-            requests.push(read_request(&mut stream).await);
-            stream.write_all(&response).await.unwrap();
-            stream.shutdown().await.unwrap();
-        }
-        requests
-    });
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new("http://127.0.0.1:1", "provider-secret"),
-        Arc::new(RecordingFactory::default()),
-    )
-    .unwrap();
-    let handle = RuntimeHandle::new("runtime-1");
-    let store = Arc::new(CaptureStore::default());
-    transport.state.lock().await.bindings.insert(
-        handle.clone(),
-        BoundRuntime {
-            sandbox_id: "sandbox-a".into(),
-            request_sha256: None,
-            store: Some(store.clone()),
-        },
-    );
-
-    assert_eq!(
-        transport
-            .exchange_at(&handle, &endpoint, frame)
-            .await
-            .unwrap(),
-        response
-    );
-    assert_eq!(*store.uploaded.lock().unwrap(), [bytes.to_vec()]);
-    let requests = runtime.await.unwrap();
-    assert!(
-        request_text(requests[0].clone()).starts_with("POST /proxy/3001/runtime/control HTTP/1.1")
-    );
-    assert!(request_text(requests[1].clone()).starts_with(&format!(
-        "GET /proxy/3001/runtime/checkpoints/{} HTTP/1.1",
-        receipt.checkpoint.object_reference,
-    )));
-}
-
-#[tokio::test]
-async fn hold_verification_rejects_uncorrelated_receipt_and_recovers_the_requested_token() {
-    let (request, mut receipt) = held(b"already published archive");
-    receipt.checkpoint.epoch += 1;
-    let runtime = listener().await;
-    let provider = listener().await;
-    let client = SandboxClient::new(
-        format!("http://{}", provider.local_addr().unwrap()),
-        "provider-secret",
-    );
-    let provider = spawn_http(
-        provider,
-        json_response(&serde_json::json!({
-            "endpoint": format!("{}/proxy/3001", runtime.local_addr().unwrap()),
-        })),
-    );
-    let resume = crate::CheckpointWriterResumeReceipt {
-        writer_resume_token: request.writer_resume_token.clone(),
-        writers_resumed: true,
-    };
-    let responses = [
-        json_response(&ResponseFrame::CheckpointForTeardown(receipt)),
-        json_response(&ResponseFrame::ResumeCheckpointWriters(resume)),
-    ];
-    let runtime = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for response in responses {
-            let (mut stream, _) = runtime.accept().await.unwrap();
-            requests.push(read_request(&mut stream).await);
-            stream.write_all(&response).await.unwrap();
-            stream.shutdown().await.unwrap();
-        }
-        requests
-    });
-    let transport =
-        ProviderHostedControlTransport::new(client, Arc::new(RecordingFactory::default())).unwrap();
-    let handle = RuntimeHandle::new("runtime-1");
-    transport.bind_runtime(&handle, "sandbox-a").await.unwrap();
+async fn v4_hosted_bootstrap_replays_one_effect_in_memory_and_transport() {
+    let (adapter, memory, memory_handle, identity) = fixture().await;
+    let mut request = bootstrap_request(&identity, "fixture-boot-transport");
+    memory.lose_next_lifecycle_response(&memory_handle, &request.request.rt_op_id);
     assert!(matches!(
-        transport.verify_checkpoint_hold(&handle, &request).await,
-        Err(AdapterError::Rejected(detail)) if detail.contains("uncorrelated"),
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
+        Err(AdapterError::Unavailable(_))
     ));
-    provider.await.unwrap();
-    let requests = runtime.await.unwrap();
-    let recovery = request_text(requests[1].clone());
     assert_eq!(
-        serde_json::from_str::<RequestFrame>(recovery.split_once("\r\n\r\n").unwrap().1).unwrap(),
-        RequestFrame::ResumeCheckpointWriters(crate::CheckpointWriterResumeRequest {
-            writer_resume_token: request.writer_resume_token,
-        }),
+        memory
+            .snapshot(&memory_handle)
+            .await
+            .unwrap()
+            .workspaces
+            .len(),
+        1
     );
+    let first = adapter
+        .bootstrap_runtime(&memory_handle, &request)
+        .await
+        .unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = Fixture::start(
+        Mode::Forward(listener.local_addr().unwrap()),
+        NativeRuntimeTransport::KubernetesPortforward,
+    )
+    .await;
+    let transport = Arc::clone(&fixture.transport);
+    let RuntimeDiscovery::AgentSandbox(client) = &transport.client else {
+        panic!("port-forward fixture must use native discovery");
+    };
+    let backend = AgentSandboxBackend::new(client.as_ref().clone(), transport.clone());
+    let hosted = CodexAdapter::with_backend(backend, CodexSandboxSpec::default());
+    let native_handle = handle();
+    let spec = SandboxSpec {
+        sandbox_id: identity.sandbox_id.clone(),
+        ..SandboxSpec::default()
+    };
+    let digest = hosted
+        .hosted()
+        .bind_bootstrap_fixture(&native_handle, &spec, identity.generation)
+        .await
+        .unwrap();
+    transport
+        .bind_native_runtime(&native_handle, &identity.sandbox_id, &digest)
+        .await
+        .unwrap();
+    let endpoint = fixture.endpoint().await;
+    let receiver = Arc::new(StdMutex::new(BootstrapReceiver::default()));
+    let server = tokio::spawn(serve_bootstrap(
+        listener,
+        receiver.clone(),
+        request.clone(),
+        first.clone(),
+        endpoint.control_token().unwrap().to_owned(),
+    ));
+
+    assert!(matches!(
+        hosted.bootstrap_runtime(&native_handle, &request).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    assert_eq!(receiver.lock().unwrap().effects, 1);
+    for fence in [request.authority_fence, request.authority_fence + 2] {
+        request.authority_fence = fence;
+        let expected = adapter
+            .bootstrap_runtime(&memory_handle, &request)
+            .await
+            .unwrap();
+        let actual = hosted
+            .bootstrap_runtime(&native_handle, &request)
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.authority_fence, fence);
+        assert_eq!(actual.receipt, first.receipt);
+    }
+    let current_fence = request.authority_fence;
+    request.authority_fence -= 1;
+    assert_eq!(
+        hosted.bootstrap_runtime(&native_handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence }),
+    );
+    assert_eq!(
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence }),
+    );
+    request.authority_fence = current_fence;
+    request.request.install.commands.push("false".into());
+    assert!(matches!(
+        hosted.bootstrap_runtime(&native_handle, &request).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    assert!(matches!(
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    {
+        let receiver = receiver.lock().unwrap();
+        assert_eq!(receiver.effects, 1);
+        assert_eq!(receiver.current_fence, current_fence);
+    }
+    assert_eq!(
+        memory
+            .snapshot(&memory_handle)
+            .await
+            .unwrap()
+            .workspaces
+            .len(),
+        1
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn former_archive_tags_are_refused_before_hosted_dispatch() {
+    use serde_json::json;
+
+    let token = "a".repeat(64);
+    let archive = "b".repeat(64);
+    for packet in [
+        json!({"t": "checkpoint", "epoch": 1, "exclusions": []}),
+        json!({
+            "t": "checkpoint_for_teardown",
+            "checkpoint": {"epoch": 1, "exclusions": []},
+            "writer_resume_token": token,
+        }),
+        json!({"t": "resume_checkpoint_writers", "writer_resume_token": token}),
+        json!({"t": "restore", "object_reference": format!("home-{archive}.cma"), "sha256": archive}),
+    ] {
+        let error = serde_json::from_value::<RequestFrame>(packet).unwrap_err();
+        assert!(error.to_string().contains("unknown variant"), "{error}");
+    }
 }

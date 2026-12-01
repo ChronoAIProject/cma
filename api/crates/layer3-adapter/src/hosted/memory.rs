@@ -1,36 +1,31 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use tokio::sync::{mpsc, Mutex};
 
 use super::deployment::provider_request_identity;
-use super::{HostedAgentOpenSettings, HostedBackend};
+use super::{HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireFailure,
-    WireOperation,
-};
+use crate::wire::v4 as lifecycle;
+use crate::wire::{RequestFrame, ResponseFrame, WireFailure, WireOperation};
 use crate::{
-    AdapterError, AgentHomePlan, AgentLaunch, AgentSlot, CheckpointHoldReceipt,
-    CheckpointHoldRequest, ConversationChannel, ConversationSnapshot, ConversationUpdate,
-    InstallReceipt, RestoreBootstrapReceipt, RuntimeHandle, RuntimeObservation, WorkspaceReceipt,
-    WorktreeReceipt,
+    AdapterError, AgentHomePlan, AgentSlot, ConversationChannel, ConversationId,
+    ConversationUpdate, ResourceReading, RuntimeHandle, RuntimeObservation,
 };
 
 #[path = "memory_state.rs"]
 mod state;
+use authority::{MutationLedger, MutationScope};
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    channel, digest, fingerprint, memory_observation, refused, remember_operation,
-    replay_operation, require_credential,
+    channel, memory_observation, refused, require_credential, CredentialRequests,
+    InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
 mod authority;
 #[path = "memory_bootstrap.rs"]
 mod bootstrap;
-#[path = "memory_checkpoint.rs"]
-mod checkpoint;
 #[path = "memory_home.rs"]
 mod home;
 #[path = "memory_mutations.rs"]
@@ -39,15 +34,17 @@ mod mutations;
 mod probes;
 #[path = "memory_process.rs"]
 mod process;
-#[path = "memory_status.rs"]
-mod status;
 #[path = "memory_workspace.rs"]
 mod workspace;
 
+#[cfg(test)]
+#[path = "checkpoint_transport_tests.rs"]
+pub(super) mod lifecycle_tests;
+
 #[derive(Debug, Clone)]
 struct MemoryAgent {
-    launch: AgentLaunch,
-    conversation_id: String,
+    conversation_id: ConversationId,
+    output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
     updates: mpsc::Sender<ConversationUpdate>,
@@ -57,27 +54,17 @@ struct MemoryAgent {
 struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
-    install: Option<((String, String), InstallReceipt)>,
-    restore_bootstrap: Option<RestoreBootstrapReceipt>,
+    installation_ready: bool,
     credential_delivered: bool,
-    workspaces: BTreeMap<String, WorkspaceReceipt>,
-    operations: BTreeMap<String, MemoryOperation>,
-    authorities: BTreeMap<authority::ResourceKey, authority::Authority>,
-    worktrees: BTreeMap<(String, String), WorktreeReceipt>,
+    credential: Option<lifecycle::CredentialPlan>,
+    workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
+    ledger: MutationLedger,
+    worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
     homes: BTreeMap<AgentSlot, AgentHomePlan>,
     agents: BTreeMap<AgentSlot, MemoryAgent>,
-    writer_fence_captures: u64,
-    held_checkpoint: Option<(CheckpointHoldRequest, CheckpointHoldReceipt)>,
-    resumed_checkpoint_tokens: BTreeSet<String>,
-    restored_object: Option<String>,
-    restored_conversations: BTreeMap<AgentSlot, String>,
-}
-
-#[derive(Debug, Clone)]
-struct MemoryOperation {
-    request_sha256: String,
-    payload_sha256: String,
-    response: ResponseFrame,
+    restored_conversations: BTreeMap<AgentSlot, ConversationId>,
+    removed_workspaces: BTreeSet<String>,
+    purged_slots: BTreeSet<AgentSlot>,
 }
 
 /// Deterministic hosted backend with no filesystem or network effects.
@@ -87,16 +74,27 @@ pub struct InMemoryHostedBackend {
     runtimes: Arc<Mutex<BTreeMap<RuntimeHandle, MemoryRuntime>>>,
     retained_homes: Arc<Mutex<BTreeMap<String, MemoryRuntime>>>,
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
+    credential_requests: Arc<OnceLock<CredentialRequests>>,
+    install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
+    lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
+    open_complete_reply_pauses: Arc<OnceLock<OpenCompleteReplyPauses>>,
     corrupt_install_receipt: Arc<AtomicBool>,
     corrupt_capture_digest: Arc<AtomicBool>,
     inventory_unavailable: Arc<AtomicBool>,
-    archives: Arc<StdMutex<BTreeMap<String, checkpoint::HomeArchive>>>,
 }
 
 #[async_trait::async_trait]
 impl HostedBackend for InMemoryHostedBackend {
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        self.dispatch_mutation(handle, request).await
+    }
+
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         // This backend retains all runtime entries; adoption has no eviction cache.
         Some(usize::MAX)
@@ -123,20 +121,17 @@ impl HostedBackend for InMemoryHostedBackend {
         let mut runtime = MemoryRuntime {
             request,
             boot_id: format!("{id:032x}"),
-            install: None,
-            restore_bootstrap: None,
+            installation_ready: false,
             credential_delivered: false,
+            credential: None,
             workspaces: BTreeMap::new(),
-            operations: BTreeMap::new(),
-            authorities: BTreeMap::new(),
+            ledger: MutationLedger::default(),
             worktrees: BTreeMap::new(),
             homes: BTreeMap::new(),
             agents: BTreeMap::new(),
-            writer_fence_captures: 0,
-            held_checkpoint: None,
-            resumed_checkpoint_tokens: BTreeSet::new(),
-            restored_object: None,
             restored_conversations: BTreeMap::new(),
+            removed_workspaces: BTreeSet::new(),
+            purged_slots: BTreeSet::new(),
         };
         let retained = self.retained_homes.lock().await;
         home::attach(&mut runtime, &runtimes, &retained)?;
@@ -191,9 +186,6 @@ impl HostedBackend for InMemoryHostedBackend {
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame> {
         let operation = request.operation();
-        if request.has_unexpected_restart_runtime() {
-            return refused(operation, "agent_process_restart_runtime_unexpected");
-        }
         self.requests
             .lock()
             .await
@@ -206,139 +198,42 @@ impl HostedBackend for InMemoryHostedBackend {
         let runtime = runtimes
             .get_mut(handle)
             .ok_or_else(|| AdapterError::Unavailable(format!("unknown runtime {}", handle.0)))?;
-        if runtime.held_checkpoint.is_some()
-            && !matches!(
-                &request,
-                RequestFrame::CheckpointForTeardown(_)
-                    | RequestFrame::ResumeCheckpointWriters(_)
-                    | RequestFrame::CaptureAgent(_)
-                    | RequestFrame::Resources
-                    | RequestFrame::RuntimeStatus(_)
-                    | RequestFrame::ToolProxyStatus(_)
-            )
-        {
-            return refused(operation, "checkpoint_writers_held");
-        }
         let response = match request {
             RequestFrame::Browser(_) => return refused(operation, "browser_unsupported"),
             RequestFrame::BrowserControl(_) => return refused(operation, "browser_unsupported"),
             RequestFrame::UploadAgentAttachment(_) => {
-                return refused(operation, "attachment_upload_unsupported")
+                return refused(operation, "attachment_upload_unsupported");
             }
             RequestFrame::ListAgentFiles(_)
             | RequestFrame::ReadAgentFile(_)
             | RequestFrame::WriteAgentFile(_)
             | RequestFrame::RenameAgentFile(_)
             | RequestFrame::DeleteAgentFile(_) => {
-                return refused(operation, "filesystem_unsupported")
+                return refused(operation, "filesystem_unsupported");
             }
             RequestFrame::CacheSkillArchive(archive) => {
-                require_credential(runtime, operation)?;
+                require_credential(runtime)?;
                 archive.validate()?;
                 Ok(ResponseFrame::CacheSkillArchive {
                     sha256: archive.sha256,
                 })
             }
-            RequestFrame::Install(request) => {
-                bootstrap::install(runtime, &self.corrupt_install_receipt, request, operation)
-            }
-            RequestFrame::BootstrapRestore(request) => {
-                bootstrap::restore(runtime, request, operation)
-            }
-            RequestFrame::Credential(frame) => bootstrap::credential(runtime, frame, operation),
-            RequestFrame::CredentialForReceiver { .. } => {
-                refused(operation, "credential_github_route_unavailable")
-            }
-            RequestFrame::PrepareWorkspace(request) => {
-                require_credential(runtime, operation)?;
-                workspace::prepare(runtime, request)
-            }
-            RequestFrame::WorkspaceSetup(request) => {
-                require_credential(runtime, operation)?;
-                workspace::setup(runtime, request)
-            }
-            RequestFrame::RemoveWorkspace(request) => {
-                require_credential(runtime, operation)?;
-                workspace::remove(runtime, request)
-            }
-            RequestFrame::PrepareAgentResources(_) => {
-                // The in-memory backend does not advertise this optional runtime operation.
-                refused(operation, "agent_resource_preparation_unsupported")
-            }
-            RequestFrame::AddWorktree(request) => {
-                require_credential(runtime, operation)?;
-                mutations::add_worktree(runtime, request)
-            }
-            RequestFrame::RemoveWorktree(request) => {
-                require_credential(runtime, operation)?;
-                mutations::remove_worktree(runtime, request)
-            }
-            RequestFrame::InstallAgentSkill(request) => {
-                require_credential(runtime, operation)?;
-                mutations::install_skill(runtime, request)
-            }
-            RequestFrame::MaterializeAgentHome(plan) => {
-                require_credential(runtime, operation)?;
-                mutations::materialize_home(runtime, plan)
-            }
-            RequestFrame::RemoveAgentHome(request) => {
-                require_credential(runtime, operation)?;
-                mutations::remove_home(runtime, request)
-            }
-            RequestFrame::CloseAgent(request) => {
-                require_credential(runtime, operation)?;
-                process::close_agent(runtime, request)
-            }
-            RequestFrame::CloseConfirmedAgentOpen(_) => {
-                refused(operation, "agent_confirmed_open_close_unsupported")
-            }
-            RequestFrame::FenceAgentRestart(_) => {
-                return refused(operation, "agent_restart_fence_unsupported");
-            }
-            RequestFrame::ProveAgentProcessClosed(_) => {
-                return refused(operation, "agent_process_close_proof_unsupported");
-            }
-            RequestFrame::CaptureAgent(reference) => {
-                require_credential(runtime, operation)?;
-                let Some(agent) = runtime.agents.get(&reference.agent_id) else {
-                    return refused(operation, "agent_not_found");
-                };
-                let archive = format!("conversation:{}", agent.conversation_id).into_bytes();
-                let mut archive_sha256 = digest(&archive);
-                if self.corrupt_capture_digest.swap(false, Ordering::Relaxed) {
-                    archive_sha256 = "0".repeat(64);
-                }
-                Ok(ResponseFrame::CaptureAgent(ConversationSnapshot {
-                    conversation_id: agent.conversation_id.clone(),
-                    archive_sha256,
-                    archive,
-                }))
-            }
-            RequestFrame::Checkpoint(request) => {
-                checkpoint::capture(runtime, &self.archives, request, operation)
-            }
-            RequestFrame::CheckpointForTeardown(request) => {
-                checkpoint::capture_for_teardown(runtime, &self.archives, request, operation)
-            }
-            RequestFrame::ResumeCheckpointWriters(request) => {
-                checkpoint::resume_writers(runtime, request, operation)
-            }
-            RequestFrame::Restore(request) => {
-                checkpoint::restore(runtime, &self.archives, request, operation)
-            }
-            RequestFrame::Resources => checkpoint::resources(runtime),
-            RequestFrame::RuntimeStatus(request) => status::inspect(runtime, request),
+            RequestFrame::Resources => Ok(ResponseFrame::Resources(ResourceReading {
+                uptime_ms: 1,
+                cpu_millis_limit: runtime
+                    .request
+                    .resource_limits
+                    .get("cpu")
+                    .and_then(|value| value.strip_suffix('m'))
+                    .and_then(|value| value.parse().ok()),
+                ..ResourceReading::default()
+            })),
+            RequestFrame::RuntimeStatus(request) => state::inspect(runtime, request),
             RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
                 "this runtime has no credential tool proxy".into(),
             )),
-            RequestFrame::RecoverWorkspacePrepare(_)
-            | RequestFrame::WorkspaceRemovalSupport(_)
-            | RequestFrame::ReconcileWorkspaceRemoval(_) => Err(AdapterError::Unsupported(
-                "guarded Workspace removal is unavailable in this runtime".into(),
-            )),
-            RequestFrame::OpenAgent(_) => Err(AdapterError::Rejected(
-                "open_agent must use the hosted conversation path".into(),
-            )),
+            #[allow(unreachable_patterns)] // The wire enum still includes retired lifecycle tags.
+            _ => refused(operation, "unsupported_control_operation"),
         }?;
         if self.take_lost_response(operation) {
             return Err(AdapterError::Unavailable(format!(
@@ -348,136 +243,269 @@ impl HostedBackend for InMemoryHostedBackend {
         Ok(response)
     }
 
-    async fn open_agent(
+    async fn bootstrap_runtime(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        request: &lifecycle::BootstrapRuntimeRequest,
+    ) -> crate::Result<lifecycle::BootstrapRuntimeResponse> {
+        if let Some(observation) = self.credential_requests.get() {
+            observation.record_bootstrap(handle, request);
+        }
+        let mut response = self
+            .mutate(
+                handle,
+                MutationScope::Runtime,
+                "bootstrap",
+                request,
+                bootstrap::bootstrap,
+            )
+            .await?;
+        if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
+            let commands = &mut response.receipt.install_commands;
+            if let Some(first) = commands.first_mut() {
+                first.index = u32::MAX;
+            } else {
+                commands.push(crate::CommandReceipt {
+                    index: 0,
+                    exit_code: 0,
+                    stdout_sha256: state::digest(&[]),
+                    stderr_sha256: state::digest(&[]),
+                });
+            }
+        }
+        Ok(response)
+    }
+
+    async fn initialize_workspace(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::InitializeWorkspaceRequest,
+    ) -> crate::Result<lifecycle::InitializeWorkspaceResponse> {
+        self.mutate(
+            handle,
+            MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
+            "initialize_workspace",
+            request,
+            workspace::initialize,
+        )
+        .await
+    }
+
+    async fn remove_workspace(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::RemoveWorkspaceRequest,
+    ) -> crate::Result<lifecycle::RemoveWorkspaceResponse> {
+        self.mutate(
+            handle,
+            MutationScope::Workspace(request.request.workspace_id.clone()),
+            "remove_workspace",
+            request,
+            workspace::remove,
+        )
+        .await
+    }
+
+    async fn open_agent_complete(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::OpenAgentCompleteRequest,
+    ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
+        let mut pause = None;
+        let response = self
+            .mutate(
+                handle,
+                MutationScope::agent(request, &request.request.resources.agent_id)?,
+                "open_agent_complete",
+                request,
+                |runtime, request| {
+                    let receipt = process::open(runtime, request)?;
+                    pause = self
+                        .open_complete_reply_pauses
+                        .get()
+                        .and_then(|pauses| pauses.take(handle, &request.rt_op_id));
+                    Ok(receipt)
+                },
+            )
+            .await?;
+        if let Some(pause) = pause {
+            pause.wait().await;
+        }
+        Ok(response)
+    }
+
+    async fn purge_agent_slot(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::PurgeAgentSlotRequest,
+    ) -> crate::Result<lifecycle::PurgeAgentSlotResponse> {
+        self.mutate(
+            handle,
+            MutationScope::agent(request, &request.request.slot)?,
+            "purge_agent_slot",
+            request,
+            process::purge_request,
+        )
+        .await
+    }
+
+    async fn restore_and_reopen_batch(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::RestoreAndReopenBatchRequest,
+    ) -> crate::Result<lifecycle::RestoreAndReopenBatchResponse> {
+        self.mutate(
+            handle,
+            MutationScope::Runtime,
+            "restore_and_reopen_batch",
+            request,
+            bootstrap::restore_and_reopen,
+        )
+        .await
+    }
+
+    async fn prepare_agent_resources(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::PrepareAgentResourcesRequest,
+    ) -> crate::Result<lifecycle::PrepareAgentResourcesResponse> {
+        self.mutate(
+            handle,
+            MutationScope::agent(request, &request.request.resources.agent_id)?,
+            "prepare_agent_resources",
+            request,
+            process::adopt_prepared,
+        )
+        .await
+    }
+
+    async fn restart_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::RestartAgentRequest,
+    ) -> crate::Result<lifecycle::RestartAgentResponse> {
+        self.mutate(
+            handle,
+            MutationScope::agent(request, &request.request.agent.agent_id)?,
+            "restart_agent",
+            request,
+            |runtime, request| {
+                Ok(lifecycle::RestartAgentReceipt {
+                    rt_op_id: request.rt_op_id.clone(),
+                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent)?,
+                })
+            },
+        )
+        .await
+    }
+
+    async fn stop_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::StopAgentRequest,
+    ) -> crate::Result<lifecycle::StopAgentResponse> {
+        self.mutate(
+            handle,
+            MutationScope::agent(request, &request.request.slot)?,
+            "stop_agent",
+            request,
+            |runtime, request| {
+                process::stop(runtime, &request.slot)?;
+                Ok(lifecycle::StopAgentReceipt {
+                    rt_op_id: request.rt_op_id.clone(),
+                    slot: request.slot.clone(),
+                    live_processes: 0,
+                })
+            },
+        )
+        .await
+    }
+
+    async fn rotate_credential(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::RotateCredentialRequest,
+    ) -> crate::Result<lifecycle::RotateCredentialResponse> {
+        if let Some(observation) = self.credential_requests.get() {
+            observation.record_rotation(handle, request);
+        }
+        self.mutate(
+            handle,
+            MutationScope::Runtime,
+            "rotate_credential",
+            request,
+            |runtime, request| {
+                if !runtime.installation_ready {
+                    return Err(AdapterError::Rejected(
+                        "runtime installation is incomplete".into(),
+                    ));
+                }
+                bootstrap::validate_replacement(runtime, &request.credential)?;
+                bootstrap::publish_credential(runtime, &request.credential);
+                Ok(lifecycle::RotateCredentialReceipt {
+                    rt_op_id: request.rt_op_id.clone(),
+                    installed: true,
+                })
+            },
+        )
+        .await
+    }
+
+    async fn install_skill(
+        &self,
+        handle: &RuntimeHandle,
+        request: &lifecycle::InstallSkillRequest,
+    ) -> crate::Result<lifecycle::InstallSkillResponse> {
+        if let Some(observation) = self.install_skill_requests.get() {
+            observation.record(handle, request);
+        }
+        self.mutate(
+            handle,
+            MutationScope::agent(request, &request.request.install.agent_id)?,
+            "install_skill",
+            request,
+            mutations::install_skill,
+        )
+        .await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        worktree_path: &str,
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.requests
-            .lock()
-            .await
-            .push((handle.clone(), RequestFrame::OpenAgent(launch.clone())));
-        if let Some(failure) = self.queued_failure(WireOperation::OpenAgent) {
-            if super::reply::ledger_hold(&failure) {
-                return Err(super::reply::failure_error(failure));
-            }
-            return Err(AdapterError::Rejected(format!(
-                "{}: {}",
-                failure.code, failure.detail
-            )));
-        }
-
+    ) -> crate::Result<ConversationChannel> {
+        state::check_authority(Some(slot)).await?;
         let mut runtimes = self.runtimes.lock().await;
         let runtime = runtimes
             .get_mut(handle)
-            .ok_or_else(|| AdapterError::Unavailable(format!("unknown runtime {}", handle.0)))?;
-        if runtime.held_checkpoint.is_some() {
-            return refused(WireOperation::OpenAgent, "checkpoint_writers_held");
-        }
-        require_credential(runtime, WireOperation::OpenAgent)?;
-        let incarnation = process::authorize_open(runtime, &launch)?;
-        let authority_fence = launch.authority_fence;
-        let launch = launch.request;
-        let payload = fingerprint(&launch)?;
-        authority::admit(
-            runtime,
-            authority::ResourceKey::AgentProcess(launch.agent_id.clone(), incarnation),
-            authority::Disposition::Present,
-            authority_fence,
-            &launch.operation_id,
-            &launch.request_sha256,
-            &launch.payload_sha256(),
-            WireOperation::OpenAgent,
-        )?;
-        if let Some(response) = replay_operation(
-            runtime,
-            &launch.operation_id,
-            &launch.request_sha256,
-            &payload,
-            WireOperation::OpenAgent,
-        )? {
-            let ResponseFrame::OpenAgent(mut receipt) = response else {
-                return refused(WireOperation::OpenAgent, "operation_replay_mismatch");
-            };
-            receipt.authority_fence = authority_fence;
-            let live = runtime
-                .agents
-                .get(&launch.agent_id)
-                .is_some_and(|agent| agent.running && agent.launch == launch);
-            if !live {
-                return refused(WireOperation::OpenAgent, "agent_process_not_live");
-            }
-            if let Some(agent) = runtime.agents.get_mut(&launch.agent_id) {
-                if authority_fence > agent.connection_fence {
-                    agent.connection_fence = authority_fence;
-                    agent.updates = updates;
-                }
-            }
-            let result = (channel(receipt.receipt.conversation_id.clone()), receipt);
-            if self.take_lost_response(WireOperation::OpenAgent) {
-                return Err(AdapterError::Unavailable(
-                    "OpenAgent: response lost after effect".into(),
-                ));
-            }
-            return Ok(result);
-        }
-        if !runtime.homes.contains_key(&launch.agent_id)
-            || !runtime
-                .worktrees
-                .values()
-                .any(|worktree| worktree.path == launch.cwd)
-            || runtime
-                .agents
-                .get(&launch.agent_id)
-                .is_some_and(|agent| agent.running)
+            .ok_or_else(|| AdapterError::Unavailable("runtime is absent".into()))?;
+        if !runtime
+            .worktrees
+            .values()
+            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == worktree_path)
         {
             return Err(AdapterError::Rejected(
-                "agent home, worktree, or slot is not ready".into(),
+                "attachment worktree differs from the recorded agent worktree".into(),
             ));
         }
-
-        if runtime.restored_object.is_some()
-            && resume_conversation.as_ref() != runtime.restored_conversations.get(&launch.agent_id)
-        {
-            return refused(WireOperation::OpenAgent, "restored_conversation_mismatch");
+        let agent = runtime
+            .agents
+            .get_mut(slot)
+            .filter(|agent| agent.running && agent.conversation_id.0.as_ref() == conversation_id)
+            .ok_or_else(|| AdapterError::Rejected("agent conversation is not live".into()))?;
+        if authority_fence < agent.connection_fence {
+            return Err(AdapterError::StaleFence {
+                current_fence: agent.connection_fence,
+            });
         }
-        let conversation_id =
-            resume_conversation.unwrap_or_else(|| format!("conversation-{}", launch.agent_id.0));
-        let receipt = AgentOpenReceipt {
-            operation_id: launch.operation_id.clone(),
-            request_sha256: launch.request_sha256.clone(),
-            agent_id: launch.agent_id.clone(),
-            cwd: launch.cwd.clone(),
-            home: launch.home.clone(),
-            conversation_id: Some(conversation_id.clone()),
-        };
-        runtime.agents.insert(
-            launch.agent_id.clone(),
-            MemoryAgent {
-                launch,
-                conversation_id: conversation_id.clone(),
-                running: true,
-                connection_fence: authority_fence,
-                updates,
-            },
-        );
-        remember_operation(
-            runtime,
-            receipt.operation_id.clone(),
-            receipt.request_sha256.clone(),
-            payload,
-            ResponseFrame::OpenAgent(FencedReceipt::new(authority_fence, receipt.clone())),
-        );
-        let result = (channel(Some(conversation_id)), receipt);
-        if self.take_lost_response(WireOperation::OpenAgent) {
-            return Err(AdapterError::Unavailable(
-                "OpenAgent: response lost after effect".into(),
-            ));
-        }
-        Ok((result.0, FencedReceipt::new(authority_fence, result.1)))
+        agent.connection_fence = authority_fence;
+        agent.updates = updates;
+        Ok(channel(Some(conversation_id.to_owned())))
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {

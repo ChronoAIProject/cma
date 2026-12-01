@@ -19,10 +19,10 @@ use super::{
 use crate::provider::{
     ProviderDeleteTarget, ProviderSandbox, ProviderSandboxRequest, SandboxClient,
 };
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    RuntimeLifecycle, RuntimeObservation,
+    AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeLifecycle,
+    RuntimeObservation,
 };
 
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -275,6 +275,14 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(())
     }
 
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.transport.exchange_mutation(handle, request).await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -298,24 +306,27 @@ impl HostedBackend for ProviderHostedBackend {
         self.transport.exchange_admitted(handle, request, policy)
     }
 
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        self.transport.verify_checkpoint_hold(handle, request).await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.transport
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
 

@@ -11,6 +11,22 @@ pub(crate) enum Presence {
     Successor,
 }
 
+pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Result<Presence> {
+    safe_component(workspace_id, "workspace id")?;
+    safe_component(name, "workspace name")?;
+    if !path_is_directory(home) {
+        return Err(unsafe_path());
+    }
+    let path = home.join(name);
+    if !directory_if_present(&path)? {
+        return Ok(Presence::Absent);
+    }
+    match workspace_identity(&path)? == workspace_id {
+        true => Ok(Presence::Original),
+        false => Ok(Presence::Successor),
+    }
+}
+
 pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Presence> {
     safe_component(workspace_id, "workspace id")?;
     safe_component(name, "workspace name")?;
@@ -39,18 +55,7 @@ pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Pre
                 "multiple published, staged or quarantined Workspace directories exist",
             ));
         }
-        for directory in [path.join(".git"), path.join(".git/info")] {
-            if !path_is_directory(&directory) {
-                return Err(unsafe_path());
-            }
-        }
-        let marker = path.join(".git/info/cma-workspace-id");
-        let metadata = std::fs::symlink_metadata(&marker).map_err(|_| unsafe_path())?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 {
-            return Err(unsafe_path());
-        }
-        let identity = std::fs::read_to_string(marker).map_err(|_| unsafe_path())?;
-        safe_component(&identity, "Workspace identity marker")?;
+        let identity = workspace_identity(path)?;
         found = Some(if identity == workspace_id {
             Presence::Original
         } else if index == 0 {
@@ -60,6 +65,22 @@ pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Pre
         });
     }
     Ok(found.unwrap_or(Presence::Absent))
+}
+
+fn workspace_identity(path: &Path) -> Result<String> {
+    for directory in [path.join(".git"), path.join(".git/info")] {
+        if !path_is_directory(&directory) {
+            return Err(unsafe_path());
+        }
+    }
+    let marker = path.join(".git/info/cma-workspace-id");
+    let metadata = std::fs::symlink_metadata(&marker).map_err(|_| unsafe_path())?;
+    if !metadata.is_file() || metadata.len() > 64 {
+        return Err(unsafe_path());
+    }
+    let identity = std::fs::read_to_string(marker).map_err(|_| unsafe_path())?;
+    safe_component(&identity, "Workspace identity marker")?;
+    Ok(identity)
 }
 
 fn directory_if_present(path: &Path) -> Result<bool> {

@@ -58,11 +58,11 @@ impl WorkspaceWorker {
         };
         if workspace.id != candidate.id.id
             || workspace.sandbox_id != candidate.sandbox_id
-            || !workspace
+            || workspace
                 .work
                 .lease
                 .as_ref()
-                .is_some_and(|lease| lease.holder == scope.member_instance_id)
+                .is_none_or(|lease| lease.holder != scope.member_instance_id)
         {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace claim changed identity or holder".into(),
@@ -95,23 +95,10 @@ impl WorkspaceWorker {
         workspace: Workspace,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        if workspace.work.step == WorkspaceWorkStep::Remove {
-            let parent = self
-                .dependencies
-                .store
-                .get_sandbox(&workspace.sandbox_id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
-            if parent.retirement_archive_pending() {
-                return Err(SandboxStoreError::Conflict);
-            }
-        }
-        match workspace.work.step {
-            WorkspaceWorkStep::Prepare => self.prepare(workspace, now).await,
-            WorkspaceWorkStep::RecoverPrepare => self.recover_prepare(workspace, now).await,
-            WorkspaceWorkStep::Setup => self.setup(workspace, now).await,
-            WorkspaceWorkStep::Remove => self.remove(workspace, now).await,
-            WorkspaceWorkStep::None => Err(SandboxStoreError::Conflict),
+        match workspace.status {
+            WorkspaceStatus::Preparing => self.initialize(workspace, now).await,
+            WorkspaceStatus::Removing => self.remove(workspace, now).await,
+            _ => Err(SandboxStoreError::Conflict),
         }
     }
 }

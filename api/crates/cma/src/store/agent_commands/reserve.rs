@@ -78,12 +78,16 @@ async fn apply_reservation(
     } else {
         cause
     };
+    let agent_id = &request.envelope.agent_id;
     if let Some(existing) = store
         .agent_commands
         .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
         .session(&mut *session)
         .await?
     {
+        if pending_startup {
+            super::binding::verify_startup_replay(store, agent_id, &existing, session).await?;
+        }
         return Ok(request.replay(records::read(&existing)?)?);
     }
     if let Some(key) = request.envelope.external_event_key() {
@@ -100,16 +104,14 @@ async fn apply_reservation(
     store.bindings.current_input(request, session).await?;
     let agent_row = store
         .agents
-        .find_one(doc! { "_id": request.envelope.agent_id.as_str() })
+        .find_one(doc! { "_id": agent_id.as_str() })
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     // Already accepted scope/key replay returned above. Controls for accepted
     // turns keep their existing validation; only new messages are closed.
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) && agent_row.contains_key("channel_reuse_cleanup_admission")
+    if matches!(request.envelope.command, AgentCommand::Message { .. })
+        && agent_row.contains_key("channel_reuse_cleanup_admission")
     {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
@@ -207,24 +209,6 @@ async fn apply_reservation(
         policy.as_ref(),
     )?;
 
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) {
-        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
-            .ok_or(CommandLedgerError::Invalid)?;
-        super::super::budget::reserve_command(
-            store,
-            &agent,
-            request.envelope.command_id.as_str(),
-            now,
-            cause,
-            request.binding.is_some(),
-            session,
-        )
-        .await?;
-    }
-
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
     super::super::agent_log_segments::ordinary::source(store, &agent, &agent_row, session)
@@ -273,7 +257,7 @@ async fn apply_reservation(
     let waiting = store
         .agent_commands
         .count_documents(doc! { "agent_id": agent.id.as_str(), "$or": [
-            {"status": "queued"},
+            {"status": {"$in": ["queued", records::ADMITTED, records::PENDING_STARTUP]}},
             {"status": "waiting_action", "channel_admission.execution_hold": "worker_unavailable"},
             {"status": "waiting_action", "channel_control_admission.execution_hold": "worker_unavailable"}
         ] })
@@ -281,6 +265,20 @@ async fn apply_reservation(
         .await?;
     if waiting >= u64::from(request.queue_capacity) {
         return Err(CommandLedgerError::QueueFull.into());
+    }
+    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
+        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
+            .ok_or(CommandLedgerError::Invalid)?;
+        super::super::budget::reserve_command(
+            store,
+            &agent,
+            request.envelope.command_id.as_str(),
+            now,
+            cause,
+            request.binding.is_some(),
+            session,
+        )
+        .await?;
     }
     if let Some(expected) =
         layer2_core::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
@@ -445,10 +443,15 @@ async fn apply_reservation(
         )?;
         super::audit::append(store, &audit, session).await?;
     }
-    let mut document = records::document(&record)?;
-    if pending_startup {
-        records::set_status(&mut document, records::PENDING_STARTUP)?;
-    }
+    let document = super::binding::admission_document(
+        store,
+        &agent_row,
+        &parent_row,
+        &record,
+        pending_startup,
+        session,
+    )
+    .await?;
     store
         .agent_commands
         .insert_one(document)

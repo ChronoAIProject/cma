@@ -1,5 +1,5 @@
 //! The authority row and leader lease serialize before-write permits with revocation and takeover.
-use layer2_core::StoreError;
+use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
 use layer3_adapter::{
     agent_sandbox::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse, NativePoolBinding},
     HomeVolumeScope,
@@ -21,6 +21,37 @@ use crate::store::{
 };
 
 const LIMIT: usize = 32;
+
+struct DispatchTarget<'a> {
+    operation: ColdPoolOperation,
+    namespace: &'a str,
+    resource_version: &'a str,
+}
+
+fn dispatch_key(
+    scope: &HomeVolumeScope,
+    binding: &NativePoolBinding,
+    operation: ColdPoolOperation,
+    namespace: &str,
+    resource_version: &str,
+    fence: u64,
+    sequence: u64,
+) -> Result<String, StoreError> {
+    let pool = layer3_adapter::provider_request_digest(&(scope, namespace, binding))
+        .map_err(|_| malformed())?;
+    let action = match operation {
+        ColdPoolOperation::MarkerPatch => "cold_pool_marker_patch",
+        ColdPoolOperation::PoolDelete => "cold_pool_delete",
+        ColdPoolOperation::TemplateDelete => "cold_pool_template_delete",
+    };
+    let operation_id = format!("{action}:{pool}");
+    let target =
+        layer3_adapter::provider_request_digest(&(operation.name_uid(binding), resource_version))
+            .map_err(|_| malformed())?;
+    Ok(DeterministicKeyTree::new(pool, operation_id, fence)
+        .provider_mutation_key(action, &target, sequence)
+        .to_string())
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +130,26 @@ pub(super) fn attempts(
     {
         return Err(malformed());
     }
+    if let Some(keys) = row.get("mutation_dispatch_keys") {
+        for (id, key) in keys.as_document().ok_or_else(malformed)? {
+            let attempt = history
+                .iter()
+                .find(|entry| entry.request.audit_id == *id)
+                .ok_or_else(malformed)?;
+            let request = &attempt.request;
+            let rebuilt = ColdPoolMutation::from_dispatch_key(
+                binding,
+                request.operation,
+                &request.namespace,
+                &request.resource_version,
+                key.as_str().ok_or_else(malformed)?,
+            )
+            .map_err(|_| malformed())?;
+            if rebuilt != *request {
+                return Err(malformed());
+            }
+        }
+    }
     let mut unresolved = history.iter().filter(|attempt| !attempt.settled);
     match (
         row.get("pending_mutation"),
@@ -114,16 +165,20 @@ pub(super) fn attempts(
 }
 
 impl MongoColdPoolRetirements {
-    pub(crate) async fn authorize_mutation(
+    pub(crate) async fn admit_dispatch(
         &self,
         scope: &HomeVolumeScope,
         lease: &SweepLease,
         binding: &NativePoolBinding,
-        request: &ColdPoolMutation,
-    ) -> Result<bool, StoreError> {
-        if !request.valid_for(binding) {
-            return Err(malformed());
-        }
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let target = DispatchTarget {
+            operation,
+            namespace,
+            resource_version,
+        };
         let mut session = self
             .database
             .client()
@@ -134,11 +189,11 @@ impl MongoColdPoolRetirements {
             .await
             .map_err(|_| unavailable("start cold pool mutation transaction"))?;
         let result = self
-            .append(scope, lease, binding, request, &mut session)
+            .append(scope, lease, binding, target, &mut session)
             .await;
         match result {
-            Ok(true) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(true),
+            Ok(Some(key)) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(key)),
                 CommitOutcome::Retry(_) | CommitOutcome::Failed(_) | CommitOutcome::Unknown(_) => {
                     Err(unavailable("confirm cold pool mutation journal commit"))
                 }
@@ -155,9 +210,9 @@ impl MongoColdPoolRetirements {
         scope: &HomeVolumeScope,
         lease: &SweepLease,
         binding: &NativePoolBinding,
-        request: &ColdPoolMutation,
+        target: DispatchTarget<'_>,
         session: &mut ClientSession,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<String>, StoreError> {
         let read_error = |_| unavailable("read cold pool mutation journal");
         let write_error = |_| unavailable("write cold pool mutation journal");
         let authority_id = authority_id(scope)?;
@@ -168,15 +223,20 @@ impl MongoColdPoolRetirements {
             .await
             .map_err(read_error)?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(authority) =
             authority(&authority_row).filter(|authority| authority.mode.allows(binding))
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let scope = authority_id.get("mutation_scope").ok_or_else(malformed)?;
-        let phase = match request.operation {
+        let serialized_scope = authority_id.get("mutation_scope").ok_or_else(malformed)?;
+        let DispatchTarget {
+            operation,
+            namespace,
+            resource_version,
+        } = target;
+        let phase = match operation {
             ColdPoolOperation::MarkerPatch => "marking",
             _ => "removing",
         };
@@ -187,7 +247,7 @@ impl MongoColdPoolRetirements {
             "lease_generation": lease.generation, "lease_owner": &lease.lease_owner,
             "$expr": {"$gt": ["$lease_until", "$$NOW"]},
             "pending_mutation": {"$exists": false},
-            "$or": [{"journal_scope": {"$exists": false}}, {"journal_scope": scope}],
+            "$or": [{"journal_scope": {"$exists": false}}, {"journal_scope": serialized_scope}],
         };
         let Some(row) = self
             .rows
@@ -196,7 +256,7 @@ impl MongoColdPoolRetirements {
             .await
             .map_err(read_error)?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let history = attempts(&row, binding)?;
         let completed = |operation| {
@@ -205,16 +265,37 @@ impl MongoColdPoolRetirements {
                 .any(|attempt| attempt.settled && attempt.accepted(operation))
         };
         if history.len() >= LIMIT
-            || history
-                .iter()
-                .any(|attempt| attempt.request.audit_id == request.audit_id)
-            || completed(request.operation)
-            || (request.operation != ColdPoolOperation::MarkerPatch
+            || completed(operation)
+            || (operation != ColdPoolOperation::MarkerPatch
                 && !completed(ColdPoolOperation::MarkerPatch))
-            || (request.operation == ColdPoolOperation::TemplateDelete
+            || (operation == ColdPoolOperation::TemplateDelete
                 && !completed(ColdPoolOperation::PoolDelete))
         {
-            return Ok(false);
+            return Ok(None);
+        }
+        // The append-only history stores the sequence and original sweep fence.
+        let key = dispatch_key(
+            scope,
+            binding,
+            operation,
+            namespace,
+            resource_version,
+            u64::try_from(lease.generation).map_err(|_| malformed())?,
+            history.len() as u64 + 1,
+        )?;
+        let request = ColdPoolMutation::from_dispatch_key(
+            binding,
+            operation,
+            namespace,
+            resource_version,
+            &key,
+        )
+        .map_err(|_| malformed())?;
+        if history
+            .iter()
+            .any(|attempt| attempt.request.audit_id == request.audit_id)
+        {
+            return Ok(None);
         }
         // Actual writes are required here. Snapshot reads alone would permit write skew.
         let authority_filter = doc! {
@@ -240,10 +321,15 @@ impl MongoColdPoolRetirements {
                 .modified_count
                 != 1
         {
-            return Ok(false);
+            return Ok(None);
         }
+        let fields = doc! {
+            "pending_mutation": &request.audit_id,
+            "journal_scope": serialized_scope,
+            format!("mutation_dispatch_keys.{}", request.audit_id): &key,
+        };
         let entry = bson::serialize_to_document(&Attempt {
-            request: request.clone(),
+            request,
             authorization_epoch: authority.epoch,
             principal: authority.principal.into(),
             lease_owner: lease.lease_owner.clone(),
@@ -259,14 +345,14 @@ impl MongoColdPoolRetirements {
             .update_one(
                 filter,
                 doc! {
-                    "$set": {"pending_mutation": &request.audit_id, "journal_scope": scope},
+                    "$set": fields,
                     "$push": {"mutation_attempts": entry},
                 },
             )
             .session(session)
             .await
             .map_err(write_error)?;
-        Ok(result.modified_count == 1)
+        Ok((result.modified_count == 1).then_some(key))
     }
 
     pub(crate) async fn observe_mutation(

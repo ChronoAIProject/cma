@@ -82,7 +82,6 @@ pub mod runtime_versions;
 mod tool_proxy;
 mod workspace;
 pub mod workspace_prepare_observation;
-mod workspace_prepare_recovery;
 mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.
@@ -127,12 +126,7 @@ pub use agent_provider::{AgentProvider, ModelConnectionServices};
 pub use capabilities::{
     AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
-pub use checkpoint::{
-    valid_writer_resume_token, writer_resume_tokens_match, CheckpointHoldReceipt,
-    CheckpointHoldRequest, CheckpointReceipt, CheckpointRequest, CheckpointWriterResumeReceipt,
-    CheckpointWriterResumeRequest, ResourceReading, RestoreBootstrapReceipt,
-    RestoreBootstrapRequest, RestoreRequest, WriterState,
-};
+pub use checkpoint::{CheckpointReceipt, WriterState};
 pub use conversation::{
     has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
     reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
@@ -168,7 +162,7 @@ pub use home_snapshot_view::{
 };
 pub use home_volume::{
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeScope, HomeVolumeStore,
+    HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
 pub use prompt_identity::PromptIdentity;
@@ -182,12 +176,11 @@ pub use released_runtime::{
 };
 pub use runtime::PlatformServiceRoute;
 pub use runtime::{
-    CommandReceipt, CredentialFrame, GithubCredentialRoute, InstallReceipt, InstallRequest,
-    RuntimeAdoptionRequest, RuntimeCredential, RuntimeHandle, RuntimeImage, RuntimeInspection,
-    RuntimeLifecycle, RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination,
-    SandboxCapacity, SandboxSpec, DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-    DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY, DEFAULT_SUPERVISOR_PROGRAM,
-    DEFAULT_TOTAL_TIMEOUT_SECONDS,
+    CommandReceipt, CredentialFrame, GithubCredentialRoute, RuntimeAdoptionRequest,
+    RuntimeCredential, RuntimeHandle, RuntimeImage, RuntimeInspection, RuntimeLifecycle,
+    RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination, SandboxCapacity, SandboxSpec,
+    DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES, DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY,
+    DEFAULT_SUPERVISOR_PROGRAM, DEFAULT_TOTAL_TIMEOUT_SECONDS,
 };
 pub use runtime_ledger_status::{
     RuntimeLedgerCounters, RuntimeLedgerObservation, RuntimeLedgerStatus,
@@ -202,21 +195,18 @@ pub use runtime_recovery::{
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 pub use runtime_startup_policy::{
-    RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback,
-    RetainedStartupPolicyUpgrade, RuntimeStartupPolicyObservation,
-    RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+    RetainedStartupPolicyControl, RetainedStartupPolicyExpectation,
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade,
+    RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
 };
 pub use runtime_status::{
-    valid_home_identity, AgentRestartRuntime, RuntimeStatus, RuntimeStatusRequest,
+    valid_home_identity, ResourceReading, RuntimeStatus, RuntimeStatusRequest,
 };
 pub use tool_proxy::{ToolProxyRequest, ToolProxyStatus, LOCAL_TOOL_PROXY_URL};
 pub use workspace::{
     public_repository_archive_url, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt,
     WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource,
     WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
-};
-pub use workspace_prepare_recovery::{
-    WorkspacePrepareRecoveryFrame, WorkspacePrepareRecoveryReceipt, WorkspacePrepareRecoveryRequest,
 };
 pub use workspace_removal::{
     same_runtime_writer, WorkspaceRemovalObservation, WorkspaceRemovalOutcome,
@@ -238,7 +228,9 @@ pub mod owner_control;
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;
-pub use runtime_retirement::{RetirementPod, RetirementReceiverProbe, RuntimeRetirement};
+pub use runtime_retirement::{
+    RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence, RuntimeRetirement,
+};
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.

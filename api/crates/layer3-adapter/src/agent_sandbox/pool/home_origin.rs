@@ -24,14 +24,11 @@ impl NativePoolHomeOrigin {
         let pool = &self.claim.request.pool;
         let config_sha256 =
             super::model::policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-        let claim_name = format!(
-            "cma-claim-{}",
-            &crate::provider_request_digest(&(
-                controller,
-                &request.sandbox_id,
-                self.claim.request.runtime_generation,
-            ))?[..48]
-        );
+        let claim_name = claim_name(
+            controller,
+            &request.sandbox_id,
+            self.claim.request.runtime_generation,
+        )?;
         if &self.claim.request.home != request
             || pool.config_sha256 != config_sha256
             || self.claim.name != claim_name
@@ -56,5 +53,27 @@ impl NativePoolHomeOrigin {
             .filter(|name| super::super::model::dns_label(name))
             .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
         Ok(format!("home-{name}"))
+    }
+}
+
+pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
+    let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
+    Ok(format!("cma-claim-{}", &digest[..48]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_claim_key_preserves_historical_name_and_generation() {
+        use super::super::super::model::{allocation_sandbox_id, dns_label};
+
+        let sandbox_id = allocation_sandbox_id("sbx-sbx_one", "sbx_one").unwrap();
+        let name = claim_name("fixture", sandbox_id, 1).unwrap();
+        assert!(dns_label(&name));
+        assert_eq!(name, claim_name("fixture", "sbx_one", 1).unwrap());
+        assert_ne!(name, claim_name("fixture", sandbox_id, 2).unwrap());
+        assert!(allocation_sandbox_id("sbx-sbx_other", "sbx_one").is_err());
     }
 }

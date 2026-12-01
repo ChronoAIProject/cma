@@ -24,7 +24,7 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
-mod targeted_control;
+pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
@@ -125,7 +125,12 @@ impl AgentCommandStore for MongoSandboxStore {
         agent_id: &layer2_core::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         use futures_util::TryStreamExt;
-        let mut cursor = self.agent_commands.find(doc! { "agent_id": agent_id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }).sort(doc! { "agent_order": 1 }).await.map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut cursor = self
+            .agent_commands
+            .find(doc! { "agent_id": agent_id.as_str(), "status": records::claimable_status_filter() })
+            .sort(doc! { "agent_order": 1 })
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut result = Vec::new();
         while let Some(document) = cursor
             .try_next()
@@ -368,15 +373,22 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::records::{CommandCutoff, CommandSettlementTarget, Interrupted, UNFINISHED};
-    use super::*;
-    use crate::store::sandbox_maintenance::mongo_integration_tests::{
-        active_sandbox, database, insert_agent, ready_agent,
-    };
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use crate::store::transaction_terminal::GuardedTerminal as _;
-    use layer2_core::sandbox::store::SandboxStore as _;
+    use super::{lane_records, retry};
+    use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
+    use mongodb::bson::{doc, Document};
+
+    pub(super) fn stop_agent_mutation(agent: &Agent, at: &str) -> Document {
+        let mut stopped = agent.clone();
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.into(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let fields = super::super::agents::agent_replacement_fields(&stopped).unwrap();
+        doc! {"$set": fields}
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -386,83 +398,19 @@ mod mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_release_matches_the_original_operation() {
+        retry::exercise_revive_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn successor_startup_cannot_release_a_predecessor_prompt() {
+        lane_records::exercise_startup_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        let (client, name, store) = database().await;
-        let parent = active_sandbox("sbx_command_settlement");
-        let agent = ready_agent(&parent, "agt_command_settlement");
-        let at = agent.updated_at.as_str();
-        store.create_sandbox(parent.clone()).await.unwrap();
-        insert_agent(&store, &agent, at).await;
-        let mut command_ids = Vec::new();
-        for state in UNFINISHED {
-            let mut intent = request(&agent, &parent, state);
-            intent.queue_capacity = 16;
-            let command = record(store.reserve_command(intent).await.unwrap());
-            let id = command.receipt.envelope.command_id;
-            store
-                .agent_commands
-                .update_one(
-                    doc! { "_id":id.as_str() },
-                    doc! { "$set": { "status": state, "record.status": state } },
-                )
-                .await
-                .unwrap();
-            command_ids.push(id);
-        }
-        let settle = |op_fence| CommandSettlementTarget {
-            previous_agent: &agent,
-            op_fence,
-        };
-        let cutoff = || CommandCutoff {
-            event_cursor: agent.conversation.last_seq,
-            at,
-        };
-        for commit in [false, true] {
-            let mut tx = client.start_session().await.unwrap();
-            start_transaction(&mut tx).await.unwrap();
-            store
-                .agents
-                .update_one(
-                    doc! { "_id": agent.id.as_str() },
-                    doc! { "$set": { "op_lease.op_fence": 2_i64 } },
-                )
-                .session(&mut tx)
-                .await
-                .unwrap();
-            assert!(matches!(
-                store
-                    .settle_unfinished(&mut tx, settle(1), cutoff(), Interrupted)
-                    .await,
-                Err(ApplyError::Domain(CommandLedgerError::StaleClaim))
-            ));
-            assert_eq!(
-                store
-                    .settle_unfinished(&mut tx, settle(2), cutoff(), Interrupted)
-                    .await
-                    .unwrap(),
-                command_ids.len() as u64,
-            );
-            assert_eq!(
-                store
-                    .settle_unfinished(&mut tx, settle(2), cutoff(), Interrupted)
-                    .await
-                    .unwrap(),
-                0,
-            );
-            if commit {
-                assert!(matches!(
-                    commit_transaction(&mut tx).await,
-                    CommitOutcome::Committed
-                ));
-            } else {
-                tx.abort_guarded().await.unwrap();
-            }
-            for id in &command_ids {
-                let observed = store.get_command(id).await.unwrap().unwrap();
-                assert_eq!(observed.status.is_terminal(), commit);
-                assert_eq!(observed.revision, if commit { 2 } else { 1 });
-            }
-        }
-        client.database(&name).drop().await.unwrap();
+        lane_records::exercise_destructive_settlement().await;
     }
 }

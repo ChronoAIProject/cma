@@ -31,6 +31,11 @@ pub(super) fn dispatched_status_filter() -> Document {
     doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
+pub(super) fn claimable_status_filter() -> Document {
+    // Legacy waiting rows still require the command-level eligibility check.
+    doc! { "$in": ["queued", WAITING_ACTION] }
+}
+
 pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
@@ -219,6 +224,7 @@ pub(super) fn set_status(document: &mut Document, status: &str) -> Result<(), Co
 /// lifecycle fence and terminal turn evidence in the same transaction.
 pub struct CommandSettlementTarget<'a> {
     pub previous_agent: &'a Agent,
+    pub op_id: &'a str,
     pub op_fence: u64,
 }
 
@@ -243,6 +249,8 @@ impl MongoSandboxStore {
         let agent = target.previous_agent;
         if layer2_core::seconds_from_rfc3339(cutoff.at).is_none()
             || cutoff.event_cursor < agent.conversation.last_seq
+            || (agent.conversation.active_turn.is_some()
+                && cutoff.event_cursor == agent.conversation.last_seq)
         {
             return Err(CommandLedgerError::Invalid.into());
         }
@@ -252,16 +260,15 @@ impl MongoSandboxStore {
         if fence != FenceCheck::Current {
             return Err(CommandLedgerError::StaleClaim.into());
         }
-        let current = self
+        let current_row = self
             .agents
             .find_one(doc! { "_id": agent.id.as_str() })
             .session(&mut *tx)
             .await?
-            .as_ref()
-            .map(super::super::agents::read_agent)
-            .transpose()
-            .map_err(|_| CommandLedgerError::Corrupt)?
             .ok_or(CommandLedgerError::StaleClaim)?;
+        lane_records::require_destructive_settlement(&current_row, target.op_id)?;
+        let current = super::super::agents::read_agent(&current_row)
+            .map_err(|_| CommandLedgerError::Corrupt)?;
         if current.owner != agent.owner
             || current.sandbox_id != agent.sandbox_id
             || current.created_at != agent.created_at
@@ -300,6 +307,7 @@ impl MongoSandboxStore {
                 .ok_or(CommandLedgerError::Corrupt)?;
             let mut lane = lane_records::read(&lane, agent.id.as_str())?;
             let evidence = doc! {
+                "op_id": target.op_id,
                 "op_fence": signed(target.op_fence, "settlement fence").map_err(|_| CommandLedgerError::Invalid)?,
                 "event_cursor": signed(cutoff.event_cursor, "output cutoff").map_err(|_| CommandLedgerError::Invalid)?,
                 "turn_sequence": agent.conversation.active_turn
@@ -349,7 +357,7 @@ impl MongoSandboxStore {
     }
 }
 
-async fn interrupt(
+pub(super) async fn interrupt(
     store: &MongoSandboxStore,
     command: &mut AdmittedAgentCommand,
     evidence: &Document,

@@ -1,5 +1,24 @@
 //! Optional exact finality for an owner-admitted whole-runtime retirement.
-use crate::{AdapterError, Result, RuntimeAdoptionRequest};
+use crate::{AdapterError, Result, RuntimeAdoptionRequest, RuntimeProviderIncarnation};
+
+/// A fresh observation of an original allocation name and all Pods owned by its UID.
+/// Receipt-bound deletion has a separate acknowledgement contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeAllocationAbsence {
+    pub(crate) original: RuntimeProviderIncarnation,
+    pub(crate) runtime_version: String,
+    pub(crate) pods_version: String,
+}
+
+impl RuntimeAllocationAbsence {
+    pub fn original(&self) -> &RuntimeProviderIncarnation {
+        &self.original
+    }
+
+    pub fn observation_versions(&self) -> (&str, &str) {
+        (&self.runtime_version, &self.pods_version)
+    }
+}
 
 /// Provider identity of the receiver, excluding its address and credentials.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

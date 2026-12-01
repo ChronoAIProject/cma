@@ -39,6 +39,77 @@ pub(crate) fn rename(source: &Path, destination: &Path) -> io::Result<()> {
     sync_distinct_parents(source, destination)
 }
 
+/// Publish a new name atomically without replacing an existing directory.
+pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let old = CString::new(source.as_os_str().as_bytes())?;
+    let new = CString::new(destination.as_os_str().as_bytes())?;
+    // SAFETY: both C strings live through the syscall. The kernel checks that
+    // the destination is absent atomically and refuses a cross-device move.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            old.as_ptr(),
+            libc::AT_FDCWD,
+            new.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            old.as_ptr(),
+            libc::AT_FDCWD,
+            new.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    sync_distinct_parents(source, destination)
+}
+
+/// Device identity alone does not distinguish bind mounts of the same volume.
+pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let name = CString::new(path.as_os_str().as_bytes())?;
+        let mut info = std::mem::MaybeUninit::<libc::statx>::zeroed();
+        // SAFETY: the path and output buffer remain live through the syscall.
+        let status = unsafe {
+            libc::syscall(
+                libc::SYS_statx,
+                libc::AT_FDCWD,
+                name.as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+                libc::STATX_MNT_ID,
+                info.as_mut_ptr(),
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let info = unsafe { info.assume_init() };
+        if info.stx_mask & libc::STATX_MNT_ID == 0 {
+            return Err(io::Error::other("filesystem mount identity is unavailable"));
+        }
+        Ok(info.stx_mnt_id)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(std::fs::symlink_metadata(path)?.dev())
+    }
+}
+
 pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)?;
     sync_parent(path)
@@ -84,6 +155,32 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     } else {
         sync_parent(path)
     }
+}
+
+/// Publish a complete replacement record using an exclusive temporary entry.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let digest = Sha256::digest(bytes);
+    for index in 0..256 {
+        let temporary = path.with_file_name(format!(".record-{digest:x}-{index}.tmp"));
+        let mut file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temporary)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        return rename(&temporary, path);
+    }
+    Err(io::Error::other("atomic record staging names exhausted"))
 }
 
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
