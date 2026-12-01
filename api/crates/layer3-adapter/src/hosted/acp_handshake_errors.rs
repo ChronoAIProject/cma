@@ -14,6 +14,7 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         | AdapterError::NativePoolDefinitionAbsent { .. } => AdapterError::Unavailable,
         guarded @ AdapterError::NativeClaimNotReady(_) => return guarded,
         AdapterError::Rejected(_)
+        | AdapterError::InitializeWorkspaceDiscarded(_)
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch
