@@ -422,15 +422,13 @@ mod tests {
 
     #[tokio::test]
     async fn keyed_native_create_recovers_lost_reply_at_the_same_name_and_uid() {
-        let mut request = super::super::tests::request();
-        request.volumes.clear();
-        request
-            .metadata
-            .insert("cma/sandbox".into(), "sbx_fixture".into());
+        let provision = model::direct_native_provision_request();
+        let deployment = crate::hosted::HostedDeployment::default();
+        let request = deployment.render_request(&provision).unwrap();
         let name = model::name(&request).unwrap();
-        request.metadata.insert(
-            ProviderSandboxRequest::NATIVE_ALLOCATION_KEY.into(),
-            "sbx-sbx_fixture".into(),
+        assert_eq!(
+            request.metadata[ProviderSandboxRequest::NATIVE_ALLOCATION_KEY],
+            "sbx-sbx_fixture"
         );
 
         let allocation = Arc::new(Mutex::new(None::<serde_json::Value>));
@@ -482,7 +480,8 @@ mod tests {
 
         let original = client.create(&request).await.unwrap();
         assert_eq!(parse_handle(&original).unwrap().1, "original-uid");
-        assert_eq!(client.create(&request).await.unwrap(), original);
+        let retry = deployment.render_request(&provision).unwrap();
+        assert_eq!(client.create(&retry).await.unwrap(), original);
         allocation.lock().unwrap().as_mut().unwrap()["metadata"]["uid"] = json!("replacement-uid");
         assert!(client.validate_request(&original, &request).await.is_err());
         assert_eq!(

@@ -396,8 +396,38 @@ pub(super) fn retirement_pod_binding(
 }
 
 #[cfg(test)]
+pub(super) fn direct_native_provision_request() -> crate::RuntimeProvisionRequest {
+    crate::RuntimeProvisionRequest::new(
+        2,
+        crate::SandboxSpec {
+            sandbox_id: "sbx_fixture".into(),
+            created_by: Some("cma-test".into()),
+            runtime_image: Some(super::tests::request().image.uri),
+            ..Default::default()
+        },
+    )
+    .with_native_allocation_key("sbx-sbx_fixture".into())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_allocation_key_does_not_change_provider_spec_fingerprint() {
+        let deployment = crate::hosted::HostedDeployment::default();
+        let mut admitted = direct_native_provision_request();
+        let mut keyed = deployment.render_request(&admitted).unwrap();
+        admitted.native_allocation_key = None;
+        let historical = deployment.render_request(&admitted).unwrap();
+        let fingerprint = keyed.metadata.remove("cma/spec-sha256").unwrap();
+
+        assert_eq!(historical.metadata["cma/spec-sha256"], fingerprint);
+        assert_eq!(
+            crate::hosted::provider_request_fingerprint(&keyed).unwrap(),
+            fingerprint,
+        );
+    }
 
     #[test]
     fn logical_native_key_preserves_the_provider_name_and_binds_the_sandbox() {

@@ -323,6 +323,7 @@ fn runtime_request(id: &str, generation: u64) -> RuntimeProvisionRequest {
     RuntimeProvisionRequest {
         funded_until: None,
         native_canary_image: None,
+        native_allocation_key: None,
         released: None,
         generation,
         spec: SandboxSpec {
