@@ -16,9 +16,9 @@ async fn concurrent_revive_during_pause_preserves_authority_and_fences_stale_pub
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = Arc::new(InMemorySandboxStore::default());
         let mut value = stored_sandbox();
-        value.begin_pause(NOW.into(), None).unwrap();
-        value.revision = 1;
         let mut lease = operation(&value, MajorOpKind::PauseSandbox);
+        value.begin_pause(NOW.into(), None, lease.clone()).unwrap();
+        value.revision = 1;
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease.clone()));
         store.create_sandbox(value.clone()).await.unwrap();
@@ -73,9 +73,9 @@ async fn teardown_admission_and_foreign_ownership_refuse_pause_cancellation() {
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
-        value.begin_pause(NOW.into(), None).unwrap();
-        value.revision = 1;
         let mut lease = operation(&value, MajorOpKind::PauseSandbox);
+        value.begin_pause(NOW.into(), None, lease.clone()).unwrap();
+        value.revision = 1;
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease));
         store.create_sandbox(value.clone()).await.unwrap();
@@ -210,8 +210,8 @@ async fn repeated_and_concurrent_pause_commands_mutate_exactly_once() {
 async fn pause_hides_foreign_ownership_and_never_overwrites_other_work() {
     let store = InMemorySandboxStore::default();
     let mut busy = stored_sandbox();
-    busy.begin_retirement(NOW.into()).unwrap();
-    busy.hydrate_operation_lease(Some(operation(&busy, MajorOpKind::RetireSandbox)));
+    let lease = operation(&busy, MajorOpKind::RetireSandbox);
+    busy.begin_retirement(NOW.into(), lease).unwrap();
     store.create_sandbox(busy.clone()).await.unwrap();
 
     let foreign = store
@@ -250,8 +250,8 @@ async fn numbered_retirement_takes_precedence_over_pause() {
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
-        value.begin_retirement(NOW.into()).unwrap();
         let mut lease = operation(&value, MajorOpKind::RetireSandbox);
+        value.begin_retirement(NOW.into(), lease.clone()).unwrap();
         lease.phase = phase;
         value.hydrate_operation_lease(Some(lease));
         store.create_sandbox(value.clone()).await.unwrap();
