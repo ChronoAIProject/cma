@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
 use super::support::{model_error, retained_phase_b_error, RetainedEffectError};
-use super::{DispatchedRetainedReopen, SandboxWorker};
+use super::SandboxWorker;
 use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, PhaseBError, RollbackCause,
@@ -27,7 +27,7 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
     credential: SandboxCredentialState,
     renewed_credential: Option<SandboxCredentialAuthority>,
     credential_custody: Option<(Arc<MongoSandboxCredentialStore>, SandboxCredentialAuthority)>,
-    dispatched: DispatchedRetainedReopen,
+    dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
 impl RetainedReviveRollback {
