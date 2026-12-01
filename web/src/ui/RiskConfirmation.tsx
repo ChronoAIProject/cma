@@ -39,6 +39,8 @@ interface RiskConfirmationProps {
   readonly busy?: boolean;
   /** Current authority or revisions can prevent confirmation while keeping Cancel available. */
   readonly confirmDisabled?: boolean;
+  /** Keep an acknowledged confirmation focused if its target becomes unavailable. */
+  readonly preserveConfirmFocus?: boolean;
   /** An unresolved write cannot be dismissed until its same-key result is known. */
   readonly dismissible?: boolean;
   /** A command failure announced without replacing the consequence. */
@@ -59,11 +61,14 @@ export function RiskConfirmation({
   onConfirm,
   busy = false,
   confirmDisabled = false,
+  preserveConfirmFocus = false,
   dismissible = true,
   failure,
   status,
 }: RiskConfirmationProps) {
   const [acknowledged, setAcknowledged] = useState(false);
+  const unavailable = busy || confirmDisabled || !acknowledged;
+  const focusableRefusal = preserveConfirmFocus && acknowledged && confirmDisabled && !busy;
 
   const close = () => {
     if (!dismissible) return;
@@ -91,8 +96,11 @@ export function RiskConfirmation({
           <Button
             variant={actionEmphasis === 'cancel' ? 'outline' : 'primary'}
             placement="risk__confirm"
-            disabled={busy || confirmDisabled || !acknowledged}
+            disabled={unavailable && !focusableRefusal}
+            aria-disabled={focusableRefusal || undefined}
+            tabIndex={focusableRefusal ? -1 : undefined}
             onClick={() => {
+              if (unavailable) return;
               setAcknowledged(false);
               onConfirm();
             }}
