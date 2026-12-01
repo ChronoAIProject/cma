@@ -167,7 +167,7 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
         );
         let failed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         assert_eq!(failed.status, SandboxStatus::Failed);
-        assert_eq!(failed.failure.unwrap().class, "runtime_lost");
+        assert_eq!(failed.failure.as_ref().unwrap().class, "runtime_lost");
         assert_eq!(failed.runtime, None);
         assert!(failed.in_flight_operation().is_none());
         assert!(failed.work.lease.is_none());
