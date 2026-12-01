@@ -1,6 +1,7 @@
 //! Local retirement companions and readers for historical runtime custody.
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::{Origin, WriterError};
+pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -371,28 +372,6 @@ async fn prepare_terminal_log(
     .map_err(crate::store::sandbox_transactions::ApplyError::Domain)
 }
 
-pub(in crate::store) fn retirement_origin_fence(
-    row: &Document,
-    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-) -> Result<u64, crate::store::sandbox_transactions::ApplyError> {
-    match row
-        .get_document("op_lease")
-        .map_err(transaction::child_error)?
-        .get("admitted_fence")
-    {
-        None => Ok(lease.op_fence),
-        Some(mongodb::bson::Bson::Int64(fence)) => {
-            u64::try_from(*fence).map_err(transaction::child_error)
-        }
-        Some(mongodb::bson::Bson::Int32(fence)) => {
-            u64::try_from(*fence).map_err(transaction::child_error)
-        }
-        Some(_) => Err(transaction::child_error(
-            "retirement admission fence is invalid",
-        )),
-    }
-}
-
 pub(in crate::store) fn settled_home_fields(
     row: &Document,
     sandbox_id: &SandboxId,
@@ -433,10 +412,26 @@ impl MongoSandboxStore {
         request: &RetireRequest<'_>,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<RetirementOutcome, SandboxStoreError> {
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let sandbox_id = request.sandbox_id.clone();
+        let owner = request.owner.clone();
+        let op_id = request.op_id.to_owned();
+        let member = request.member.to_owned();
+        let now_ms = request.now_ms;
         let outcome = self
             .retirement_transaction(
-                async |tx| seal_in_transaction(self, tx, request).await,
-                async |result| self.confirm_retirement_seal(result, None).await,
+                async move |tx| {
+                    let request = RetireRequest {
+                        sandbox_id: &sandbox_id,
+                        owner: &owner,
+                        op_id: &op_id,
+                        member: &member,
+                        now_ms,
+                    };
+                    seal_in_transaction(&write_store, tx, &request).await
+                },
+                async move |result| verify_store.confirm_retirement_seal(result, None).await,
             )
             .await?;
         if matches!(

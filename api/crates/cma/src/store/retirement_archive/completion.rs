@@ -15,32 +15,52 @@ impl MongoSandboxStore {
         now_ms: i64,
         retention: std::time::Duration,
     ) -> std::result::Result<RetirementPublication, SandboxStoreError> {
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let sandbox_id = target.sandbox_id.clone();
+        let owner = target.owner.clone();
+        let op_id = target.op_id.to_owned();
+        let fence = target.write_fence;
+        let (verify_id, verify_owner, verify_op_id) =
+            (sandbox_id.clone(), owner.clone(), op_id.clone());
+        // The retry and commit reconciliation futures each retain the original
+        // identity without borrowing the caller's target.
         self.retirement_transaction(
-            async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
-            async |result| {
+            async move |tx| {
+                let target = RetireTarget {
+                    sandbox_id: &sandbox_id,
+                    owner: &owner,
+                    op_id: &op_id,
+                    write_fence: fence,
+                };
+                publish_in_transaction(&write_store, tx, &target, now_ms, retention).await
+            },
+            async move |result| {
                 let RetirementPublication::Retired { purge_after } = &result else {
                     return Ok(None);
                 };
-                let row = self.sandboxes.find_one(doc! {
-                    "_id": target.sandbox_id.as_str(),
-                    "owner": target.owner.as_str(),
-                    "status": "retired",
-                    "op_lease.op_id": target.op_id,
-                    "op_lease.op_fence": signed(target.write_fence, "retirement publication fence")
-                        .map_err(SandboxStoreError::Corrupt)?,
-                    "purge_after": purge_after,
-                })
-                .read_concern(ReadConcern::majority())
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                let row = verify_store
+                    .sandboxes
+                    .find_one(doc! {
+                        "_id": verify_id.as_str(),
+                        "owner": verify_owner.as_str(),
+                        "status": "retired",
+                        "op_lease.op_id": verify_op_id.as_str(),
+                        "op_lease.op_fence": signed(fence, "retirement publication fence")
+                            .map_err(SandboxStoreError::Corrupt)?,
+                        "purge_after": purge_after,
+                    })
+                    .read_concern(ReadConcern::majority())
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
                 let Some(row) = row else { return Ok(None) };
                 let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
-                if sandbox.id != *target.sandbox_id
-                    || sandbox.owner != *target.owner
+                if sandbox.id != verify_id
+                    || sandbox.owner != verify_owner
                     || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
                     || sandbox.purge_after.as_deref() != Some(purge_after)
-                    || lease.op_id != target.op_id
-                    || lease.op_fence != target.write_fence
+                    || lease.op_id != verify_op_id
+                    || lease.op_fence != fence
                 {
                     return Err(SandboxStoreError::Corrupt(
                         "retirement publication disagrees with the committed parent".into(),
