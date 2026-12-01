@@ -218,6 +218,41 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
+it.each([false, true])(
+  'explains a profile revision change without overriding reset advice (%s)',
+  async (eligible) => {
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        ...inspection,
+        assigned_profile_digest: 'assigned',
+        desired_profile_drift: {
+          profile_digest: 'current',
+          prompt: true,
+          skills: false,
+          model: false,
+          service_scope: false,
+        },
+        reset_advice: { eligible, reason: eligible ? null : 'partition_reset_eligibility_unknown' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    recovery();
+    inspect();
+    expect(await screen.findByText(/assigned to a different profile revision/)).toBeVisible();
+    if (eligible) {
+      const reset = screen.getByRole('button', { name: 'Reset deleted partition' });
+      fireEvent.click(reset);
+      expect(screen.getByText(/using the current channel profile/)).toBeVisible();
+    } else {
+      expect(screen.getByText(/could not verify reset eligibility/)).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: 'Reset deleted partition' }),
+      ).not.toBeInTheDocument();
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+
 it('does not allow a reset when inspection cannot access the mapping', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
   vi.stubGlobal('fetch', fetcher);
