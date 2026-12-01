@@ -1,6 +1,9 @@
 //! Private assistant assembly and exact update receipt on the Agent document.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
+};
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::bson::{Bson, Document, Timestamp};
@@ -179,6 +182,27 @@ async fn commit_inner(
             }
             Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
         };
+        if let Err(error) = store
+            .fence_agent_effect_transaction(&current.id, scope.session())
+            .await
+        {
+            let _ = scope.release().abort_guarded().await;
+            match error {
+                crate::store::agent_ownership::FenceError::Domain(error) => return Err(error),
+                crate::store::agent_ownership::FenceError::Driver(error)
+                    if is_transient(&error) =>
+                {
+                    commit_retry(Outcome::Conflict);
+                    last_transient = Some("checkpoint ownership fence aborted".into());
+                    continue;
+                }
+                crate::store::agent_ownership::FenceError::Driver(_) => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "checkpoint ownership fence unavailable".into(),
+                    ));
+                }
+            }
+        }
         let applied = Box::pin(scoped::checkpoint::apply(
             store,
             (&current, adoption.as_ref()),
@@ -212,27 +236,6 @@ async fn commit_inner(
         };
         if let Some(mutation) = &mutation {
             admission::require_current(mutation, &mut session).await?;
-        }
-        if let Err(error) = store
-            .fence_agent_effect_transaction(&current.id, &mut session)
-            .await
-        {
-            let _ = session.abort_guarded().await;
-            match error {
-                crate::store::agent_ownership::FenceError::Domain(error) => return Err(error),
-                crate::store::agent_ownership::FenceError::Driver(error)
-                    if is_transient(&error) =>
-                {
-                    commit_retry(Outcome::Conflict);
-                    last_transient = Some("checkpoint ownership fence aborted".into());
-                    continue;
-                }
-                crate::store::agent_ownership::FenceError::Driver(_) => {
-                    return Err(SandboxStoreError::Unavailable(
-                        "checkpoint ownership fence unavailable".into(),
-                    ));
-                }
-            }
         }
         let previous_revision = mutation
             .as_ref()
@@ -393,16 +396,42 @@ pub(in crate::store) async fn write_from_row(
         }
         None => doc! { "$unset": { FIELD: "" } },
     };
-    let result = store
-        .agents
-        .update_one(filter, update)
-        .session(session)
+    if let Some(generation) = current.conversation.runtime_generation {
+        let result = side_write_with_generation_where(
+            &store.agents,
+            session,
+            current.id.as_str(),
+            RuntimeGenerationField::AgentConversation,
+            generation,
+            filter,
+            update,
+        )
         .await
-        .map_err(classify_write)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        .map_err(|error| match error {
+            GuardedWriteError::Mongo(error) => classify_write(error),
+            GuardedWriteError::Invalid(detail) => {
+                ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+            }
+        })?;
+        return match result {
+            TransitionOutcome::Applied => Ok(()),
+            _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        };
     }
-    Ok(())
+    // A retained checkpoint can be cleared while the conversation is detached.
+    if checkpoint.is_none() {
+        filter.insert("record.conversation.runtime_generation", Bson::Null);
+        let result = store
+            .agents
+            .update_one(filter, update)
+            .session(session)
+            .await
+            .map_err(classify_write)?;
+        if result.matched_count == 1 {
+            return Ok(());
+        }
+    }
+    Err(ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
 async fn reconcile(

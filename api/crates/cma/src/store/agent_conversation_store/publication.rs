@@ -212,7 +212,7 @@ pub(in crate::store) async fn before(
     // Command reservation also writes this Agent, so this transaction cannot
     // miss a concurrently admitted message and then take its idle boundary.
     if mutation.is_managed_context_admission() && store.agent_commands.find_one(doc! {
-        "agent_id": mutation.agent.id.as_str(), "status": {"$nin": ["completed", "failed", "cancelled"]}
+        "agent_id": mutation.agent.id.as_str(), "status": {"$nin": ["completed", "failed", "cancelled", "interrupted"]}
     }).session(&mut *session).await.map_err(ApplyError::Driver)?.is_some() {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }

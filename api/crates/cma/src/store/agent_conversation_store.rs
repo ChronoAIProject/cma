@@ -40,6 +40,21 @@ pub(in crate::store) mod checkpoint;
 mod checkpoint_tests;
 mod cleanup_admission;
 mod implementation;
+pub(super) use implementation::validate_mutation;
+#[cfg(test)]
+mod mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn c6_log_duplicate_after_unknown_commit_one_row() {
+        super::implementation::mongo_cases::unknown_commit().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c6_replay_five_reconnects_handoff_exact_bytes() {
+        super::implementation::mongo_cases::reconnect().await;
+    }
+}
 pub(in crate::store) mod publication;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
 #[cfg(test)]
@@ -260,66 +275,6 @@ async fn commit_conversation_inner(
     Err(contention::exhausted(last_transient))
 }
 
-pub(super) fn validate_mutation(
-    current: &Agent,
-    actual_last_seq: u64,
-    mutation: &AgentConversationMutation,
-) -> Result<(), SandboxStoreError> {
-    let count = u64::try_from(mutation.agent_logs.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?;
-    let next_revision = mutation
-        .expected_agent_revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let next_last_seq = mutation
-        .expected_last_seq
-        .checked_add(count)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-
-    if seconds_from_rfc3339(&mutation.appended_at).is_none()
-        || mutation.runtime_generation == 0
-        || mutation.agent_logs.is_empty()
-        || !current.status.is_live()
-        || !mutation.agent.status.is_live()
-        || current.revision != mutation.expected_agent_revision
-        || mutation.agent.revision != next_revision
-        || current.conversation.last_seq != mutation.expected_last_seq
-        || actual_last_seq != mutation.expected_last_seq
-        || mutation.agent.conversation.last_seq != next_last_seq
-        || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
-        || current.conversation.runtime_generation != Some(mutation.runtime_generation)
-        || mutation.agent.conversation.runtime_generation != Some(mutation.runtime_generation)
-        || immutable_fields_changed(current, &mutation.agent)
-        || mutation.agent.validate_conversation().is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
-
-fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {
-    current.id != next.id
-        || current.worktree_id != next.worktree_id
-        || current.workspace_id != next.workspace_id
-        || current.sandbox_id != next.sandbox_id
-        || current.owner != next.owner
-        || current.creation_key != next.creation_key
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.profile != next.profile
-        || current.capabilities != next.capabilities
-        || (current.work != next.work
-            && !layer2_core::sandbox::agent_live_skills::is_install_admission(current, next))
-        || current.failure != next.failure
-        || current.title != next.title
-        || current.created_at != next.created_at
-        || current.ready_at != next.ready_at
-        || current.stopped_at != next.stopped_at
-        || current.requested_stop_reason != next.requested_stop_reason
-        || current.stop_reason != next.stop_reason
-        || current.deleted_at != next.deleted_at
-        || current.origin != next.origin
-}
-
 pub(super) fn conversation_logs(
     mutation: &AgentConversationMutation,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
@@ -371,6 +326,13 @@ async fn replace_agent(
     let expected_last_seq = signed(mutation.expected_last_seq, "agent log sequence")
         .map_err(SandboxStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
+    let operation_lease = row
+        .get("op_lease")
+        .cloned()
+        .unwrap_or_else(|| doc! {"$exists":false}.into());
+    let generation = signed(mutation.runtime_generation, "Agent output generation")
+        .map_err(SandboxStoreError::Corrupt)
+        .map_err(ApplyError::Domain)?;
     let advanced = store
         .agents
         .update_one(
@@ -380,6 +342,10 @@ async fn replace_agent(
                 "revision": expected_revision,
                 "last_seq": expected_last_seq,
                 "record.conversation.last_seq": expected_last_seq,
+                "record.conversation.runtime_generation": generation,
+                "record.conversation.conversation_id": &current.conversation.conversation_id,
+                "op_lease": operation_lease,
+                "status": current.status.name(),
                 "channel_history_seal": { "$exists": false },
             },
             doc! { "$set": fields },
