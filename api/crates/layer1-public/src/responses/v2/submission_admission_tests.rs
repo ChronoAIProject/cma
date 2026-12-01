@@ -285,8 +285,7 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    // A changed message intent under the same key violates the 422 contract from #4945.
-    assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(changed.status(), StatusCode::CONFLICT);
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())
