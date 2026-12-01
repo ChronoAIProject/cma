@@ -160,20 +160,7 @@ pub(super) mod mongo {
                     .unwrap();
                 "Agent Manager membership registration failed"
             };
-            let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = inventory.local_addr().unwrap();
-            let surface = tokio::spawn(async move {
-                axum::serve(
-                    inventory,
-                    Router::new().fallback_service(get(|| async {
-                        axum::Json(serde_json::json!({
-                            "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
-                        }))
-                    })),
-                )
-                .await
-                .unwrap();
-            });
+            let (address, surface) = mongo_regressions::provider().await;
             let bind = bind_test_address();
             let mut process = fixture.launch(&bind, &address.to_string(), "isolated");
             let http = http();
@@ -204,6 +191,21 @@ pub(super) mod mongo {
             assert!(surface.await.unwrap_err().is_cancelled());
             fixture.cleanup().await;
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn delayed_schema_read_recovers_in_the_same_process() {
+        let fixture = Fixture::start(0, false).await;
+        let (provider, surface) = mongo_regressions::provider().await;
+        let bind = bind_test_address();
+        let namespace = format!("{}.{}", fixture.db.name(), lifecycle_v2::LEDGER);
+        verify_schema_retry(&fixture.db, &bind, http(), &namespace, profile::APP, || {
+            fixture.launch(&bind, &provider.to_string(), "isolated")
+        })
+        .await;
+        surface.abort();
+        fixture.cleanup().await;
     }
 
     pub(in crate::startup::recovery) async fn until_ready(

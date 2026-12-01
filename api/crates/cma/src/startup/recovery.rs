@@ -449,7 +449,7 @@ mod mongo_regressions {
         fixture.cleanup().await;
     }
 
-    async fn provider() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    pub(super) async fn provider() -> (SocketAddr, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let router = Router::new().fallback(|| async {

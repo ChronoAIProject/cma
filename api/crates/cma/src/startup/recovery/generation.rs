@@ -69,16 +69,18 @@ pub(super) async fn serve(
         StartupComposition::Execution(composition) => *composition,
     };
     let schema_started = Clock::now();
-    let schema = tokio::select! {
+    match tokio::select! {
         biased;
         () = gate.stopped() => return Ok(Outcome::Stopped),
         result = timeout(SCHEMA_DEADLINE, during_startup(
             Some(&dependency),
             dependency::verify_lifecycle_schema(&probe.database),
-        )) => result.unwrap_or_else(|_| Err("Lifecycle schema verification exceeded its deadline".into())),
-    };
-    if let Err(error) = schema {
-        return retry_if_temporary(Some(&dependency), gate, error);
+        )) => result,
+    } {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => return retry_if_temporary(Some(&dependency), gate, error),
+        Err(_) if recovery_enabled(config) => return Ok(Outcome::Retry),
+        Err(_) => return Err("Lifecycle schema verification exceeded its deadline".into()),
     }
     prerequisite(
         "migration_and_indexes",
@@ -86,7 +88,6 @@ pub(super) async fn serve(
         startup_started,
         schema_started,
     );
-
     let manager = composition.agent_manager.clone();
     if config.agent_manager_replicas.is_some() && manager.is_none() {
         return Err("Agent Manager membership is required for execution".into());
@@ -163,7 +164,6 @@ pub(super) async fn serve(
         startup_started,
         activation_started,
     );
-
     let mut admission_failed = None;
     let mut generation_deadline = None;
     if !gate.stopping() {

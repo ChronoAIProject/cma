@@ -430,6 +430,59 @@ async fn run_fixture_process() {
 }
 
 #[cfg(test)]
+async fn verify_schema_retry(
+    db: &mongodb::Database,
+    bind: &str,
+    client: reqwest::Client,
+    namespace: &str,
+    app_name: &str,
+    launch: impl FnOnce() -> tokio::process::Child,
+) {
+    use mongodb::bson::doc;
+    use reqwest::StatusCode;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"failCommands": ["find"], "appName": app_name, "namespace": namespace,
+                "blockConnection": true, "blockTimeMS": 5_000},
+        })
+        .await
+        .unwrap();
+    let entered = armed
+        .get_i64("count")
+        .or_else(|_| armed.get_i32("count").map(i64::from))
+        .unwrap();
+    let mut process = launch();
+    admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 8_000})
+        .await.expect("the lifecycle ledger read must reach MongoDB");
+    let ready = |path| client.get(format!("http://{bind}{path}")).send();
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(
+            ready(path).await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            assert!(
+                process.try_wait().unwrap().is_none(),
+                "schema timeout terminated the process"
+            );
+            if ready("/readyz").await.unwrap().status() == StatusCode::OK {
+                assert_eq!(ready("/ready").await.unwrap().status(), StatusCode::OK);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a new generation must publish readiness after the delayed schema read");
+    process.kill().await.unwrap();
+}
+
+#[cfg(test)]
 async fn hold_pool_recovery_for_test() -> Result<(), String> {
     use tokio::io::AsyncReadExt as _;
 
