@@ -27,100 +27,49 @@ pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> 
     let (Some(agent), Some(tree)) = (&lineage.agent, &lineage.worktree) else {
         return false;
     };
-    let sandbox = &lineage.sandbox;
-    if !request.has_valid_sha256()
-        || request.options != crate::sandbox::runtime_options(agent, sandbox, tree)
-        || request
+    initial_attachment(agent, request)
+        && request.has_valid_sha256()
+        && request.options == crate::sandbox::runtime_options(agent, &lineage.sandbox, tree)
+        && request
             .resume_conversation
             .as_ref()
-            .is_some_and(|id| agent.conversation.conversation_id.as_ref() != Some(id))
-    {
-        return false;
-    }
-    let incarnation =
-        AgentProcessAction::Open.incarnation(agent.id.as_str(), &request.operation_id);
-    let Some(pin) = &request.restart_runtime else {
-        return incarnation == Some(1)
-            && !matches!(
-                agent.work.step,
-                AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown
-            );
-    };
-    if incarnation.is_none_or(|incarnation| incarnation <= 1)
-        || request.resume_conversation.is_none()
-        || sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
-        || tree.status != WorktreeStatus::Ready
-        || pin.runtime.sandbox_id != sandbox.id.as_str()
-        || sandbox.runtime.as_ref().is_none_or(|runtime| {
-            runtime.boot_id.as_ref() != Some(&pin.boot_id)
-                || runtime.provision_generation != Some(pin.runtime.generation)
-        })
-        || sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_ref()
-            != Some(&pin.runtime.home_identity)
-    {
-        return false;
-    }
-    // Dispatch commits the exact successor Open as cleanup debt before effects.
-    // Ready publication consumes that debt and records the completed Open.
-    if agent.work.step == AgentWorkStep::RestartConversation {
-        return agent.status == AgentStatus::Starting
-            && matches!(agent.work.cleanup_debt.as_slice(), [debt]
-                if debt.step == AgentWorkStep::OpenConversation
-                    && debt.operation_id == request.operation_id
-                    && debt.request_sha256 == request.request_sha256);
-    }
-    agent.work.step != AgentWorkStep::RestartTeardown
-        && agent.work.receipts.iter().any(|receipt| {
-            receipt.step == AgentWorkStep::OpenConversation
-                && receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-        })
+            .is_none_or(|id| agent.conversation.conversation_id.as_ref() == Some(id))
 }
 
 pub(super) fn published(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
-    let Some(agent) = &lineage.agent else {
-        return false;
-    };
-    if matches!(
-        agent.work.step,
-        AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown
-    ) {
-        return false;
-    }
-    if request.restart_runtime.is_some() {
-        // The restarted connection advances its own generation. The Sandbox
-        // provision generation still names the same boot and persistent home.
-        return matches!(
-            agent.status,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-        ) && matches(lineage, request);
-    }
-    agent.conversation.runtime_generation
-        == lineage
-            .sandbox
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
+    lineage.agent.as_ref().is_some_and(|agent| {
+        matches(lineage, request)
+            && agent.conversation.runtime_generation.is_some()
+            && agent.conversation.runtime_generation
+                == lineage
+                    .sandbox
+                    .runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.provision_generation)
+    })
 }
 
 pub(super) fn valid_fence(agent: &Agent, request: &AgentOpenRequest, fence: u64) -> bool {
-    fence > 0
-        && agent.work.lease.as_ref().map_or(
-            request.restart_runtime.is_none() && agent.work.next_fence == fence,
-            |lease| {
+    initial_attachment(agent, request)
+        && fence > 0
+        && agent
+            .work
+            .lease
+            .as_ref()
+            .map_or(agent.work.next_fence == fence, |lease| {
                 lease.fence == fence
                     && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expiry| {
                         std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
                             > std::time::SystemTime::now()
                     })
-            },
+            })
+}
+
+fn initial_attachment(agent: &Agent, request: &AgentOpenRequest) -> bool {
+    AgentProcessAction::Open.incarnation(agent.id.as_str(), &request.operation_id) == Some(1)
+        && !matches!(
+            agent.work.step,
+            AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown
         )
 }
 
@@ -147,25 +96,9 @@ pub(in crate::store) async fn read_verified(
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
-    let Some(agent) = lineage.agent.as_ref() else {
+    let Some(agent) = qualified_agent(lineage, expected) else {
         return Ok(None);
     };
-    if lineage.validate_worktree_agent(agent).is_err()
-        || agent.requested_stop_reason.is_some()
-        || lineage
-            .workspace
-            .as_ref()
-            .is_none_or(|workspace| workspace.status != WorkspaceStatus::Ready)
-        || lineage.sandbox.status != SandboxStatus::Active
-        || !matches_runtime(lineage, expected.provenance)
-        || expected.write_fence == 0
-        || expected.provenance.originating_fence == 0
-        || expected.provenance.originating_fence > expected.write_fence
-        || !digest(expected.effect_id)
-        || !digest(expected.request_sha256)
-    {
-        return Ok(None);
-    }
     let revision =
         signed(agent.revision, "Open witness revision").map_err(SandboxStoreError::Corrupt)?;
     let result = store.agents.aggregate([
@@ -184,15 +117,54 @@ pub(in crate::store) async fn read_verified(
         return Ok(None);
     }
     let row: Document = cursor.deserialize_current().map_err(unavailable)?;
-    if read_agent(&row)? != *agent {
-        return Ok(None);
-    }
     match agent.status.name() {
-        "starting" => pending(&row, lineage, expected, MajorOpKind::StartAgent),
-        "restarting" => pending(&row, lineage, expected, MajorOpKind::RestartAgent),
-        "ready" | "working" | "waiting_approval" => settled(&row, lineage, expected),
+        "starting" | "restarting" if read_agent(&row)? == *agent => {
+            pending(&row, lineage, expected)
+        }
+        "ready" | "working" | "waiting_approval" => verify_published_row(&row, lineage, expected),
         _ => Ok(None),
     }
+}
+
+/// Verify settlement over the Agent and lineage from one already-read snapshot.
+pub(in crate::store) fn verify_published_row(
+    row: &Document,
+    lineage: &ResourceLineage,
+    expected: &OpenIdentity<'_>,
+) -> Result<Option<OpenPublication>, SandboxStoreError> {
+    let Some(agent) = qualified_agent(lineage, expected) else {
+        return Ok(None);
+    };
+    if !matches!(
+        agent.status,
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+    ) || row.contains_key("channel_reuse_cleanup_execution")
+        || row.contains_key("channel_history_seal")
+        || read_agent(row)? != *agent
+    {
+        return Ok(None);
+    }
+    settled(row, lineage, expected)
+}
+
+fn qualified_agent<'a>(
+    lineage: &'a ResourceLineage,
+    expected: &OpenIdentity<'_>,
+) -> Option<&'a Agent> {
+    let agent = lineage.agent.as_ref()?;
+    (lineage.validate_worktree_agent(agent).is_ok()
+        && agent.requested_stop_reason.is_none()
+        && lineage
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.status == WorkspaceStatus::Ready)
+        && lineage.sandbox.status == SandboxStatus::Active
+        && matches_runtime(lineage, expected.provenance)
+        && expected.provenance.originating_fence > 0
+        && expected.provenance.originating_fence <= expected.write_fence
+        && digest(expected.effect_id)
+        && digest(expected.request_sha256))
+    .then_some(agent)
 }
 
 fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -> bool {
@@ -223,7 +195,6 @@ fn pending(
     row: &Document,
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
-    kind: MajorOpKind,
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
     let agent = lineage.agent.as_ref().expect("qualified lineage");
     let tree = lineage.worktree.as_ref().expect("qualified lineage");
@@ -231,8 +202,7 @@ fn pending(
         return Ok(None);
     };
     let now = row.get_i64("open_read_clock_ms").map_err(corrupt)?;
-    if lease.op_kind != kind
-        || lease.phase != OpExecPhase::Executing
+    if lease.phase != OpExecPhase::Executing
         || lease.op_fence != expected.write_fence
         || lease.originating_fence() != expected.provenance.originating_fence
         || lease.lease_until_ms <= now
@@ -240,28 +210,34 @@ fn pending(
     {
         return Ok(None);
     }
-    let qualified = if kind == MajorOpKind::StartAgent {
-        let Some(payload) = field::<OpenAgentCompletePayload>(row, "startup_open_payload")? else {
-            return Ok(None);
-        };
-        let pinned = field::<MutationProvenance>(row, "startup_open_provenance")?;
-        expected.conversation_id.is_none()
-            && tree.status == WorktreeStatus::Creating
-            && pinned.as_ref() == Some(expected.provenance)
-            && payload.resources.agent_id.as_str() == agent.id.as_str()
-            && payload.resources.worktree.name == tree.name
-            && payload.rt_op_id == expected.effect_id
-            && lease
-                .effect_keys(agent.id.as_str())
-                .supervisor_operation_key("open_agent_complete")
-                .as_str()
-                == expected.effect_id
-            && content_digest(&payload).map_err(corrupt)? == expected.request_sha256
-    } else {
-        let Some(dispatch) = field::<PinnedRestartDispatch>(row, PINNED_RESTART_DISPATCH)? else {
-            return Ok(None);
-        };
-        dispatch.operation_id == lease.op_id && restart_matches(lineage, expected, &dispatch)?
+    let qualified = match lease.op_kind {
+        MajorOpKind::StartAgent if agent.status == AgentStatus::Starting => {
+            let Some(payload) = field::<OpenAgentCompletePayload>(row, "startup_open_payload")?
+            else {
+                return Ok(None);
+            };
+            let pinned = field::<MutationProvenance>(row, "startup_open_provenance")?;
+            expected.conversation_id.is_none()
+                && tree.status == WorktreeStatus::Creating
+                && pinned.as_ref() == Some(expected.provenance)
+                && payload.resources.agent_id.as_str() == agent.id.as_str()
+                && payload.resources.worktree.name == tree.name
+                && payload.rt_op_id == expected.effect_id
+                && lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+                    == expected.effect_id
+                && content_digest(&payload).map_err(corrupt)? == expected.request_sha256
+        }
+        MajorOpKind::RestartAgent => {
+            let Some(dispatch) = field::<PinnedRestartDispatch>(row, PINNED_RESTART_DISPATCH)?
+            else {
+                return Ok(None);
+            };
+            dispatch.operation_id == lease.op_id && restart_matches(lineage, expected, &dispatch)?
+        }
+        _ => false,
     };
     Ok(qualified.then_some(OpenPublication::Pending))
 }
@@ -367,7 +343,7 @@ fn restart_matches(
         && dispatch.payload_sha256 == expected.request_sha256
         && content_digest(&dispatch.payload).map_err(corrupt)? == expected.request_sha256
         && dispatch.payload.agent.agent_id.as_str() == agent.id.as_str()
-        && Some(dispatch.payload.agent.conversation_id.as_str()) == expected.conversation_id
+        && Some(dispatch.payload.agent.conversation_id.0.as_ref()) == expected.conversation_id
         && agent.conversation.conversation_id.as_deref() == expected.conversation_id
         && dispatch.attachment.operation_id == expected.effect_id
         && dispatch.attachment.resume_conversation.as_deref() == expected.conversation_id
@@ -393,7 +369,7 @@ fn restart_finality(
         && reply.authority_fence == expected.write_fence
         && reply.receipt.rt_op_id == expected.effect_id
         && reply.receipt.reopened.agent_id.as_str() == agent.id.as_str()
-        && Some(reply.receipt.reopened.conversation_id.as_str()) == expected.conversation_id)
+        && Some(reply.receipt.reopened.conversation_id.0.as_ref()) == expected.conversation_id)
 }
 
 fn field<T: DeserializeOwned>(
